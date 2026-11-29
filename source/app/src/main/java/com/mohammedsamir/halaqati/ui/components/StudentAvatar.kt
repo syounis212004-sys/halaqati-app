@@ -40,8 +40,8 @@ private object AvatarCache {
  * draws the photo inside a thin gold ring (like a story); otherwise it draws the first letter on an emerald tint.
  */
 @Composable
-fun StudentAvatar(photoPath: String?, name: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
-    val show by AppGraph.uiPreferences.state.collectAsState()
+fun StudentAvatar(photoPath: String?, name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, localPreferences: com.mohammedsamir.halaqati.data.UiPreferences? = null) {
+    val show = if (localPreferences != null) localPreferences else AppGraph.uiPreferences.state.collectAsState().value
     val usable = show.showStudentPhotos && photoPath?.startsWith("data:image/") == true
     val image by produceState<ImageBitmap?>(null, photoPath, usable) {
         value = if (!usable) null else {

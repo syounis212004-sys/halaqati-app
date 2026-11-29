@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-private data class ProgramDay(
+internal data class ProgramDay(
     val students: Int,
     val sessions: Int,
     val present: Int,
@@ -63,13 +63,35 @@ internal fun ProgramDailyScreen(
             throw e
         } catch (_: Exception) { error = true }
     }
+    ProgramDailyContent(
+        scopeName = mode.selectedId?.let { mode.nameById[it] } ?: "البرامج المحددة",
+        hasScope = ids.isNotEmpty(), data = data, error = error,
+        role = profile.role, navigate = navigate, onBack = onBack, onRefresh = { refresh++ },
+        followUpOnly = followUpOnly, scopeBar = { WorkScopeBar(profile.role) },
+    )
+}
+
+/** Same screen used for the real program and the isolated guided exercise. */
+@Composable
+internal fun ProgramDailyContent(
+    scopeName: String,
+    hasScope: Boolean,
+    data: ProgramDay?,
+    error: Boolean,
+    role: com.mohammedsamir.halaqati.model.UserRole,
+    navigate: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+    followUpOnly: Boolean = false,
+    scopeBar: @Composable () -> Unit = {},
+) {
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(if (followUpOnly) "متابعة البرامج" else "لوحة البرامج", onBack = onBack, onRefresh = { refresh++ })
-        WorkScopeBar(profile.role)
+        AppTopBar(if (followUpOnly) "متابعة البرامج" else "لوحة البرامج", onBack = onBack, onRefresh = onRefresh)
+        scopeBar()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text(mode.selectedId?.let { mode.nameById[it] } ?: "البرامج المحددة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            item { Text(scopeName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
             val day = data
-            if (ids.isEmpty()) item { EmptyState("لا يوجد برنامج محدد") }
+            if (!hasScope) item { EmptyState("لا يوجد برنامج محدد") }
             else if (day == null && !error) item { LoadingSkeleton(rows = 3) }
             if (error) item { StateNotice("تعذر تحديث بيانات البرامج", kind = "warning") }
             if (day != null) {
@@ -88,7 +110,7 @@ internal fun ProgramDailyScreen(
                     }
                     item { MetricCard("مقيّمون تربويًا اليوم", day.assessed?.toString() ?: "—") }
                     item { Button(onClick = { navigate("session_today") }, modifier = Modifier.fillMaxWidth()) { Text("جلسات اليوم") } }
-                    item { HomeShortcuts(showPlans = false, navigate = navigate, showAwards = profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = profile.role) }
+                    item { HomeShortcuts(showPlans = false, navigate = navigate, showAwards = role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = role) }
                 }
                 item { Text("متابعة الغياب المسجّل", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 if (day.followUp.isEmpty()) item { EmptyState("لا توجد حالات غياب مسجّل اليوم") }

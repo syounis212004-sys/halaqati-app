@@ -1857,7 +1857,7 @@ GoldenSessionCard(
 }
 
 @Composable
-private fun GoldenStudentCard(
+internal fun GoldenStudentCard(
     student: Student,
     halaqaName: String?,
     categoryName: String?,
@@ -1872,6 +1872,7 @@ private fun GoldenStudentCard(
     onPlan: () -> Unit,
     onEdit: () -> Unit,
     readOnly: Boolean = false,
+    localPreview: Boolean = false,
 ) {
     // RC27.47: guardians are linked by national id + birth date, so an active student without them is flagged.
     val missingGuardianData = student.status == "active" && (student.nationalId.isNullOrBlank() || student.dateOfBirth.isNullOrBlank())
@@ -1890,7 +1891,7 @@ private fun GoldenStudentCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 48.dp)
+                com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 48.dp, localPreferences = if (localPreview) com.mohammedsamir.halaqati.data.UiPreferences.defaults() else null)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         com.mohammedsamir.halaqati.ui.components.OneLineName(
@@ -2057,7 +2058,7 @@ private fun studentAge(dateOfBirth: String?): Int? {
 }
 
 @Composable
-private fun GoldenSessionCard(
+internal fun GoldenSessionCard(
     session: SessionRow,
     onClick: () -> Unit,
     onEdit: () -> Unit,

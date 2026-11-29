@@ -41,9 +41,9 @@ import java.util.UUID
 /* ============================== data ============================== */
 
 /** The hierarchy, top to bottom: system owner > association > association admin > halaqa supervisors > centers/mosques (+ halaqat) > teachers > students. */
-private data class OrgPerson(val id: String, val name: String, val photo: String?, val role: String, val associationId: String?, val owner: Boolean)
-private data class OrgHalaqa(val id: String, val name: String, val associationId: String?, val centerId: String?, val teachers: List<OrgPerson>, val supervisors: List<OrgPerson>, val students: Int, val logo: String? = null)
-private data class OrgCenter(val id: String, val name: String, val kind: String, val manager: OrgPerson?, val halaqat: List<OrgHalaqa>, val logo: String? = null)
+internal data class OrgPerson(val id: String, val name: String, val photo: String?, val role: String, val associationId: String?, val owner: Boolean)
+internal data class OrgHalaqa(val id: String, val name: String, val associationId: String?, val centerId: String?, val teachers: List<OrgPerson>, val supervisors: List<OrgPerson>, val students: Int, val logo: String? = null)
+internal data class OrgCenter(val id: String, val name: String, val kind: String, val manager: OrgPerson?, val halaqat: List<OrgHalaqa>, val logo: String? = null)
 private data class OrgAssociation(
     val id: String, val name: String,
     val admins: List<OrgPerson>, val supervisors: List<OrgPerson>, val teachers: List<OrgPerson>,
@@ -533,7 +533,7 @@ private fun PersonChip(p: OrgPerson, supervisor: Boolean) {
 }
 
 @Composable
-private fun OrgCenterCard(
+internal fun OrgCenterCard(
     c: OrgCenter, open: Boolean, canEdit: Boolean, onToggle: () -> Unit,
     onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit = {}, neutral: Boolean = false,
     onDetach: ((OrgHalaqa) -> Unit)? = null,

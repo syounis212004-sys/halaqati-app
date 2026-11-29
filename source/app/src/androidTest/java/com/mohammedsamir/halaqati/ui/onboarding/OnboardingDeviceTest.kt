@@ -77,6 +77,19 @@ class OnboardingDeviceTest {
         compose.runOnIdle { assertEquals(2, login) }
     }
 
+    @Test fun guidedTeacherUsesOriginalSessionAndStudentCards() {
+        compose.setContent {
+            HalaqatiTheme(UiPreferences.defaults().copy(motion = MotionLevel.REDUCED)) {
+                GuidedProductTour(GuideRoute.TEACHER, onExit = {})
+            }
+        }
+        compose.onNodeWithText("فتح جلسة اليوم").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("جلسة الحفظ • تدريب").performScrollTo().assertIsDisplayed().performClick()
+        compose.onAllNodesWithContentDescription("فتح تفاصيل الطالب").onFirst().performClick()
+        compose.onNodeWithText("تسميع اليوم").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("تجربة علامات الحفظ").performScrollTo().assertIsDisplayed()
+    }
+
     private fun openAndVerify(label: String, tilawah: Boolean) {
         compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         try {

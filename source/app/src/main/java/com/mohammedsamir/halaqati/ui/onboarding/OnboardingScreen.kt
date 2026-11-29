@@ -95,9 +95,16 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
     }
     // Preserve the verified full-screen demo and scroll restoration path from 2.91.20.
     var demoMode by remember { mutableIntStateOf(0) }
+    var guidedRoute by remember { mutableStateOf<GuideRoute?>(null) }
     val tourState = rememberSaveableStateHolder()
-    BackHandler(enabled = demoMode != 0 || pager.currentPage > 0) {
-        if (demoMode != 0) demoMode = 0 else go(pager.currentPage - 1)
+    BackHandler(enabled = guidedRoute != null || demoMode != 0 || pager.currentPage > 0) {
+        if (guidedRoute != null) guidedRoute = null else if (demoMode != 0) demoMode = 0 else go(pager.currentPage - 1)
+    }
+    guidedRoute?.let { route ->
+        CompositionLocalProvider(LocalReducedMotion provides reduced) {
+            GuidedProductTour(route = route, onExit = { guidedRoute = null })
+        }
+        return
     }
     if (demoMode != 0) {
         key(demoMode) {
@@ -138,7 +145,11 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
                                                     scaleY = scaleX
                                                 }
                                             }) {
-                                                Column { OnboardingScene(page, active = active, onMushafMode = { demoMode = it }) }
+                                                Column {
+                                                    val route = guideForPage(page, role)
+                                                    if (route != null) GuidedEntry(page, route, onOpen = { guidedRoute = route })
+                                                    else OnboardingScene(page, active = active, onMushafMode = { demoMode = it })
+                                                }
                                             }
                                         }
                                     }

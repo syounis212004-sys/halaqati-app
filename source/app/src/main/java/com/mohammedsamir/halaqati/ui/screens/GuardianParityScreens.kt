@@ -27,6 +27,22 @@ import java.time.YearMonth
 
 @Composable
 fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+    GuardianCompetitionContent(
+        pending = pending,
+        onRefresh = onRefresh,
+        loadChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
+        loadBoard = { id, track, boardScope, from, to -> AppGraph.repo.guardianCompetition(id, track, boardScope, from, to) },
+    )
+}
+
+@Composable
+internal fun GuardianCompetitionContent(
+    pending: Int = 0,
+    onRefresh: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    loadChildren: suspend (Boolean) -> List<Student>,
+    loadBoard: suspend (String, String, String, String, String) -> JSONArray,
+) {
     val scope = rememberCoroutineScope()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
     var selectedId by remember { mutableStateOf("") }
@@ -52,7 +68,7 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
     val effectiveTrack = if (tathbitChild) "tathbit" else track
 
     suspend fun loadChildren(force: Boolean = false) {
-        val loaded = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } }
+        val loaded = withContext(Dispatchers.IO) { loadChildren(force) }
         students = loaded
         if (selectedId.isBlank() || loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id.orEmpty()
         if (loaded.isEmpty()) loading = false
@@ -65,7 +81,7 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
         loading = board.length() == 0
         try {
             val (start,end) = range()
-            board = withContext(Dispatchers.IO) { AppGraph.repo.guardianCompetition(id, effectiveTrack, boardScope, start, end) }
+            board = withContext(Dispatchers.IO) { loadBoard(id, effectiveTrack, boardScope, start, end) }
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -77,7 +93,7 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
     LaunchedEffect(selectedId, effectiveTrack, boardScope, period) { if (selectedId.isNotBlank()) reload() }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("إحصائيات ومنافسة", onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
+        AppTopBar("إحصائيات ومنافسة", onBack = onBack, onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
         LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxSize(),
@@ -159,6 +175,25 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
 
 @Composable
 fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+    GuardianAchievementsContent(
+        pending = pending,
+        onRefresh = onRefresh,
+        loadChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
+        loadAchievements = { id, from, to ->
+            AppGraph.repo.guardianDashboard(id, from, to) to AppGraph.repo.studentAchievementBadges(id)
+        },
+    )
+}
+
+/** Shared production screen, with data acquisition supplied by the authenticated or local caller. */
+@Composable
+internal fun GuardianAchievementsContent(
+    pending: Int = 0,
+    onRefresh: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    loadChildren: suspend (Boolean) -> List<Student>,
+    loadAchievements: suspend (String, String, String) -> Pair<JSONObject, JSONArray>,
+) {
     val scope = rememberCoroutineScope()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
     var selectedId by remember { mutableStateOf("") }
@@ -179,14 +214,13 @@ fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: 
     suspend fun reload(force: Boolean = false) {
         loading = true
         try {
-            val list = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } }
+            val list = withContext(Dispatchers.IO) { loadChildren(force) }
             students = list
             if (selectedId.isBlank() || list.none { it.id == selectedId }) selectedId = list.firstOrNull()?.id.orEmpty()
             val id = selectedId.ifBlank { list.firstOrNull()?.id.orEmpty() }
             if (id.isNotBlank()) {
                 val loaded = withContext(Dispatchers.IO) {
-                    AppGraph.repo.guardianDashboard(id, periodFrom.toString(), periodTo.toString()) to
-                        AppGraph.repo.studentAchievementBadges(id)
+                    loadAchievements(id, periodFrom.toString(), periodTo.toString())
                 }
                 dashboard = loaded.first
                 badges = loaded.second
@@ -203,7 +237,7 @@ fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: 
     LaunchedEffect(selectedId, periodMode, monthOffset, daysIdx) { reload() }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("الإنجازات", onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
+        AppTopBar("الإنجازات", onBack = onBack, onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
         LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
