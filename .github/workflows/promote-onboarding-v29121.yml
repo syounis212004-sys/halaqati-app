@@ -1,0 +1,76 @@
+name: Publish verified Halaqati 2.91.21 without rebuilding
+on:
+  push:
+    branches: [release/onboarding-v29121-promotion]
+    paths: ['.github/workflows/promote-onboarding-v29121.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: promote-halaqati-v29121
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_RUN: '46244796439'
+      VERIFIED_SHA: '748f9d2eda9363c412181004476dcf28d591ef5b'
+    steps:
+      - name: Verify exact successful run and all 17 gates
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('run.json'))
+          j=json.load(open('jobs.json'))
+          assert r['head_sha']==os.environ['VERIFIED_SHA'] and r['conclusion']=='success'
+          assert j['total_count']==17 and len(j['jobs'])==17
+          assert all(x['conclusion']=='success' for x in j['jobs'])
+          assert any(x['name']=='Verify signed candidate — no public rollout' for x in j['jobs'])
+          PY
+      - name: Download and verify existing signed artifact
+        run: |
+          set -euo pipefail
+          gh run download "$VERIFIED_RUN" --repo "$GITHUB_REPOSITORY" --name halaqati-v29121-signed --dir verified
+          cd verified
+          sha256sum -c SHA256SUMS.txt
+          echo '3131c6ad9b56eba750eed72cd31ae336428595e553fb665a1c2bbde6cf3e0d14  Halaqati-v2.91.21-release.apk' | sha256sum -c -
+          echo '6932560a9d15ef4756714e05592bbd81a7c119706a367524f78a05d1a96e81af  Halaqati-v2.91.21-publish-update.zip' | sha256sum -c -
+          echo '5d2818f7363c11e1f7be6da5f22bdf4757761455dfe72607e376fa1e5a92899c  version.json' | sha256sum -c -
+          python3 - <<'PY'
+          import json, zipfile, hashlib
+          from pathlib import Path
+          a=Path('Halaqati-v2.91.21-release.apk').read_bytes()
+          raw=Path('version.json').read_bytes()
+          m=json.loads(raw)
+          assert m['versionName']=='2.91.21' and m['versionCode']==29122 and m['mandatory'] is False and m['native'] is True
+          assert m['sha256']==hashlib.sha256(a).hexdigest()
+          assert m['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          with zipfile.ZipFile('Halaqati-v2.91.21-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==a and json.loads(z.read('version.json'))==m
+          PY
+      - name: Publish existing signed release
+        run: |
+          set -euo pipefail
+          cd verified
+          if gh release view v2.91.21 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; verify its immutable provenance and assets.'
+          else
+            gh release create v2.91.21 Halaqati-v2.91.21-release.apk Halaqati-v2.91.21-publish-update.zip version.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --title 'Halaqati v2.91.21' --notes 'جولة تعريفية موجهة بشاشات التطبيق الأصلية وبيانات محلية، وحركة وانتقالات محسنة. تحديث اختياري. نجحت جميع بوابات التحقق الـ17 في تشغيل 46244796439.' --latest
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v2.91.21" > release.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('release.json'))
+          assert r['target_commitish']==os.environ['VERIFIED_SHA'] and not r['draft'] and not r['prerelease']
+          a={x['name']:x['digest'] for x in r['assets']}
+          assert a['Halaqati-v2.91.21-release.apk']=='sha256:3131c6ad9b56eba750eed72cd31ae336428595e553fb665a1c2bbde6cf3e0d14'
+          assert a['Halaqati-v2.91.21-publish-update.zip']=='sha256:6932560a9d15ef4756714e05592bbd81a7c119706a367524f78a05d1a96e81af'
+          assert a['version.json']=='sha256:5d2818f7363c11e1f7be6da5f22bdf4757761455dfe72607e376fa1e5a92899c'
+          PY
