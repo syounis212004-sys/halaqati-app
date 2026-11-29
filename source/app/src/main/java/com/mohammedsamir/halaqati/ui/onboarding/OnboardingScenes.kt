@@ -29,7 +29,7 @@ import kotlin.math.sin
 
 // Each scene is a local teaching example, not a live account screen.
 @Composable
-internal fun OnboardingScene(page: StoryboardPage, active: Boolean = true) {
+internal fun OnboardingScene(page: StoryboardPage, active: Boolean = true, onMushafMode: (Int) -> Unit = {}) {
     val c = MaterialTheme.colorScheme
     val reduced = LocalReducedMotion.current
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = c.primaryContainer) {
@@ -60,7 +60,7 @@ internal fun OnboardingScene(page: StoryboardPage, active: Boolean = true) {
             } else {
                 Text("تجربة توضيحية • دون تسجيل", color = c.onPrimaryContainer, style = MaterialTheme.typography.labelLarge)
                 when (page.scene) {
-                    2 -> OnboardingMushafDemo()
+                    2 -> OnboardingMushafDemo(onMushafMode)
                     3 -> PlanDemo(page, active, reduced)
                     4 -> ReportDemo(page, active, reduced)
                     5, 6 -> RolesDemo(page)

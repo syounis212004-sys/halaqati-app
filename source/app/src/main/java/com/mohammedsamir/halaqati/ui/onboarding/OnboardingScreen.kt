@@ -109,7 +109,17 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
             if (reduced) pager.scrollToPage(target) else pager.animateScrollToPage(target)
         }
     }
-    BackHandler(enabled = pager.currentPage > 0) { go(pager.currentPage - 1) }
+    // The demo is a full-screen route, not a Dialog inside a lazy pager item.
+    var demoMode by remember { mutableIntStateOf(0) }
+    BackHandler(enabled = demoMode != 0 || pager.currentPage > 0) {
+        if (demoMode != 0) demoMode = 0 else go(pager.currentPage - 1)
+    }
+    if (demoMode != 0) {
+        key(demoMode) {
+            DemoMushafContent(tilawah = demoMode == 2, onDismiss = { demoMode = 0 })
+        }
+        return
+    }
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -142,7 +152,7 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
                             }
                         }
                     } else {
-                        OnboardingScene(page, active = pager.currentPage == index)
+                        OnboardingScene(page, active = pager.currentPage == index, onMushafMode = { demoMode = it })
                     }
                 }
             }

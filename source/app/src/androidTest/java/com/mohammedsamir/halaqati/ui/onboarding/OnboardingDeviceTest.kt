@@ -39,18 +39,27 @@ class OnboardingDeviceTest {
                 OnboardingScreen({}, {}, initialPage = 2)
             }
         }
-        compose.onNodeWithText("تجربة علامات الحفظ").performClick()
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("صفحة ١").fetchSemanticsNodes().isNotEmpty()
+        openAndVerify("تجربة علامات الحفظ", tilawah = false)
+        openAndVerify("تجربة التلاوة والتجويد", tilawah = true)
+        // Exercise the same route again; the previous renderer and ledger must be discarded.
+        openAndVerify("تجربة علامات الحفظ", tilawah = false)
+    }
+
+    private fun openAndVerify(label: String, tilawah: Boolean) {
+        compose.onNodeWithText(label).assertIsDisplayed().performClick()
+        try {
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithContentDescription("صفحة ١").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodesWithText("جارٍ رسم الصفحة…").fetchSemanticsNodes().isEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Failed to render $label: " + compose.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
+        compose.onNodeWithContentDescription("صفحة ١").assertIsDisplayed()
         compose.onNodeWithContentDescription("إضافة علامة مرجعية").assertDoesNotExist()
+        if (tilawah) compose.onNodeWithText("✓ كلمة").assertIsDisplayed()
+        else compose.onNodeWithContentDescription("تلقين، العدد 0").assertIsDisplayed()
         compose.onNodeWithContentDescription("إغلاق المصحف").performClick()
-        compose.onNodeWithText("تجربة التلاوة والتجويد").performClick()
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("صفحة ١").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("✓ كلمة").assertIsDisplayed()
-        compose.onNodeWithContentDescription("إغلاق المصحف").performClick()
-        compose.onNodeWithText("تجربة التلاوة والتجويد").assertIsDisplayed()
+        compose.onNodeWithText(label).assertIsDisplayed()
     }
 }

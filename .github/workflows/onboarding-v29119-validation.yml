@@ -643,7 +643,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
       - uses: actions/upload-artifact@v6
         with:
-          name: halaqati-v2.91.19-signed
+          name: halaqati-v29120-signed
           path: source/verified/
           if-no-files-found: error
           retention-days: 14
