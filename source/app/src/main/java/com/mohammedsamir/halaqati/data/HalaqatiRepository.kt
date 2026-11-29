@@ -3715,18 +3715,25 @@ class HalaqatiRepository(
                 fun completedFor(phase: SmartPlanPhaseRow?, fallback: Double): Double {
                     phase ?: return fallback
                     val state = reportPhaseStates[phase.id to studentId]
-                    state?.frozenCompletedPages?.let { return it }
+                    val frozen = state?.frozenCompletedPages
+                    if (frozen != null && frozen > 0.0) return frozen
+                    val pStart = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return frozen ?: fallback
+                    val pEnd = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return frozen ?: fallback
                     val tagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id
+                        val activity = row.optString("activity_type")
+                        val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
+                        val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id &&
+                            typeMatches && date != null && date in pStart..pEnd
                     }
+                    // Match the database repair rule only for corrupt frozen zeros.
+                    if (frozen != null) return tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }.takeIf { it > 0.0 } ?: frozen
                     if (tagged.isNotEmpty()) {
                         return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(tagged.map(::hifzSpanEntryOf))
                         else tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                     }
-                    val pStart = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return fallback
-                    val pEnd = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return fallback
                     val untagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        if (row.optString("student_id") != studentId || row.optString("phase_id").isNotBlank()) return@filter false
+                        if (row.optString("student_id") != studentId || (!row.isNull("phase_id") && row.optString("phase_id").isNotBlank())) return@filter false
                         val activity = row.optString("activity_type")
                         val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
                         val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
