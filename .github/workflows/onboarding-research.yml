@@ -71,8 +71,8 @@ jobs:
           git rev-parse HEAD | tee "$out/skill-revision.txt"
           sha256sum "$skill"/scripts/{search,core,design_system,reasoning_contract}.py | tee -a "$out/skill-revision.txt"
           python3 "$skill/scripts/search.py" "Quran education mobile onboarding premium" --design-system -p "Halaqati Onboarding" --format markdown | tee "$out/design-system.md"
-          python3 "$skill/scripts/search.py" "education mobile dashboard" --domain product --rtl -n 3 | tee "$out/rtl-product.md"
-          python3 "$skill/scripts/search.py" "elegant educational geometric" --domain style --rtl -n 3 | tee "$out/rtl-style.md"
+          python3 "$skill/scripts/search.py" "educational" --domain product --rtl -n 3 | tee "$out/rtl-product.md"
+          python3 "$skill/scripts/search.py" "minimalism" --domain style --rtl -n 3 | tee "$out/rtl-style.md"
           python3 "$skill/scripts/search.py" "pager animation state accessibility" --stack jetpack-compose -n 5 | tee "$out/compose.md"
           python3 "$skill/scripts/search.py" "reduced motion touch targets accessibility" --domain ux -n 5 | tee "$out/accessibility.md"
       - uses: actions/upload-artifact@v4
@@ -98,7 +98,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
       - name: Ensure SDK 36
         run: sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
       - name: Local non-production build configuration
