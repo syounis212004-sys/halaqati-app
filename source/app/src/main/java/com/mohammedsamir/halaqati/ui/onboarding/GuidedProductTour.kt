@@ -4,14 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,10 +24,25 @@ import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.model.SessionRow
 import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.model.UserRole
-import com.mohammedsamir.halaqati.ui.components.*
-import com.mohammedsamir.halaqati.ui.navigation.AppDestination
-import com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy
-import com.mohammedsamir.halaqati.ui.screens.*
+import com.mohammedsamir.halaqati.ui.components.AppTopBar
+import com.mohammedsamir.halaqati.ui.components.GoldenFeatureHero
+import com.mohammedsamir.halaqati.ui.components.HalaqaCardData
+import com.mohammedsamir.halaqati.ui.components.HalaqaManagementCard
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradients
+import com.mohammedsamir.halaqati.ui.components.HomeShortcuts
+import com.mohammedsamir.halaqati.ui.components.TodayHeroCard
+import com.mohammedsamir.halaqati.ui.screens.DonorImpactContent
+import com.mohammedsamir.halaqati.ui.screens.DonorImpactData
+import com.mohammedsamir.halaqati.ui.screens.GoldenSessionCard
+import com.mohammedsamir.halaqati.ui.screens.GoldenStudentCard
+import com.mohammedsamir.halaqati.ui.screens.GuardianAchievementsContent
+import com.mohammedsamir.halaqati.ui.screens.GuardianCompetitionContent
+import com.mohammedsamir.halaqati.ui.screens.OrgCenter
+import com.mohammedsamir.halaqati.ui.screens.OrgCenterCard
+import com.mohammedsamir.halaqati.ui.screens.OrgHalaqa
+import com.mohammedsamir.halaqati.ui.screens.OrgPerson
+import com.mohammedsamir.halaqati.ui.screens.ProgramDailyContent
+import com.mohammedsamir.halaqati.ui.screens.ProgramDay
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import java.time.LocalDate
 import org.json.JSONArray
@@ -225,8 +238,21 @@ private fun HalaqaGuide(readOnly: Boolean, onNotice: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AppTopBar("الحلقات والفئات", kicker = "عرض تدريبي من واجهة الإدارة")
         HalaqaManagementCard(
-            data = HalaqaCardData("حلقة تدريبية", "حلقة أساسية", "نشطة", "مركز تدريبي", "بعد العصر", "", 24, 2, 1,
-                "مشرف تدريبي", "محفظ تدريبي", HalaqatiGradients.Deep),
+            data = HalaqaCardData(
+                name = "حلقة تدريبية",
+                typeLabel = "حلقة أساسية",
+                statusLabel = "نشطة",
+                statusActive = true,
+                place = "مركز تدريبي",
+                schedule = "بعد العصر",
+                programMeta = "",
+                studentCount = 24,
+                categoryCount = 2,
+                supervisorCount = 1,
+                supervisors = "مشرف تدريبي",
+                teachers = "محفظ تدريبي",
+                gradient = HalaqatiGradients.Deep,
+            ),
             expanded = expanded, onToggle = { expanded = !expanded },
             logo = { Image(painterResource(R.drawable.launcher_legacy), null, Modifier.size(44.dp)) },
             menu = {}, notice = {}, details = { Text("الفئات: الحفظ والتثبيت") },

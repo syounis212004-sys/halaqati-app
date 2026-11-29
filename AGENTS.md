@@ -47,6 +47,20 @@ requested initial build, or `$graphify query ...` for exploration. Codex's offic
 PreToolUse hook is a no-op in this version; these mandatory instructions enforce
 the workflow, not a claim that the host technically blocks all raw reads.
 
+## Mandatory implementation and failure prevention
+
+For every new feature, refactor, update or fix, read and apply the installed
+Ponytail skill (`.claude/skills/ponytail/SKILL.md`) and Superpowers
+systematic-debugging, test-driven-development, and verification-before-completion
+from their available installed or verified upstream instructions. Do not merely
+list the skills. Diagnose all failed jobs from actual logs and compare the
+working source and call signatures. Use explicit app UI imports when Material
+and shared components overlap, and named arguments for multi-field model calls.
+Run the smallest relevant compile/test before broad fan-out, then keep all
+regression, lint, emulator and signing gates. Never increase heap, skip tests,
+suppress errors, or claim a successful build without evidence. If the local SDK
+is unavailable, use the GitHub compile gate and report verification pending.
+
 ## Application and Git safeguards
 
 Preserve Arabic/RTL, existing product tracks and persisted-data contracts. Keep
