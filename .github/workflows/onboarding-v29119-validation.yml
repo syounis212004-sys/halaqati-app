@@ -261,7 +261,7 @@ jobs:
           assert 'import com.mohammedsamir.halaqati.ui.screens.*' not in guide, 'Use explicit production screen imports'
           assert 'statusActive = true' in guide, 'Training card must match production HalaqaCardData contract'
           assert 'GuardianAchievementsContent(' in guide and 'DonorImpactContent(' in guide and 'ProgramDailyContent(' in guide
-          assert sum(line.strip() == 'name: halaqati-v29122-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
+          assert sum(line.strip() == 'name: halaqati-v29122-signed' for line in wf.splitlines())==3, 'Signed artifact upload/download mismatch'
           print('Onboarding preflight passed')
           PY
 
