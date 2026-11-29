@@ -1,0 +1,114 @@
+name: Promote verified Halaqati 2.91.22 without rebuilding
+on:
+  push:
+    branches: [release/phase-progress-v29122-promotion]
+    paths: ['.github/workflows/promote-phase-progress-v29122.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: promote-halaqati-v29122
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_RUN: '46265398281'
+      VERIFIED_SHA: '2c082fa2587a0061f487ba25162196e2de5bcfe9'
+      APK_SHA: '7061e6376f9c3c033f80b1612694d892202eea13929730cc4caf747c2b8e622f'
+    steps:
+      - name: Verify original run and exact signed artifact
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs?per_page=100" > jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15312109719" > artifact.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('run.json'))
+          assert r['head_sha']==os.environ['VERIFIED_SHA'] and r['status']=='completed'
+          j=json.load(open('jobs.json'))
+          expected={'Commit portable knowledge index after successful verification':'failure','Verify signed candidate — no public rollout':'skipped','Publish verified stable APK without rebuilding':'skipped'}
+          assert j['total_count']==18 and len(j['jobs'])==18
+          assert all(x['conclusion']==expected.get(x['name'],'success') for x in j['jobs'])
+          assert sum(x['conclusion']=='success' for x in j['jobs'])==15
+          a=json.load(open('artifact.json'))
+          assert not a['expired'] and a['name']=='halaqati-v29122-signed'
+          assert a['workflow_run']['head_sha']==os.environ['VERIFIED_SHA'] and str(a['workflow_run']['id'])==os.environ['VERIFIED_RUN']
+          assert a['digest']=='sha256:c1d230be762826cfc05bdd21bd36a4e4bb5e08f5693f234ba4a8379e88cf54d9'
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c082fa2587a0061f487ba25162196e2de5bcfe9
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Repair and verify portable project knowledge
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('docs/PROJECT_MEMORY.md')
+          lines=p.read_text().splitlines()
+          assert len(lines)==101
+          # Remove blank separator lines only; retain every nonblank line.
+          compact=[l for i,l in enumerate(lines) if l.strip() or (i>0 and lines[i-1].strip() and i%2==0)]
+          assert len(compact)<100
+          assert [l for l in compact if l.strip()]==[l for l in lines if l.strip()]
+          p.write_text('\n'.join(compact)+'\n')
+          PY
+          bash tools/knowledge/bootstrap.sh
+          interpreter="$(cat graphify-out/.graphify_python)"
+          "$interpreter" tools/knowledge/manage.py verify
+          "$interpreter" -m unittest discover -s tools/knowledge/tests
+          target=refs/heads/feature/android-onboarding-v29119
+          test "$(git ls-remote origin "$target" | cut -f1)" = "$VERIFIED_SHA"
+          git add -- docs/PROJECT_MEMORY.md graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: compact project memory and refresh verified knowledge'
+          test "$(git rev-parse HEAD:source)" = "$(git rev-parse "$VERIFIED_SHA":source)"
+          git push origin "HEAD:$target"
+      - name: Download and verify existing signed artifact
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15312109719/zip" > signed.zip
+          echo 'c1d230be762826cfc05bdd21bd36a4e4bb5e08f5693f234ba4a8379e88cf54d9  signed.zip' | sha256sum -c -
+          unzip -q signed.zip -d verified
+          cd verified
+          sha256sum -c SHA256SUMS.txt
+          echo "$APK_SHA  Halaqati-v2.91.22-release.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import json, zipfile, hashlib, os
+          from pathlib import Path
+          a=Path('Halaqati-v2.91.22-release.apk').read_bytes()
+          raw=Path('version.json').read_bytes()
+          m=json.loads(raw)
+          assert m['versionName']=='2.91.22' and m['versionCode']==29123 and m['mandatory'] is False and m['native'] is True
+          assert m['sha256']==hashlib.sha256(a).hexdigest()==os.environ['APK_SHA']
+          assert m['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          with zipfile.ZipFile('Halaqati-v2.91.22-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==a and json.loads(z.read('version.json'))==m
+          PY
+      - name: Publish existing signed release
+        run: |
+          set -euo pipefail
+          cd verified
+          if ! gh release view v2.91.22 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v2.91.22 Halaqati-v2.91.22-release.apk Halaqati-v2.91.22-publish-update.zip version.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --title 'Halaqati v2.91.22' --notes 'إصلاح نتائج الحفظ والسرد المجمدة والتقارير. اجتازت النسخة اختبارات Android وقاعدة البيانات والتوقيع، وتم التحقق من فهرس المعرفة بعد إصلاح ملف التوثيق. تحديث اختياري.' --latest
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v2.91.22" > release.json
+          python3 - <<'PY'
+          import json, os, hashlib
+          from pathlib import Path
+          r=json.load(open('release.json'))
+          assert r['target_commitish']==os.environ['VERIFIED_SHA'] and not r['draft'] and not r['prerelease']
+          a={x['name']:x['digest'] for x in r['assets']}
+          for name in ('Halaqati-v2.91.22-release.apk','Halaqati-v2.91.22-publish-update.zip','version.json'):
+              assert a[name]=='sha256:'+hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          PY
