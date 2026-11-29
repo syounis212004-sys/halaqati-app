@@ -170,7 +170,7 @@ jobs:
           wf=Path('.github/workflows/onboarding-v29119-validation.yml').read_text()
           assert '\n    MushafScreenContent(\n        session = session' in demo, 'Unexpected renderer call indentation'
           assert 'tourState.SaveableStateProvider("tour")' in screen
-          assert wf.count('name: halaqati-v29120-signed')==2, 'Signed artifact upload/download mismatch'
+          assert sum(line.strip() == 'name: halaqati-v29120-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
           print('Onboarding preflight passed')
           PY
 
