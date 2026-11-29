@@ -1,0 +1,142 @@
+name: Android onboarding — research and verification
+on:
+  push:
+    branches: ['feature/android-premium-onboarding']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onboarding-research-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  graph:
+    name: Graphify — bounded architecture discovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore pinned Graphify
+        run: bash tools/knowledge/bootstrap.sh
+      - name: Query existing graph before source exploration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PWD/.venv-graphify/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/onboarding-graph"
+          for query in \
+            "MainActivity SplashScreen authentication session NavHost login signup logout" \
+            "UserRole ADMIN SUPERVISOR TEACHER GUARDIAN DONOR navigation permissions" \
+            "HalaqatiTheme Cairo logo brand dark light motion" \
+            "MushafScreenContent MushafEngine Session error prompt undo score" \
+            "students attendance halaqa plans recitation reports certificates donor"; do
+            printf '\n## %s\n' "$query" | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
+            graphify query "$query" --budget 900 | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-graph-evidence
+          path: ${{ runner.temp }}/onboarding-graph
+          if-no-files-found: warn
+          retention-days: 7
+
+  design:
+    name: UI/UX Pro Max — RTL and Compose design searches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify existing skill and run bounded searches
+        shell: bash
+        run: |
+          set -euo pipefail
+          skill=.claude/skills/ui-ux-pro-max
+          test -s "$skill/SKILL.md"
+          test -s "$skill/scripts/search.py"
+          out="$RUNNER_TEMP/onboarding-design"
+          mkdir -p "$out"
+          git rev-parse HEAD | tee "$out/skill-revision.txt"
+          sha256sum "$skill"/scripts/{search,core,design_system,reasoning_contract}.py | tee -a "$out/skill-revision.txt"
+          python3 "$skill/scripts/search.py" "Quran education mobile onboarding premium" --design-system -p "Halaqati Onboarding" --format markdown | tee "$out/design-system.md"
+          python3 "$skill/scripts/search.py" "education mobile dashboard" --domain product --rtl -n 3 | tee "$out/rtl-product.md"
+          python3 "$skill/scripts/search.py" "elegant educational geometric" --domain style --rtl -n 3 | tee "$out/rtl-style.md"
+          python3 "$skill/scripts/search.py" "pager animation state accessibility" --stack jetpack-compose -n 5 | tee "$out/compose.md"
+          python3 "$skill/scripts/search.py" "reduced motion touch targets accessibility" --domain ux -n 5 | tee "$out/accessibility.md"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-design-evidence
+          path: ${{ runner.temp }}/onboarding-design
+          if-no-files-found: warn
+          retention-days: 7
+
+  baseline:
+    name: Android source baseline — debug APK and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v3
+      - name: Ensure SDK 36
+        run: sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Local non-production build configuration
+        working-directory: source
+        run: |
+          set -euo pipefail
+          if [ ! -f app/google-services.json ]; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          Path("app/google-services.json").write_text(json.dumps({
+              "project_info": {"project_number":"123456789012","project_id":"onboarding-ci-invalid"},
+              "client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:0000000000000000","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"not-a-real-api-key"}],"services":{}}],
+              "configuration_version":"1"
+          }))
+          PY
+          fi
+      - name: Build and test source (no signing or publishing)
+        working-directory: source
+        env:
+          SUPABASE_URL: https://example.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-ci-placeholder
+        run: gradle :app:assembleDebug :app:testDebugUnitTest --stacktrace
+      - name: Measure debug APK
+        if: always()
+        working-directory: source
+        run: |
+          mkdir -p "$RUNNER_TEMP/onboarding-baseline"
+          find app/build/outputs/apk/debug -name '*.apk' -printf '%f %s bytes\n' | tee "$RUNNER_TEMP/onboarding-baseline/apk-size.txt" || true
+          if [ -s "$RUNNER_TEMP/onboarding-baseline/apk-size.txt" ]; then
+            cat "$RUNNER_TEMP/onboarding-baseline/apk-size.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-baseline-evidence
+          path: |
+            ${{ runner.temp }}/onboarding-baseline
+            source/app/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
+          retention-days: 7
