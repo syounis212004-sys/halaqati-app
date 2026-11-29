@@ -50,6 +50,8 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 
 - Phase-three review found that the existing edit RPC rejects tilawah; proposed 20261128120600 keeps the signature and prohibits changing scope/type with dependent rows; stage-test before deployment. Prior phase 1/2 Android validation 46141876527 passed. Current phase-three tests pending; graph checksum gate still required.
 
+- Frozen phase recovery: source preserves positive frozen history and uses explicitly tagged in-period records to recover false zero; database migration protects completed results from stale zero writes. Monthly cards explicitly label the active phase. See `20261129125259_phase_frozen_zero_guard.sql` and `phase_preserve_frozen_result`.
+
 ## Known limitations / unfinished work
 - External CircleCI reports "No configuration was found"; this already occurs
   on baseline `e900ccb`. The independent knowledge GitHub Actions job is the

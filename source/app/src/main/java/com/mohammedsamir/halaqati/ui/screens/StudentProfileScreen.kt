@@ -161,8 +161,8 @@ private fun ScopedStudentProfile(
                     .filter { state -> studentPhases.any { it.id == state.phaseId } }
                 val recitationArray = AppGraph.repo.table(
                     "recitation_entries",
-                    "select=id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,safety_percentage,created_at," +
-                        "sessions!inner(session_date,session_type,title,halaqa_id)" +
+                    "select=id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,safety_percentage,created_at," +
+                        "sessions!inner(session_date,session_type,title,halaqa_id,status)" +
                         "&student_id=eq.$studentId&sessions.halaqa_id=eq.${activity.id}&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
                         "&order=created_at.desc&limit=1000",
                     forceRefresh = force, preferCache = !force,
@@ -479,7 +479,11 @@ private fun StatusBadge(icon: ImageVector, text: String) {
 private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(when (snapshot?.phase?.phaseType) {
+                "hifz" -> "الخطة الشهرية · مرحلة الحفظ"
+                "sard" -> "الخطة الشهرية · مرحلة السرد"
+                else -> "الخطة الشهرية"
+            }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (snapshot == null) {
                 Text(if (eligible) "لا توجد خطة فعالة لهذا الطالب" else "هذا الطالب في برنامج غير حلقي، ولا تُطبَّق عليه الخطط الذكية", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
@@ -751,23 +755,30 @@ private fun MonthlyPhaseSummaryCard(
             ?: if (phase.goalMode == "juz") phase.targetUnits?.times(20.0) else null
         return base?.plus(state?.carryShortfallPages ?: 0.0)
     }
-    fun recitationPagesFor(phase: SmartPlanPhaseRow): Double {
-        val start = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return 0.0
-        val end = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return 0.0
+    fun recitationPagesFor(phase: SmartPlanPhaseRow, taggedOnly: Boolean = false): Double {
+        val state = stateByPhase[phase.id]
+        val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return 0.0
+        val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return 0.0
         return recitations.filter { row ->
             val date = row.optJSONObject("sessions")?.optString("session_date")
                 ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            val tagged = row.optString("phase_id")
+            val tagged = if (row.isNull("phase_id")) "" else row.optString("phase_id")
+            val planId = if (row.isNull("plan_id")) "" else row.optString("plan_id")
             val activity = row.optString("activity_type")
             val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-            typeMatches && (tagged == phase.id || (tagged.isBlank() && date != null && date >= start && date <= end))
+            typeMatches && date != null && date in start..end &&
+                row.optJSONObject("sessions")?.optString("status") != "cancelled" &&
+                (planId.isBlank() || planId == phase.planId) &&
+                (tagged == phase.id || (!taggedOnly && tagged.isBlank()))
         }.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
     }
     fun completedFor(phase: SmartPlanPhaseRow): Double {
         val state = stateByPhase[phase.id]
-        state?.frozenCompletedPages?.let { return it }
-        snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages?.let { return it }
-        return recitationPagesFor(phase)
+        val evidence = recitationPagesFor(phase, taggedOnly = true)
+        com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(state?.frozenCompletedPages, evidence)?.let { return it }
+        val computed = snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages
+        return com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(computed, evidence)
+            ?: recitationPagesFor(phase)
     }
     fun statusFor(phase: SmartPlanPhaseRow): String {
         val state = stateByPhase[phase.id]

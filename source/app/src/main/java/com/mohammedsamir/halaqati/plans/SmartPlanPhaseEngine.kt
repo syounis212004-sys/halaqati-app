@@ -135,6 +135,10 @@ object SmartPlanPhaseEngine {
         }
     }
 
+    /** Preserve valid historical freezes; only recover zero from explicit phase evidence. */
+    fun recoverFrozenZero(frozen: Double?, taggedPages: Double): Double? =
+        if (frozen == null) null else if (frozen <= 0.0 && taggedPages > 0.0) taggedPages else frozen
+
     fun progress(
         phase: Phase,
         completedPages: Double,

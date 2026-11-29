@@ -204,7 +204,7 @@ fun SmartPlanPhasesManagerSheet(
             loading = false
         }
     }
-    LaunchedEffect(plan.id) { reload() }
+    LaunchedEffect(plan.id) { reload(force = true) }
     LaunchedEffect(transitionOne?.student?.id) { carryPreviousShortfallOne = false }
     // RC53: "تعديل المرحلة" on the plan card opens the editor of the current phase straight away.
     var showAdvanced by remember(plan.id) { mutableStateOf(false) }
@@ -246,9 +246,10 @@ fun SmartPlanPhasesManagerSheet(
     }
     fun hifzCompletedFor(snap: PlanSnapshot): Double {
         val st = hifzStateFor(snap.student.id)
-        st?.frozenCompletedPages?.let { return it }
+        val evidence = hifz?.let { snap.recordedPhasePages[it.id] } ?: 0.0
+        com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(st?.frozenCompletedPages, evidence)?.let { return it }
         if (snap.phase?.id == hifz?.id) return snap.phaseProgress?.completedPages ?: snap.progress.completed
-        return snap.progress.completed
+        return if (snap.phase?.phaseType == "sard") evidence else snap.progress.completed
     }
 
     val transitionCandidates = if (hifz == null) emptyList() else planStudents.filter { snap ->

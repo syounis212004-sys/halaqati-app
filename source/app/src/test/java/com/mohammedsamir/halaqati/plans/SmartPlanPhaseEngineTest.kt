@@ -24,6 +24,13 @@ class SmartPlanPhaseEngineTest {
         startMode = SmartPlanPhaseEngine.START_LAST_SARD,
     )
 
+    @Test fun frozenZeroRecoveryPreservesHistoryAndTrueZero() {
+        assertEquals(16.01, SmartPlanPhaseEngine.recoverFrozenZero(0.0, 16.01)!!, .001)
+        assertEquals(7.07, SmartPlanPhaseEngine.recoverFrozenZero(7.07, 9.07)!!, .001)
+        assertEquals(0.0, SmartPlanPhaseEngine.recoverFrozenZero(0.0, 0.0)!!, .001)
+        assertNull(SmartPlanPhaseEngine.recoverFrozenZero(null, 16.01))
+    }
+
     @Test fun flexibleDistributionRebalancesAfterSurplusDay() {
         val p = SmartPlanPhaseEngine.progress(phase(), completedPages = 18.0, today = LocalDate.parse("2026-09-26"))
         assertEquals(42.0, p.remainingPages!!, .001)

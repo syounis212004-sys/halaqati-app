@@ -81,6 +81,7 @@ data class PlanSnapshot(
     val nextDuty: PlanNextDuty? = null,
     val activities: List<PlanActivitySnapshot> = emptyList(),
     val coreState: SmartPlanCoreStateEngine.State,
+    val recordedPhasePages: Map<String, Double> = emptyMap(),
 )
 
 data class PhaseTransitionRequest(
@@ -2279,6 +2280,16 @@ class HalaqatiRepository(
                             nextDuty = next,
                             activities = activities,
                             coreState = coreState,
+                            recordedPhasePages = candidatePhaseRows.associate { phase ->
+                                val state = studentPhaseStates.firstOrNull { it.phaseId == phase.id }
+                                val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull()
+                                val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull()
+                                val pages = if (start == null || end == null) 0.0 else studentRecitations
+                                    .filter { it.taggedPhaseId == phase.id && it.date in start..end && it.date <= today &&
+                                        recitationMatchesPlanType(phase.phaseType, it.activityType) }
+                                    .sumOf { it.pagesCount.coerceAtLeast(0.0) }
+                                phase.id to pages
+                            },
                         ))
                     }
             }
@@ -2395,8 +2406,8 @@ class HalaqatiRepository(
         if (!forceRefresh && owner != null) {
             arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
-        val planRecCols = "select=id,session_id,student_id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
-            "selection_data,created_at,sessions!inner(session_date)"
+        val planRecCols = "select=id,session_id,student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
+            "selection_data,created_at,sessions!inner(session_date,status)"
         // RC27.39: the cached history never expired, so recitations saved by another teacher/device (or already pushed from
         // this phone) did not show on the Smart Plan until the next full refresh. Pull only the last 3 days and merge by id.
         if (!forceRefresh && owner != null && arr != null && online() && System.currentTimeMillis() - planRecDeltaAt > 30_000L) {
@@ -2434,6 +2445,7 @@ class HalaqatiRepository(
         val sessionsById = owner?.let { cachedSessions(it, maxAge = null) }.orEmpty().associateBy { it.id }
         val byId = linkedMapOf<String, SmartPlanEngine.Recitation>()
         fun toEngine(row: JSONObject, fallbackDate: String? = null): SmartPlanEngine.Recitation? {
+            if (row.optJSONObject("sessions")?.optString("status") == "cancelled") return null
             val dateText = row.optJSONObject("sessions")?.optString("session_date")
                 ?.takeIf { it.isNotBlank() }
                 ?: fallbackDate
@@ -2459,10 +2471,11 @@ class HalaqatiRepository(
                 evaluation = row.optString("evaluation").ifBlank { null },
                 mistakes = row.optInt("mistakes", 0),
                 prompts = row.optInt("prompts", 0),
-                taggedPlanId = selection.optNullableString("smart_plan_id")
+                taggedPlanId = row.optNullableString("plan_id")
+                    ?: selection.optNullableString("smart_plan_id")
                     ?: selection.optNullableString("plan_id"),
-                taggedPhaseId = selection.optNullableString("smart_plan_phase_id")
-                    ?: row.optNullableString("phase_id"),
+                taggedPhaseId = row.optNullableString("phase_id")
+                    ?: selection.optNullableString("smart_plan_phase_id"),
                 qcfLineKeys = lines,
                 createdAt = row.optString("created_at"),
             )
@@ -3669,7 +3682,7 @@ class HalaqatiRepository(
         val sessionFilters = "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled$sessionHalaqa$sessionTypeFilter"
         val recitations = table(
             "recitation_entries",
-            "select=student_id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
+            "select=student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
                 "sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
             forceRefresh = forceRefresh,
         )
@@ -3826,18 +3839,25 @@ class HalaqatiRepository(
                 fun completedFor(phase: SmartPlanPhaseRow?, fallback: Double): Double {
                     phase ?: return fallback
                     val state = reportPhaseStates[phase.id to studentId]
-                    state?.frozenCompletedPages?.let { return it }
+                    val frozen = state?.frozenCompletedPages
+                    if (frozen != null && frozen > 0.0) return frozen
+                    val pStart = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return frozen ?: fallback
+                    val pEnd = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return frozen ?: fallback
                     val tagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id
+                        val activity = row.optString("activity_type")
+                        val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
+                        val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        val planId = if (row.isNull("plan_id")) "" else row.optString("plan_id")
+                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id &&
+                            typeMatches && date != null && date in pStart..pEnd && (planId.isBlank() || planId == phase.planId)
                     }
+                    SmartPlanPhaseEngine.recoverFrozenZero(frozen, tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) })?.let { return it }
                     if (tagged.isNotEmpty()) {
                         return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(tagged.map(::hifzSpanEntryOf))
                         else tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                     }
-                    val pStart = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return fallback
-                    val pEnd = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return fallback
                     val untagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        if (row.optString("student_id") != studentId || row.optString("phase_id").isNotBlank()) return@filter false
+                        if (row.optString("student_id") != studentId || (!row.isNull("phase_id") && row.optString("phase_id").isNotBlank())) return@filter false
                         val activity = row.optString("activity_type")
                         val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
                         val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }

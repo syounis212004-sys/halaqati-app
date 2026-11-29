@@ -1,4 +1,4 @@
-name: Halaqati 2.91.21 — onboarding, validation and signed release
+name: Halaqati 2.91.22 — onboarding, validation and signed release
 on:
   push:
     branches: [feature/android-onboarding-v29119]
@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: onboarding-v29121-${{ github.ref }}
+  group: onboarding-v29122-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -261,7 +261,7 @@ jobs:
           assert 'import com.mohammedsamir.halaqati.ui.screens.*' not in guide, 'Use explicit production screen imports'
           assert 'statusActive = true' in guide, 'Training card must match production HalaqaCardData contract'
           assert 'GuardianAchievementsContent(' in guide and 'DonorImpactContent(' in guide and 'ProgramDailyContent(' in guide
-          assert sum(line.strip() == 'name: halaqati-v29121-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
+          assert sum(line.strip() == 'name: halaqati-v29122-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
           print('Onboarding preflight passed')
           PY
 
@@ -490,7 +490,7 @@ jobs:
 
 
   report:
-    name: Unified evidence and acceptance gate (2.91.21)
+    name: Unified evidence and acceptance gate (2.91.22)
     if: always()
     needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql]
     runs-on: ubuntu-24.04
@@ -509,7 +509,7 @@ jobs:
           import json, os
           from pathlib import Path
           results=json.loads(os.environ['RESULTS'])
-          lines=['# Onboarding on Halaqati 2.91.21', '', 'Base: b641bd87ca71510726bc461f0f01788c48e26a8f']
+          lines=['# Onboarding on Halaqati 2.91.22', '', 'Base: b641bd87ca71510726bc461f0f01788c48e26a8f']
           lines += [f"- {name}: {value['result']}" for name,value in results.items()]
           lines += [f"- Debug APK: {p.stat().st_size} bytes" for p in Path('evidence').rglob('*.apk')]
           lines += [f"- Rendered PNGs: {len(list(Path('evidence').rglob('*.png')))}"]
@@ -522,7 +522,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: onboarding-v29121-unified-report
+          name: onboarding-v29122-unified-report
           path: evidence/summary.md
           if-no-files-found: warn
 
@@ -579,7 +579,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: onboarding-v29121-device
+          name: onboarding-v29122-device
           path: |
             source/app/build/outputs/androidTest-results/
             source/app/build/reports/androidTests/
@@ -715,9 +715,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p verified "$RUNNER_TEMP/previous-release"
-          gh release download v2.91.20 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.20-release.apk' --dir "$RUNNER_TEMP/previous-release"
+          gh release download v2.91.21 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.21-release.apk' --dir "$RUNNER_TEMP/previous-release"
           APK=app/build/outputs/apk/release/app-release.apk
-          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.20-release.apk"
+          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.21-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$PREVIOUS" > "$RUNNER_TEMP/previous-certs.txt"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" > verified/apksigner.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > verified/badging.txt
@@ -730,25 +730,25 @@ jobs:
           assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
           b=Path('verified/badging.txt').read_text()
           assert "name='com.mohammedsamir.halaqati'" in b
-          assert "versionName='2.91.21'" in b and "versionCode='29122'" in b
+          assert "versionName='2.91.22'" in b and "versionCode='29123'" in b
           assert "application-debuggable" not in b
           with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
               names=set(z.namelist())
               assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
               assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
           PY
-          cp "$APK" verified/Halaqati-v2.91.21-release.apk
+          cp "$APK" verified/Halaqati-v2.91.22-release.apk
           HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
           cp update-publish/version.json verified/version.json
-          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.21-publish-update.zip Halaqati-latest.apk version.json)
-          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.21 29122
-          (cd verified && sha256sum Halaqati-v2.91.21-release.apk Halaqati-v2.91.21-publish-update.zip version.json > SHA256SUMS.txt)
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.22-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.22 29123
+          (cd verified && sha256sum Halaqati-v2.91.22-release.apk Halaqati-v2.91.22-publish-update.zip version.json > SHA256SUMS.txt)
       - name: Remove restored private key
         if: always()
         run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
       - uses: actions/upload-artifact@v6
         with:
-          name: halaqati-v29121-signed
+          name: halaqati-v29122-signed
           path: source/verified/
           if-no-files-found: error
           retention-days: 14
@@ -761,7 +761,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: halaqati-v29121-signed
+          name: halaqati-v29122-signed
           path: verified
       - name: Verify final files and preserve current public update
         run: |
@@ -771,14 +771,45 @@ jobs:
           import hashlib, json, zipfile
           from pathlib import Path
           root=Path('verified')
-          apk=(root/'Halaqati-v2.91.21-release.apk').read_bytes()
+          apk=(root/'Halaqati-v2.91.22-release.apk').read_bytes()
           meta=json.loads((root/'version.json').read_text())
-          assert meta['versionName']=='2.91.21' and int(meta['versionCode'])==29122 and meta['mandatory'] is False
+          assert meta['versionName']=='2.91.22' and int(meta['versionCode'])==29123 and meta['mandatory'] is False
           assert meta['sha256']==hashlib.sha256(apk).hexdigest()
-          with zipfile.ZipFile(root/'Halaqati-v2.91.21-publish-update.zip') as z:
+          with zipfile.ZipFile(root/'Halaqati-v2.91.22-publish-update.zip') as z:
               assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
               assert z.read('Halaqati-latest.apk')==apk
               assert json.loads(z.read('version.json'))==meta
-          print(f'Verified candidate: {len(apk)} bytes; delta from 2.91.20: {len(apk)-10562977:+d} bytes')
+          print(f'Verified candidate: {len(apk)} bytes; delta from 2.91.21: {len(apk)-10562977:+d} bytes')
           PY
           echo "Signed candidate ready for review. No release or updater mutation." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish verified stable APK without rebuilding
+    needs: candidate
+    if: github.ref == 'refs/heads/feature/android-onboarding-v29119'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: halaqati-v29122-signed
+          path: verified
+      - name: Verify checksums and publish the exact signed artifact
+        run: |
+          set -euo pipefail
+          cd verified
+          sha256sum -c SHA256SUMS.txt
+          gh release create v2.91.22 Halaqati-v2.91.22-release.apk Halaqati-v2.91.22-publish-update.zip version.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'Halaqati v2.91.22' --notes 'إصلاح نتائج الحفظ والسرد المجمدة بعد اجتياز بوابات التحقق، تحديث اختياري.' --latest
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v2.91.22" > release.json
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          r=json.load(open('release.json'))
+          assert r['target_commitish']==os.environ['GITHUB_SHA'] and not r['draft'] and not r['prerelease']
+          a={x['name']:x['digest'] for x in r['assets']}
+          for name in ('Halaqati-v2.91.22-release.apk','Halaqati-v2.91.22-publish-update.zip','version.json'):
+              assert a[name]=='sha256:'+hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          PY
