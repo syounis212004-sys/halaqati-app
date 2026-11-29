@@ -1,5 +1,4 @@
 # Halaqati Android — project memory
-
 Keep this short; use Graphify for symbols/relationships and verify actual source.
 Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source/`.
 
@@ -15,7 +14,6 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
   search paths. Review-only SQL is not an instruction to apply a migration.
 - Release workflows use a pinned ZIP, not automatically the `source/` directory;
   updating source alone does not publish an application release.
-
 ## Implemented / documented fixes
 - Mushaf word marks stay in `MushafEngine.Session`. The Compose renderer must
   draw from the ID-indexed snapshot derived from `session` and `tick` in
@@ -39,19 +37,14 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Exiting the Android session editor leaves unobserved attendance unchanged.
   New session dialogs derive activity choices from the selected scope.
 
-
 - Phase-one Android follow-up: unified admin accounts/approval hub keeps old approval route for deep links; teachers and supervisors retain scoped inboxes. Guardian relationship list uses student_guardians, not primary or email. Legacy single-guardian writes removed from student editor; selective unlink requires acknowledged RPC and reason.
 - Production migrations 20261128111716 (legacy association backfill) and 20261128112140 (explicit equal guardian links) are already applied. Never replay them. Proposed program_stage migration 20261128120300 is separate and not applied by Android development. See [phase-one plan](superpowers/plans/2026-11-28-v12-phase-one-ui.md).
 
 - Phase two remains on the same development branch. Scope-specific student detail avoids cross-program statistics and personal edits from a secondary membership. New online enrollment uses proposed invoker RPC 20261128120400, atomic with additional program memberships; stage before release. Existing offline student creation still uses legacy outbox pending full reconciliation. See [phase two plan](superpowers/plans/2026-11-28-v12-phase-two-enrollment.md).
 - Graphify 0.9.121 on main matches main's source tree; never copy a graph generated against a different source tree.
-
 - Phase three: weekly session days (ISO Mon=1..Sun=7) and automatic/manual policy, distinct absent/excused, roster summary independent of search, confirmed close/reopen without creating attendance, read-only closed roster in new Android client. Proposed 20261128120500 migration; not applied. Existing direct cancellation shortcut removed from session list (server cancelled trigger is destructive). Old-client/server-wide immutability, atomic deletion and full restore remain pending. See [phase three plan](superpowers/plans/2026-11-28-v12-phase-three-sessions.md).
-
 - Phase-three review found that the existing edit RPC rejects tilawah; proposed 20261128120600 keeps the signature and prohibits changing scope/type with dependent rows; stage-test before deployment. Prior phase 1/2 Android validation 46141876527 passed. Current phase-three tests pending; graph checksum gate still required.
-
 - Frozen phase recovery: source preserves positive frozen history and uses explicitly tagged in-period records to recover false zero; database migration protects completed results from stale zero writes. Monthly cards explicitly label the active phase. See `20261129125259_phase_frozen_zero_guard.sql` and `phase_preserve_frozen_result`.
-
 ## Known limitations / unfinished work
 - External CircleCI reports "No configuration was found"; this already occurs
   on baseline `e900ccb`. The independent knowledge GitHub Actions job is the
@@ -85,7 +78,6 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Phase-four independent-scope follow-up: baseline head 632dd5d passed all CI. Proposed source/migration/proposals/phase_four_independent_scope.sql narrows admin/teacher/supervisor scope using exact association or explicit assignment, adjusts session RLS to actual halaqa (not creator), adds restrictive student and session-record checks, and updates v12 enrollment/transition/edit signatures without replaying applied migrations. Disposable role fixture passed 46153598615 on initial proposal, then direct-insert/primary-student-update checks were added; fresh results required. It is not a complete production RLS replacement: review profiles, centers, memberships, historical joins, related tables and every legacy SECURITY DEFINER path on full-schema staging before enabling retirement/transfer.
 - Education outbox bulk fill now uses Room INSERT IGNORE with existing owner/dedupe index, preserves pending and blocked individual scores, while individual changes can replace earlier bulk. Tests cover durable reopen, account isolation, stale ack ID. Single-row phase-four PATCH checks compact returned id; empty/missing/mismatched response keeps the item blocked for review. New Android results pending; no Room schema migration or production changes.
 - Owner requested a single end-of-day closure at 00:00 Asia/Gaza instead of five-minute polling. Production pg_cron is GMT; proposal uses 21:00/22:00 UTC candidates, a local-midnight guard and private per-day ledger. Only one actual closure can commit per local day, processing all batches; existing manual reopen exemptions, archive/plan handling, attendance and recitation preservation unchanged. No cron activation in production; new winter/summer and duplicate/batch fixture requires CI. No global cron timezone change.
-
 ## Seven-point follow-up (2026-11-28)
 - On PR #112: previous tilawah lookup now distinguishes unavailable from a known empty cached/server result, preserves legacy JSON fields, offers explicit offline continuation and retry, and records lookup status. Session form restricts new activity options by session and defaults test/tilawah before student track. Updated old standalone session self-test; reduced mushaf frame and outer padding without altering 14:20 page geometry. Android CI and physical-screen checks still required; independent tilawah marks, persistent drafts, role isolation, web/server parity and signed release remain open. No production writes.
 - Tilawah development: independent typed marks ledger and JSON preserving unknown rows/fields; same DK page gestures and dedicated tools, local account/session/student/range-scoped Room cache, stable client id, existing recitation outbox. Manual extras remain distinct from derived marks; corrected status does not reduce historical counts. Restore requires reselecting the same range. Prior-position linkage, full-form draft restore, exact line-range edge validation, batch previous-history loads, conflict policy, guardian summaries and RLS/end-to-end/visual tests remain open. No production database changes or release.
