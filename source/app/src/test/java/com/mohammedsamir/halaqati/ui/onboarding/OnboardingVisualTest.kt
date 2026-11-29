@@ -47,13 +47,17 @@ class OnboardingVisualTest {
         var index by mutableIntStateOf(0)
         compose.setContent {
             HalaqatiTheme(UiPreferences.defaults().copy(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, motion = MotionLevel.REDUCED)) {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        val page = storyboardPages[index]
-                        Text(page.title, style = MaterialTheme.typography.headlineMedium)
-                        Text(page.subtitle)
-                        OnboardingScene(page)
+                key(index) {
+                    val (role, chapter) = when (index) {
+                        in 0..6 -> -1 to index
+                        in 7..9 -> 0 to index
+                        in 10..11 -> 1 to index - 3
+                        in 12..13 -> 2 to index - 5
+                        in 14..15 -> 3 to index - 7
+                        in 16..17 -> 4 to index - 9
+                        else -> 0 to 10
                     }
+                    OnboardingScreen(onLogin = {}, onRegister = {}, initialRole = role, initialPage = chapter)
                 }
             }
         }

@@ -97,15 +97,16 @@ internal fun SignedOutOnboarding(
 }
 
 @Composable
-internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
-    var role by rememberSaveable { mutableIntStateOf(-1) }
+internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initialRole: Int = -1, initialPage: Int = 0) {
+    var role by rememberSaveable { mutableIntStateOf(initialRole) }
     val pages = remember(role) { pagesForRole(role) }
-    val pager = rememberPagerState(pageCount = { pages.size })
+    val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex), pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     val reduced = LocalReducedMotion.current
     fun go(page: Int) {
         scope.launch {
-            if (reduced) pager.scrollToPage(page) else pager.animateScrollToPage(page)
+            val target = page.coerceIn(0, pages.lastIndex)
+            if (reduced) pager.scrollToPage(target) else pager.animateScrollToPage(target)
         }
     }
     BackHandler(enabled = pager.currentPage > 0) { go(pager.currentPage - 1) }
@@ -114,7 +115,10 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("حلقاتي", style = MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(painterResource(R.drawable.launcher_legacy), null, Modifier.size(36.dp))
+                    Text("حلقاتي", style = MaterialTheme.typography.titleLarge)
+                }
                 TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
             }
             LinearProgressIndicator(progress = { (pager.currentPage + 1f) / pages.size },
@@ -124,11 +128,12 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(page.title, style = MaterialTheme.typography.headlineMedium)
-                    Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (index < 6) "اكتشف حلقاتي  •  ${index + 1} / 6" else if (index == 6) "اختر مسارك" else roles[role.coerceIn(0, roles.lastIndex)], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(page.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     if (index == 6) {
                         roles.forEachIndexed { i, label ->
-                            OutlinedButton(onClick = { role = i }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            OutlinedButton(onClick = { role = i }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { stateDescription = if (role == i) "محدد" else "غير محدد" }) {
                                 Column(Modifier.weight(1f)) {
                                     Text(label, style = MaterialTheme.typography.titleMedium)
                                     Text(roleDescriptions[i], style = MaterialTheme.typography.bodyMedium)
@@ -141,6 +146,7 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
                     }
                 }
             }
+            Spacer(Modifier.height(4.dp))
             if (role >= 0 && pager.currentPage == pages.lastIndex) {
                 Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
                 TextButton(onClick = { scope.launch { pager.scrollToPage(6); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
@@ -159,68 +165,3 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit) {
     }
 }
 
-// Local, deliberately illustrative scenes; no user records or real writes.
-@Composable
-internal fun OnboardingScene(page: StoryboardPage, active: Boolean = true) {
-    val colors = MaterialTheme.colorScheme
-    val reduced = LocalReducedMotion.current
-    val scale by animateFloatAsState(if (active || reduced) 1f else .96f, label = "scene reveal")
-    var sampleChecked by rememberSaveable(page.title) { mutableStateOf(false) }
-    var progress by rememberSaveable(page.title) { mutableIntStateOf(0) }
-    Surface(Modifier.fillMaxWidth().heightIn(min = 260.dp), shape = RoundedCornerShape(28.dp), color = colors.primaryContainer) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(16.dp)) {
-            val ornament = colors.onPrimaryContainer.copy(alpha = .16f)
-            Canvas(Modifier.fillMaxWidth().height(230.dp)) {
-                val radius = size.minDimension * .44f
-                for (ring in 1..3) {
-                    val r = radius * ring / 3f
-                    for (step in 0 until 8) {
-                        val a = step * PI / 4
-                        val b = (step + 3) * PI / 4
-                        drawLine(ornament, center + Offset((cos(a)*r).toFloat(), (sin(a)*r).toFloat()),
-                            center + Offset((cos(b)*r).toFloat(), (sin(b)*r).toFloat()), 1.dp.toPx())
-                    }
-                }
-                drawCircle(ornament, radius, style = Stroke(1.dp.toPx()))
-            }
-            Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale },
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                when (page.scene) {
-                    0 -> Image(painterResource(R.drawable.launcher_legacy), "شعار حلقاتي", Modifier.size(112.dp))
-                    2 -> Surface(shape = RoundedCornerShape(16.dp), color = colors.surface) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("أدوات التسميع", style = MaterialTheme.typography.titleMedium)
-                            Text("عرض توضيحي محلي؛ لا يتضمن جلسة حقيقية أو نصًا قرآنيًا تجريبيًا.")
-                            Text(page.labels.joinToString("  •  "))
-                        }
-                    }
-                    4 -> Surface(shape = RoundedCornerShape(16.dp), color = colors.surface) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("بيانات توضيحية", style = MaterialTheme.typography.labelLarge)
-                            Text("٨٢٪", style = MaterialTheme.typography.headlineLarge)
-                            Row(Modifier.height(100.dp).fillMaxWidth().semantics { stateDescription = "مثال لتطور الإنجاز عبر خمسة أيام" },
-                                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                                listOf(36,60,48,80,92).forEach { h -> Box(Modifier.weight(1f).height(h.dp).background(colors.primary, RoundedCornerShape(6.dp))) }
-                            }
-                        }
-                    }
-                    else -> Surface(shape = RoundedCornerShape(20.dp), color = colors.surface) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("نموذج توضيحي", style = MaterialTheme.typography.labelLarge)
-                            page.labels.forEachIndexed { index, label ->
-                                Text(label, style = MaterialTheme.typography.titleMedium)
-                                if (page.scene == 3) LinearProgressIndicator(progress = { if (index == progress) .8f else .4f }, modifier = Modifier.fillMaxWidth())
-                            }
-                            if (page.scene == 3) TextButton(onClick = { progress = (progress + 1) % 3 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("عرض المقرر التالي") }
-                            if (page.title == "إدارة حلقتك بسهولة" || page.title == "المحفظ • إدارة الحلقة")
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = sampleChecked, onCheckedChange = { sampleChecked = it })
-                                    Text(if (sampleChecked) "حاضر (مثال)" else "تجربة تسجيل الحضور")
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

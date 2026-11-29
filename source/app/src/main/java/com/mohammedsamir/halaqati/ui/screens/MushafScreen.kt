@@ -239,6 +239,7 @@ internal fun MushafScreenContent(
     readOnly: Boolean = false,
     tilawahMarks: List<TilawahMark>? = null,
     previousTilawahRefs: Map<String, String> = emptyMap(),
+    demoMode: Boolean = false,
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -248,7 +249,7 @@ internal fun MushafScreenContent(
 
     var page by remember { mutableIntStateOf(session.page) }
     var zoomed by remember { mutableStateOf(false) }
-    var bookmarks by remember { mutableStateOf(MushafBookmarks.all(context)) }
+    var bookmarks by remember(demoMode) { mutableStateOf(if (demoMode) emptyList() else MushafBookmarks.all(context)) }
     val tilawah = tilawahMarks != null
     var tool by rememberSaveable(tilawah) { mutableStateOf(Tool.Tap) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
@@ -297,7 +298,7 @@ internal fun MushafScreenContent(
     val reducedMotion = LocalReducedMotion.current
     LaunchedEffect(page) {
         session.setPage(page)
-        if (readOnly) MushafReaderPrefs.save(context, page)
+        if (readOnly && !demoMode) MushafReaderPrefs.save(context, page)
         kindMenu = null; zoomed = false
         // buttons and jumps move the pager: a neighbour animates (the book direction), a far jump swaps at once
         if (pagerState.settledPage != page - 1) {
@@ -343,7 +344,7 @@ internal fun MushafScreenContent(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onDismiss, enabled = !tilawahBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف") }
                         val marked = page in bookmarks
-                        IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
+                        if (!demoMode) IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                 contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية", tint = if (marked) pal.chromeAccent else pal.chromeInk,
@@ -364,6 +365,7 @@ internal fun MushafScreenContent(
                             TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         } else Spacer(Modifier.width(48.dp))
                     }
+                    if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
                     // ---- the official V7 estimate on one line (more only when a page is over its limit)
                     if (tilawah) {
                         val currentScore = score()
