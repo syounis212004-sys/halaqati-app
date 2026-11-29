@@ -421,7 +421,11 @@ private fun StatusBadge(icon: ImageVector, text: String) {
 private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(when (snapshot?.phase?.phaseType) {
+                "hifz" -> "الخطة الشهرية · مرحلة الحفظ"
+                "sard" -> "الخطة الشهرية · مرحلة السرد"
+                else -> "الخطة الشهرية"
+            }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (snapshot == null) {
                 Text(if (eligible) "لا توجد خطة فعالة لهذا الطالب" else "هذا الطالب في برنامج غير حلقي، ولا تُطبَّق عليه الخطط الذكية", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
@@ -687,22 +691,32 @@ private fun MonthlyPhaseSummaryCard(
             ?: if (phase.goalMode == "juz") phase.targetUnits?.times(20.0) else null
         return base?.plus(state?.carryShortfallPages ?: 0.0)
     }
-    fun recitationPagesFor(phase: SmartPlanPhaseRow): Double {
-        val start = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return 0.0
-        val end = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return 0.0
+    fun recitationPagesFor(phase: SmartPlanPhaseRow, taggedOnly: Boolean = false): Double {
+        val state = stateByPhase[phase.id]
+        val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return 0.0
+        val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return 0.0
         return recitations.filter { row ->
             val date = row.optJSONObject("sessions")?.optString("session_date")
                 ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            val tagged = row.optString("phase_id")
+            val tagged = if (row.isNull("phase_id")) "" else row.optString("phase_id")
             val activity = row.optString("activity_type")
             val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-            typeMatches && (tagged == phase.id || (tagged.isBlank() && date != null && date >= start && date <= end))
+            typeMatches && date != null && date in start..end &&
+                (tagged == phase.id || (!taggedOnly && tagged.isBlank()))
         }.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
     }
     fun completedFor(phase: SmartPlanPhaseRow): Double {
         val state = stateByPhase[phase.id]
-        state?.frozenCompletedPages?.let { return it }
-        snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages?.let { return it }
+        // A cached zero must not conceal explicitly linked, in-period recitations.
+        // Preserve positive frozen history; never infer a replacement from untagged rows.
+        state?.frozenCompletedPages?.let { frozen ->
+            if (frozen > 0.0) return frozen
+            return recitationPagesFor(phase, taggedOnly = true).takeIf { it > 0.0 } ?: frozen
+        }
+        snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages?.let { completed ->
+            if (completed > 0.0) return completed
+            return recitationPagesFor(phase, taggedOnly = true).takeIf { it > 0.0 } ?: completed
+        }
         return recitationPagesFor(phase)
     }
     fun statusFor(phase: SmartPlanPhaseRow): String {
