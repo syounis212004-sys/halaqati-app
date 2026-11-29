@@ -39,7 +39,7 @@ internal enum class GuideRoute { TEACHER, SUPERVISOR, ADMIN, GUARDIAN, DONOR, PR
 
 /** General pages are public explanations; role pages only launch a guide for the selected role. */
 internal fun guideForPage(page: StoryboardPage, role: Int): GuideRoute? {
-    if (page.scene == 0 || page.scene == 5 && role < 0 || page.scene == 6 || page.scene == 10) return null
+    if (page.scene == 0 || page.scene == 6 || page.scene == 10 || (page.scene == 5 && page.destinations.isEmpty())) return null
     if (page.title == "التسميع والتلاوة والتجويد") return null
     if (page.scene == 7) return GuideRoute.PROGRAM
     if (page.destinations.isEmpty()) return if (page.scene == 1 || page.scene == 9) GuideRoute.TEACHER else null
@@ -185,7 +185,7 @@ private fun TeacherGuide(step: Int, onAdvance: (Int) -> Unit, onMushaf: (Int) ->
             1 -> {
                 AppTopBar("الجلسات", kicker = "سجل الجلسات اليومية")
                 GoldenSessionCard(
-                    session = SessionRow("tour-session", "tour-halaqa", today, "memorization", "جلسة الحفظ • تدريب", "active"),
+                    session = SessionRow("tour-session", "tour-halaqa", today, "tasmee", "جلسة الحفظ • تدريب", "active"),
                     onClick = { onAdvance(2) }, onEdit = { onNotice("تعديل تجريبي فقط") },
                     onArchive = { onNotice("الأرشفة لا تنفّذ في التدريب") }, onRestore = { onNotice("استعادة تجريبية فقط") },
                     onDelete = { onNotice("الحذف محمي، ولا يُنفذ في التدريب") },
@@ -248,7 +248,7 @@ private fun OrganizationGuide(onNotice: (String) -> Unit) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AppTopBar("الهيكل الإداري", kicker = "مسؤول النظام • تدريب")
-        OrgCenterCard(center, open, false, { open = !open }, null, null, onMove = { onNotice("النقل محمي") })
+        OrgCenterCard(center, open, false, { open = !open }, null, null, onMove = { onNotice("النقل محمي") }, localPreview = true)
     }
 }
 
@@ -267,9 +267,9 @@ private fun sampleAchievements(id: String, from: String, to: String): Pair<JSONO
 @Composable
 private fun GuardianGuide(step: Int) {
     if (step == 0) {
-        GuardianAchievementsContent(loadChildren = { sampleStudents }, loadAchievements = ::sampleAchievements)
+        GuardianAchievementsContent(loadChildren = { sampleStudents }, loadAchievements = { id, from, to -> sampleAchievements(id, from, to) })
     } else {
-        GuardianCompetitionContent(loadChildren = { sampleStudents }, loadBoard = { id, track, _, from, to ->
+        GuardianCompetitionContent(fetchChildren = { sampleStudents }, loadBoard = { id, track, _, from, to ->
             val count = sampleAchievements(id, from, to).first.optJSONObject("ranks")?.optJSONObject(track)?.optDouble("pages") ?: 0.0
             JSONArray().put(JSONObject().put("rank", 1).put("student_id", id).put("student_name", sampleStudents.first { it.id == id }.fullName).put("pages", count).put("safety", 92).put("is_current", true))
         })

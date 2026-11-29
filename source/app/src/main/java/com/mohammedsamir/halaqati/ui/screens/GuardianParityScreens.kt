@@ -30,7 +30,7 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
     GuardianCompetitionContent(
         pending = pending,
         onRefresh = onRefresh,
-        loadChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
+        fetchChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
         loadBoard = { id, track, boardScope, from, to -> AppGraph.repo.guardianCompetition(id, track, boardScope, from, to) },
     )
 }
@@ -40,7 +40,7 @@ internal fun GuardianCompetitionContent(
     pending: Int = 0,
     onRefresh: () -> Unit = {},
     onBack: (() -> Unit)? = null,
-    loadChildren: suspend (Boolean) -> List<Student>,
+    fetchChildren: suspend (Boolean) -> List<Student>,
     loadBoard: suspend (String, String, String, String, String) -> JSONArray,
 ) {
     val scope = rememberCoroutineScope()
@@ -68,7 +68,7 @@ internal fun GuardianCompetitionContent(
     val effectiveTrack = if (tathbitChild) "tathbit" else track
 
     suspend fun loadChildren(force: Boolean = false) {
-        val loaded = withContext(Dispatchers.IO) { loadChildren(force) }
+        val loaded = withContext(Dispatchers.IO) { fetchChildren(force) }
         students = loaded
         if (selectedId.isBlank() || loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id.orEmpty()
         if (loaded.isEmpty()) loading = false

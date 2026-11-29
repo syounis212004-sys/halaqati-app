@@ -523,10 +523,10 @@ private fun PersonCard(p: OrgPerson, pair: GradientPair, roleText: String, halaq
 }
 
 @Composable
-private fun PersonChip(p: OrgPerson, supervisor: Boolean) {
+private fun PersonChip(p: OrgPerson, supervisor: Boolean, localPreview: Boolean = false) {
     Surface(shape = RoundedCornerShape(50), color = if (supervisor) HalaqatiGradients.Gold.a else HalaqatiGradients.Emerald.a) {
         Row(Modifier.padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudentAvatar(p.photo, p.name, size = 26.dp)
+            StudentAvatar(p.photo, p.name, size = 26.dp, localPreferences = if (localPreview) com.mohammedsamir.halaqati.data.UiPreferences.defaults() else null)
             Text(p.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
         }
     }
@@ -538,6 +538,7 @@ internal fun OrgCenterCard(
     onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit = {}, neutral: Boolean = false,
     onDetach: ((OrgHalaqa) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    localPreview: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val pair = if (neutral) HalaqatiGradients.Slate else kindPair(c.kind)
@@ -572,7 +573,7 @@ internal fun OrgCenterCard(
             AnimatedVisibility(visible = open) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (c.halaqat.isEmpty()) Text("لا توجد حلقات هنا بعد.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    c.halaqat.forEach { h -> OrgHalaqaRow(h, pair, canEdit, onMove, onLogo, onDetach) }
+                    c.halaqat.forEach { h -> OrgHalaqaRow(h, pair, canEdit, onMove, onLogo, onDetach, localPreview) }
                 }
             }
         }
@@ -580,7 +581,7 @@ internal fun OrgCenterCard(
 }
 
 @Composable
-private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit, onDetach: ((OrgHalaqa) -> Unit)? = null) {
+private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit, onDetach: ((OrgHalaqa) -> Unit)? = null, localPreview: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(18.dp), color = cs.surfaceVariant) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -596,12 +597,12 @@ private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onM
             } }
             if (h.supervisors.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("المشرف:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                h.supervisors.forEach { PersonChip(it, supervisor = true) }
+                h.supervisors.forEach { PersonChip(it, supervisor = true, localPreview = localPreview) }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("المحفّظ:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 if (h.teachers.isEmpty()) Text("لم يُعيَّن بعد", style = MaterialTheme.typography.labelMedium, color = cs.error, fontWeight = FontWeight.Bold)
-                h.teachers.forEach { PersonChip(it, supervisor = false) }
+                h.teachers.forEach { PersonChip(it, supervisor = false, localPreview = localPreview) }
             }
         }
     }
