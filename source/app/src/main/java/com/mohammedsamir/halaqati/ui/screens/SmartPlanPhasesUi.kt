@@ -248,7 +248,8 @@ fun SmartPlanPhasesManagerSheet(
         val st = hifzStateFor(snap.student.id)
         st?.frozenCompletedPages?.let { return it }
         if (snap.phase?.id == hifz?.id) return snap.phaseProgress?.completedPages ?: snap.progress.completed
-        return snap.progress.completed
+        // Sard progress is never evidence of completed Hifz.
+        return if (snap.phase?.phaseType == "sard") 0.0 else snap.progress.completed
     }
 
     val transitionCandidates = if (hifz == null) emptyList() else planStudents.filter { snap ->
