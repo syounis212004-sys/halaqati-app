@@ -36,13 +36,45 @@ class OnboardingDeviceTest {
     @Test fun realMushafOpensOfflineDemoWithoutBookmarks() {
         compose.setContent {
             HalaqatiTheme(UiPreferences.defaults().copy(themeMode = ThemeMode.DARK, motion = MotionLevel.REDUCED)) {
-                OnboardingScreen({}, {}, initialPage = 2)
+                OnboardingScreen({}, {}, initialPage = MUSHAF_INTRO_PAGE)
             }
         }
         openAndVerify("تجربة علامات الحفظ", tilawah = false)
         openAndVerify("تجربة التلاوة والتجويد", tilawah = true)
         // Exercise the same route again; the previous renderer and ledger must be discarded.
         openAndVerify("تجربة علامات الحفظ", tilawah = false)
+    }
+
+    @Test fun allFiveRolesCanBeSelectedAndChanged() {
+        compose.setContent {
+            HalaqatiTheme(UiPreferences.defaults().copy(motion = MotionLevel.REDUCED)) {
+                OnboardingScreen({}, {}, initialPage = ROLE_PICKER_PAGE)
+            }
+        }
+        roleOrder.forEach { role ->
+            compose.onNodeWithText(roles[role], substring = false).performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithText("التالي").performClick()
+            compose.onNodeWithText(pagesForRole(role)[ROLE_PICKER_PAGE + 1].title).assertIsDisplayed()
+            compose.onNodeWithText("السابق").performClick()
+            compose.onNodeWithText("اكتشف حلقاتي من منظورك").assertExists()
+        }
+    }
+
+    @Test fun replayAndAuthFromClosingPage() {
+        var login = 0
+        var register = 0
+        compose.setContent {
+            HalaqatiTheme(UiPreferences.defaults().copy(motion = MotionLevel.REDUCED)) {
+                OnboardingScreen({ login++ }, { register++ }, initialRole = 0, initialPage = pagesForRole(0).lastIndex)
+            }
+        }
+        compose.onNodeWithText("إنشاء حساب").performClick()
+        compose.onNodeWithText("تسجيل الدخول").performClick()
+        compose.runOnIdle { assertEquals(1, login); assertEquals(1, register) }
+        compose.onNodeWithText("إعادة مشاهدة الجولة").performClick()
+        compose.onNodeWithText("مرحبًا بك في حلقاتي").assertIsDisplayed()
+        compose.onNodeWithText("تخطي").performClick()
+        compose.runOnIdle { assertEquals(2, login) }
     }
 
     private fun openAndVerify(label: String, tilawah: Boolean) {

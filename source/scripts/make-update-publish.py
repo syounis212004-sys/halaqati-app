@@ -21,8 +21,8 @@ manifest={
     # workflow (input "mandatory"). Default is optional; use mandatory only for releases that fix wrong data or security.
     'mandatory':os.environ.get('HALAQATI_MANDATORY','false').strip().lower()=='true',
     'notes':[
-        "جولة تعريفية عربية تفاعلية قبل تسجيل الدخول، مع شرح مخصص لكل دور.",
-        "تجربة المصحف والتلاوة والتجويد محليًا دون تسجيل بيانات حقيقية."
+        "جولة تعريفية جديدة بمنظومة الحلقات والبرامج والتقارير والأنشطة والأدوار.",
+        "مصحف تفاعلي محلي، رسوم الهوية الأصلية وتقييم تربوي تجريبي دون بيانات حقيقية."
     ]
 }
 (out/'version.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')

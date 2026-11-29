@@ -1,15 +1,12 @@
 package com.mohammedsamir.halaqati.ui.onboarding
 
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,56 +14,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.ui.screens.AuthScreen
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-
-data class StoryboardPage(val title: String, val subtitle: String, val scene: Int, val labels: List<String> = emptyList())
-
-internal val storyboardPages = listOf(
-        StoryboardPage("مرحبًا بك في حلقاتي", "نحو حلقات قرآنية أكثر تنظيمًا وتميزًا.", 0),
-        StoryboardPage("إدارة حلقتك بسهولة", "نظّم العمل اليومي وتابع الطلاب.", 1, listOf("الطلاب", "الحضور", "الجلسات")),
-        StoryboardPage("التسميع والتلاوة والتجويد", "تعرّف على أدوات تقييم التلاوة والتجويد ومتابعة التصحيح.", 2, listOf("التلاوة", "التجويد", "مواضع التصحيح")),
-        StoryboardPage("خطط قرآنية منظمة", "تابع المقررات والإنجاز.", 3, listOf("الحفظ", "السرد", "التثبيت")),
-        StoryboardPage("تابع التطور والإنجازات", "اقرأ نتائج الأداء بوضوح.", 4),
-        StoryboardPage("منظومة متكاملة للحلقات", "لكل دور مساحة وصلاحيات محددة.", 5, listOf("المحفظ", "المشرف", "ولي الأمر", "مسؤول النظام", "المانح")),
-        StoryboardPage("اكتشف حلقاتي من منظورك", "اختر الشرح، وليس صلاحيات الحساب.", 6, listOf("المحفظ", "المشرف", "ولي الأمر", "مسؤول النظام", "المانح")),
-        StoryboardPage("المحفظ • إدارة الحلقة", "تابع طلابك وجلساتك.", 1, listOf("الطلاب", "الحضور", "الجلسات")),
-        StoryboardPage("المحفظ • التلاوة والتجويد", "تعرّف على التقييم ومتابعة مواضع التصحيح.", 2, listOf("العلامات", "التقييم", "التصحيح")),
-        StoryboardPage("المحفظ • الخطط والإنجاز", "تابع خطط الحفظ والتقارير والشهادات.", 3, listOf("الحفظ", "السرد", "التثبيت")),
-        StoryboardPage("المشرف • متابعة الحلقات", "تابع المحفظين والزيارات.", 1, listOf("الحلقات", "المحفظون", "الزيارات")),
-        StoryboardPage("المشرف • التقارير", "تابع الأداء والمقارنة.", 4),
-        StoryboardPage("ولي الأمر • خطط أبنائي", "اطلع على خطط أبنائك وتقاريرهم.", 3, listOf("الخطط", "التقارير", "الاختبارات")),
-        StoryboardPage("ولي الأمر • الإنجازات", "تابع تطور أبنائك.", 4),
-        StoryboardPage("مسؤول النظام • الهيكل", "نظّم الحسابات والهيكل الإداري.", 5, listOf("المراكز", "الحلقات", "الحسابات")),
-        StoryboardPage("مسؤول النظام • المتابعة", "تابع الحلقات والتقارير.", 1, listOf("الحلقات", "الطلاب", "التقارير")),
-        StoryboardPage("المانح • الدعم", "اطلع على المكرّمين والدعم.", 1, listOf("المكرّمون", "الدعم")),
-        StoryboardPage("المانح • أثري", "اطلع على الأثر والإحصاءات.", 4),
-        StoryboardPage("ابدأ رحلتك مع حلقاتي", "كل ما تحتاجه لتنظيم حلقات القرآن ومتابعة الإنجاز.", 0)
-)
-
-
-private val roles = listOf("المحفظ", "المشرف", "ولي الأمر", "مسؤول النظام", "المانح")
-private val roleDescriptions = listOf("الطلاب والجلسات والتسميع", "متابعة الحلقات والمحفظين", "خطط الأبناء وإنجازاتهم", "الهيكل والحسابات", "الدعم والأثر والإحصاءات")
-internal fun pagesForRole(role: Int): List<StoryboardPage> = storyboardPages.take(7) + when (role) {
-    0 -> storyboardPages.subList(7, 10) + storyboardPages.last()
-    1 -> storyboardPages.subList(10, 12) + storyboardPages.last()
-    2 -> storyboardPages.subList(12, 14) + storyboardPages.last()
-    3 -> storyboardPages.subList(14, 16) + storyboardPages.last()
-    4 -> storyboardPages.subList(16, 18) + storyboardPages.last()
-    else -> emptyList()
-}
+import kotlin.math.abs
 
 // This wrapper never changes the authentication state or account role.
 @Composable
@@ -96,20 +61,39 @@ internal fun SignedOutOnboarding(
     }
 }
 
+
 @Composable
 internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initialRole: Int = -1, initialPage: Int = 0) {
     var role by rememberSaveable { mutableIntStateOf(initialRole) }
     val pages = remember(role) { pagesForRole(role) }
     val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex), pageCount = { pages.size })
     val scope = rememberCoroutineScope()
-    val reduced = LocalReducedMotion.current
+    val context = LocalContext.current
+    val systemReduced = remember(context) {
+        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ -> foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val reduced = LocalReducedMotion.current || systemReduced || !foreground
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun go(page: Int) {
         scope.launch {
             val target = page.coerceIn(0, pages.lastIndex)
             if (reduced) pager.scrollToPage(target) else pager.animateScrollToPage(target)
         }
     }
-    // The demo is a full-screen route, not a Dialog inside a lazy pager item.
+    fun returnTo(page: Int) {
+        scope.launch {
+            pager.scrollToPage(page)
+            role = -1
+        }
+    }
+    // Preserve the verified full-screen demo and scroll restoration path from 2.91.20.
     var demoMode by remember { mutableIntStateOf(0) }
     val tourState = rememberSaveableStateHolder()
     BackHandler(enabled = demoMode != 0 || pager.currentPage > 0) {
@@ -117,65 +101,130 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
     }
     if (demoMode != 0) {
         key(demoMode) {
-            DemoMushafContent(tilawah = demoMode == 2, onDismiss = { demoMode = 0 })
+            CompositionLocalProvider(LocalReducedMotion provides reduced) {
+                DemoMushafContent(tilawah = demoMode == 2, onDismiss = { demoMode = 0 })
+            }
         }
         return
     }
-    // Preserve the pager item scroll positions and local exercise state when leaving the demo.
     tourState.SaveableStateProvider("tour") {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Image(painterResource(R.drawable.launcher_legacy), null, Modifier.size(36.dp))
-                        Text("حلقاتي", style = MaterialTheme.typography.titleLarge)
-                    }
-                    TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
-                }
-                LinearProgressIndicator(progress = { (pager.currentPage + 1f) / pages.size },
-                    modifier = Modifier.fillMaxWidth().semantics { stateDescription = "الصفحة ${pager.currentPage + 1} من ${pages.size}" })
-                HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
-                    val page = pages[index]
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(if (index < 6) "اكتشف حلقاتي  •  ${index + 1} / 6" else if (index == 6) "اختر مسارك" else roles[role.coerceIn(0, roles.lastIndex)], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(page.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        if (index == 6) {
-                            roles.forEachIndexed { i, label ->
-                                OutlinedButton(onClick = { role = i }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { stateDescription = if (role == i) "محدد" else "غير محدد" }) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(label, style = MaterialTheme.typography.titleMedium)
-                                        Text(roleDescriptions[i], style = MaterialTheme.typography.bodyMedium)
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 960.dp).fillMaxSize().padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    TourHeader(pager.currentPage, pages, role, onJump = ::go, onSkip = onLogin)
+                    HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), key = { pages[it].title }) { index ->
+                        val page = pages[index]
+                        val active = foreground && pager.currentPage == index
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val wide = maxWidth >= 680.dp
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                val title: @Composable () -> Unit = {
+                                    TourTitle(page, index, role)
+                                }
+                                val body: @Composable () -> Unit = {
+                                    if (index == ROLE_PICKER_PAGE) {
+                                        RoleSelection(role, onSelect = { role = it })
+                                    } else {
+                                        CompositionLocalProvider(LocalReducedMotion provides (reduced || !active)) {
+                                            Box(Modifier.fillMaxWidth().graphicsLayer {
+                                                if (!reduced) {
+                                                    val distance = pager.getOffsetDistanceInPages(index).coerceIn(-1f, 1f)
+                                                    val amount = abs(distance)
+                                                    translationX = (if (rtl) 1f else -1f) * distance * size.width * .045f
+                                                    alpha = 1f - amount * .10f
+                                                    scaleX = 1f - amount * .025f
+                                                    scaleY = scaleX
+                                                }
+                                            }) {
+                                                Column { OnboardingScene(page, active = active, onMushafMode = { demoMode = it }) }
+                                            }
+                                        }
                                     }
-                                    if (role == i) Text("محدد")
+                                }
+                                if (wide && index != ROLE_PICKER_PAGE) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(.38f)) { title() }
+                                        Column(Modifier.weight(.62f)) { body() }
+                                    }
+                                } else {
+                                    title()
+                                    body()
                                 }
                             }
-                        } else {
-                            OnboardingScene(page, active = pager.currentPage == index, onMushafMode = { demoMode = it })
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(8.dp))
+                    if (role >= 0 && pager.currentPage == pages.lastIndex) {
+                        Button(onClick = onRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إنشاء حساب") }
+                        OutlinedButton(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            TextButton(onClick = { returnTo(ROLE_PICKER_PAGE) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
+                            TextButton(onClick = { returnTo(0) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة مشاهدة الجولة") }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("السابق") }
+                            Button(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < pages.lastIndex,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (pager.currentPage == 0) "اكتشف التطبيق" else "التالي") }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
+                            TextButton(onClick = onRegister, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء حساب") }
                         }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                if (role >= 0 && pager.currentPage == pages.lastIndex) {
-                    Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
-                    TextButton(onClick = { scope.launch { pager.scrollToPage(6); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
-                    TextButton(onClick = { scope.launch { pager.scrollToPage(0); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة مشاهدة الجولة") }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("السابق") }
-                        Button(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < pages.lastIndex,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (pager.currentPage == 0) "اكتشف التطبيق" else "التالي") }
-                    }
-                    TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
-                }
-                TextButton(onClick = onRegister, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء حساب") }
             }
         }
     }
 }
 
+@Composable
+private fun TourHeader(index: Int, pages: List<StoryboardPage>, role: Int, onJump: (Int) -> Unit, onSkip: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Image(painterResource(R.drawable.launcher_legacy), "شعار حلقاتي", Modifier.size(36.dp))
+            Text("حلقاتي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LinearProgressIndicator(progress = { (index + 1f) / pages.size }, modifier = Modifier.weight(1f).height(6.dp)
+            .semantics { stateDescription = "الصفحة ${index + 1} من ${pages.size}" })
+        Box {
+            TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("${index + 1} / ${pages.size}")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                // Previous chapters are directly accessible; future chapters retain the guided order.
+                pages.take(index + 1).forEachIndexed { i, page ->
+                    DropdownMenuItem(text = { Text(page.title) }, onClick = { expanded = false; onJump(i) })
+                }
+                if (role >= 0 && index > ROLE_PICKER_PAGE) {
+                    DropdownMenuItem(text = { Text("تغيير الدور") }, onClick = { expanded = false; onJump(ROLE_PICKER_PAGE) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TourTitle(page: StoryboardPage, index: Int, role: Int) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            when {
+                index < ROLE_PICKER_PAGE -> "رحلة اكتشاف حلقاتي • ${index + 1} من 6"
+                index == ROLE_PICKER_PAGE -> "اختر مسارك"
+                else -> roles[role.coerceIn(0, roles.lastIndex)]
+            },
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+        )
+        Text(page.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+        Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

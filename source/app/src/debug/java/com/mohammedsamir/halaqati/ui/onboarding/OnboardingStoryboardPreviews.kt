@@ -10,21 +10,21 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiTheme
+import com.mohammedsamir.halaqati.data.UiPreferences
+import com.mohammedsamir.halaqati.data.MotionLevel
+import com.mohammedsamir.halaqati.data.ThemeMode
 
 class OnboardingStoryboardProvider : PreviewParameterProvider<StoryboardPage> {
     override val values = storyboardPages.asSequence()
 }
-@Preview(name = "Storyboard light", showBackground = true, widthDp = 360, heightDp = 780)
-@Preview(name = "Storyboard dark", showBackground = true, widthDp = 360, heightDp = 780, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Compact light", showBackground = true, widthDp = 360, heightDp = 640)
+@Preview(name = "Phone dark", showBackground = true, widthDp = 411, heightDp = 900, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Tablet", showBackground = true, widthDp = 800, heightDp = 1024)
 @Composable
 fun OnboardingStoryboardPreview(@PreviewParameter(OnboardingStoryboardProvider::class) page: StoryboardPage) {
-    HalaqatiTheme {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(page.title, style = MaterialTheme.typography.headlineMedium)
-                Text(page.subtitle)
-                OnboardingScene(page)
-            }
-        }
+    val (role, chapter) = previewRoute(storyboardPages.indexOf(page))
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    HalaqatiTheme(UiPreferences.defaults().copy(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, motion = MotionLevel.REDUCED)) {
+        OnboardingScreen({}, {}, initialRole = role, initialPage = chapter)
     }
 }
