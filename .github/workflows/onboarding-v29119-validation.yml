@@ -160,6 +160,19 @@ jobs:
             echo "::endgroup::"
           done
           exit "$failed"
+      - name: Verify onboarding route and release artifact contracts before expensive jobs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding')
+          demo=(root/'OnboardingMushafDemo.kt').read_text()
+          screen=(root/'OnboardingScreen.kt').read_text()
+          wf=Path('.github/workflows/onboarding-v29119-validation.yml').read_text()
+          assert '\n    MushafScreenContent(\n        session = session' in demo, 'Unexpected renderer call indentation'
+          assert 'tourState.SaveableStateProvider("tour")' in screen
+          assert wf.count('name: halaqati-v29120-signed')==2, 'Signed artifact upload/download mismatch'
+          print('Onboarding preflight passed')
+          PY
 
   education-sql:
     runs-on: ubuntu-24.04
@@ -514,8 +527,9 @@ jobs:
           fi
 
   signed:
+    needs: report
     if: github.ref == 'refs/heads/feature/android-onboarding-v29119'
-    # Compile and sign concurrently with validation, but never publish early.
+    # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -599,7 +613,7 @@ jobs:
           heap_mib=4096
           jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
           # Room processing is isolated from the large Compose/application compilation.
-          # The reusable validation workflow executes release lint on a different runner.
+          # Release lint is required here as well as the successful debug lint gate.
           # assembleRelease already builds the Room library transitively.
           bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleRelease :app:lintRelease
           git diff --exit-code -- app/schemas

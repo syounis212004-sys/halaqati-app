@@ -111,6 +111,7 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
     }
     // The demo is a full-screen route, not a Dialog inside a lazy pager item.
     var demoMode by remember { mutableIntStateOf(0) }
+    val tourState = rememberSaveableStateHolder()
     BackHandler(enabled = demoMode != 0 || pager.currentPage > 0) {
         if (demoMode != 0) demoMode = 0 else go(pager.currentPage - 1)
     }
@@ -120,57 +121,60 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
         }
         return
     }
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Image(painterResource(R.drawable.launcher_legacy), null, Modifier.size(36.dp))
-                    Text("حلقاتي", style = MaterialTheme.typography.titleLarge)
+    // Preserve the pager item scroll positions and local exercise state when leaving the demo.
+    tourState.SaveableStateProvider("tour") {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(painterResource(R.drawable.launcher_legacy), null, Modifier.size(36.dp))
+                        Text("حلقاتي", style = MaterialTheme.typography.titleLarge)
+                    }
+                    TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
                 }
-                TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
-            }
-            LinearProgressIndicator(progress = { (pager.currentPage + 1f) / pages.size },
-                modifier = Modifier.fillMaxWidth().semantics { stateDescription = "الصفحة ${pager.currentPage + 1} من ${pages.size}" })
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
-                val page = pages[index]
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(if (index < 6) "اكتشف حلقاتي  •  ${index + 1} / 6" else if (index == 6) "اختر مسارك" else roles[role.coerceIn(0, roles.lastIndex)], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text(page.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    if (index == 6) {
-                        roles.forEachIndexed { i, label ->
-                            OutlinedButton(onClick = { role = i }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { stateDescription = if (role == i) "محدد" else "غير محدد" }) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(label, style = MaterialTheme.typography.titleMedium)
-                                    Text(roleDescriptions[i], style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(progress = { (pager.currentPage + 1f) / pages.size },
+                    modifier = Modifier.fillMaxWidth().semantics { stateDescription = "الصفحة ${pager.currentPage + 1} من ${pages.size}" })
+                HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { index ->
+                    val page = pages[index]
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(if (index < 6) "اكتشف حلقاتي  •  ${index + 1} / 6" else if (index == 6) "اختر مسارك" else roles[role.coerceIn(0, roles.lastIndex)], style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(page.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (index == 6) {
+                            roles.forEachIndexed { i, label ->
+                                OutlinedButton(onClick = { role = i }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { stateDescription = if (role == i) "محدد" else "غير محدد" }) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(label, style = MaterialTheme.typography.titleMedium)
+                                        Text(roleDescriptions[i], style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    if (role == i) Text("محدد")
                                 }
-                                if (role == i) Text("محدد")
                             }
+                        } else {
+                            OnboardingScene(page, active = pager.currentPage == index, onMushafMode = { demoMode = it })
                         }
-                    } else {
-                        OnboardingScene(page, active = pager.currentPage == index, onMushafMode = { demoMode = it })
                     }
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            if (role >= 0 && pager.currentPage == pages.lastIndex) {
-                Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
-                TextButton(onClick = { scope.launch { pager.scrollToPage(6); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
-                TextButton(onClick = { scope.launch { pager.scrollToPage(0); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة مشاهدة الجولة") }
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("السابق") }
-                    Button(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < pages.lastIndex,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (pager.currentPage == 0) "اكتشف التطبيق" else "التالي") }
+                Spacer(Modifier.height(4.dp))
+                if (role >= 0 && pager.currentPage == pages.lastIndex) {
+                    Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
+                    TextButton(onClick = { scope.launch { pager.scrollToPage(6); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
+                    TextButton(onClick = { scope.launch { pager.scrollToPage(0); role = -1 } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة مشاهدة الجولة") }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("السابق") }
+                        Button(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < pages.lastIndex,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (pager.currentPage == 0) "اكتشف التطبيق" else "التالي") }
+                    }
+                    TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
                 }
-                TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
+                TextButton(onClick = onRegister, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء حساب") }
             }
-            TextButton(onClick = onRegister, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء حساب") }
         }
     }
 }

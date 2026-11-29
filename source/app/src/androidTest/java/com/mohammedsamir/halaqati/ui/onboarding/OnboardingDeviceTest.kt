@@ -25,7 +25,7 @@ class OnboardingDeviceTest {
                 OnboardingScreen({ login++ }, { register++ }, initialPage = 6)
             }
         }
-        compose.onNodeWithText("المحفظ", substring = false).performClick()
+        compose.onNodeWithText("المحفظ", substring = false).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("التالي").performClick()
         compose.onNodeWithText("المحفظ • إدارة الحلقة").assertIsDisplayed()
         compose.onNodeWithText("تسجيل الدخول").performClick()
@@ -46,7 +46,7 @@ class OnboardingDeviceTest {
     }
 
     private fun openAndVerify(label: String, tilawah: Boolean) {
-        compose.onNodeWithText(label).assertIsDisplayed().performClick()
+        compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         try {
             compose.waitUntil(30_000) {
                 compose.onAllNodesWithContentDescription("صفحة ١").fetchSemanticsNodes().size == 1 &&
@@ -56,10 +56,13 @@ class OnboardingDeviceTest {
             throw AssertionError("Failed to render $label: " + compose.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
         compose.onNodeWithContentDescription("صفحة ١").assertIsDisplayed()
+        compose.onNodeWithText("تعذّر رسم الصفحة").assertDoesNotExist()
+        compose.onNodeWithText("تعذّر عرض صفحة ١.").assertDoesNotExist()
         compose.onNodeWithContentDescription("إضافة علامة مرجعية").assertDoesNotExist()
         if (tilawah) compose.onNodeWithText("✓ كلمة").assertIsDisplayed()
         else compose.onNodeWithContentDescription("تلقين، العدد 0").assertIsDisplayed()
         compose.onNodeWithContentDescription("إغلاق المصحف").performClick()
-        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.onNodeWithText("التسميع والتلاوة والتجويد").assertExists()
+        compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
     }
 }

@@ -33,13 +33,13 @@ internal fun DemoMushafContent(tilawah: Boolean, onDismiss: () -> Unit) {
     var counts by remember { mutableStateOf(0 to 0) }
     var marks by remember { mutableStateOf<List<TilawahMark>>(emptyList()) }
     val displayedCounts = if (tilawah) marks.filter { it.category.major }.sumOf { it.occurrences } to 0 else counts
-        MushafScreenContent(
-            session = session, rangeStartPage = 1,
-            counters = { displayedCounts }, score = { null },
-            inRange = { _, _, page -> page == 1 },
-            onMark = { error, prompt -> counts = (counts.first + error) to (counts.second + prompt) },
-            onDismiss = onDismiss, rangeEndPage = 1,
-            tilawahMarks = if (tilawah) marks else null, demoMode = true,
-            onTilawahMarksChange = { next -> marks = next },
-        )
+    MushafScreenContent(
+        session = session, rangeStartPage = 1,
+        counters = { displayedCounts }, score = { null },
+        inRange = { _, _, page -> page == 1 },
+        onMark = { error, prompt -> counts = (counts.first + error) to (counts.second + prompt) },
+        onDismiss = onDismiss, rangeEndPage = 1,
+        tilawahMarks = if (tilawah) marks else null, demoMode = true,
+        onTilawahMarksChange = { next -> marks = next },
+    )
 }
