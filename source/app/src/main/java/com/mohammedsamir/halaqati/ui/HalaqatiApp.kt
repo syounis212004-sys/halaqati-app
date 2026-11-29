@@ -92,15 +92,8 @@ fun HalaqatiApp(
     when (val state = auth) {
         AuthState.Loading -> BrandLoadingScreen()
 
-        AuthState.SignedOut -> AuthScreen(
-            onLogin = vm::login,
-            onRegister = vm::register,
-            onGoogleIdToken = vm::loginWithGoogleIdToken,
-            onGoogleOAuthUrl = vm::googleOAuthUrl,
-            onResetPassword = vm::requestPasswordReset,
-        )
-        is AuthState.Error -> AuthScreen(
-            error = state.message,
+        AuthState.SignedOut, is AuthState.Error -> com.mohammedsamir.halaqati.ui.onboarding.SignedOutOnboarding(
+            error = (state as? AuthState.Error)?.message,
             onLogin = vm::login,
             onRegister = vm::register,
             onGoogleIdToken = vm::loginWithGoogleIdToken,
