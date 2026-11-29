@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: onboarding-research-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   graph:
@@ -83,10 +83,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  baseline:
-    name: Android source baseline — debug APK and unit tests
+  android:
+    name: Android — compile once, test and render
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,12 +119,85 @@ jobs:
           }))
           PY
           fi
-      - name: Build and test source (no signing or publishing)
+      - name: Compile and package debug APK
+        id: assemble
         working-directory: source
         env:
           SUPABASE_URL: https://example.invalid
           SUPABASE_PUBLISHABLE_KEY: offline-ci-placeholder
-        run: gradle :app:assembleDebug :app:testDebugUnitTest --stacktrace
+        run: gradle :app:assembleDebug --stacktrace --build-cache
+      - name: Save candidate APK immediately
+        if: steps.assemble.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: onboarding-debug-apk
+          path: source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Cache Robolectric Android runtime from RC115
+        id: robo_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-15-robolectric-12650502-i7
+      - name: Prepare and validate Robolectric runtime before tests
+        id: robolectric
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=15-robolectric-12650502-i7
+          relative="org/robolectric/android-all-instrumented/$V"
+          D="$HOME/.m2/repository/$relative"
+          F="$D/android-all-instrumented-$V.jar"
+          mkdir -p "$D"
+          if ! test -s "$F" || ! jar tf "$F" >/dev/null 2>&1; then
+            rm -f "$F" "$F.part"
+            for host in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+              if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 120 "$host/$relative/$(basename "$F")" -o "$F.part" && jar tf "$F.part" >/dev/null; then
+                mv "$F.part" "$F"
+                break
+              fi
+            done
+          fi
+          test -s "$F"
+          jar tf "$F" >/dev/null
+          echo "Verified cached Android 35 runtime: $(stat -c %s "$F") bytes"
+      - name: Full regression suite (reuse compiled workspace)
+        id: units
+        working-directory: source
+        env:
+          SUPABASE_URL: https://example.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-ci-placeholder
+          JAVA_TOOL_OPTIONS: '-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2'
+        run: gradle :app:testDebugUnitTest --stacktrace --build-cache
+      - name: Compile instrumentation tests
+        id: instrumentation
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        working-directory: source
+        env:
+          SUPABASE_URL: https://example.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-ci-placeholder
+        run: gradle :app:compileDebugAndroidTestKotlin --stacktrace --build-cache
+      - name: Render onboarding light and dark evidence
+        id: visuals
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && steps.robolectric.outcome == 'success' }}
+        working-directory: source
+        env:
+          HALAQATI_PREVIEW: '1'
+          SUPABASE_URL: https://example.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-ci-placeholder
+          JAVA_TOOL_OPTIONS: '-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2'
+        run: |
+          gradle :app:testDebugUnitTest --tests '*OnboardingVisualTest' --rerun --stacktrace
+          test "$(find app/build/preview/onboarding -name '*.png' -size +2k | wc -l)" -eq 38
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-visual-evidence
+          path: source/app/build/preview/onboarding
+          if-no-files-found: warn
+          retention-days: 7
       - name: Measure debug APK
         if: always()
         working-directory: source
@@ -137,9 +210,48 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: onboarding-baseline-evidence
+          name: onboarding-android-evidence
           path: |
             ${{ runner.temp }}/onboarding-baseline
             source/app/build/test-results/testDebugUnitTest
+            source/app/build/reports/tests/testDebugUnitTest
           if-no-files-found: warn
           retention-days: 7
+
+  report:
+    name: Unified evidence and acceptance gate
+    if: always()
+    needs: [graph, design, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: evidence
+      - name: Aggregate actual job outcomes and retained artifacts
+        env:
+          GRAPH: ${{ needs.graph.result }}
+          DESIGN: ${{ needs.design.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            echo '## Onboarding verification'
+            echo "- Graphify: $GRAPH"
+            echo "- UI/UX search: $DESIGN"
+            echo "- Android compilation, tests, and visual generation: $ANDROID"
+            echo '- Previous preview-only APK: 32761173 bytes (not pristine baseline)'
+            find evidence -name '*.apk' -printf 'Candidate APK: %s bytes\n'
+            find evidence -name '*.png' | wc -l | xargs printf 'PNG files: %s\n'
+            echo '- Human visual inspection, emulator performance and production release are not certified by this job.'
+          } | tee evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+          test "$GRAPH" = success
+          test "$DESIGN" = success
+          test "$ANDROID" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-unified-report
+          path: evidence/summary.md
+          if-no-files-found: warn
