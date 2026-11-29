@@ -135,7 +135,7 @@ fun SmartPlanBulkCycleManagerSheet(
             loading = false
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { load(force = true) }
 
     val studentById = remember(students) { students.associateBy { it.id } }
     val snapshotByPlan = remember(snapshots) { snapshots.associateBy { it.plan.id } }
