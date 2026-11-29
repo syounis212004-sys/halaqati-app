@@ -1,0 +1,84 @@
+name: Promote exact verified onboarding 2.91.20 artifacts
+on:
+  push:
+    branches: [release/onboarding-v29120-promotion]
+    paths: ['.github/workflows/promote-onboarding-v29120.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: onboarding-29120-promote
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/release/onboarding-v29120-promotion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: '46236562725'
+      VERIFIED_SHA: '66403c98d288b4583e31ed4ca808f8d7b5bedc16'
+    steps:
+      - name: Wait for exact build and require every substantive verification job
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+            test "$(jq -r .head_sha run.json)" = "$VERIFIED_SHA"
+            status=$(jq -r .status run.json)
+            if [ "$status" = completed ]; then break; fi
+            echo "Validation run $RUN_ID: $status"
+            sleep 30
+          done
+          test "$(jq -r .status run.json)" = completed
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json
+          jobs={j['name']:j for j in json.load(open('jobs.json'))['jobs']}
+          expected={'education-sql','lifecycle-sql','guardian-activity-sql','independent-scope-sql','seven-points-contract-sql','Source gates / modular build contract','UI/UX Pro Max — RTL and Compose design searches','Graphify — bounded architecture discovery','Android / room','Android / package','Android / lint','Android / tests','Android emulator — real onboarding and Mushaf regression','Unified evidence and acceptance gate (2.91.20)','Commit portable knowledge index after successful verification','signed'}
+          for name in expected:
+              assert name in jobs and jobs[name]['conclusion']=='success', f'Not verified: {name}'
+          publish=jobs['Publish verified optional update 2.91.20']
+          if publish['conclusion']!='success':
+              # Original workflow's artifact upload uses its historical name.
+              # Do not bypass any failure after artifact download or any failed test.
+              failures=[s['name'] for s in publish['steps'] if s['conclusion']=='failure']
+              assert failures and all('download-artifact' in s for s in failures), failures
+          print('All 16 substantive verification/signing jobs passed; only artifact handoff may have failed.')
+          PY
+      - name: Reuse the signed artifact without rebuilding
+        run: |
+          set -euo pipefail
+          mkdir -p verified
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name 'halaqati-v2.91.19-signed' --dir verified
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          d=Path('verified')
+          apk=(d/'Halaqati-v2.91.20-release.apk').read_bytes()
+          meta=json.loads((d/'version.json').read_text())
+          assert meta['versionName']=='2.91.20' and int(meta['versionCode'])==29121 and meta['mandatory'] is False
+          assert meta['sha256']==hashlib.sha256(apk).hexdigest()
+          with zipfile.ZipFile(d/'Halaqati-v2.91.20-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==apk
+              assert json.loads(z.read('version.json'))==meta
+          PY
+      - name: Publish verified optional update exactly once
+        run: |
+          set -euo pipefail
+          if gh release view v2.91.20 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish > existing.json 2>/dev/null; then
+            jq -e --arg sha "$VERIFIED_SHA" '.isDraft==false and .isPrerelease==false and .targetCommitish==$sha' existing.json
+            exit 0
+          fi
+          curl -fsSL --retry 3 'https://syounis212004-sys.github.io/halaqati-web/version.json' > live.json
+          jq -e '.versionName=="2.91.19" and .versionCode==29120' live.json
+          gh release create v2.91.20 verified/Halaqati-v2.91.20-release.apk verified/Halaqati-v2.91.20-publish-update.zip verified/version.json verified/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --latest \
+            --title "Halaqati v2.91.20 — الجولة التعريفية التفاعلية" \
+            --notes "تحديث اختياري: جولة تعريفية عربية، شرح تفاعلي للأدوار، تجربة المصحف والتلاوة والتجويد محليًا. لا تغيير في قاعدة البيانات."
