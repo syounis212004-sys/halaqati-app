@@ -6066,7 +6066,7 @@ class HalaqatiRepository(
         invalidateSessionDerivedCaches()
     }
 
-    /** Only status changes; never manufacture attendance during finalization. */
+    /** Explicit closing atomically settles attendance on the server; opening remains status-only. */
     fun transitionSession(session: SessionRow, to: String): SessionRow {
         requireConfirmedMutationConnection()
         require(!session.archived && SessionWorkflowRules.canTransition(session.status, to)) { "انتقال حالة الجلسة غير صالح" }
@@ -6078,7 +6078,9 @@ class HalaqatiRepository(
                 SessionScheduleRules.pendingFor(session.id, item.dedupe, item.path, body?.optString("session_id"))
                     || item.entityTable == "sessions" && item.entityId == session.id
             }) { "توجد عمليات معلقة لهذه الجلسة. أتمم المزامنة وعالج الأخطاء أولًا." }
-            val result = rpcObject("rc_transition_session_v12", JSONObject()
+            val result = if (to == "closed") {
+                rpcObject("rc_finish_session_v13", JSONObject().put("p_session_id", session.id).put("p_expected_status", session.status))
+            } else rpcObject("rc_transition_session_v12", JSONObject()
                 .put("p_session_id", session.id).put("p_expected_status", session.status).put("p_status", to))
             check(result.optBoolean("ok")) { result.optString("error").ifBlank { "لم يؤكد الخادم تغيير حالة الجلسة" } }
             val row = result.optJSONObject("session") ?: error("لم يرجع الخادم بيانات الجلسة")

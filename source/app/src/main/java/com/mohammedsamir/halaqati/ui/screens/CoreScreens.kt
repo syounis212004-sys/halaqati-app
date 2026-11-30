@@ -1474,12 +1474,18 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     // RC25: work inside one halaqa, month by month.
     val currentUserId = remember { AppGraph.store.load()?.userId }
     val savedScopes by AppGraph.halaqaScope.selected.collectAsState()
+    // Admin session filtering is screen-local; never change the application's work mode.
+    val adminScope = role == "admin"
+    var adminSessionScope by rememberSaveable(currentUserId) { mutableStateOf<String?>(null) }
+    fun selectSessionScope(id: String?) {
+        if (adminScope) adminSessionScope = id else AppGraph.halaqaScope.select(currentUserId, id)
+    }
     val activeHalaqaChoices = halaqas.filter { it.optBoolean("active", true) }.map { it.optString("id") to it.optString("name", "حلقة") }
-    val halaqaScope = HalaqaScopeRules.resolve(role, activeHalaqaChoices.map { it.first }, savedScopes[currentUserId])
+    val halaqaScope = HalaqaScopeRules.resolve(role, activeHalaqaChoices.map { it.first }, if (adminScope) adminSessionScope else savedScopes[currentUserId])
     fun currentScopeId(): String? = HalaqaScopeRules.resolve(
         role,
         halaqas.filter { it.optBoolean("active", true) }.map { it.optString("id") },
-        AppGraph.halaqaScope.savedFor(currentUserId),
+        if (adminScope) adminSessionScope else AppGraph.halaqaScope.savedFor(currentUserId),
     ).selectedId
     var monthOverrides by rememberSaveable(
         halaqaScope.selectedId,
@@ -1497,7 +1503,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     ) { mutableStateOf<Map<MonthKey, Boolean>>(emptyMap()) }
     val sessionKind = rememberWorkKind()
     val sessionTypes by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsState()
-    val scopedRows = if (halaqaScope.selectedId != null) rows.filter { it.halaqaId == halaqaScope.selectedId } else rows.filter {
+    val scopedRows = if (halaqaScope.selectedId != null) rows.filter { it.halaqaId == halaqaScope.selectedId } else if (adminScope) rows else rows.filter {
         // RC27.10: halaqat and programs are listed apart; a program teacher only has program sessions.
         com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(sessionTypes.typeById[it.halaqaId]) ==
             (sessionKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM)
@@ -1620,10 +1626,10 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
                                 HalaqaScopeBar(
                                     halaqas = activeHalaqaChoices,
                                     selectedId = halaqaScope.selectedId,
-                                    onSelect = { AppGraph.halaqaScope.select(currentUserId, it) },
+                                    onSelect = ::selectSessionScope,
                                 )
                             }
-                            if (halaqaScope.selectedId == null) WorkKindToggle()
+                            if (!adminScope && halaqaScope.selectedId == null) WorkKindToggle()
                             ResponsiveChipGrid(
                                 items = listOf(false to "الجلسات الحالية", true to "الأرشيف"),
                                 minItemWidth = 130.dp,
@@ -1696,7 +1702,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
                     HalaqaOverviewCard(
                         name = halaqaJson?.optString("name", "حلقة") ?: "حلقة",
                         row = row,
-                        onOpen = { AppGraph.halaqaScope.select(currentUserId, row.halaqaId) },
+                        onOpen = { selectSessionScope(row.halaqaId) },
                     )
                 }
               } else monthGroups.forEach { group ->
@@ -3056,8 +3062,13 @@ private fun SessionRosterScreen(
             title = { Text(if (target == "closed") "إنهاء الجلسة" else "بدء الجلسة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (target == "closed") "ستصبح الجلسة منتهية بعد تأكيد الخادم. يمكنك تعديل بياناتها لاحقًا، ولن تُسجل غيابات تلقائيًا." else "ستصبح الجلسة قابلة لتسجيل الحضور والأنشطة مجددًا.")
-                    if (target == "closed") SessionSummaryStrip(summary = sessionSummary, programSession = isProgramSession, educational = educational)
+                    Text(if (target == "closed") "سيُرصد غير المسجلين غيابًا، ويُسجل الحاضرون بلا تسميع «لم يُسمّع» في جلسات التسميع فقط. تحفظ الحالات الحالية، ويمكن تعديل الجلسة لاحقًا." else "ستصبح الجلسة قابلة لتسجيل الحضور والأنشطة مجددًا.")
+                    if (target == "closed") {
+                        val absent = students.count { stateFor(it) == SessionWorkflowRules.StudentState.UNMARKED }
+                        val missing = if (usesRecitation) students.count { stateFor(it) in setOf(SessionWorkflowRules.StudentState.PRESENT, SessionWorkflowRules.StudentState.LATE) } else 0
+                        Text("المتوقع حسب القائمة الحالية: $absent غائب · $missing بلا تسميع. يعتمد الخادم أحدث السجلات.")
+                        SessionSummaryStrip(summary = sessionSummary, programSession = isProgramSession, educational = educational)
+                    }
                     Text("تحتاج هذه العملية اتصالًا بالإنترنت وإتمام مزامنة عمليات هذه الجلسة.", style = MaterialTheme.typography.bodySmall)
                     if (!AppGraph.repo.online()) StateNotice("أنت غير متصل. لا تُغلق الجلسة محليًا حتى لا تختلف حالتها بين الأجهزة.", "warning")
                     message?.let { StateNotice(it, "warning") }

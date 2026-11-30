@@ -262,6 +262,7 @@ internal fun MushafScreenContent(
     var announce by remember { mutableStateOf("") }
     val tilawahById = remember(tilawahMarks) { tilawahMarks.orEmpty().groupBy { it.wordId } }
     var tilawahSelection by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    var tilawahCategory by rememberSaveable { mutableStateOf(TilawahCategory.WORD) }
     var tilawahPast by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
     var tilawahFuture by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
     var tilawahBusy by remember { mutableStateOf(false) }
@@ -294,6 +295,19 @@ internal fun MushafScreenContent(
         }
     }
 
+    fun applyTilawah(ids: List<String>, pg: Int) {
+        if (tilawahBusy) return
+        val allowed = selectTilawah(ids, pg)
+        if (allowed.isEmpty()) return
+        try {
+            val current = tilawahMarks.orEmpty()
+            changeTilawah(if (tool == Tool.Erase) TilawahMarks.eraseWords(current, allowed)
+                else TilawahMarks.add(current, allowed, pg, tilawahCategory, previousRefs = previousTilawahRefs))
+        } catch (e: IllegalArgumentException) {
+            tilawahError = e.message ?: "تعذر إضافة العلامة"
+        }
+    }
+
     val pagerState = rememberPagerState(initialPage = page - 1) { MushafEngine.TOTAL_PAGES }
     val reducedMotion = LocalReducedMotion.current
     LaunchedEffect(page) {
@@ -319,8 +333,7 @@ internal fun MushafScreenContent(
     fun actOnWord(id: String, pg: Int) {
         if (readOnly) return
         if (tilawah) {
-            val ids = selectTilawah(listOf(id), pg)
-            if (ids.isNotEmpty()) tilawahSelection = ids to pg
+            applyTilawah(listOf(id), pg)
             return
         }
         val name = if (type == MarkType.Mistake) "خطأ" else "تلقين"
@@ -369,7 +382,7 @@ internal fun MushafScreenContent(
                     // ---- the official V7 estimate on one line (more only when a page is over its limit)
                     if (tilawah) {
                         val currentScore = score()
-                        Text("جلي: ${counters().first} · خفي: ${tilawahMarks.orEmpty().filterNot { it.category.major }.sumOf { it.occurrences }} · ${currentScore?.label.orEmpty()}",
+                        Text("اللحن الجلي: ${counters().first} · ${currentScore?.label.orEmpty()}",
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.bodySmall)
                         tilawahError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
                     } else if (!readOnly) ScoreStrip(session, tick, counters(), score(), pal)
@@ -407,16 +420,17 @@ internal fun MushafScreenContent(
                                             p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = tool,
                                             marksById = marksById, preview = preview, inRange = inRange,
                                             onTapWord = { id, pg -> actOnWord(id, pg) },
-                                            onLongWord = { id, at -> if (tilawah) actOnWord(id, idx + 1) else if (!readOnly) kindMenu = id to at },
+                                            onLongWord = { id, at ->
+                                                if (tilawah && !tilawahBusy) {
+                                                    val allowed = selectTilawah(listOf(id), idx + 1)
+                                                    if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
+                                                } else if (!tilawah && !readOnly) kindMenu = id to at
+                                            },
                                             onPreview = { preview = it },
                                             onSpan = { ids, pg ->
                                                 preview = emptySet()
                                                 if (tilawah) {
-                                                    val allowed = selectTilawah(ids, pg)
-                                                    if (allowed.isNotEmpty()) {
-                                                        if (tool == Tool.Erase) changeTilawah(TilawahMarks.eraseWords(tilawahMarks.orEmpty(), allowed))
-                                                        else tilawahSelection = allowed to pg
-                                                    }
+                                                    applyTilawah(ids, pg)
                                                 } else if (ids.isNotEmpty()) {
                                                     if (tool == Tool.Erase) report(session.eraseWords(ids), "مُسحت العلامات")
                                                     else report(session.markSpan(ids, type, pageNo = pg), "تم تظليل ${ids.size} كلمة")
@@ -435,7 +449,9 @@ internal fun MushafScreenContent(
                         val dock: @Composable (Boolean, Modifier) -> Unit = { side, m ->
                             if (tilawah) TilawahMushafTools(side, tool, tilawahBusy, tilawahPast.isNotEmpty(), tilawahFuture.isNotEmpty(),
                                 { tool = it }, { tilawahPast.lastOrNull()?.let { changeTilawah(it, undo = true) } },
-                                { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } })
+                                { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } },
+                                category = tilawahCategory, onCategory = { tilawahCategory = it; if (tool == Tool.Erase) tool = Tool.Tap },
+                                marks = tilawahMarks.orEmpty(), dark = pal.dark)
                             else MushafDock(
                                 side = side, expanded = dockOpen, onExpanded = { dockOpen = it }, counts = counters(), type = type, tool = tool,
                                 canUndo = remember(tick) { session.canUndo }, canRedo = remember(tick) { session.canRedo }, pal = pal,

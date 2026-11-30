@@ -152,15 +152,15 @@ internal fun DkReadyPage(
                             if (bg != androidx.compose.ui.graphics.Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
                             if (corrections.isNotEmpty()) {
-                                val groups = listOf(corrections.any { it.category.major && !it.corrected }, corrections.any { !it.category.major && !it.corrected }, corrections.any { it.corrected })
-                                val colors = listOf(pal.mistake, if (pal.dark) androidx.compose.ui.graphics.Color(0xFFFFCC80) else androidx.compose.ui.graphics.Color(0xFF9A5B00), if (pal.dark) androidx.compose.ui.graphics.Color(0xFF81C784) else androidx.compose.ui.graphics.Color(0xFF237A37))
-                                val active = groups.indices.filter { groups[it] }
-                                val step = r.width / active.size.coerceAtLeast(1)
-                                active.forEachIndexed { index, group ->
+                                val open = corrections.filterNot { it.corrected }.map { it.category }.distinct()
+                                val colors = open.map { tilawahCategoryColor(it, pal.dark) }.toMutableList()
+                                if (corrections.any { it.corrected }) colors.add(if (pal.dark) androidx.compose.ui.graphics.Color(0xFF81C784) else androidx.compose.ui.graphics.Color(0xFF237A37))
+                                val step = r.width / colors.size.coerceAtLeast(1)
+                                colors.forEachIndexed { index, color ->
                                     val t = max(2f, r.height * .06f)
                                     val y = r.bottom - r.height * .08f
-                                    drawLine(colors[group], Offset(r.left + index * step, y), Offset(r.left + (index + 1) * step, y), strokeWidth = t,
-                                        pathEffect = if (group == 1) PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f)) else null)
+                                    drawLine(color, Offset(r.left + index * step, y), Offset(r.left + (index + 1) * step, y), strokeWidth = t,
+                                        pathEffect = if (open.getOrNull(index)?.major == false) PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f)) else null)
                                 }
                             }
                             if (mark != null) {

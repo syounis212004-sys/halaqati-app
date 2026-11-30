@@ -1,38 +1,72 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.quran.TilawahCategory
 import com.mohammedsamir.halaqati.quran.TilawahMark
+import com.mohammedsamir.halaqati.quran.TilawahMarks
+
+/** Shared course-only color semantics for toolbar and word overlays. */
+internal fun tilawahCategoryColor(category: TilawahCategory, dark: Boolean): Color = when (category) {
+    TilawahCategory.WORD -> if (dark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+    TilawahCategory.LETTER -> if (dark) Color(0xFFFFCC80) else Color(0xFF965300)
+    TilawahCategory.HARAKAH -> if (dark) Color(0xFFC9ADFF) else Color(0xFF6942B5)
+    else -> if (dark) Color(0xFF80CBC4) else Color(0xFF006B62)
+}
 
 @Composable
 internal fun TilawahMushafTools(
     side: Boolean, tool: Tool, busy: Boolean, canUndo: Boolean, canRedo: Boolean,
     onTool: (Tool) -> Unit, onUndo: () -> Unit, onRedo: () -> Unit,
+    category: TilawahCategory, onCategory: (TilawahCategory) -> Unit,
+    marks: List<TilawahMark>, dark: Boolean,
 ) {
-    val content: @Composable () -> Unit = {
-        TextButton(onClick = { onTool(Tool.Tap) }, enabled = !busy) { Text(if (tool == Tool.Tap) "✓ كلمة" else "كلمة") }
-        TextButton(onClick = { onTool(Tool.Highlight) }, enabled = !busy) { Text(if (tool == Tool.Highlight) "✓ نطاق" else "نطاق") }
-        TextButton(onClick = { onTool(Tool.Erase) }, enabled = !busy) { Text(if (tool == Tool.Erase) "✓ محو" else "محو") }
-        TextButton(onClick = onUndo, enabled = !busy && canUndo) { Text("تراجع") }
-        TextButton(onClick = onRedo, enabled = !busy && canRedo) { Text("إعادة") }
+    val categories = TilawahCategory.entries.filter { it.major }
+    val categoryCell: @Composable (TilawahCategory, Modifier) -> Unit = { item, modifier ->
+        val color = tilawahCategoryColor(item, dark)
+        FilterChip(
+            selected = category == item && tool != Tool.Erase, onClick = { onCategory(item) }, enabled = !busy,
+            modifier = modifier.heightIn(min = 48.dp),
+            label = { Text("${item.label} · ${TilawahMarks.count(marks, item)}", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) },
+            leadingIcon = { Box(Modifier.size(8.dp).background(color, CircleShape)) },
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = color.copy(alpha = .16f), selectedLabelColor = color),
+        )
     }
-    if (side) Column(Modifier.width(92.dp).verticalScroll(rememberScrollState())) { content() }
-    else Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = { onTool(Tool.Tap) }, enabled = !busy) { Text(if (tool == Tool.Tap) "✓ كلمة" else "كلمة") }
-            TextButton(onClick = { onTool(Tool.Highlight) }, enabled = !busy) { Text(if (tool == Tool.Highlight) "✓ نطاق" else "نطاق") }
-            TextButton(onClick = { onTool(Tool.Erase) }, enabled = !busy) { Text(if (tool == Tool.Erase) "✓ محو" else "محو") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(onClick = onUndo, enabled = !busy && canUndo) { Text("تراجع") }
-            TextButton(onClick = onRedo, enabled = !busy && canRedo) { Text("إعادة") }
+    val toolCell: @Composable (Tool, String, Modifier) -> Unit = { value, label, modifier ->
+        FilterChip(selected = tool == value, onClick = { onTool(value) }, enabled = !busy, modifier = modifier.heightIn(min = 48.dp),
+            label = { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) })
+    }
+    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+        if (side) Column(Modifier.width(112.dp).verticalScroll(rememberScrollState()).padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            categories.forEach { categoryCell(it, Modifier.fillMaxWidth()) }
+            HorizontalDivider()
+            toolCell(Tool.Tap, "كلمة", Modifier.fillMaxWidth())
+            toolCell(Tool.Highlight, "نطاق", Modifier.fillMaxWidth())
+            toolCell(Tool.Erase, "محو", Modifier.fillMaxWidth())
+            TextButton(onClick = onUndo, enabled = !busy && canUndo, modifier = Modifier.fillMaxWidth()) { Text("تراجع") }
+            TextButton(onClick = onRedo, enabled = !busy && canRedo, modifier = Modifier.fillMaxWidth()) { Text("إعادة") }
+        } else Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                categories.forEach { categoryCell(it, Modifier.weight(1f)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                toolCell(Tool.Tap, "لمس", Modifier.weight(1f))
+                toolCell(Tool.Highlight, "نطاق", Modifier.weight(1f))
+                toolCell(Tool.Erase, "محو", Modifier.weight(1f))
+                TextButton(onClick = onUndo, enabled = !busy && canUndo, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("تراجع", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                TextButton(onClick = onRedo, enabled = !busy && canRedo, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("إعادة", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+            Text("المس لتسجيل الخطأ · اضغط مطولًا للتفاصيل", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }
@@ -45,6 +79,7 @@ internal fun TilawahWordEditor(
 ) {
     var note by remember(ids) { mutableStateOf("") }
     var subtype by remember(ids) { mutableStateOf("") }
+    var details by remember(ids) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (ids.size == 1) "تحديد موضع الخطأ" else "تحديد ${ids.size} كلمة") },
@@ -52,15 +87,18 @@ internal fun TilawahWordEditor(
             Column(Modifier.heightIn(max = 410.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("كل ضغطة تسجّل تكرارًا واحدًا لكل كلمة محددة.", style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                OutlinedTextField(value = subtype, onValueChange = { subtype = it.take(80) }, label = { Text("التصنيف الفرعي (اختياري)") }, modifier = Modifier.fillMaxWidth(), enabled = !busy, singleLine = true)
-                OutlinedTextField(value = note, onValueChange = { note = it.take(500) }, label = { Text("ملاحظة (اختياري)") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-                listOf(true, false).forEach { major ->
-                    Text(if (major) "لحن جلي" else "لحن خفي", fontWeight = FontWeight.Bold)
-                    TilawahCategory.entries.filter { it.major == major }.forEach { category ->
-                        TextButton(onClick = { onAdd(category, note, subtype) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                            Text("+ ${category.label}")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TilawahCategory.entries.filter { it.major }.forEach { category ->
+                        FilledTonalButton(onClick = { onAdd(category, note, subtype) }, enabled = !busy, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
+                            Text("+ ${category.label}", maxLines = 1, softWrap = false)
                         }
                     }
+                }
+                TextButton(onClick = { details = !details }) { Text(if (details) "إخفاء التفاصيل" else "إضافة تصنيف أو ملاحظة") }
+                if (details) {
+                    OutlinedTextField(value = subtype, onValueChange = { subtype = it.take(80) }, label = { Text("التصنيف الفرعي") }, modifier = Modifier.fillMaxWidth(), enabled = !busy, singleLine = true)
+                    OutlinedTextField(value = note, onValueChange = { note = it.take(500) }, label = { Text("ملاحظة") }, modifier = Modifier.fillMaxWidth(), enabled = !busy)
                 }
                 val selected = marks.filter { it.wordId in ids }
                 if (selected.isNotEmpty()) {

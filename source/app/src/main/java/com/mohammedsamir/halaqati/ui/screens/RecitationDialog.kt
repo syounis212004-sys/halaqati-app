@@ -605,8 +605,9 @@ internal fun RecitationDialog(
                 OutlinedButton(
                     onClick = { closeKeepingDraft() },
                     enabled = !saving,
-                    modifier = Modifier.weight(.8f).heightIn(min = 52.dp),
-                ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء") }
+                    modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else .8f).heightIn(min = 52.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
                 Button(
                     enabled = !saving && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
                     modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
@@ -884,13 +885,15 @@ private fun TilawahAssessmentCard(
             } else {
                 Text("أخطاء اللحن الجلي (علامات المصحف + الإضافات اليدوية)", style = MaterialTheme.typography.labelLarge)
                 if (tilawahMarks.isNotEmpty()) Text("على المصحف: ${tilawahMarks.size} علامة · اللحن الخفي: $markedMinorCount. العدادات أدناه تضيف أخطاء غير معلّمة فقط.", style = MaterialTheme.typography.bodySmall)
-                ResponsiveChipGrid(items = listOf("word", "letter", "harakah"), minItemWidth = 104.dp, maxColumns = 3) { key, itemModifier ->
-                    Box(itemModifier.fillMaxWidth()) {
-                        when (key) {
-                            "word" -> RecitationCounter("الكلمات", totalJaliWords, { jaliWords = (jaliWords - 1).coerceAtLeast(0) }, { if (jaliWords < Int.MAX_VALUE) jaliWords++ })
-                            "letter" -> RecitationCounter("الحروف", totalJaliLetters, { jaliLetters = (jaliLetters - 1).coerceAtLeast(0) }, { if (jaliLetters < Int.MAX_VALUE) jaliLetters++ })
-                            else -> RecitationCounter("الحركات", totalJaliHarakat, { jaliHarakat = (jaliHarakat - 1).coerceAtLeast(0) }, { if (jaliHarakat < Int.MAX_VALUE) jaliHarakat++ })
-                        }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        CompactTilawahCounter("الكلمات", totalJaliWords, jaliWords > 0, { jaliWords = (jaliWords - 1).coerceAtLeast(0) }, { if (jaliWords < Int.MAX_VALUE) jaliWords++ })
+                    }
+                    Box(Modifier.weight(1f)) {
+                        CompactTilawahCounter("الحروف", totalJaliLetters, jaliLetters > 0, { jaliLetters = (jaliLetters - 1).coerceAtLeast(0) }, { if (jaliLetters < Int.MAX_VALUE) jaliLetters++ })
+                    }
+                    Box(Modifier.weight(1f)) {
+                        CompactTilawahCounter("الحركات", totalJaliHarakat, jaliHarakat > 0, { jaliHarakat = (jaliHarakat - 1).coerceAtLeast(0) }, { if (jaliHarakat < Int.MAX_VALUE) jaliHarakat++ })
                     }
                 }
                 TilawahRatingRow("المخارج والصفات", makharijRating) { makharijRating = it }
@@ -981,3 +984,21 @@ private fun initialRecitationActivity(existing: RecitationRow?, student: Student
 
 private fun initialTilawahRating(assessment: JSONObject?, key: String): Int =
     assessment?.optInt(key, 5)?.coerceIn(1, 5) ?: 5
+
+@Composable
+internal fun CompactTilawahCounter(label: String, value: Int, canDecrease: Boolean, decrement: () -> Unit, increment: () -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+            Text(value.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = decrement, enabled = canDecrease, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(Icons.Default.Remove, contentDescription = "إنقاص $label", tint = if (canDecrease) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f))
+                }
+                FilledTonalIconButton(onClick = increment, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(Icons.Default.Add, contentDescription = "زيادة $label")
+                }
+            }
+        }
+    }
+}

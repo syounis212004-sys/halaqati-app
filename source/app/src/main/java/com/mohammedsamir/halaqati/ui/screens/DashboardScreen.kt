@@ -61,7 +61,8 @@ fun DashboardScreen(
     val compactHome = uiPrefs.homeStyle == com.mohammedsamir.halaqati.data.HomeStyle.COMPACT
     // RC27.10: work mode - a program has no smart plans, so plan cards / plan follow-up are hidden there.
     val workKind = com.mohammedsamir.halaqati.ui.components.rememberWorkKind()
-    val showPlans = com.mohammedsamir.halaqati.plans.WorkModeRules.showSmartPlans(workKind)
+    val showPlans = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN ||
+        com.mohammedsamir.halaqati.plans.WorkModeRules.showSmartPlans(workKind)
     if (!showPlans) {
         ProgramDailyScreen(p, sync, navigate)
         return
