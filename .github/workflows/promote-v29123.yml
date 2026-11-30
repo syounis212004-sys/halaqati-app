@@ -1,0 +1,80 @@
+name: Promote verified Halaqati 2.91.23 without rebuilding
+on:
+  push:
+    branches: [release/v29123-promotion]
+    paths: ['.github/workflows/promote-v29123.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: promote-halaqati-v29123
+  cancel-in-progress: false
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERIFIED_RUN: '46406557777'
+      VERIFIED_SHA: '6cf326ef90b6d411337debd4c76c43dccb77a030'
+      ARTIFACT_ID: '15374868710'
+      ARTIFACT_SHA: 'f0e264f4d8af21d5ce09f0c4656661ee11fed7f9e171d787d732d31c9a14f5f0'
+      APK_SHA: '7696bca0e4bffe0ecfc1bbc15a6a1a7ce34c4d92c4964fdec30e926b6e8f78de'
+    steps:
+      - name: Verify completed original run and signed artifact identity
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs?per_page=100" > jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open('run.json'))
+          assert r['head_sha']==os.environ['VERIFIED_SHA'] and r['status']=='completed' and r['conclusion']=='success'
+          j=json.load(open('jobs.json'))
+          assert j['total_count']==18 and len(j['jobs'])==18 and all(x['conclusion']=='success' for x in j['jobs'])
+          a=json.load(open('artifact.json'))
+          assert not a['expired'] and a['name']=='halaqati-v29123-signed'
+          assert a['workflow_run']['head_sha']==os.environ['VERIFIED_SHA'] and str(a['workflow_run']['id'])==os.environ['VERIFIED_RUN']
+          assert a['digest']=='sha256:'+os.environ['ARTIFACT_SHA']
+          PY
+      - name: Download and verify existing signed artifact
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > signed.zip
+          echo "$ARTIFACT_SHA  signed.zip" | sha256sum -c -
+          unzip -q signed.zip -d verified
+          cd verified
+          sha256sum -c SHA256SUMS.txt
+          echo "$APK_SHA  Halaqati-v2.91.23-release.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import json, zipfile, hashlib, os
+          from pathlib import Path
+          a=Path('Halaqati-v2.91.23-release.apk').read_bytes()
+          raw=Path('version.json').read_bytes()
+          m=json.loads(raw)
+          assert m['versionName']=='2.91.23' and int(m['versionCode'])==29124 and m['mandatory'] is False and m['native'] is True
+          assert m['sha256']==hashlib.sha256(a).hexdigest()==os.environ['APK_SHA']
+          assert m['apkUrl']=='https://syounis212004-sys.github.io/halaqati-web/Halaqati-latest.apk'
+          with zipfile.ZipFile('Halaqati-v2.91.23-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==a and json.loads(z.read('version.json'))==m
+          PY
+      - name: Publish verified APK as a stable release
+        run: |
+          set -euo pipefail
+          cd verified
+          if ! gh release view v2.91.23 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v2.91.23 Halaqati-v2.91.23-release.apk Halaqati-v2.91.23-publish-update.zip version.json SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$VERIFIED_SHA" --title 'Halaqati v2.91.23' --notes 'تحسين تقييم التلاوة والمصحف التفاعلي للدورات، منع تكرار الأخطاء عند اللمس، فصل تصفية الجلسات، واستعادة الرصد عند إنهائها. تحديث اختياري. اجتازت النسخة جميع مراحل التحقق الثماني عشرة.' --latest
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v2.91.23" > release.json
+          python3 - <<'PY'
+          import json, os, hashlib
+          from pathlib import Path
+          r=json.load(open('release.json'))
+          assert r['target_commitish']==os.environ['VERIFIED_SHA'] and not r['draft'] and not r['prerelease']
+          a={x['name']:x['digest'] for x in r['assets']}
+          for name in ('Halaqati-v2.91.23-release.apk','Halaqati-v2.91.23-publish-update.zip','version.json','SHA256SUMS.txt'):
+              assert a[name]=='sha256:'+hashlib.sha256(Path(name).read_bytes()).hexdigest()
+          PY
