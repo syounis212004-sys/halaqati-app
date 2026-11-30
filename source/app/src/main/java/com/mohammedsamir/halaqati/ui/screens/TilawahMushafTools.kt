@@ -66,7 +66,7 @@ internal fun TilawahMushafTools(
                 TextButton(onClick = onUndo, enabled = !busy && canUndo, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("تراجع", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
                 TextButton(onClick = onRedo, enabled = !busy && canRedo, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("إعادة", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
             }
-            Text("المس لتسجيل الخطأ · اضغط مطولًا للتفاصيل", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text("المس لإضافة أو إزالة العلامة · مطولًا للتكرار والتفاصيل", style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }
@@ -75,7 +75,7 @@ internal fun TilawahMushafTools(
 internal fun TilawahWordEditor(
     ids: List<String>, marks: List<TilawahMark>, busy: Boolean, error: String?,
     onAdd: (TilawahCategory, String, String) -> Unit, onCorrect: (String) -> Unit,
-    onRemove: (String) -> Unit, onDismiss: () -> Unit,
+    onRemove: (String) -> Unit, onSetOccurrences: (String, Int) -> Unit, onDismiss: () -> Unit,
 ) {
     var note by remember(ids) { mutableStateOf("") }
     var subtype by remember(ids) { mutableStateOf("") }
@@ -85,7 +85,7 @@ internal fun TilawahWordEditor(
         title = { Text(if (ids.size == 1) "تحديد موضع الخطأ" else "تحديد ${ids.size} كلمة") },
         text = {
             Column(Modifier.heightIn(max = 410.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("كل ضغطة تسجّل تكرارًا واحدًا لكل كلمة محددة.", style = MaterialTheme.typography.bodySmall)
+                Text("سجّل خطأ إضافيًا هنا فقط إذا تكرر فعليًا أثناء القراءة.", style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TilawahCategory.entries.filter { it.major }.forEach { category ->
@@ -108,6 +108,10 @@ internal fun TilawahWordEditor(
                         Row {
                             TextButton(onClick = { onCorrect(mark.markId) }, enabled = !busy) { Text(if (mark.corrected) "إعادة فتح" else "تم التصحيح") }
                             TextButton(onClick = { onRemove(mark.markId) }, enabled = !busy) { Text("حذف") }
+                        }
+                        if (mark.occurrences > 1) Row {
+                            TextButton(onClick = { onSetOccurrences(mark.markId, mark.occurrences - 1) }, enabled = !busy) { Text("إنقاص تكرار") }
+                            TextButton(onClick = { onSetOccurrences(mark.markId, 1) }, enabled = !busy) { Text("اعتماد خطأ واحد") }
                         }
                     }
                 }

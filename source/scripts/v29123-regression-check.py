@@ -10,6 +10,9 @@ assert 'حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false' in
 assert 'if (adminScope) adminSessionScope = id else' in c
 assert 'UserRole.ADMIN ||' in d
 assert 'applyTilawah(listOf(id), pg)' in m and 'else MushafDock(' in m
+assert 'Tool.Tap -> TilawahMarks.toggleWord(' in m
+assert 'Tool.Highlight -> TilawahMarks.markSpan(' in m
+assert 'onSetOccurrences = ' in m
 assert 'rpcObject("rc_finish_session_v13"' in repo
 assert 'closeConfirm = true' in c and 'خروج مؤقت' in c
 print('2.91.23 screen separation and manual close contracts passed')

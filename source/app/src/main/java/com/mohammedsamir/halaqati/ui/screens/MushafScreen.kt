@@ -301,8 +301,12 @@ internal fun MushafScreenContent(
         if (allowed.isEmpty()) return
         try {
             val current = tilawahMarks.orEmpty()
-            changeTilawah(if (tool == Tool.Erase) TilawahMarks.eraseWords(current, allowed)
-                else TilawahMarks.add(current, allowed, pg, tilawahCategory, previousRefs = previousTilawahRefs))
+            val next = when (tool) {
+                Tool.Erase -> TilawahMarks.eraseWords(current, allowed)
+                Tool.Tap -> TilawahMarks.toggleWord(current, allowed.single(), pg, tilawahCategory, previousTilawahRefs)
+                Tool.Highlight -> TilawahMarks.markSpan(current, allowed, pg, tilawahCategory, previousTilawahRefs)
+            }
+            changeTilawah(next)
         } catch (e: IllegalArgumentException) {
             tilawahError = e.message ?: "تعذر إضافة العلامة"
         }
@@ -484,6 +488,7 @@ internal fun MushafScreenContent(
                 catch (e: IllegalArgumentException) { tilawahError = e.message ?: "تعذر إضافة العلامة" }
             },
             onCorrect = { changeTilawah(TilawahMarks.correct(tilawahMarks.orEmpty(), it)) },
+            onSetOccurrences = { id, count -> changeTilawah(TilawahMarks.setOccurrences(tilawahMarks.orEmpty(), id, count)) },
             onRemove = { changeTilawah(TilawahMarks.remove(tilawahMarks.orEmpty(), it)) },
             onDismiss = { if (!tilawahBusy) tilawahSelection = null })
     }

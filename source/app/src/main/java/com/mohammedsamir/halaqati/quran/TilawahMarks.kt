@@ -43,6 +43,33 @@ object TilawahMarks {
         return next.values.toList()
     }
 
+    /** Direct touch matches the memorization viewer: one category per position toggles, never repeats. */
+    fun toggleWord(current: List<TilawahMark>, id: String, page: Int, category: TilawahCategory,
+                   previousRefs: Map<String, String> = emptyMap()): List<TilawahMark> {
+        val existing = current.firstOrNull { it.wordId == id && it.category == category }
+        if (existing == null) return add(current, listOf(id), page, category, previousRefs = previousRefs)
+        require(existing.page == page) { "موضع العلامة غير متطابق" }
+        return remove(current, existing.markId)
+    }
+
+    /** As in the memorization viewer, selecting an existing span again is a no-op. */
+    fun markSpan(current: List<TilawahMark>, ids: List<String>, page: Int, category: TilawahCategory,
+                 previousRefs: Map<String, String> = emptyMap()): List<TilawahMark> {
+        val byId = current.associateBy { it.markId }
+        val missing = ids.distinct().filter { id ->
+            val old = byId["$id:${category.key}"]
+            require(old == null || old.page == page) { "موضع العلامة غير متطابق" }
+            old == null
+        }
+        return if (missing.isEmpty()) current else add(current, missing, page, category, previousRefs = previousRefs)
+    }
+
+    /** Deliberate count repair, retaining note, correction status and prior-record reference. */
+    fun setOccurrences(current: List<TilawahMark>, id: String, count: Int): List<TilawahMark> {
+        require(count in 1..99)
+        return current.map { if (it.markId == id) it.copy(occurrences = count) else it }
+    }
+
     /** Follow-up success without inventing an error in the new session. Stored separately from current marks. */
     fun previousRefs(recordId: String, previous: List<TilawahMark>): Map<String, String> =
         previous.filterNot { it.corrected }.associate { it.markId to "$recordId:${it.markId}" }

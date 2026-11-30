@@ -117,6 +117,28 @@ class OnboardingDeviceTest {
             harakah.performClick().assertIsSelected()
             letter.assertIsNotSelected()
             word.performClick().assertIsSelected()
+
+            val page = compose.onNodeWithContentDescription("صفحة ١")
+            val bounds = page.fetchSemanticsNode().boundsInRoot
+            val context = compose.activity
+            val data = com.mohammedsamir.halaqati.quran.dk.DkPack.data(context)
+            val dk = data.loadPage(1)
+            val ids = com.mohammedsamir.halaqati.quran.dk.DkPack.idsOf(context, 1)
+            val pitch = bounds.height / dk.lines.size
+            val rects = com.mohammedsamir.halaqati.quran.dk.DkRender.rectsById(ids,
+                com.mohammedsamir.halaqati.quran.dk.DkRender.wordRects(dk, bounds.width.toInt().toFloat(), pitch))
+            val rect = rects.entries.first { (id, rect) -> !id.endsWith(":end") && rect.right > rect.left && rect.bottom > rect.top }.value
+            val point = androidx.compose.ui.geometry.Offset((rect.left + rect.right) / 2f, (rect.top + rect.bottom) / 2f)
+            repeat(3) {
+                page.performTouchInput { click(point) }
+                compose.onNodeWithText("كلمة · 1").assertIsDisplayed()
+                page.performTouchInput { click(point) }
+                compose.onNodeWithText("كلمة · 0").assertIsDisplayed()
+            }
+            compose.onNodeWithText("تراجع").performClick()
+            compose.onNodeWithText("كلمة · 1").assertIsDisplayed()
+            compose.onNodeWithText("إعادة").performClick()
+            compose.onNodeWithText("كلمة · 0").assertIsDisplayed()
         } else compose.onNodeWithContentDescription("تلقين، العدد 0").assertIsDisplayed()
         compose.onNodeWithContentDescription("إغلاق المصحف").performClick()
         compose.onNodeWithText("التسميع والتلاوة والتجويد").assertExists()
