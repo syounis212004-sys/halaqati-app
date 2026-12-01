@@ -2306,16 +2306,16 @@ private fun SessionRosterScreen(
     var planSnapshotsByStudent by remember { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var blockedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var track by remember { mutableStateOf("all") }
-    var statusFilter by remember { mutableStateOf("all") }
-    var sortMode by remember { mutableStateOf("priority") }
-    var query by remember { mutableStateOf("") }
+    var track by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("all") }
+    var statusFilter by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("all") }
+    var sortMode by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("priority") }
+    var query by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var closeConfirm by remember { mutableStateOf(false) }
     var transitionTarget by remember(session.id) { mutableStateOf<String?>(null) }
     var transitioning by remember(session.id) { mutableStateOf(false) }
-    var expandedStudentId by remember { mutableStateOf<String?>(null) }
+    var expandedStudentId by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf<String?>(null) }
     var sessionFiltersOpen by remember { mutableStateOf(false) }
     var deleteRecitationTarget by remember { mutableStateOf<Pair<Student, RecitationRow>?>(null) }
     var hiddenRecitationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2708,6 +2708,17 @@ private fun SessionRosterScreen(
                 }
             }
 
+            if (educational && editable && educationReady && !transitioning) {
+                val candidates = EducationScoreRules.bulkCandidates(attendance.mapValues { it.value.status }, educationScores)
+                    .intersect(filtered.map { it.id }.toSet())
+                if (candidates.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { bulkEducationIds = candidates; bulkEducationScore = null },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp),
+                    ) { Text("تقييم الحاضرين غير المقيّمين (${candidates.size})") }
+                }
+            }
+
             // RC40: the global sync banner already reports waiting operations; only blocked ones need a notice here.
             if (blockedStudents.isNotEmpty()) {
                 StateNotice(
@@ -3079,10 +3090,10 @@ private fun SessionRosterScreen(
             title = { Text(if (target == "closed") "إنهاء الجلسة" else "بدء الجلسة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (target == "closed") "سيُرصد غير المسجلين غيابًا، ويُسجل الحاضرون بلا تسميع «لم يُسمّع» في جلسات التسميع فقط. تحفظ الحالات الحالية، ويمكن تعديل الجلسة لاحقًا." else "ستصبح الجلسة قابلة لتسجيل الحضور والأنشطة مجددًا.")
+                    Text(if (target == "closed") "سيُرصد غير المسجلين بلا تسميع غيابًا، ويُسجل الحاضرون بلا تسميع «لم يُسمّع» في جلسات التسميع فقط. تحفظ الحالات الحالية، ويمكن تعديل الجلسة لاحقًا." else "ستصبح الجلسة قابلة لتسجيل الحضور والأنشطة مجددًا.")
                     if (target == "closed") {
-                        val absent = students.count { stateFor(it) == SessionWorkflowRules.StudentState.UNMARKED }
-                        val missing = if (usesRecitation) students.count { stateFor(it) in setOf(SessionWorkflowRules.StudentState.PRESENT, SessionWorkflowRules.StudentState.LATE) } else 0
+                        val absent = students.count { stateFor(it) == SessionWorkflowRules.StudentState.UNMARKED && recitations[it.id].orEmpty().none { row -> row.id !in hiddenRecitationIds } }
+                        val missing = if (usesRecitation) students.count { attendance[it.id]?.status in setOf("present", "late") && recitations[it.id].orEmpty().none { row -> row.id !in hiddenRecitationIds } } else 0
                         Text("المتوقع حسب القائمة الحالية: $absent غائب · $missing بلا تسميع. يعتمد الخادم أحدث السجلات.")
                         SessionSummaryStrip(summary = sessionSummary, programSession = isProgramSession, educational = educational)
                     }
@@ -3806,12 +3817,26 @@ private fun attendanceStatusAr(status: String?): String = when (status) {
     else -> "لم يُرصد بعد"
 }
 
-private data class QuickMemorizationEntry(val student: Student, val snapshot: PlanSnapshot?)
+private data class QuickMemorizationEntry(val student: Student, val snapshot: PlanSnapshot?, val ambiguous: Boolean = false)
+private fun quickEntryKey(entry: QuickMemorizationEntry, date: String): String {
+    val a = entry.snapshot?.progress?.assignment
+    return listOf(entry.student.id, entry.snapshot?.plan?.id, entry.snapshot?.phase?.id, date, a?.kind, a?.startPage, a?.endPage, a?.pages, a?.lineKeys).joinToString("|")
+}
+
+private fun resolvePlanSession(student: Student, snapshot: PlanSnapshot?, date: String): SessionRow {
+    val repo = AppGraph.repo
+    val h = snapshot?.plan?.halaqaId?.takeIf { it.isNotBlank() } ?: student.halaqaId ?: error("الطالب غير مرتبط بحلقة")
+    require(h == student.halaqaId || h in repo.activeSecondaryHalaqaIds(student.id)) { "الخطة لا تتبع عضوية الطالب" }
+    repo.smartPlanIneligibleHalaqaIds()
+    require(repo.isSmartPlanEligible(h)) { "هذا النشاط ليس حلقة حفظ" }
+    val session = repo.ensureTodaySession(h, date, snapshot?.progress?.assignment?.kind ?: "hifz")
+    require(session.halaqaId == h && session.date == date && session.type == SessionWorkflowRules.sessionTypeForAssignment(snapshot?.progress?.assignment?.kind ?: "hifz")) { "الجلسة لا تطابق الخطة" }
+    return session
+}
 private data class QuickUndoToken(
-    val sessionId: String,
-    val studentId: String,
-    val recitationId: String?,
-    val studentIndex: Int,
+    val receipt: com.mohammedsamir.halaqati.data.HalaqatiRepository.QuickSaveReceipt,
+    val track: String,
+    val entryKey: String,
     val studentName: String,
 )
 
@@ -3819,8 +3844,10 @@ private data class QuickUndoToken(
 fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<QuickMemorizationEntry>>(emptyList()) }
-    var index by remember { mutableIntStateOf(0) }
-    var track by remember { mutableStateOf("general_hifz") }
+    val owner = AppGraph.repo.currentUserId()
+    var selectedStudentId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    var track by rememberSaveable(owner) { mutableStateOf("general_hifz") }
+    var completed by remember(owner) { mutableStateOf<Set<String>>(emptySet()) }
     var attendance by remember { mutableStateOf("present") }
     var mistakes by remember { mutableIntStateOf(0) }
     var prompts by remember { mutableIntStateOf(0) }
@@ -3832,15 +3859,26 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
     var fullRecitation by remember { mutableStateOf<Pair<QuickMemorizationEntry, SessionRow>?>(null) }
 
     suspend fun reload(force: Boolean = false) {
+        if (saving || undoing || fullRecitation != null) return
         loading = true
         try {
             val loaded = withContext(Dispatchers.IO) {
                 val students = AppGraph.repo.students(forceRefresh = force).filter { it.status == "active" }
                 val snapshots = AppGraph.repo.planSnapshots(LocalDate.now(), forceRefresh = force).groupBy { it.student.id }
-                students.map { QuickMemorizationEntry(it, snapshots[it.id]?.firstOrNull()) }
+                val memberships = AppGraph.repo.studentHalaqaMemberships()
+                val secondary = (0 until memberships.length()).mapNotNull { memberships.optJSONObject(it) }
+                    .filter { it.optString("status", "active") == "active" }
+                    .groupBy { it.optString("student_id") }
+                AppGraph.repo.smartPlanIneligibleHalaqaIds()
+                students.map { student ->
+                    val allowed = secondary[student.id].orEmpty().map { it.optString("halaqa_id") }.toSet() + listOfNotNull(student.halaqaId)
+                    val candidates = snapshots[student.id].orEmpty().filter { it.plan.halaqaId in allowed && AppGraph.repo.isSmartPlanEligible(it.plan.halaqaId) }
+                    QuickMemorizationEntry(student, candidates.singleOrNull(), candidates.size > 1)
+                }
             }
             entries = loaded
-            index = index.coerceIn(0, (loaded.count { it.student.track == track } - 1).coerceAtLeast(0))
+            val inTrack = loaded.filter { it.student.track == track }
+            if (inTrack.none { it.student.id == selectedStudentId }) selectedStudentId = inTrack.firstOrNull()?.student?.id
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -3851,7 +3889,11 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
 
     LaunchedEffect(Unit) { reload() }
     val visible = entries.filter { it.student.track == track }
+    val index = visible.indexOfFirst { it.student.id == selectedStudentId }.coerceAtLeast(0)
     val current = visible.getOrNull(index)
+    val date = LocalDate.now(GazaTime.zone).toString()
+    val entryKey = current?.let { quickEntryKey(it, date) }
+    val busy = saving || undoing || loading || fullRecitation != null
     val snapshot = current?.snapshot
     val assignment = snapshot?.progress?.assignment
     val duty = when {
@@ -3862,29 +3904,21 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
 
     fun resetAndMove(delta: Int) {
         mistakes = 0; prompts = 0; attendance = "present"
-        index = (index + delta).coerceIn(0, (visible.size - 1).coerceAtLeast(0))
+        selectedStudentId = visible.getOrNull((index + delta).coerceIn(0, (visible.size - 1).coerceAtLeast(0)))?.student?.id
     }
 
-    fun ensureSession(entry: QuickMemorizationEntry, done: (SessionRow) -> Unit) {
-        scope.launch {
-            try {
-                val a = entry.snapshot?.progress?.assignment
-                val h = entry.student.halaqaId ?: entry.snapshot?.plan?.halaqaId ?: error("الطالب غير مرتبط بحلقة")
-                val session = withContext(Dispatchers.IO) {
-                    AppGraph.repo.ensureTodaySession(h, LocalDate.now().toString(), a?.kind ?: "hifz")
-                }
-                done(session)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) { message = e.message ?: "تعذر فتح جلسة اليوم" }
-        }
+    fun changeTrack(next: String) {
+        if (busy || next == track) return
+        track = next
+        selectedStudentId = entries.firstOrNull { it.student.track == next }?.student?.id
+        mistakes = 0; prompts = 0; attendance = "present"
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("التحفيظ السريع", onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
+        AppTopBar("التحفيظ السريع", onRefresh = { if (!busy) { scope.launch { reload(true) }; onRefresh() } }, pending = pending)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProFilterChip(track == "general_hifz", { track = "general_hifz"; index = 0 }, "الحفظ العام", Modifier.weight(1f))
-            ProFilterChip(track == "tathbit", { track = "tathbit"; index = 0 }, "التثبيت", Modifier.weight(1f))
+            ProFilterChip(track == "general_hifz", { changeTrack("general_hifz") }, "الحفظ العام", Modifier.weight(1f))
+            ProFilterChip(track == "tathbit", { changeTrack("tathbit") }, "التثبيت", Modifier.weight(1f))
         }
         if (loading) {
             LoadingSkeleton(rows = 3, modifier = Modifier.padding(16.dp))
@@ -3909,30 +3943,34 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { attendance = "present" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (attendance == "present") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)) { Text("✓ حاضر") }
-                    Button(onClick = { attendance = "absent" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (attendance == "absent") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceVariant)) { Text("غائب") }
-                    OutlinedButton(onClick = { attendance = "excused" }, modifier = Modifier.weight(1f)) { Text("بعذر") }
+                    Button(onClick = { attendance = "present" }, enabled = !busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (attendance == "present") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)) { Text("✓ حاضر") }
+                    Button(onClick = { attendance = "absent" }, enabled = !busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (attendance == "absent") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceVariant)) { Text("غائب") }
+                    OutlinedButton(onClick = { attendance = "excused" }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("بعذر") }
                 }
                 if (attendance == "present") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickCounter("الأخطاء", mistakes, { mistakes = (mistakes - 1).coerceAtLeast(0) }, { mistakes += 1 }, Modifier.weight(1f))
-                        QuickCounter("التلقين", prompts, { prompts = (prompts - 1).coerceAtLeast(0) }, { prompts += 1 }, Modifier.weight(1f))
+                        QuickCounter("الأخطاء", mistakes, { mistakes = (mistakes - 1).coerceAtLeast(0) }, { mistakes += 1 }, Modifier.weight(1f), enabled = !busy)
+                        QuickCounter("التلقين", prompts, { prompts = (prompts - 1).coerceAtLeast(0) }, { prompts += 1 }, Modifier.weight(1f), enabled = !busy)
                     }
                 } else {
                     StateNotice(if (attendance == "excused") "سيُسجل غياب بعذر وتعيد الخطة توزيع الورد." else "سيُسجل غياب بدون عذر وتعيد الخطة توزيع الورد.", "warning")
                 }
+                if (current.ambiguous) StateNotice("توجد أكثر من خطة مناسبة؛ اختر الخطة من شاشة الخطط الذكية.", "warning")
+                if (entryKey in completed) StateNotice("تم رصد هذا الورد. للتسميع الإضافي استخدم النموذج الكامل.", "success")
                 message?.let { StateNotice(it, if (it.startsWith("تم")) "success" else "error") }
                 undoToken?.let { token ->
                     OutlinedButton(
                         onClick = {
-                            if (!undoing) scope.launch {
+                            if (!busy) scope.launch {
                                 undoing = true
                                 try {
                                     val undone = withContext(Dispatchers.IO) {
-                                        AppGraph.repo.undoPendingQuickSave(token.sessionId, token.studentId, token.recitationId)
+                                        AppGraph.repo.undoPendingQuickSave(token.receipt)
                                     }
                                     if (undone) {
-                                        index = token.studentIndex.coerceIn(0, (visible.size - 1).coerceAtLeast(0))
+                                        track = token.track
+                                        selectedStudentId = token.receipt.studentId
+                                        completed = completed - token.entryKey
                                         mistakes = 0; prompts = 0; attendance = "present"
                                         message = "تم التراجع عن آخر حفظ للطالب ${token.studentName}"
                                         onRefresh()
@@ -3940,69 +3978,87 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
                                         message = "تعذر التراجع الفوري لأن المزامنة بدأت؛ استخدم نموذج الجلسة الكامل للتعديل"
                                     }
                                     undoToken = null
-                                } finally { undoing = false }
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { message = e.message ?: "تعذر التراجع" }
+                                finally { undoing = false }
                             }
                         },
-                        enabled = !saving && !undoing,
+                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(if (undoing) "جارٍ التراجع…" else "↶ تراجع عن آخر حفظ") }
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { resetAndMove(-1) }, enabled = index > 0 && !saving, modifier = Modifier.weight(.8f).heightIn(min = 52.dp)) { Text("السابق") }
+                    OutlinedButton(onClick = { resetAndMove(-1) }, enabled = index > 0 && !busy, modifier = Modifier.weight(.8f).heightIn(min = 52.dp)) { Text("السابق") }
                     Button(
                         onClick = {
+                            if (busy || current.ambiguous || entryKey == null || entryKey in completed) return@Button
                             val entry = current
+                            val savedKey = entryKey
+                            val savedTrack = track
+                            val savedAttendance = attendance
+                            val savedMistakes = mistakes
+                            val savedPrompts = prompts
+                            val clientId = java.util.UUID.randomUUID().toString()
                             saving = true
-                            ensureSession(entry) { session ->
-                                scope.launch {
-                                    try {
-                                        val savedIndex = index
-                                        val savedAttendance = attendance
-                                        val recitationId = withContext(Dispatchers.IO) {
-                                            AppGraph.repo.saveAttendance(session.id, entry.student.id, savedAttendance, if (savedAttendance == "excused") "غياب بعذر" else "", 0)
-                                            if (savedAttendance == "present") {
-                                                val snap = entry.snapshot ?: error("لا توجد خطة ذكية للطالب")
-                                                val a = snap.progress.assignment
-                                                require(a.pages > .001) { "لا يوجد مقرر ذكي قابل للتسجيل الآن" }
-                                                val safety = SafetyScoring.calculate(a.pages, mistakes, prompts)
-                                                AppGraph.repo.saveRecitation(RecitationDraft(
-                                                    studentId = entry.student.id,
-                                                    sessionId = session.id,
-                                                    activityType = com.mohammedsamir.halaqati.data.TrackActivityPolicy.quickSaveActivity(entry.student.track, a.kind, session.type),
-                                                    startPage = a.startPage,
-                                                    endPage = a.endPage,
-                                                    pages = a.pages,
-                                                    mistakes = mistakes,
-                                                    prompts = prompts,
-                                                    evaluation = SafetyScoring.inferredEvaluation(safety, true),
-                                                    smartPlanId = snap.plan.id,
-                                                    smartPlanPhaseId = snap.phase?.id,
-                                                    smartPlanType = snap.plan.type,
-                                                    smartPlanDate = snap.nextDuty?.date?.takeIf { (assignment?.pages ?: 0.0) <= .001 }?.toString() ?: LocalDate.now().toString(),
-                                                    qcfLineKeys = a.lineKeys,
-                                                ))
-                                            } else null
+                            scope.launch {
+                                try {
+                                    val receipt = withContext(Dispatchers.IO) {
+                                        check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب" }
+                                        val snap = entry.snapshot
+                                        val a = snap?.progress?.assignment
+                                        if (savedAttendance == "present") {
+                                            require(snap != null && a != null && a.pages > .001) { "لا يوجد مقرر ذكي قابل للتسجيل الآن" }
                                         }
-                                        undoToken = QuickUndoToken(session.id, entry.student.id, recitationId, savedIndex, entry.student.fullName)
-                                        message = if (savedAttendance == "present") "تم حفظ التسميع محليًا" else "تم حفظ الغياب محليًا"
-                                        com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.saved()
-                                        resetAndMove(1)
-                                        onRefresh()
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) { message = e.message ?: "تعذر الحفظ" }
-                                    finally { saving = false }
-                                }
+                                        val session = resolvePlanSession(entry.student, snap, date)
+                                        val draft = if (savedAttendance == "present" && snap != null && a != null) {
+                                            val safety = SafetyScoring.calculate(a.pages, savedMistakes, savedPrompts)
+                                            RecitationDraft(
+                                                clientId = clientId,
+                                                studentId = entry.student.id,
+                                                sessionId = session.id,
+                                                activityType = com.mohammedsamir.halaqati.data.TrackActivityPolicy.quickSaveActivity(entry.student.track, a.kind, session.type),
+                                                startPage = a.startPage, endPage = a.endPage, pages = a.pages,
+                                                mistakes = savedMistakes, prompts = savedPrompts,
+                                                evaluation = SafetyScoring.inferredEvaluation(safety, true),
+                                                smartPlanId = snap.plan.id, smartPlanPhaseId = snap.phase?.id,
+                                                smartPlanType = snap.plan.type, smartPlanDate = date,
+                                                qcfLineKeys = a.lineKeys,
+                                            )
+                                        } else null
+                                        AppGraph.repo.saveQuickMemorization(session.id, entry.student.id, savedAttendance, draft)
+                                    }
+                                    undoToken = QuickUndoToken(receipt, savedTrack, savedKey, entry.student.fullName)
+                                    completed = completed + savedKey
+                                    message = if (savedAttendance == "present") "تم حفظ التسميع محليًا" else "تم حفظ الغياب محليًا"
+                                    com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.saved()
+                                    resetAndMove(1)
+                                    onRefresh()
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { message = e.message ?: "تعذر الحفظ" }
+                                finally { saving = false }
                             }
                         },
-                        enabled = !saving && (attendance != "present" || (assignment?.pages ?: 0.0) > .001),
+                        enabled = !busy && !current.ambiguous && entryKey !in completed && (attendance != "present" || (assignment?.pages ?: 0.0) > .001),
                         modifier = Modifier.weight(1.5f).heightIn(min = 52.dp),
                     ) { Text(if (saving) "جارٍ الحفظ…" else if (attendance == "present") "✓ تمّ التسميع وحفظ" else "حفظ الغياب والتالي") }
-                    OutlinedButton(onClick = { resetAndMove(1) }, enabled = index < visible.lastIndex && !saving, modifier = Modifier.weight(.8f).heightIn(min = 52.dp)) { Text("التالي") }
+                    OutlinedButton(onClick = { resetAndMove(1) }, enabled = index < visible.lastIndex && !busy, modifier = Modifier.weight(.8f).heightIn(min = 52.dp)) { Text("التالي") }
                 }
                 OutlinedButton(
-                    onClick = { ensureSession(current) { fullRecitation = current to it } },
+                    onClick = {
+                        if (!busy && !current.ambiguous) {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val session = withContext(Dispatchers.IO) { resolvePlanSession(current.student, current.snapshot, date) }
+                                    fullRecitation = current to session
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { message = e.message ?: "تعذر فتح جلسة اليوم" }
+                                finally { saving = false }
+                            }
+                        }
+                    },
+                    enabled = !busy && !current.ambiguous,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("نموذج التسميع الكامل") }
             }
@@ -4015,7 +4071,7 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
             student = entry.student,
             session = session,
             close = { fullRecitation = null },
-            onSaved = { _ -> fullRecitation = null; scope.launch { reload(false) }; onRefresh() },
+            onSaved = { _ -> completed = completed + quickEntryKey(entry, session.date); fullRecitation = null; scope.launch { reload(false) }; onRefresh() },
             prefillStartPage = a?.startPage,
             prefillEndPage = a?.endPage,
             prefillPages = a?.pages?.takeIf { it > 0.0 },
@@ -4029,14 +4085,14 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
 }
 
 @Composable
-private fun QuickCounter(label: String, value: Int, minus: () -> Unit, plus: () -> Unit, modifier: Modifier = Modifier) {
+private fun QuickCounter(label: String, value: Int, minus: () -> Unit, plus: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(onClick = minus, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Remove, contentDescription = "إنقاص $label") }
+                IconButton(onClick = minus, enabled = enabled, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Remove, contentDescription = "إنقاص $label") }
                 Text(value.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.Bold)
-                IconButton(onClick = plus, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Add, contentDescription = "زيادة $label") }
+                IconButton(onClick = plus, enabled = enabled, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Add, contentDescription = "زيادة $label") }
             }
         }
     }
@@ -4330,11 +4386,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                         scope.launch {
                             try {
                                 val session = withContext(Dispatchers.IO) {
-                                    AppGraph.repo.ensureTodaySession(
-                                        halaqaId = snapshot.student.halaqaId ?: snapshot.plan.halaqaId,
-                                        date = LocalDate.now().toString(),
-                                        assignmentKind = assignment.kind,
-                                    )
+                                    resolvePlanSession(snapshot.student, snapshot, LocalDate.now(GazaTime.zone).toString())
                                 }
                                 planRecitation = snapshot to session
                                 message = null

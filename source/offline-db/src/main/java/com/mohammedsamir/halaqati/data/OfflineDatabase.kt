@@ -213,6 +213,19 @@ interface OutboxDao {
     /** RC31: creation time of the oldest change that is still waiting to be uploaded (null when nothing waits). */
     @Query("SELECT MIN(createdAt) FROM outbox WHERE ownerUserId=:owner AND state='pending'") fun oldestPendingAt(owner: String): Long?
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner ORDER BY CASE state WHEN 'conflict' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,id LIMIT :limit") fun snapshot(owner: String, limit: Int): List<OutboxEntity>
+    @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND dedupe=:dedupe LIMIT 1")
+    fun byDedupe(owner: String, dedupe: String): OutboxEntity?
+
+    /** Undo only the exact, never-attempted writes created by the operation. */
+    @Transaction
+    fun restoreQuickSave(owner: String, expected: List<OutboxEntity>, previous: List<OutboxEntity>): Boolean {
+        if (expected.isEmpty() || expected.map { it.dedupe }.distinct().size != expected.size) return false
+        if (expected.any { it.ownerUserId != owner || it.state != OutboxState.PENDING || it.attempts != 0 || byDedupe(owner, it.dedupe) != it }) return false
+        if (previous.any { it.ownerUserId != owner || expected.none { saved -> saved.dedupe == it.dedupe } }) return false
+        expected.forEach { delete(owner, it.id) }
+        previous.forEach { insert(it) }
+        return true
+    }
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND id=:id LIMIT 1") fun byId(owner: String, id: Long): OutboxEntity?
     @Query("DELETE FROM outbox WHERE ownerUserId=:owner AND id=:id") fun delete(owner: String, id: Long)
     @Query("UPDATE outbox SET attempts=attempts+1, lastError=:error WHERE ownerUserId=:owner AND id=:id") fun incrementAttempts(owner: String, id: Long, error: String)

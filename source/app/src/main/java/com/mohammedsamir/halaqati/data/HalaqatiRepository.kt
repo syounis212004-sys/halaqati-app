@@ -6333,7 +6333,9 @@ class HalaqatiRepository(
         return runCatching { offlineDb.students().byId(queueOwnerId(), studentId)?.asJson()?.optString("track_code") }.getOrNull()
     }
 
-    fun saveRecitationLocalFirst(draft: RecitationDraft): String {
+    fun saveRecitationLocalFirst(draft: RecitationDraft): String = saveRecitationNormalized(prepareRecitation(draft))
+
+    private fun prepareRecitation(draft: RecitationDraft): RecitationDraft {
         val localSession = currentUserId()?.let { cachedSessions(it, null, true) }?.firstOrNull { it.id == draft.sessionId }
         val program = localSession?.let { session ->
             session.type in setOf("tajweed", "tilawah") || run {
@@ -6348,7 +6350,7 @@ class HalaqatiRepository(
         } else {
             draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), activity))
         }
-        return saveRecitationNormalized(normalized)
+        return normalized
     }
 
     private fun saveRecitationNormalized(draft: RecitationDraft): String {
@@ -6501,24 +6503,85 @@ class HalaqatiRepository(
         return id
     }
 
-    /**
-     * Immediate RC10 Undo. It only succeeds while every operation created by the quick-save
-     * is still pending in this account's durable Outbox. If sync already consumed any part,
-     * nothing is deleted locally; the caller can fall back to the full session editor.
-     */
-    fun undoPendingQuickSave(sessionId: String, studentId: String, recitationId: String? = null): Boolean {
+    internal data class QuickSaveReceipt(
+        val owner: String,
+        val sessionId: String,
+        val studentId: String,
+        val recitationId: String?,
+        val previousAttendance: String,
+        val writes: List<OutboxEntity>,
+        val previousWrites: List<OutboxEntity>,
+    )
+
+    /** Keep both optimistic rows and their durable outbox entries in one local transaction. */
+    internal fun saveQuickMemorization(sessionId: String, studentId: String, status: String, draft: RecitationDraft?): QuickSaveReceipt {
+        val owner = queueOwnerId()
+        require((status == "present") == (draft != null))
+        require(draft == null || (draft.sessionId == sessionId && draft.studentId == studentId &&
+            !draft.clientId.isNullOrBlank() && !draft.smartPlanId.isNullOrBlank()))
+        // Preparation can consult cached/network activity policy; never do it in a Room transaction.
+        val normalized = draft?.let(::prepareRecitation)
+        val attendanceKey = "attendance:$sessionId:$studentId"
+        return synchronized(pushLock) {
+            offlineDb.runInTransaction(java.util.concurrent.Callable {
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val outbox = offlineDb.outbox()
+                val prior = outbox.byDedupe(owner, attendanceKey)
+                check(prior == null || (prior.state == OutboxState.PENDING && prior.attempts == 0)) {
+                    "توجد عملية حضور تحتاج مراجعة في مركز المزامنة"
+                }
+                val current = cache.get(owner, CACHE_SESSION_ATTENDANCE_PREFIX + sessionId)?.let(::JSONArray) ?: JSONArray()
+                val previousAttendance = JSONArray()
+                for (i in 0 until current.length()) {
+                    current.optJSONObject(i)?.takeIf { it.optString("student_id") == studentId }?.let { previousAttendance.put(it) }
+                }
+                val recitationKey = normalized?.clientId?.let { "recitation:$sessionId:$studentId:$it" }
+                check(recitationKey == null || outbox.byDedupe(owner, recitationKey) == null) { "سبق تسجيل هذه العملية" }
+                saveAttendanceLocalFirst(sessionId, studentId, status, if (status == "excused") "غياب بعذر" else "")
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val recitationId = normalized?.let(::saveRecitationNormalized)
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val writes = listOfNotNull(attendanceKey, recitationKey).map { key ->
+                    checkNotNull(outbox.byDedupe(owner, key)) { "تعذر تثبيت عملية الحفظ محليًا" }
+                }
+                QuickSaveReceipt(owner, sessionId, studentId, recitationId, previousAttendance.toString(), writes, listOfNotNull(prior))
+            })
+        }
+    }
+
+    /** Never remove another edit or a write whose upload may have started. */
+    internal fun undoPendingQuickSave(receipt: QuickSaveReceipt): Boolean {
         val owner = currentUserId() ?: return false
-        val dedupes = buildList {
-            add("attendance:$sessionId:$studentId")
-            recitationId?.takeIf { it.isNotBlank() }?.let { add("recitation:$sessionId:$studentId:$it") }
+        if (receipt.owner != owner) return false
+        return synchronized(pushLock) {
+            val restored = offlineDb.runInTransaction(java.util.concurrent.Callable {
+                if (currentUserId() != owner || !offlineDb.outbox().restoreQuickSave(owner, receipt.writes, receipt.previousWrites)) {
+                    return@Callable false
+                }
+                val key = CACHE_SESSION_ATTENDANCE_PREFIX + receipt.sessionId
+                cache.update(owner, key) { raw ->
+                    val current = raw?.let(::JSONArray) ?: JSONArray()
+                    val previous = JSONArray(receipt.previousAttendance)
+                    val merged = JSONArray()
+                    for (i in 0 until current.length()) {
+                        current.optJSONObject(i)?.takeUnless { it.optString("student_id") == receipt.studentId }?.let { merged.put(it) }
+                    }
+                    for (i in 0 until previous.length()) merged.put(previous.getJSONObject(i))
+                    merged.toString()
+                }
+                receipt.recitationId?.let {
+                    removeSessionScopedCacheRow(CACHE_SESSION_RECITATIONS_PREFIX, receipt.sessionId, it)
+                    removePlanRecitationCacheRow(it)
+                }
+                check(currentUserId() == owner) { "تغير الحساب أثناء التراجع" }
+                true
+            })
+            if (restored) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+            }
+            restored
         }
-        val discarded = queue.discardPendingDedupesIfComplete(owner, dedupes)
-        if (discarded && !recitationId.isNullOrBlank()) {
-            removeSessionScopedCacheRow(CACHE_SESSION_RECITATIONS_PREFIX, sessionId, recitationId)
-            removePlanRecitationCacheRow(recitationId)
-            invalidatePlanSnapshotMemory()
-        }
-        return discarded
     }
 
     /** RC9.3 historical recitation delete. The mutation is idempotent, removes the local
