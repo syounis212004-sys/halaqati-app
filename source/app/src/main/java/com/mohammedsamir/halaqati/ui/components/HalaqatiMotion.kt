@@ -1,5 +1,10 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.runtime.rememberUpdatedState
+import com.mohammedsamir.halaqati.ui.theme.motionIsForeground
 import androidx.annotation.RawRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -133,11 +138,12 @@ fun HalaqatiMotion(
     onBand: Boolean = false,
 ) {
     val reduced = LocalReducedMotion.current
+    val foreground = motionIsForeground()
     val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(animation.res))
     val progress by animateLottieCompositionAsState(
         composition = composition,
         iterations = if (animation.loop) LottieConstants.IterateForever else 1,
-        isPlaying = !reduced,
+        isPlaying = !reduced && foreground,
     )
     val scheme = MaterialTheme.colorScheme
     val primary = if (onBand) scheme.onPrimary.toArgb() else scheme.primary.toArgb()
@@ -154,7 +160,11 @@ fun HalaqatiMotion(
     val reached by remember(animation, finishAt, reduced) {
         derivedStateOf { composition != null && !animation.loop && (reduced || progress >= finishAt) }
     }
-    LaunchedEffect(reached) { if (reached) onFinished() }
+    var notified by remember(animation) { mutableStateOf(false) }
+    val latestFinished by rememberUpdatedState(onFinished)
+    LaunchedEffect(reached) {
+        if (reached && !notified) { notified = true; latestFinished() }
+    }
     LottieAnimation(
         composition = composition,
         progress = { if (reduced) animation.restProgress else progress },
@@ -191,15 +201,15 @@ fun HalaqatiRoleArt(
     }
     val pop = remember(role) { Animatable(if (reduced) 1f else 0.72f) }
     LaunchedEffect(role, reduced) {
-        if (!reduced) pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
+        if (reduced) pop.snapTo(1f) else pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f))
     }
     HalaqatiMotion(
         animation = animation,
         modifier = modifier
             .size(size)
             .graphicsLayer {
-                scaleX = pop.value
-                scaleY = pop.value
+                scaleX = if (reduced) 1f else pop.value
+                scaleY = if (reduced) 1f else pop.value
             },
         onBand = onBand,
     )
@@ -212,7 +222,7 @@ fun HalaqatiAmbient(
     onBand: Boolean = true,
     strength: Float = 0.16f,
 ) {
-    HalaqatiMotion(HalaqatiAnimation.Ambient, modifier.alpha(strength), onBand = onBand)
+    HalaqatiMotion(HalaqatiAnimation.Ambient, modifier.alpha(strength).clearAndSetSemantics {}, onBand = onBand)
 }
 
 /**
@@ -313,7 +323,16 @@ fun HalaqatiSuccessHost() {
                 Modifier
                     .shadow(if (saved || welcome) 4.dp else 8.dp, shape)
                     .clip(shape)
-                    .background(MaterialTheme.colorScheme.surface),
+                    .background(MaterialTheme.colorScheme.surface)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        if (!welcome) contentDescription = when (moment) {
+                            HalaqatiMoment.Saved -> "تم الحفظ"
+                            HalaqatiMoment.Success -> "تمت العملية بنجاح"
+                            HalaqatiMoment.Milestone -> "تم تحقيق إنجاز"
+                            HalaqatiMoment.Welcome -> "أهلًا بك في حلقاتي"
+                        }
+                    },
             ) {
                 key(token) {
                     when (moment) {

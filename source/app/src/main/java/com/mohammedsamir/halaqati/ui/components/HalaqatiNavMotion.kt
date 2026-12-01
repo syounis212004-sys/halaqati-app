@@ -26,7 +26,7 @@ private val OVERLAY_ROUTES = setOf("notifications", "sync_center", "settings", "
 /** RC82: management / drawer pages (accounts, structure, team, exams, support …) glide in from the reading side instead of a bare fade. */
 private val SECTION_ROUTES = setOf(
     "users", "org", "team", "approvals", "observer_requests", "support", "donor_chats", "exams", "certificates", "plans", "reports",
-    "insights", "awards", "supervision", "visits", "import_export", "rankings", "students", "halaqas",
+    "insights", "awards", "supervision", "visits", "importexport", "rankings", "students", "halaqas",
 )
 
 internal fun navKindOf(route: String?): NavKind = when {

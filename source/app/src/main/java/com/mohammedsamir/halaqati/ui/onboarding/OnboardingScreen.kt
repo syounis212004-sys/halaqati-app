@@ -1,6 +1,5 @@
 package com.mohammedsamir.halaqati.ui.onboarding
 
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -15,7 +14,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
@@ -68,10 +66,6 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
     val pages = remember(role) { pagesForRole(role) }
     val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, pages.lastIndex), pageCount = { pages.size })
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val systemReduced = remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
@@ -79,7 +73,7 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val reduced = LocalReducedMotion.current || systemReduced || !foreground
+    val reduced = LocalReducedMotion.current || !foreground
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun go(page: Int) {
         scope.launch {

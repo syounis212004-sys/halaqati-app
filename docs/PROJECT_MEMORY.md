@@ -94,3 +94,6 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 
 ## 2.91.27 Phase 4 candidate recovery
 - Phase 3 verified run 46665050995 + graph commit b3bb8929. Phase 4 run 46673721290 compiled and passed all non-device initial gates; emulator disconnected before completing instrumentation. Keep tests; compile before boot, split core/design device runs, collect diagnostics. Stale earlier graph publication rejected as intended. DS29 API remains staging-only until full scope review; never publish from fixture success alone. See phase-four checkpoint.
+
+## 2.91.28 Phase 5 candidate
+- 2.91.27 run 46688066668 passed all 18 jobs; graph-only child 2e2b0065 is the base. Live read-only catalog confirms association retirement API and continuous tathbit rollover; staging behavior still release-gated. Phase 5 shared motion and accessibility fixes, test + inherited validation; see docs/superpowers/plans/2026-12-01-phase5-motion-accessibility.md. No public rollout or SQL mutation.

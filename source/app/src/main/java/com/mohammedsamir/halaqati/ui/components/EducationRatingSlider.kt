@@ -1,5 +1,8 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,7 +32,10 @@ fun EducationRatingSlider(label: String, score: Int?, enabled: Boolean, onCommit
             enabled = enabled,
             valueRange = 1f..5f,
             steps = 3,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = label
+                stateDescription = visibleScore?.let { "$it من 5" } ?: "غير مقيّم"
+            },
         )
     }
 }

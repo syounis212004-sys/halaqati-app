@@ -93,7 +93,7 @@ kit = ui / 'components/HalaqatiInsightKit.kt'
 if not kit.exists(): errors.append('HalaqatiInsightKit.kt missing')
 else:
     kt = kit.read_text(encoding='utf-8')
-    for tok in ('InsightCardShell', 'InsightMeter', 'rememberInfiniteTransition', 'LocalReducedMotion', 'animatedCountText'):
+    for tok in ('InsightCardShell', 'InsightMeter', 'motionMillis', 'animatedCountText'):
         if tok not in kt: errors.append(f'HalaqatiInsightKit.kt missing {tok}')
 for name in ('OrgInsightCards', 'OrgAttentionCard', 'AdminHalaqaTodayCard', 'PlansNeedAttentionCard'):
     if 'InsightCardShell(' not in (ui / f'components/{name}.kt').read_text(encoding='utf-8'): errors.append(f'{name}.kt not using InsightCardShell')

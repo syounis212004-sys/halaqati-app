@@ -2,6 +2,8 @@
 
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import com.mohammedsamir.halaqati.ui.theme.motionEnter
 import com.mohammedsamir.halaqati.ui.theme.motionExit
 import androidx.compose.animation.AnimatedVisibility
@@ -293,7 +295,7 @@ fun SyncBanner(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text,
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -484,7 +486,7 @@ fun StateNotice(text: String, kind: String = "info", modifier: Modifier = Modifi
     Surface(modifier = modifier.fillMaxWidth().halaqatiEnter(), color = if (tone == "neutral") MaterialTheme.colorScheme.surfaceVariant else container, shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.nourPattern(PatternLevel.Subtle, accent).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, contentDescription = null, tint = if (tone == "danger") onContainer else accent, modifier = Modifier.size(NourIcon.Inline))
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = if (tone == "neutral") MaterialTheme.colorScheme.onSurface else onContainer)
+            Text(text, Modifier.weight(1f).then(if (tone == "neutral") Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite }), style = MaterialTheme.typography.bodyMedium, color = if (tone == "neutral") MaterialTheme.colorScheme.onSurface else onContainer)
         }
     }
 }
