@@ -1560,6 +1560,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
             close = { activeId = null },
             onEditSession = { editingSession = it; activeId = null },
             onChanged = { scope.launch { reload() } },
+            onSync = onRefresh,
         )
         return
     }
@@ -2279,6 +2280,7 @@ private fun SessionRosterScreen(
     close: () -> Unit,
     onEditSession: (SessionRow) -> Unit,
     onChanged: () -> Unit,
+    onSync: () -> Unit,
 ) {
     // RC27.9: the halaqa decides the kind of session; programs never offer hifz/sard/review or smart plans.
     val educational = session.type == "lesson"
@@ -2804,6 +2806,14 @@ private fun SessionRosterScreen(
                                         contentDescription = syncLabel,
                                         tint = if (student.id in blockedStudents) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     )
+                                    if (editable && rosterReady && !transitioning && expandedStudentId != student.id && status == null) {
+                                        IconButton(onClick = { saveStatus(student, "present") }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                                            Icon(Icons.Default.Check, contentDescription = "تسجيل حاضر", tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                        IconButton(onClick = { saveStatus(student, "absent") }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                                            Icon(Icons.Default.Close, contentDescription = "تسجيل غائب", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { expandedStudentId = if (expandedStudentId == student.id) null else student.id },
                                         modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
@@ -3099,6 +3109,11 @@ private fun SessionRosterScreen(
                     }
                     Text("تحتاج هذه العملية اتصالًا بالإنترنت وإتمام مزامنة عمليات هذه الجلسة.", style = MaterialTheme.typography.bodySmall)
                     if (!AppGraph.repo.online()) StateNotice("أنت غير متصل. لا تُغلق الجلسة محليًا حتى لا تختلف حالتها بين الأجهزة.", "warning")
+                    if (blockedStudents.isNotEmpty()) {
+                        StateNotice("توجد عمليات محجوبة لهذه الجلسة. راجع مركز المزامنة من قائمة التطبيق ثم أعد المحاولة.", "warning")
+                    } else if (queuedStudents.isNotEmpty() && AppGraph.repo.online()) {
+                        OutlinedButton(onClick = onSync, enabled = !transitioning, modifier = Modifier.fillMaxWidth()) { Text("مزامنة الآن") }
+                    }
                     message?.let { StateNotice(it, "warning") }
                 }
             },
@@ -3878,7 +3893,10 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
             }
             entries = loaded
             val inTrack = loaded.filter { it.student.track == track }
-            if (inTrack.none { it.student.id == selectedStudentId }) selectedStudentId = inTrack.firstOrNull()?.student?.id
+            if (inTrack.none { it.student.id == selectedStudentId }) {
+                selectedStudentId = inTrack.firstOrNull()?.student?.id
+                mistakes = 0; prompts = 0; attendance = "present"
+            }
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -3956,7 +3974,7 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
                     StateNotice(if (attendance == "excused") "سيُسجل غياب بعذر وتعيد الخطة توزيع الورد." else "سيُسجل غياب بدون عذر وتعيد الخطة توزيع الورد.", "warning")
                 }
                 if (current.ambiguous) StateNotice("توجد أكثر من خطة مناسبة؛ اختر الخطة من شاشة الخطط الذكية.", "warning")
-                if (entryKey in completed) StateNotice("تم رصد هذا الورد. للتسميع الإضافي استخدم النموذج الكامل.", "success")
+                if (entryKey != null && entryKey in completed) StateNotice("تم رصد هذا الورد. للتسميع الإضافي استخدم النموذج الكامل.", "success")
                 message?.let { StateNotice(it, if (it.startsWith("تم")) "success" else "error") }
                 undoToken?.let { token ->
                     OutlinedButton(
@@ -4039,7 +4057,7 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
                                 finally { saving = false }
                             }
                         },
-                        enabled = !busy && !current.ambiguous && entryKey !in completed && (attendance != "present" || (assignment?.pages ?: 0.0) > .001),
+                        enabled = !busy && !current.ambiguous && entryKey != null && entryKey !in completed && (attendance != "present" || (assignment?.pages ?: 0.0) > .001),
                         modifier = Modifier.weight(1.5f).heightIn(min = 52.dp),
                     ) { Text(if (saving) "جارٍ الحفظ…" else if (attendance == "present") "✓ تمّ التسميع وحفظ" else "حفظ الغياب والتالي") }
                     OutlinedButton(onClick = { resetAndMove(1) }, enabled = index < visible.lastIndex && !busy, modifier = Modifier.weight(.8f).heightIn(min = 52.dp)) { Text("التالي") }

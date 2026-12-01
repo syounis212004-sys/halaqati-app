@@ -2599,50 +2599,61 @@ fun GuardianProfileNativeScreen(
     initialStudentId: String? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<GuardianAnalyticsRow>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var trendDays by remember { mutableIntStateOf(7) }
+    var rows by remember(profile.id, initialStudentId) { mutableStateOf<List<GuardianAnalyticsRow>>(emptyList()) }
+    var children by remember(profile.id, initialStudentId) { mutableStateOf<List<Student>>(emptyList()) }
+    var selectedId by remember(profile.id, initialStudentId) { mutableStateOf(initialStudentId.orEmpty()) }
+    var loading by remember(profile.id, initialStudentId) { mutableStateOf(true) }
+    var message by remember(profile.id, initialStudentId) { mutableStateOf<String?>(null) }
+    var trendDays by remember(profile.id) { mutableIntStateOf(7) }
+    var generation by remember(profile.id, initialStudentId) { mutableIntStateOf(0) }
 
-    suspend fun reload() {
-        // RC17 cache-first: offline still renders the last saved data (repository returns cache).
-        loading = rows.isEmpty()
+    suspend fun reload(requestedId: String = selectedId, force: Boolean = false) {
+        val ticket = ++generation
+        loading = true
+        rows = emptyList()
         try {
-            rows = withContext(Dispatchers.IO) {
-                val students = AppGraph.repo.students().filter { it.status == "active" }
+            val allowed = withContext(Dispatchers.IO) {
+                (if (profile.role == UserRole.GUARDIAN) {
+                    AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online)
+                } else AppGraph.repo.students(forceRefresh = force)).filter { it.status == "active" }
+            }
+            if (ticket != generation || AppGraph.repo.currentUserId() != profile.id) return
+            children = allowed
+            val student = allowed.firstOrNull { it.id == requestedId } ?: allowed.firstOrNull()
+            selectedId = student?.id.orEmpty()
+            if (student == null) { message = null; return }
+            val row = withContext(Dispatchers.IO) {
                 val snapshots = AppGraph.repo.planSnapshots()
                 val monthStart = LocalDate.now().withDayOfMonth(1).toString()
                 val monthEnd = LocalDate.now().toString()
                 val trendStart = LocalDate.now().minusDays(29).toString()
-                students.map { student ->
-                    val month = AppGraph.repo.guardianDashboard(student.id, monthStart, monthEnd)
-                    val trend = AppGraph.repo.guardianDashboard(student.id, trendStart, monthEnd)
-                    val today = AppGraph.repo.guardianDashboard(student.id, monthEnd, monthEnd)
-                    val plan = snapshots
-                        .filter { it.student.id == student.id }
-                        .sortedBy { if (it.plan.type == "hifz") 0 else 1 }
-                        .firstOrNull()
-                    GuardianAnalyticsRow(student, month, trend, today, plan, guardianPrograms(student, monthStart, monthEnd))
-                }.sortedWith(
-                    compareBy<GuardianAnalyticsRow> { if (it.student.id == initialStudentId) 0 else 1 }
-                        .thenBy { it.student.fullName },
-                )
+                val month = AppGraph.repo.guardianDashboard(student.id, monthStart, monthEnd)
+                val trend = AppGraph.repo.guardianDashboard(student.id, trendStart, monthEnd)
+                val today = AppGraph.repo.guardianDashboard(student.id, monthEnd, monthEnd)
+                val plan = snapshots.filter { it.student.id == student.id }
+                    .sortedBy { if (it.plan.type == "hifz") 0 else 1 }.firstOrNull()
+                GuardianAnalyticsRow(student, month, trend, today, plan, guardianPrograms(student, monthStart, monthEnd))
             }
-            message = null
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            message = e.message ?: "تعذر تحميل ملف الطالب"
+            if (ticket == generation && selectedId == student.id && AppGraph.repo.currentUserId() == profile.id) {
+                rows = listOf(row)
+                message = null
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            if (ticket == generation) {
+                rows = emptyList()
+                message = e.message ?: "تعذر تحميل ملف الطالب"
+            }
         } finally {
-            loading = false
+            if (ticket == generation) loading = false
         }
     }
-    LaunchedEffect(online, initialStudentId) { reload() }
+    LaunchedEffect(profile.id, online, initialStudentId) { reload(initialStudentId ?: selectedId) }
 
     Column {
         AppTopBar(
             if (profile.role == UserRole.GUARDIAN) "متابعة أبنائي" else "ملف الطالب",
-            onRefresh = { scope.launch { reload() }; onRefresh() },
+            onRefresh = { scope.launch { reload(force = true) }; onRefresh() },
             pending = pending,
         )
         if (!online) {
@@ -2678,7 +2689,16 @@ fun GuardianProfileNativeScreen(
             if (profile.role == UserRole.GUARDIAN) item(key = "guardian-add-child", contentType = "add-child") {
                 AddChildCard()
             }
-            if (!loading && rows.isEmpty()) item { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
+            if (children.isNotEmpty()) item(key = "guardian-selected-child") {
+                SingleChoiceDropdown(selectedId, children.map { it.id to it.fullName }, { id ->
+                    if (id != selectedId && children.any { it.id == id }) {
+                        selectedId = id
+                        rows = emptyList()
+                        scope.launch { reload(id) }
+                    }
+                }, "الطالب", "اختر طالبًا")
+            }
+            if (!loading && rows.isEmpty() && message == null) item { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
             items(rows, key = { it.student.id }) { row ->
                 GuardianAnalyticsCard(row, trendDays, onTrendDays = { trendDays = it })
             }

@@ -166,9 +166,9 @@ fun GuardianHomeScreen(
                         }
                         item(key = "shortcuts", contentType = "shortcuts") {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { navigate("guardian_profile") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("ملف الابن") }
-                                OutlinedButton(onClick = { navigate("guardian_achievements") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("الإنجاز") }
-                                OutlinedButton(onClick = { navigate("guardian_competition") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("المنافسة") }
+                                OutlinedButton(onClick = { navigate(state.selectedId?.let { "guardian_profile:$it" } ?: "guardian_profile") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("ملف الابن") }
+                                OutlinedButton(onClick = { navigate(state.selectedId?.let { "guardian_achievements:$it" } ?: "guardian_achievements") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("الإنجاز") }
+                                OutlinedButton(onClick = { navigate(state.selectedId?.let { "guardian_competition:$it" } ?: "guardian_competition") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("المنافسة") }
                             }
                         }
                     }

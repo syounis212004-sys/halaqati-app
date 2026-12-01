@@ -185,7 +185,9 @@ private fun MainShell(
     val tabOrder = remember(destinations) { destinations.map { it.route } }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var deepLinkedStudentId by remember { mutableStateOf<String?>(null) }
+    var deepLinkedStudentId by remember(profile.id) { mutableStateOf<String?>(null) }
+    var guardianFocus by remember(profile.id) { mutableStateOf<String?>(null) }
+    var supervisorFocus by remember(profile.id) { mutableStateOf<String?>(null) }
     val current = nav.currentBackStackEntryAsState().value?.destination?.route ?: AppDestination.Home.route
     remember(current) { com.mohammedsamir.halaqati.ui.components.HalaqatiEnterClock.screenOpened(); current }
 
@@ -207,6 +209,8 @@ private fun MainShell(
 
     fun navigateTo(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
+        if (destination.route in setOf("guardian_profile", "guardian_achievements", "guardian_competition")) guardianFocus = null
+        if (destination.route == "halaqas") supervisorFocus = null
         // RC27.24: only the bottom-bar tabs reset the stack to Home. Every other page (settings, notifications, sync,
         // reports, drawer pages...) is pushed on top of the page it was opened from, so Back returns to that page
         // instead of jumping to Home.
@@ -406,6 +410,18 @@ private fun MainShell(
                                         raw == "follow_up" -> {
                                             if (!guardianMode) nav.navigate("follow_up") { launchSingleTop = true }
                                         }
+                                        guardianMode && raw.substringBefore(':') in setOf("guardian_profile", "guardian_achievements", "guardian_competition") && ':' in raw -> {
+                                            AppDestination.fromRoute(raw.substringBefore(':'))?.takeIf { it.route in destinationRoutes }?.let {
+                                                navigateTo(it)
+                                                guardianFocus = raw.substringAfter(':').takeIf(String::isNotBlank)
+                                            }
+                                        }
+                                        profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR && raw.startsWith("halaqas:") -> {
+                                            AppDestination.fromRoute("halaqas")?.takeIf { it.route in destinationRoutes }?.let {
+                                                navigateTo(it)
+                                                supervisorFocus = raw.substringAfter(':').takeIf(String::isNotBlank)
+                                            }
+                                        }
                                         raw.startsWith("students:") -> {
                                             deepLinkedStudentId = raw.substringAfter("students:").takeIf { it.isNotBlank() }
                                             AppDestination.Students.takeIf { it.route in destinationRoutes }?.let(::navigateTo)
@@ -414,7 +430,7 @@ private fun MainShell(
                                     }
                                 },
                                 onLogout,
-                                deepLinkedStudentId,
+                                if (guardianMode) guardianFocus else if (destination.route == "halaqas") supervisorFocus else deepLinkedStudentId,
                                 { deepLinkedStudentId = null },
                             )
                         }
@@ -476,11 +492,11 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "exams"->com.mohammedsamir.halaqati.ui.screens.ExamsScreen(profile,sync.pending,onSync,navigate)
         "certificates"->CertificatesScreen(profile,sync.pending,onSync)
         "notifications"->NotificationsNativeScreen(profile,sync.pending,onSync)
-        "halaqas"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHalaqasScreen(profile,sync.pending,onSync,navigate) else HalaqasManagementScreen(profile,sync.pending,onSync)
+        "halaqas"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHalaqasScreen(profile,sync.pending,onSync,navigate,initialHalaqaId=deepLinkedStudentId) else HalaqasManagementScreen(profile,sync.pending,onSync)
         "community"->CommunityNativeScreen(profile,sync.pending,onSync)
         "rankings"->RankingsScreen(profile,sync.pending,onSync)
-        "guardian_competition"->GuardianCompetitionNativeScreen(profile,sync.pending,onSync)
-        "guardian_achievements"->GuardianAchievementsNativeScreen(profile,sync.pending,onSync)
+        "guardian_competition"->GuardianCompetitionNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
+        "guardian_achievements"->GuardianAchievementsNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
         "importexport"->ImportExportScreen(profile,sync.pending,onSync)
         "sync_center"->SyncCenterScreen(sync,onSync)
         "supervision"->StaffMonitorScreen(profile,sync.pending,onSync,navigate)

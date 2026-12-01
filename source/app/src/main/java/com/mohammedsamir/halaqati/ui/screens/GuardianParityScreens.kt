@@ -26,12 +26,13 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, initialStudentId: String? = null) {
     GuardianCompetitionContent(
         pending = pending,
         onRefresh = onRefresh,
         fetchChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
         loadBoard = { id, track, boardScope, from, to -> AppGraph.repo.guardianCompetition(id, track, boardScope, from, to) },
+        initialStudentId = initialStudentId,
     )
 }
 
@@ -42,10 +43,11 @@ internal fun GuardianCompetitionContent(
     onBack: (() -> Unit)? = null,
     fetchChildren: suspend (Boolean) -> List<Student>,
     loadBoard: suspend (String, String, String, String, String) -> JSONArray,
+    initialStudentId: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var selectedId by remember { mutableStateOf("") }
+    var selectedId by remember(initialStudentId) { mutableStateOf("") }
     var track by remember { mutableStateOf("hifz") }
     var boardScope by remember { mutableStateOf("halaqa") }
     var period by remember { mutableStateOf("month") }
@@ -70,7 +72,7 @@ internal fun GuardianCompetitionContent(
     suspend fun loadChildren(force: Boolean = false) {
         val loaded = withContext(Dispatchers.IO) { fetchChildren(force) }
         students = loaded
-        if (selectedId.isBlank() || loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id.orEmpty()
+        if (selectedId.isBlank() || loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull { it.id == initialStudentId }?.id ?: loaded.firstOrNull()?.id.orEmpty()
         if (loaded.isEmpty()) loading = false
     }
 
@@ -81,7 +83,8 @@ internal fun GuardianCompetitionContent(
         loading = board.length() == 0
         try {
             val (start,end) = range()
-            board = withContext(Dispatchers.IO) { loadBoard(id, effectiveTrack, boardScope, start, end) }
+            val result = withContext(Dispatchers.IO) { loadBoard(id, effectiveTrack, boardScope, start, end) }
+            if (id == selectedId) board = result
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -89,7 +92,7 @@ internal fun GuardianCompetitionContent(
         finally { loading = false }
     }
 
-    LaunchedEffect(Unit) { runCatching { loadChildren() }.onFailure { message = it.message; loading = false } }
+    LaunchedEffect(initialStudentId) { try { loadChildren() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { message = e.message; loading = false } }
     LaunchedEffect(selectedId, effectiveTrack, boardScope, period) { if (selectedId.isNotBlank()) reload() }
 
     Column(Modifier.fillMaxSize()) {
@@ -115,7 +118,7 @@ internal fun GuardianCompetitionContent(
                         SingleChoiceDropdown(
                             value = selectedId,
                             options = students.map { it.id to it.fullName },
-                            onValueChange = { selectedId = it },
+                            onValueChange = { if (selectedId != it) { board = JSONArray(); selectedId = it } },
                             label = "الطالب",
                             emptyLabel = "لا يوجد طالب مرتبط",
                         )
@@ -174,7 +177,7 @@ internal fun GuardianCompetitionContent(
 }
 
 @Composable
-fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, initialStudentId: String? = null) {
     GuardianAchievementsContent(
         pending = pending,
         onRefresh = onRefresh,
@@ -182,6 +185,7 @@ fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: 
         loadAchievements = { id, from, to ->
             AppGraph.repo.guardianDashboard(id, from, to) to AppGraph.repo.studentAchievementBadges(id)
         },
+        initialStudentId = initialStudentId,
     )
 }
 
@@ -193,10 +197,11 @@ internal fun GuardianAchievementsContent(
     onBack: (() -> Unit)? = null,
     loadChildren: suspend (Boolean) -> List<Student>,
     loadAchievements: suspend (String, String, String) -> Pair<JSONObject, JSONArray>,
+    initialStudentId: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var selectedId by remember { mutableStateOf("") }
+    var selectedId by remember(initialStudentId) { mutableStateOf("") }
     var dashboard by remember { mutableStateOf(JSONObject()) }
     var badges by remember { mutableStateOf(JSONArray()) }
     var loading by remember { mutableStateOf(true) }
@@ -216,14 +221,13 @@ internal fun GuardianAchievementsContent(
         try {
             val list = withContext(Dispatchers.IO) { loadChildren(force) }
             students = list
-            if (selectedId.isBlank() || list.none { it.id == selectedId }) selectedId = list.firstOrNull()?.id.orEmpty()
+            if (selectedId.isBlank() || list.none { it.id == selectedId }) selectedId = list.firstOrNull { it.id == initialStudentId }?.id ?: list.firstOrNull()?.id.orEmpty()
             val id = selectedId.ifBlank { list.firstOrNull()?.id.orEmpty() }
             if (id.isNotBlank()) {
                 val loaded = withContext(Dispatchers.IO) {
                     loadAchievements(id, periodFrom.toString(), periodTo.toString())
                 }
-                dashboard = loaded.first
-                badges = loaded.second
+                if (id == selectedId) { dashboard = loaded.first; badges = loaded.second }
             } else {
                 dashboard = JSONObject()
                 badges = JSONArray()
@@ -234,7 +238,7 @@ internal fun GuardianAchievementsContent(
         } catch (e: Exception) { message = e.message ?: "تعذر تحميل الإنجازات" }
         finally { loading = false }
     }
-    LaunchedEffect(selectedId, periodMode, monthOffset, daysIdx) { reload() }
+    LaunchedEffect(initialStudentId, selectedId, periodMode, monthOffset, daysIdx) { reload() }
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("الإنجازات", onBack = onBack, onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
@@ -249,7 +253,7 @@ internal fun GuardianAchievementsContent(
                 )
             }
             item {
-                SingleChoiceDropdown(selectedId, students.map { it.id to it.fullName }, { selectedId = it }, "الطالب", "لا يوجد طالب مرتبط")
+                SingleChoiceDropdown(selectedId, students.map { it.id to it.fullName }, { if (selectedId != it) { dashboard = JSONObject(); badges = JSONArray(); selectedId = it } }, "الطالب", "لا يوجد طالب مرتبط")
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

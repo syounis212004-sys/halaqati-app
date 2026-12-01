@@ -119,6 +119,9 @@ internal fun RecitationDialog(
     // interactive mushaf: the marks live here while the form is open; a new range starts a fresh session (as on the web)
     var showMushaf by remember { mutableStateOf(false) }
     var mushafEpoch by remember { mutableIntStateOf(0) }
+    var retainHistoricalOverLimit by remember(recordKey) { mutableStateOf(true) }
+    var pendingRangeChange by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var mushafTick by remember { mutableIntStateOf(0) }
     var mushafStartPage by remember(recordKey) { mutableIntStateOf(1) }
     val mushafSession = remember(student.id, session.id, recordKey, mushafEpoch) { com.mohammedsamir.halaqati.quran.MushafEngine.Session(mushafStartPage) }
@@ -214,8 +217,8 @@ internal fun RecitationDialog(
     val mistakeValue = mistakes.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val promptValue = prompts.toIntOrNull()?.coerceAtLeast(0) ?: 0
     // a page the marks put over the per-page limit makes the whole recitation "repeat"; without a mushaf session an old entry keeps its own flag
-    val overLimitPages = remember(mushafTick, mushafSession, recordKey) {
-        if (!mushafSession.isEmpty) mushafSession.overLimitPages().map { it.page } else existing?.overLimitPages.orEmpty()
+    val overLimitPages = remember(mushafTick, mushafSession, recordKey, retainHistoricalOverLimit) {
+        if (!mushafSession.isEmpty) mushafSession.overLimitPages().map { it.page } else if (retainHistoricalOverLimit) existing?.overLimitPages.orEmpty() else emptyList()
     }
     val safety = SafetyScoring.calculate(pageValue, mistakeValue, promptValue, overLimitPage = overLimitPages.isNotEmpty())
     val evaluation = SafetyScoring.inferredEvaluation(safety, pageValue > 0.0)
@@ -393,9 +396,32 @@ internal fun RecitationDialog(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { draftWriteError = e.message ?: "تعذر حفظ المسودة محليًا" }
     }
+    val initialForm = remember(student.id, session.id, recordKey) {
+        listOf(start, end, pages, mistakes, prompts, note, resolvedActivityType, effectiveQcfLineKeys.joinToString(","), selectedQuranRange?.toString().orEmpty())
+    }
+    val formDirty = initialForm != listOf(start, end, pages, mistakes, prompts, note, resolvedActivityType, effectiveQcfLineKeys.joinToString(","), selectedQuranRange?.toString().orEmpty()) || !mushafSession.isEmpty
+    val dirtyNow by rememberUpdatedState(formDirty)
+    val savingNow by rememberUpdatedState(saving)
+    val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
+    fun resetRangeMarks(clearManual: Boolean) {
+        val tally = mushafSession.totals()
+        mistakes = (if (clearManual) 0 else (mistakeValue - tally.mistakes).coerceAtLeast(0)).toString()
+        prompts = (if (clearManual) 0 else (promptValue - tally.prompts).coerceAtLeast(0)).toString()
+        retainHistoricalOverLimit = false
+        mushafEpoch++
+        mushafTick++
+    }
+    fun changeRange(action: () -> Unit) {
+        if (!isTilawah && (!mushafSession.isEmpty || overLimitPages.isNotEmpty() || mistakeValue > 0 || promptValue > 0)) {
+            pendingRangeChange = action
+        } else action()
+    }
     fun closeKeepingDraft() {
         if (saving) return
-        if (!isTilawah || legacyTilawah) { close(); return }
+        if (!isTilawah || legacyTilawah) {
+            if (formDirty) confirmDiscard = true else close()
+            return
+        }
         if (!formReady) { close(); return }
         saving = true
         scope.launch {
@@ -408,7 +434,15 @@ internal fun RecitationDialog(
         }
     }
 
-    val recitationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val recitationSheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { value ->
+            if (value != SheetValue.Hidden) true
+            else if (savingNow) false
+            else if (!draftManagedNow && dirtyNow) { confirmDiscard = true; false }
+            else true
+        },
+    )
     ModalBottomSheet(
         onDismissRequest = { closeKeepingDraft() },
         sheetState = recitationSheetState,
@@ -452,7 +486,14 @@ internal fun RecitationDialog(
                         selected = resolvedActivityType == value,
                         onClick = {
                             if (value != resolvedActivityType && tilawahMarks.isEmpty() && !isTilawah) {
-                                resolvedActivityType = value; selectedQuranRange = null; effectiveQcfLineKeys = emptyList(); pages = "0"
+                                val action: () -> Unit = {
+                                    resetRangeMarks(clearManual = true)
+                                    resolvedActivityType = value
+                                    selectedQuranRange = null
+                                    effectiveQcfLineKeys = emptyList()
+                                    start = ""; end = ""; pages = "0"
+                                }
+                                if (formDirty || pageValue > 0.0 || note.isNotBlank()) pendingRangeChange = action else action()
                             }
                         },
                         label = label,
@@ -749,14 +790,41 @@ internal fun RecitationDialog(
             activityType = resolvedActivityType,
             onDismiss = { showQuranPicker = false },
             onConfirm = { selected ->
-                selectedQuranRange = selected
-                effectiveQcfLineKeys = selected.qcfLineKeys
-                start = selected.startPage?.toString().orEmpty()
-                end = selected.endPage?.toString().orEmpty()
-                pages = plainNumber(selected.exactPages)
+
+                val currentRange = selectedQuranRange ?: manualPageRange
+                val same = currentRange != null &&
+                    currentRange.orderedSegments == selected.orderedSegments &&
+                    currentRange.qcfLineKeys == selected.qcfLineKeys &&
+                    currentRange.startPage == selected.startPage && currentRange.endPage == selected.endPage
                 showQuranPicker = false
-                mushafEpoch++; mushafTick++   // a new range starts a fresh mushaf session
+                val apply: () -> Unit = {
+                    if (!same) resetRangeMarks(clearManual = false)
+                    selectedQuranRange = selected
+                    effectiveQcfLineKeys = selected.qcfLineKeys
+                    start = selected.startPage?.toString().orEmpty()
+                    end = selected.endPage?.toString().orEmpty()
+                    pages = plainNumber(selected.exactPages)
+                }
+                if (!same) changeRange(apply) else apply()
             },
+        )
+    }
+    pendingRangeChange?.let { apply ->
+        HalaqatiAlertDialog(
+            onDismissRequest = { pendingRangeChange = null },
+            title = { Text("تغيير نوع التسميع أو المقرر؟") },
+            text = { Text("ستُزال علامات المقرر السابق وتُضبط العدادات المرتبطة بها. يمكنك متابعة الرصد دون تغيير.") },
+            confirmButton = { TextButton(onClick = { pendingRangeChange = null; apply() }) { Text("تأكيد التغيير") } },
+            dismissButton = { TextButton(onClick = { pendingRangeChange = null }) { Text("إلغاء") } },
+        )
+    }
+    if (confirmDiscard) {
+        HalaqatiAlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("تجاهل التعديلات غير المحفوظة؟") },
+            text = { Text("ستفقد المدخلات التي لم تُحفظ بعد.") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; close() }) { Text("خروج دون حفظ") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("متابعة الرصد") } },
         )
     }
     if (showMushaf) {
