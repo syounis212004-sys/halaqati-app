@@ -1,0 +1,152 @@
+GitHub compare 0840bc871dba43f18b51087ff6302c7593b9ae1d...6cf326ef90b6d411337debd4c76c43dccb77a030
+149/149 commits returned; not a local git log.
+
+6cf326ef90b6 fix(tilawah): toggle direct word marks, keep spans idempotent, isolate deliberate repeats and test actual touch
+7a54ffb90722 chore: refresh verified onboarding knowledge index
+4f54d72385b4 test(android): verify new course Mushaf category selection instead of obsolete tick label
+43fd0d9813e3 Android 2.91.23: compact tilawah, isolated session scope, course marking and atomic finish candidate
+2380390d1e62 chore: compact project memory and refresh verified knowledge
+2c082fa2587a Fix release artifact preflight and repair completion events
+0e997a6c016f Fix frozen phase progress and release Halaqati 2.91.22
+653fb52f742a chore: refresh verified onboarding knowledge index
+748f9d2eda93 fix: resolve guided UI compile contracts and gate parallel validation on package
+49f10654e9d9 fix(guided-tour): disambiguate guardian loader and isolate nested avatar preferences
+8638c05cb82b feat(onboarding): guide users through shared production screens with isolated local data
+8df817c75048 chore: refresh verified onboarding knowledge index
+c38e1d286518 feat(onboarding): premium Arabic journey, role-scoped scenes, local motion and verified 2.91.21 candidate
+b641bd87ca71 chore: refresh verified onboarding knowledge index
+30c66cc22791 ci: count only YAML artifact-name declarations in preflight
+b6ae0ffa90de fix(onboarding): preserve scroll on demo return; fix lint and require preflight before signing
+5841c88ef02f fix(onboarding): isolate demo navigation from pager dialog lifecycle and align signed artifact
+66403c98d288 feat: finish interactive onboarding on 2.91.19; gate 2.91.20 signed update on all verification
+16d1fb34bb6e feat(onboarding): port UI only onto verified 2.91.19 source and parallel validation
+47e9eafb201f release: build signed 2.91.19 candidate from exact validated source without rerunning ten gates
+7efb0e8fa8cd chore: refresh Graphify for current development source
+8378c2662247 fix(test): explicitly close Room databases in legacy KSP upgrade test
+a9ce8222c4e7 chore: refresh Graphify for current development source
+35b5942379a1 fix: use stable outbox entity id across Room module boundary
+4f3f9ea3e649 chore: refresh Graphify for current development source
+2e39d20deb34 docs: record known-good comparison and compiler regression repair
+5027755141da ci: retain compiler thread snapshots with validation artifacts
+cbe17d670835 ci: collect compiler thread stacks to identify any remaining stall
+60de25efcc37 test: guard against reintroducing nullable Compose FIR regression
+4fb2aeb1d014 fix: move complex nullable recitation initializers outside Compose FIR body
+e4cd94e20006 build: restore successful 4 GiB heap without changing signing or checks
+69a1f9e7f558 build: restore successful 4 GiB heap without changing signing or checks
+350333b8369a build: restore successful 4 GiB heap without changing signing or checks
+eb6f13088ea5 fix: reduce RecitationDialog FIR graph and isolate tilawah assessment composable
+1448f5dc99f6 chore: refresh Graphify for current development source
+8ab6b59d80d1 docs: record compiler stall evidence and validation limits
+2ea332b1cdf8 ci: bound Kotlin compiler heap and retain GC crash diagnostics
+756a190a22d4 chore: refresh Graphify for current development source
+779fe19774e5 fix(ci): preserve literal regex anchors in tested manifest generator
+e61f51f2f5d8 chore: refresh Graphify for current development source
+40869562e230 fix(ci): align offline contracts and derive release metadata; gate expensive builds
+34f0c70eeda1 chore: refresh Graphify for current development source
+ff06b14496fb fix(ci): verify Room runtime in extracted offline database module
+a5eba11f4135 chore: refresh Graphify for current development source
+0eff0ebe0be7 ci: restore RC114 parallel package tests lint and Room gates
+641e93670226 build: replace kapt with isolated Room KSP2 module and verify legacy offline database
+720436e24f38 chore: refresh Graphify for current development source
+72ea0c8a21f0 test: isolate recitation editor, verify SQL contracts and prepare main-only signed release
+1e8f90de75a7 chore: refresh Graphify for current development source
+ebc4c6b01857 fix: size Gradle heap and guard tilawah scores and stale revisions
+b794856da88f chore: refresh Graphify for current development source
+489283239f50 feat: scoped staff, batch tilawah history and guardian summary contracts
+b04482bdfb52 chore: refresh Graphify for current development source
+df9245e1963d feat: restore full tilawah assessment drafts and link previous correction locations
+7b7820aafe4c chore: refresh Graphify for current development source
+91493610cd70 fix: typed session date filter and guard new recitation activity after CI failure
+7ab528ad3eab chore: refresh Graphify for current development source
+b9679f3355b2 feat: connect tilawah mushaf marks to scoring and account-scoped local drafts
+d6f4e625bd12 feat: independent tilawah word mark ledger and local mushaf editor
+313d44f6fd4e chore: refresh Graphify for current development source
+833262d2c808 fix: distinguish tilawah history failure and enforce session-specific entry options
+d5399f2f5d94 chore: refresh Graphify for current development source
+2c7747ba2d57 fix: scope session duties and quick actions to session type; preserve historical reviews
+dde37c25f5d5 chore: refresh Graphify for current development source
+023c3da6644a fix: simplify student and smart-plan cards; avoid mismatched session plan fallback
+fe2d8c0e3436 chore: refresh Graphify for current development source
+516a8ca6e18c feat(tilawah): integrate v2 assessment controls and preserve legacy grading (#113)
+ab60f22be43d feat(tilawah): versioned scoring contract with bounded penalties (#113)
+5baebcc301cd test(tilawah): specify v2 scoring and legacy-safe bounds (#113)
+b0841802425d chore: refresh Graphify for current development source
+7f78efc567ad fix(staff,guardian): scoped assignment names and add-child entry in children tab (#113)
+f6ab7f92adf5 fix(guardian): prioritize follow-up hero and move activity selection inside it (#113)
+592d545316ad release: promote existing verified v2.91.18 at owner request
+f393be3a29f6 chore: refresh Graphify for current development source
+f2220f600013 fix: close sessions once daily at Gaza midnight instead of five-minute polling
+da40595e182d chore: refresh Graphify for current development source
+dc5846a62a7a ci: build and publish verified signed Halaqati 2.91.18 public candidate
+0258d40aacb8 chore: refresh Graphify for current development source
+231c1dc97178 docs: record independent-scope and durable sync gates for phase four
+256cd08c3812 test: explicitly close Room fixture databases across restart
+28960a0c53a7 test: protect direct student and session inserts and preserve historical read scope
+0be8bf45ba7c chore: refresh Graphify for current development source
+8f6795af2307 fix: retain queued single-record updates when server returns no row acknowledgement
+6a1b07b6b91a chore: refresh Graphify for current development source
+c025f1690fd5 fix: preserve unsent individual education scores against conditional bulk replay
+a6385fbf3d68 chore: refresh Graphify for current development source
+cd638252923a feat: stage independent-scope authorization and role-matrix regression tests
+632dd5d1850f chore: refresh Graphify for current development source
+dea19310ed6c feat: preserve original association ownership ledger and record phase-four release blockers
+1eb3bd5b8805 chore: refresh Graphify for current development source
+32f316b1c2bd fix: distinguish tajweed via actual session type in reports and guardian projection
+1a3687d00a33 chore: refresh Graphify for current development source
+914fe29bc9b3 feat: stage private atomic association retirement with financial and relationship preservation tests
+262fe3b4b36d chore: refresh Graphify for current development source
+3bf305e59d47 test: add guardian membership and child-isolation SQL gate; document lifecycle verification
+ba8578dd0955 chore: refresh Graphify for current development source
+5335d120dde9 fix: isolate report session scope, cached summaries and program export from memorization
+a4fd21b10a39 chore: refresh Graphify for current development source
+d2a101ced70e feat: propose safe server session closure and payment deletion guard with isolated regression tests
+5aab45d4e97f chore: refresh Graphify for current development source
+2d12789d82e9 fix: correct SQL dollar quoting in assessed session trigger
+5d3cc3e6383c chore: refresh Graphify for current development source
+0ef2a5cdb47f docs: record verified association dependencies and education SQL release gate
+5ad78f30a63a ci: add isolated PostgreSQL regression gate for phase-four educational ratings
+8cecebffa675 test: exercise education assessment authorization and session scope guard on disposable PostgreSQL
+f294f50328da chore: refresh Graphify for current development source
+27c7d8ca98d1 fix: protect educational scores from session scope changes and stale authorization
+386005d1b5c9 chore: refresh Graphify for current development source
+681560fee423 docs: record phase-four implementation checkpoint and release blockers
+b3a5f98b3980 chore: refresh Graphify for current development source
+071196d5492b feat: separate daily program dashboard and recorded absence follow-up
+25cbc2217b61 chore: refresh Graphify for current development source
+96179da12ea0 fix: prevent destructive staff detach, count memberships and recorded attendance
+8494e4fbbd14 chore: refresh Graphify for current development source
+6cd0b7de4462 feat: choose guardian child activity and isolate cached overviews
+6b91c3972112 feat: propose membership-specific guardian overview with education records
+0f2166c70d9a chore: refresh Graphify for current development source
+909bc5cb2208 feat: separate full student profile records and plan tabs by membership
+b5a6347c6e3f chore: refresh Graphify for current development source
+986d5ea25c11 feat: show linked-child educational grades separately in guardian home and reports
+9da115b8b38a feat: compact educational rating sliders and explicit bulk grading
+9a64b51b2fa1 chore: refresh Graphify for current development source
+53b6fe73dcaf feat: durable offline educational grades and linked guardian read
+15816cdf57a3 chore: refresh Graphify for current development source
+5f39ab35e538 feat: prepare independent educational scoring contract and protected server storage
+782d033ff5ef chore: refresh Graphify for current development source
+7ed04516f225 fix: reuse organization ornament and logos, preserve full names and count independent activities
+83eac7330f57 fix: return session roster to compact layout and separate lesson tools
+9ac2daa48db3 fix: phase-four session rules, RTL date and account tab sizing
+fc4f8634725c chore: refresh Graphify for current development source
+fcb24217a314 test: define approved phase-four session and usability contract
+896f8250ff98 chore: refresh Graphify for current development source
+e751cc90dfe0 build: prepare private signed Android 2.91.17 candidate
+f49a5d1d7baf chore: refresh Graphify for current development source
+89099dae5613 ci: refresh verified portable graph on the existing development branch only
+30e8d8b42f8c review: correct tilawah edit contract, tighten session transition and document verification
+9f481679566a feat: scope-aware session roster, weekly schedules and confirmed session transitions
+3c7e0660c1ef fix: address date overflow regression and preserve program-only offline records
+b47534d9a472 fix: isolate student scope and prepare atomic program enrollment
+18b57e5c1460 test: plan scoped student enrollment and detail regressions
+48bcea8a6708 review: protect explicit guardian removal and narrow dates; archive production history
+5940a7ef2d5d fix: unify approval hub, show equal guardian links and clarify Quran course stages and dates
+2377ff9c015f test: plan phase-one unified approvals, equal guardian links and course stage regressions
+f54851ae55dc Prepare signed Android 2.91.16 candidate without deployment
+83effc264445 Cache the verified Robolectric API 35 test fixture
+67058802036f Display program-scoped student cards and stabilize validation dependencies
+ff04cd35563f Keep unconfirmed session deletes visible and protect pending work
+0ec53c917a05 Scope Android enrollment, daily sessions and guardian summaries
+d37b356bca55 Enforce scoped guardian review and separate program recitation
