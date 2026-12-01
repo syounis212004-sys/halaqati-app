@@ -1043,15 +1043,23 @@ class HalaqatiRepository(
         return out
     }
 
-    fun refreshStudents(): List<Student> {
-        val owner = currentUserId() ?: return emptyList()
+    fun refreshStudents(): List<Student> = refreshStudents(requireRemote = false)
+
+    private fun refreshStudents(requireRemote: Boolean): List<Student> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val localFallback = { offlineDb.students().all(owner).map { Student.from(it.asJson()) } }
-        if (!online()) return localFallback()
+        if (!online()) {
+            check(!requireRemote) { "Remote student refresh requires connectivity" }
+            return localFallback()
+        }
         // RC79: the bulk list no longer carries photo_path (about 15 KB per student). Photos are fetched once, then only for
         // students whose row changed on the server, and are kept in the local database in between.
         val arr = runCatching { withAuthRetry {
             selectAllPages("students", "select=$STUDENT_COLUMNS_NO_PHOTO&order=full_name.asc,id.asc")
-        } }.getOrElse { return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() } }
+        } }.getOrElse {
+            if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it
+            return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() }
+        }
         val dirtyIds = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
         val localPhotos = offlineDb.students().all(owner).associate { it.id to it.photoPath }
         val photoStamps = studentPhotoStamps()
@@ -1099,7 +1107,6 @@ class HalaqatiRepository(
         offlineDb.students().replaceClean(owner, fresh)
         saveStudentPhotoStamps(photoStamps)
         cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
-        markPulled(owner)
         return localFallback()
     }
 
@@ -1155,12 +1162,17 @@ class HalaqatiRepository(
     fun cachedSessions(ownerId: String, maxAge: Duration? = null, includeArchived: Boolean = false): List<SessionRow>? =
         cache.get(ownerId, CACHE_SESSIONS, maxAge)?.let { sessionsFromJson(it, includeArchived) }
 
-    fun refreshSessions(includeArchived: Boolean = false): List<SessionRow> {
-        val owner = currentUserId() ?: return emptyList()
+    fun refreshSessions(includeArchived: Boolean = false): List<SessionRow> = refreshSessions(includeArchived, requireRemote = false)
+
+    private fun refreshSessions(includeArchived: Boolean, requireRemote: Boolean): List<SessionRow> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val stale = cachedSessions(owner, maxAge = null, includeArchived = includeArchived).orEmpty()
-        if (!online()) return stale
+        if (!online()) {
+            check(!requireRemote) { "Remote refresh requires connectivity" }
+            return stale
+        }
         val arr = runCatching { withAuthRetry { api.select("sessions", "select=*&status=neq.cancelled&order=session_date.desc&limit=300") } }
-            .getOrElse { return stale }
+            .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
         val merged = withPendingSessions(owner, arr)
         cache.put(owner, CACHE_SESSIONS, merged.toString())
         return sessionsFromJson(merged.toString(), includeArchived)
@@ -1199,12 +1211,17 @@ class HalaqatiRepository(
     fun cachedPlans(ownerId: String, maxAge: Duration? = null): List<PlanRow>? =
         cache.get(ownerId, CACHE_PLANS, maxAge)?.let(::plansFromJson)
 
-    fun refreshPlans(): List<PlanRow> {
-        val owner = currentUserId() ?: return emptyList()
+    fun refreshPlans(): List<PlanRow> = refreshPlans(requireRemote = false)
+
+    private fun refreshPlans(requireRemote: Boolean): List<PlanRow> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val stale = cachedPlans(owner, maxAge = null).orEmpty()
-        if (!online()) return stale
+        if (!online()) {
+            check(!requireRemote) { "Remote refresh requires connectivity" }
+            return stale
+        }
         val arr = runCatching { withAuthRetry { api.select("smart_plans", "select=*&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") } }
-            .getOrElse { return stale }
+            .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
         cache.put(owner, CACHE_PLANS, arr.toString())
         invalidatePlanSnapshotMemory()
         return plansFromJson(arr.toString())
@@ -6836,8 +6853,7 @@ class HalaqatiRepository(
                 }
             }
         }
-        markPushed(owner)
-        if (pushed > 0) invalidatePlanSnapshotMemory()
+        if (pushed > 0) { markPushed(owner); invalidatePlanSnapshotMemory() }
         return pushed
     }
 
@@ -6892,7 +6908,10 @@ class HalaqatiRepository(
         // RC27.34 (data usage): a full account pull downloads thousands of rows. Do it at most every 30 minutes;
         // screens still refresh their own data when opened (90 s cache), so this only warms the offline copy.
         val lastFull = cache.get(owner, CACHE_FULL_REFRESH_AT, maxAge = null)?.toLongOrNull() ?: 0L
-        if (System.currentTimeMillis() - lastFull < FULL_REFRESH_MIN_GAP_MS) return
+        if (System.currentTimeMillis() - lastFull < FULL_REFRESH_MIN_GAP_MS) {
+            check(offlineDb.syncMeta().get(owner)?.lastError?.startsWith("refresh failed:") != true) { "Full refresh retry window" }
+            return
+        }
         // Two callers (foreground sync and the worker) must not run the pull twice; the "done" stamp is written AFTER the pull.
         synchronized(fullRefreshLock) { if (fullRefreshRunning) return; fullRefreshRunning = true }
         try {
@@ -6902,14 +6921,14 @@ class HalaqatiRepository(
             val results = linkedMapOf<FullRefreshPolicy.Step, Boolean>()
             fun step(step: FullRefreshPolicy.Step, block: () -> Unit) {
                 if (step !in wanted) return
-                results[step] = runCatching(block).isSuccess
+                results[step] = runCatching(block).onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
             }
             val today = LocalDate.now()
             val monthStart = YearMonth.from(today).atDay(1).toString()
-            step(FullRefreshPolicy.Step.STUDENTS) { refreshStudents() }
-            step(FullRefreshPolicy.Step.SESSIONS) { refreshSessions() }
+            step(FullRefreshPolicy.Step.STUDENTS) { refreshStudents(requireRemote = true) }
+            step(FullRefreshPolicy.Step.SESSIONS) { refreshSessions(includeArchived = false, requireRemote = true) }
             step(FullRefreshPolicy.Step.SESSION_DETAILS) { warmRecentSessionDetails(owner, cachedSessions(owner, maxAge = null).orEmpty().map { it.id }) }
-            step(FullRefreshPolicy.Step.PLANS) { refreshPlans() }
+            step(FullRefreshPolicy.Step.PLANS) { refreshPlans(requireRemote = true) }
             step(FullRefreshPolicy.Step.ACCOUNTS) { accountProfiles(forceRefresh = true) }
             step(FullRefreshPolicy.Step.GUARDIAN_ACCOUNTS) { guardianAccounts(forceRefresh = true) }
             step(FullRefreshPolicy.Step.HALAQAS) {
@@ -6926,7 +6945,9 @@ class HalaqatiRepository(
             }
             step(FullRefreshPolicy.Step.PLAN_EVENTS) { planEvents(forceRefresh = true) }
             // Warm the screens that must remain useful after connectivity/DNS disappears.
-            step(FullRefreshPolicy.Step.PLAN_SNAPSHOTS) { planSnapshots(LocalDate.now(), forceRefresh = true) }
+            step(FullRefreshPolicy.Step.PLAN_SNAPSHOTS) {
+                planSnapshots(today, forceRefresh = true, baseInputsFresh = results[FullRefreshPolicy.Step.STUDENTS] == true && results[FullRefreshPolicy.Step.PLANS] == true)
+            }
             step(FullRefreshPolicy.Step.REPORTS) {
                 reportRecitations(monthStart, today.toString(), "all", forceRefresh = true)
                 reportSummary(monthStart, today.toString(), "all", "all", "all", forceRefresh = true)
@@ -6965,9 +6986,10 @@ class HalaqatiRepository(
             cache.put(owner, CACHE_FULL_REFRESH_AT, FullRefreshPolicy.lastStampToStore(now, success, FULL_REFRESH_MIN_GAP_MS).toString())
             val meta = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
             offlineDb.syncMeta().put(
-                if (success) meta.copy(lastPushAt = now, lastPullAt = now, lastError = FullRefreshPolicy.errorText(results)?.let { "partial:$it" })
+                if (success) meta.copy(lastPullAt = now, lastError = FullRefreshPolicy.errorText(results)?.let { "partial:$it" })
                 else meta.copy(lastError = "refresh failed:" + (FullRefreshPolicy.errorText(results) ?: "no result")),
             )
+            check(success) { "Critical remote refresh failed" }
         } finally {
             fullRefreshRunning = false
         }
@@ -6994,12 +7016,7 @@ class HalaqatiRepository(
 
     private fun markPushed(owner: String) {
         val old = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
-        offlineDb.syncMeta().put(old.copy(lastPushAt = System.currentTimeMillis(), lastError = null))
-    }
-
-    private fun markPulled(owner: String) {
-        val old = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
-        offlineDb.syncMeta().put(old.copy(lastPullAt = System.currentTimeMillis(), lastError = null))
+        offlineDb.syncMeta().put(old.copy(lastPushAt = System.currentTimeMillis()))
     }
 
     fun scheduleSync() {

@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,9 +36,19 @@ class AppViewModel : ViewModel() {
 
     private val _sync = MutableStateFlow(SyncState())
     val sync = _sync.asStateFlow()
+    private var syncReadJob: Job? = null
 
     init {
         bootstrap()
+        viewModelScope.launch {
+            AppGraph.connectivity.running.collectLatest { running ->
+                _sync.update { it.copy(syncing = running) }
+                if (!running) refreshSync()
+            }
+        }
+        viewModelScope.launch {
+            AppGraph.connectivity.error.collectLatest { error -> _sync.update { it.copy(error = error) } }
+        }
         viewModelScope.launch {
             AppGraph.connectivity.online.collectLatest {
                 refreshSync()
@@ -288,44 +300,21 @@ class AppViewModel : ViewModel() {
 
     fun sync() {
         AppGraph.connectivity.requestImmediateSync()
-        viewModelScope.launch(Dispatchers.IO) {
-            _sync.value = _sync.value.copy(syncing = true, error = null)
-            var success = false
-            try {
-                repo.syncNow()
-                success = true
-            } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-                val raw = e.message.orEmpty()
-                val friendly = if (!repo.online() || raw.contains("resolve host", ignoreCase = true) || raw.contains("hostname", ignoreCase = true)) {
-                    "وضع دون اتصال — تغييراتك محفوظة محليًا وستتم مزامنتها تلقائيًا عند عودة الإنترنت"
-                } else {
-                    "تعذر إكمال المزامنة الآن؛ ستتم إعادة المحاولة تلقائيًا"
-                }
-                _sync.value = _sync.value.copy(error = friendly)
-            }
-            refreshSync(lastSync = if (success) repo.lastSyncInstant() else null)
-        }
+        refreshSync()
     }
 
     fun refreshSync(lastSync: String? = null) {
-        // pendingQueueSize(), blockedQueueSize() and lastSyncInstant() use synchronous Room DAOs.
-        // Calling them from a StateFlow collector on Main crashes Room after an account is stored.
-        // Keep the public API fire-and-forget, but do all account/database reads on IO.
-        val previousLastSync = _sync.value.lastSync
-        val previousError = _sync.value.error
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = SyncState(
-                online = repo.online(),
-                pending = repo.pendingQueueSize(),
-                blocked = repo.blockedQueueSize(),
-                stalePendingMinutes = repo.oldestPendingMinutes(),
-                syncing = false,
-                lastSync = lastSync ?: repo.lastSyncInstant() ?: previousLastSync,
-                error = previousError,
-            )
-            _sync.value = state
+        viewModelScope.launch {
+            syncReadJob?.cancel()
+            syncReadJob = viewModelScope.launch {
+                val state = withContext(Dispatchers.IO) {
+                    SyncState(online = repo.online(), pending = repo.pendingQueueSize(),
+                        blocked = repo.blockedQueueSize(), stalePendingMinutes = repo.oldestPendingMinutes(),
+                        lastSync = lastSync ?: repo.lastSyncInstant())
+                }
+                _sync.update { current -> state.copy(syncing = current.syncing, error = current.error) }
+            }
         }
     }
+
 }
