@@ -26,8 +26,8 @@ android {
         minSdk = 23
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 29124
-        versionName = "2.91.23"
+        versionCode = 29125
+        versionName = "2.91.24"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "SUPABASE_URL", JsonOutput.toJson(conf("SUPABASE_URL", "https://xlxzwucqdtggkfwwqibk.supabase.co")))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", JsonOutput.toJson(conf("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_VZGYTedRpXfJdswijXoxig_F0Hva8ks")))
@@ -65,6 +65,15 @@ android {
             // google-services.json matches during CI unit-test resource processing.
             // versionNameSuffix is safe and does not change the Firebase package id.
             versionNameSuffix = "-debug"
+        }
+        // Opt-in, debug-signed but non-debuggable benchmark target; production release is unchanged.
+        if (providers.gradleProperty("includeBenchmark").orNull == "true") {
+            create("benchmark") {
+                initWith(getByName("release"))
+                isDebuggable = false
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += listOf("release")
+            }
         }
     }
 }

@@ -8,6 +8,8 @@ import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assume.assumeTrue
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
@@ -17,22 +19,33 @@ import org.junit.runner.RunWith
 
 private const val PACKAGE = "com.mohammedsamir.halaqati"
 
-/** Taps a bottom-bar / button label if present (works for every role; absent labels are skipped). */
+/** Required route: fail instead of collecting measurements on the wrong screen. */
 private fun MacrobenchmarkScope.tapText(text: String) {
-    device.wait(Until.findObject(By.text(text)), 3_000)?.click()
+    checkNotNull(device.wait(Until.findObject(By.text(text)), 5_000)) { "Required route missing: $text" }.click()
     device.waitForIdle()
 }
 
 private fun MacrobenchmarkScope.scrollMain() {
-    val list = device.findObject(By.scrollable(true)) ?: return
+    val list = checkNotNull(device.wait(Until.findObject(By.scrollable(true)), 5_000)) { "Required scrollable content missing" }
     list.setGestureMargin(device.displayWidth / 5)
     repeat(2) { list.fling(Direction.DOWN); device.waitForIdle() }
     list.fling(Direction.UP)
 }
 
+private fun fixtureRole(): String = checkNotNull(InstrumentationRegistry.getArguments().getString("halaqatiRole")) {
+    "Set halaqatiRole to admin, supervisor, teacher or guardian on a logged-in test fixture"
+}.lowercase().also { require(it in setOf("admin", "supervisor", "teacher", "guardian")) }
+
+private fun requireRole(vararg allowed: String) {
+    val role = fixtureRole()
+    assumeTrue("Journey not applicable to fixture role $role", role in allowed)
+}
+
+private fun MacrobenchmarkScope.openDrawerRoute(label: String) { tapText("المزيد"); tapText(label) }
+
 /**
  * RC17 journey benchmarks (FrameTimingMetric = jank). Run on a logged-in device/emulator:
- *   ./gradlew :benchmark:connectedBenchmarkAndroidTest   (after enabling include(":benchmark"))
+ *   ./gradlew -PincludeBenchmark=true :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.halaqatiRole=teacher
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
@@ -49,11 +62,21 @@ class JourneyBenchmarks {
         measureBlock = block,
     )
 
-    @Test fun homeScroll() = journey { scrollMain() }
-    @Test fun homeToStudentsScroll() = journey { tapText("الطلاب"); scrollMain(); tapText("الرئيسية") }
-    @Test fun sessionsTab() = journey { tapText("الجلسات"); scrollMain(); tapText("الرئيسية") }
-    @Test fun guardianChildren() = journey { tapText("أبنائي"); scrollMain(); tapText("الإنجازات"); tapText("الرئيسية") }
-    @Test fun reportsScroll() = journey { device.pressMenu(); tapText("التقارير"); scrollMain() }
+    @Test fun homeScroll() { fixtureRole(); journey { scrollMain() } }
+    @Test fun homeToStudentsScroll() {
+        requireRole("admin", "supervisor", "teacher")
+        journey { openDrawerRoute("الطلاب"); scrollMain(); tapText("الرئيسية") }
+    }
+    @Test fun sessionsTab() {
+        requireRole("admin", "supervisor", "teacher")
+        val role = fixtureRole()
+        journey { if (role == "supervisor") openDrawerRoute("الجلسات اليومية") else tapText("الجلسات"); scrollMain(); tapText("الرئيسية") }
+    }
+    @Test fun guardianChildren() {
+        requireRole("guardian")
+        journey { tapText("أبنائي"); scrollMain(); tapText("الإنجازات"); tapText("الرئيسية") }
+    }
+    @Test fun reportsScroll() { fixtureRole(); journey { openDrawerRoute("التقارير"); scrollMain() } }
 }
 
 /** Generates a real baseline profile from the critical journeys (replaces the hand-written class list). */
@@ -62,9 +85,19 @@ class JourneyBenchmarks {
 class BaselineProfileGenerator {
     @get:Rule val rule = BaselineProfileRule()
 
-    @Test fun generate() = rule.collect(packageName = PACKAGE) {
-        pressHome(); startActivityAndWait()
-        scrollMain()
-        listOf("الطلاب", "الجلسات", "الخطط", "أبنائي", "الإنجازات", "الرئيسية").forEach { tapText(it); scrollMain() }
+    @Test fun generate() {
+        val role = fixtureRole()
+        rule.collect(packageName = PACKAGE) {
+            pressHome(); startActivityAndWait()
+            scrollMain()
+            if (role == "guardian") {
+                tapText("أبنائي"); scrollMain(); tapText("الإنجازات"); scrollMain()
+            } else {
+                openDrawerRoute("الطلاب"); scrollMain(); tapText("الرئيسية")
+                if (role == "supervisor") openDrawerRoute("الجلسات اليومية") else tapText("الجلسات")
+                scrollMain()
+            }
+            tapText("الرئيسية")
+        }
     }
 }

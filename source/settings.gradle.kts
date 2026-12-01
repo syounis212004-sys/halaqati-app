@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "HalaqatiNative"
 include(":app", ":offline-db")
+if (providers.gradleProperty("includeBenchmark").orNull == "true") include(":benchmark")
