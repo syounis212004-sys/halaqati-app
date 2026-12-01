@@ -636,7 +636,7 @@ jobs:
   knowledge-refresh:
     name: Commit portable knowledge index after successful verification
     needs: report
-    if: github.ref == 'refs/heads/fix/android-phase1-v29125'
+    if: github.ref == 'refs/heads/fix/android-phase1-v29124'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -654,11 +654,8 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify
           "$interpreter" -m unittest discover -s tools/knowledge/tests
-          target=refs/heads/fix/android-phase1-v29125
-          if [ "$(git ls-remote origin "$target" | cut -f1)" != "$GITHUB_SHA" ]; then
-            echo "A newer commit owns the branch; preserve its graph and skip publishing this obsolete index."
-            exit 0
-          fi
+          target=refs/heads/fix/android-phase1-v29124
+          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
           git add -- graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
@@ -670,7 +667,7 @@ jobs:
 
   signed:
     needs: report
-    if: github.ref == 'refs/heads/fix/android-phase1-v29125'
+    if: github.ref == 'refs/heads/fix/android-phase1-v29124'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50

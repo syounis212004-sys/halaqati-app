@@ -16,4 +16,17 @@ assert 'prefetchedQueue = q' in core and 'queueSnapshot(1500)' in core
 assert 'RequestStats.global.recordResponse(method, url, text)' in api
 assert 'refreshGeneration == generation' in dashboard
 assert 'include(":benchmark")' in Path("settings.gradle.kts").read_text()
+cache=(b/"data/LocalCache.kt").read_text()
+guardian=(b/"ui/guardian/GuardianHomeViewModel.kt").read_text()
+assert 'db.runInTransaction' in cache and 'countDedupePrefix' in cache
+assert 'cache.putRemoteIfUnchanged(tokens[sessionId]' in repo and 'cache.update(owner, prefix + sessionId)' in repo
+assert 'cachedPreview = preview' in dashboard
+assert 'distinctUntilChanged()' in dashboard and 'loaded && !refreshing' in dashboard
+assert 'presentTodayIds(' not in dashboard
+assert 'overviewJob?.cancel()' in guardian and 'selectedId != studentId || _state.value.selectedActivity != halaqaId' in guardian
+workflow=Path("../.github/workflows/halaqati-v29124-validation.yml").read_text()
+assert workflow.count("refs/heads/fix/android-phase1-v29124")==3
+assert "refs/heads/fix/android-phase1-v29125" not in workflow
+assert "cancel-in-progress: false" in workflow
+assert 'script: cd source && gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle"' in workflow
 print("Phase 1 source wiring checks passed; runtime and physical baseline remain separate")

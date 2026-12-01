@@ -24,10 +24,10 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
     /** Atomic local read/modify/write; callers perform no network I/O inside transform. */
     internal fun update(ownerUserId: String, key: String, transform: (String?) -> String?) {
         requireScope(ownerUserId, key)
-        db.runInTransaction {
+        db.runInTransaction(Runnable {
             val old = get(ownerUserId, key)
             transform(old)?.let { put(ownerUserId, key, it) }
-        }
+        })
     }
 
     internal data class RemoteToken(val owner: String, val key: String, val dedupePrefix: String, val entry: CacheEntryEntity?)
