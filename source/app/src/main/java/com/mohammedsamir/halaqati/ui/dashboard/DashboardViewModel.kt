@@ -12,6 +12,7 @@ import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.model.PlanRow
 import com.mohammedsamir.halaqati.model.SyncState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -32,6 +33,9 @@ class DashboardViewModel(
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
 
     private var boundOwner: String? = null
+    private var bindJob: Job? = null
+    private var refreshJob: Job? = null
+    private var refreshGeneration = 0L
 
     init {
         viewModelScope.launch {
@@ -43,24 +47,27 @@ class DashboardViewModel(
 
     fun bind(profile: Profile, sync: SyncState) {
         val ownerChanged = boundOwner != profile.id
-        val previousSync = _state.value.sync
         boundOwner = profile.id
-        _state.value = _state.value.copy(profile = profile, sync = sync)
         if (ownerChanged) {
-            viewModelScope.launch {
-                val hadCache = loadCached(profile, sync)
+            bindJob?.cancel()
+            refreshJob?.cancel()
+            val generation = ++refreshGeneration
+            _state.value = DashboardUiState(profile = profile, sync = sync)
+            bindJob = viewModelScope.launch {
+                val hadCache = loadCached(profile, sync, generation)
                 // Let cached UI reach the first frame before the heavier network fan-out starts.
                 // No delay is introduced on a genuinely empty first launch.
                 if (hadCache) delay(320)
-                refresh(force = true)
+                if (boundOwner == profile.id && generation == refreshGeneration) refresh(force = true)
             }
-        } else if (previousSync != sync) {
-            _state.value = _state.value.copy(sync = sync)
+        } else {
+            _state.value = _state.value.copy(profile = profile, sync = sync)
         }
     }
 
     private suspend fun refreshLocalAttendanceSignals() {
         val profile = _state.value.profile ?: return
+        val generation = refreshGeneration
         val todayDate = LocalDate.now()
         val today = todayDate.toString()
         val local = withContext(Dispatchers.IO) {
@@ -85,20 +92,21 @@ class DashboardViewModel(
             previous = _state.value,
             errors = _state.value.errors,
         )
-        val attendanceSignals = if (!daily.countDailyMetrics) emptyList() else withContext(Dispatchers.IO) {
+        val (attendanceSignals, presentSignals) = if (!daily.countDailyMetrics) emptyList<DashboardAttentionItem>() to emptySet<String>() else withContext(Dispatchers.IO) {
             val studentsById = local.first.associateBy { it.id }
-            startedSessionsForToday(local.second, today).flatMap { session ->
-                repository.attendanceForSession(session.id, allowNetwork = false).values.mapNotNull { row ->
-                    val student = studentsById[row.studentId] ?: return@mapNotNull null
-                    if (row.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
-                        DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
-                    } else null
-                }
+            val attendanceRows = startedSessionsForToday(local.second, today).flatMap { session ->
+                repository.attendanceForSession(session.id, allowNetwork = false).values
+            }
+            val absent = attendanceRows.mapNotNull { row ->
+                val student = studentsById[row.studentId] ?: return@mapNotNull null
+                if (row.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
+                    DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
+                } else null
             }.distinctBy { it.studentId }
+            val present = attendanceRows.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet()
+            absent to present
         }
-        val presentSignals = if (!daily.countDailyMetrics) emptySet() else withContext(Dispatchers.IO) {
-            runCatching { presentTodayIds(local.second, today, allowNetwork = false) }.getOrDefault(emptySet())
-        }
+        if (boundOwner != profile.id || generation != refreshGeneration) return
         rebuilt = rebuilt.copy(
             absentLate = attendanceSignals,
             presentIds = presentSignals,
@@ -108,7 +116,7 @@ class DashboardViewModel(
             smartPlanAlerts = _state.value.smartPlanAlerts,
             loaded = true,
         )
-        _state.value = rebuilt
+        _state.value = rebuilt.copy(sync = _state.value.sync, refreshing = _state.value.refreshing)
     }
 
     fun updateSync(sync: SyncState) {
@@ -118,8 +126,10 @@ class DashboardViewModel(
     fun refresh(force: Boolean = true) {
         val profile = _state.value.profile ?: return
         val previous = _state.value
+        val generation = ++refreshGeneration
+        refreshJob?.cancel()
         _state.value = previous.copy(refreshing = true)
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             val today = LocalDate.now().toString()
             val owner = profile.id
             val errors = linkedMapOf<String, String>()
@@ -217,11 +227,13 @@ class DashboardViewModel(
                 },
                 errors = errors,
             )
-            _state.value = merged.copy(refreshing = false, loaded = true)
+            if (boundOwner == owner && refreshGeneration == generation) {
+                _state.value = merged.copy(sync = _state.value.sync, refreshing = false, loaded = true)
+            }
         }
     }
 
-    private suspend fun loadCached(profile: Profile, sync: SyncState): Boolean {
+    private suspend fun loadCached(profile: Profile, sync: SyncState, generation: Long): Boolean {
         val cached = withContext(Dispatchers.IO) {
             Quadruple(
                 repository.cachedStudents(profile.id),
@@ -236,9 +248,10 @@ class DashboardViewModel(
             runCatching { repository.planSnapshots(todayDate, forceRefresh = false) }.getOrDefault(emptyList())
         }
         val daily = deriveDailyOperation(todayDate, cached.first.orEmpty(), cached.second.orEmpty(), cached.fourth.orEmpty(), phaseAwareSnapshots)
+        if (boundOwner != profile.id || refreshGeneration != generation) return false
         _state.value = buildState(
             profile = profile,
-            sync = sync,
+            sync = _state.value.sync,
             today = todayDate.toString(),
             students = cached.first,
             sessions = cached.second,
