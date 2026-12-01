@@ -6,6 +6,8 @@ import com.mohammedsamir.halaqati.data.ThemeMode
 import com.mohammedsamir.halaqati.data.UiPreferences
 import com.mohammedsamir.halaqati.ui.components.NourButtonColors
 import com.mohammedsamir.halaqati.ui.components.NourHeroColors
+import com.mohammedsamir.halaqati.ui.components.gradient
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette
 import com.mohammedsamir.halaqati.ui.theme.contrastRatio
 import com.mohammedsamir.halaqati.ui.theme.halaqatiColorScheme
@@ -111,6 +113,11 @@ class ContrastTest {
             for (entity in com.mohammedsamir.halaqati.ui.theme.Entity.entries) {
                 val tone = com.mohammedsamir.halaqati.ui.theme.EntityColors.tone(entity, dark)
                 need("$entity/$dark onContainer", tone.onContainer, tone.container, 4.5f)
+                val gradient = entity.gradient()
+                for (stop in listOf(gradient.a, gradient.b)) {
+                    val bg = lerp(stop, Color.White, PatternLevel.Card.alpha)
+                    need("$entity/$dark subtitle on ornament", lerp(bg, Color.White, .88f), bg, 4.5f)
+                }
             }
         }
         done()

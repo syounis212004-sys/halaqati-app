@@ -3097,6 +3097,31 @@ class HalaqatiRepository(
         return result
     }
 
+    /** Administrative retirement is confirmed online, never queued or implemented as a raw DELETE. */
+    fun retireAssociationConfirmed(associationId: String, expectedOwner: String) {
+        requireConfirmedMutationConnection()
+        require(currentUserId() == expectedOwner && expectedOwner.isNotBlank()) { "تغيّر الحساب النشط" }
+        require(runCatching { UUID.fromString(associationId) }.isSuccess) { "الجمعية غير صالحة" }
+        synchronized(pushLock) {
+            require(currentUserId() == expectedOwner) { "تغيّر الحساب النشط" }
+            require(queue.size(expectedOwner) == 0) { "زامن عملياتك المعلقة أولًا ثم أعد المحاولة" }
+            val result = try {
+                JSONObject(withAuthRetry { api.rpc("rc_retire_association_v1", JSONObject().put("p_association", associationId)) })
+            } catch (e: SupabaseException) {
+                if (e.status == 404) error("حذف الجمعية الآمن يحتاج تفعيل مسار الخادم المعتمد أولًا")
+                throw e
+            }
+            require(result.optBoolean("ok", false)) { "لم يؤكد الخادم حذف الجمعية" }
+            listOf("associations", "centers", "halaqas", "profiles", "students").forEach { cache.invalidate(expectedOwner, "table:$it:") }
+            cache.invalidate(expectedOwner, CACHE_ACCOUNTS)
+            cache.invalidate(expectedOwner, CACHE_FULL_REFRESH_AT)
+            if (currentUserId() == expectedOwner) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+            }
+        }
+    }
+
     fun deleteConfirmed(table: String, filter: String): JSONArray {
         requireConfirmedMutationConnection()
         val result = withAuthRetry { api.delete(table, filter) }

@@ -49,7 +49,7 @@ private data class OrgAssociation(
     val admins: List<OrgPerson>, val supervisors: List<OrgPerson>, val teachers: List<OrgPerson>,
     val centers: List<OrgCenter>, val unassigned: List<OrgHalaqa>, val students: Int, val logo: String? = null,
 ) { val halaqatCount get() = centers.sumOf { it.halaqat.size } + unassigned.size }
-private data class OrgRoot(val isOwner: Boolean, val associations: List<OrgAssociation>, val people: List<OrgPerson>, val halaqat: List<OrgHalaqa>, val centersMissing: Boolean, val uniqueStudents: Int)
+private data class OrgRoot(val isOwner: Boolean, val associations: List<OrgAssociation>, val people: List<OrgPerson>, val halaqat: List<OrgHalaqa>, val centersMissing: Boolean, val uniqueStudents: Int, val independentCenters: List<OrgCenter>)
 
 private const val NEED_LOGO_SQL = "لحفظ الشعارات شغّل ملف RC69_logos.sql في Supabase مرة واحدة."
 private const val NEED_SQL = "لتفعيل المراكز والمساجد شغّل ملف RC67_org.sql في Supabase مرة واحدة."
@@ -62,8 +62,8 @@ private fun loadOrg(myId: String): OrgRoot {
     val fresh = repo.online()
     val owner = runCatching { repo.table("profiles", "select=id,is_platform_owner&id=eq.$myId&limit=1", forceRefresh = fresh).sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
     PlatformOwnerState.isOwner = owner
-    val assocResult = runCatching { repo.table("associations", "select=*&order=created_at.asc&limit=100", forceRefresh = fresh).sRows() }
-    val assocRows = assocResult.getOrDefault(emptyList())
+    val assocResult = runCatching { repo.table("associations", "select=*&retired_at=is.null&order=created_at.asc&limit=100", forceRefresh = fresh).sRows() }
+    val assocRows = assocResult.getOrDefault(emptyList()).filter { it.supStr("retired_at").isBlank() }
     val centersResult = runCatching { repo.table("centers", "select=*&order=name.asc&limit=300", forceRefresh = fresh).sRows() }
     val halaqaRows = repo.table("halaqas", "select=*&order=name.asc&limit=400", forceRefresh = fresh).sRows().filter { it.optBoolean("active", true) }
     val tLinks = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=2000", forceRefresh = fresh).sRows()
@@ -105,7 +105,12 @@ private fun loadOrg(myId: String): OrgRoot {
             centers, mine.filter { it.centerId == null || it.centerId !in known }, mine.flatMap { studentIdsByHalaqa[it.id].orEmpty() }.toSet().size, alogo,
         )
     }
-    return OrgRoot(owner, associations, people, halaqat, centersResult.isFailure, students.map { it.optString("id") }.distinct().size)
+    val independentCenters = centerRows.filter { it.supStr("association_id").isBlank() }.map { c ->
+        val cid = c.optString("id")
+        OrgCenter(cid, c.supStr("name").ifBlank { "مركز" }, c.supStr("kind").ifBlank { "center" }, byId[c.supStr("manager_id")],
+            halaqat.filter { it.associationId == null && it.centerId == cid }, c.supStr("logo_path").ifBlank { null })
+    }
+    return OrgRoot(owner, associations, people, halaqat, centersResult.isFailure, students.map { it.optString("id") }.distinct().size, independentCenters)
 }
 
 /* ============================== screen ============================== */
@@ -127,6 +132,8 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
     var detaching by remember { mutableStateOf<OrgHalaqa?>(null) }
     var addingAssociation by remember { mutableStateOf(false) }
     var editingAssociation by remember { mutableStateOf<OrgAssociation?>(null) }
+    var retiringAssociation by remember(profile.id) { mutableStateOf<OrgAssociation?>(null) }
+    var retiringBusy by remember(profile.id) { mutableStateOf(false) }
     var logoFor by remember { mutableStateOf<OrgHalaqa?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
     var attaching by remember { mutableStateOf<OrgHalaqa?>(null) }
@@ -178,7 +185,25 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
                     }
                 }
                 if (r.associations.isEmpty()) item { EmptyState("لا توجد جمعيات بعد. أضف أول جمعية ثم عيّن مسؤولها.") }
-                items(r.associations, key = { "a-" + it.id }) { a -> AssociationCard(a, Modifier.animateItem(), onEdit = { editingAssociation = a }) { openId = a.id } }
+                items(r.associations, key = { "a-" + it.id }) { a ->
+                    AssociationCard(a, Modifier.animateItem(), onEdit = { editingAssociation = a },
+                        onDelete = if (isOwner && a.id.isNotBlank()) ({ retiringAssociation = a }) else null) { openId = a.id }
+                }
+                if (r.independentCenters.isNotEmpty()) {
+                    item { Text("مراكز ومساجد مستقلة (${r.independentCenters.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold) }
+                    items(r.independentCenters, key = { "ic-" + it.id }) { c ->
+                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OrgLogo(c.logo, Icons.Default.AccountBalance, kindPair(c.kind), tile = 48.dp, glyph = 24.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("${c.halaqat.size} حلقات · ${kindAr(c.kind)}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = { editingCenter = c }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Edit, "تعديل المركز المستقل") }
+                            }
+                        }
+                    }
+                }
                 val loose = r.halaqat.filter { it.associationId == null }
                 if (loose.isNotEmpty()) {
                     item {
@@ -285,14 +310,14 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
             act("حُفظ شعار الحلقة") { AppGraph.repo.patchConfirmed("halaqas", "id=eq.${h.id}", JSONObject().put("logo_path", logo ?: JSONObject.NULL)) }
         }
     }
-    if ((addingCenter || editingCenter != null) && assoc != null && r != null) CenterSheet(
-        existing = editingCenter, people = r.people.filter { !it.owner && it.associationId == assoc.id && it.role in setOf("admin", "supervisor", "teacher") },
+    if ((addingCenter || editingCenter != null) && r != null && (assoc != null || (isOwner && editingCenter != null))) CenterSheet(
+        existing = editingCenter, people = r.people.filter { !it.owner && it.associationId == assoc?.id && it.role in setOf("admin", "supervisor", "teacher") },
         onDismiss = { addingCenter = false; editingCenter = null },
         onSave = { name, kind, manager, logo ->
             val ed = editingCenter
             addingCenter = false; editingCenter = null
             if (ed == null) act("أُضيف $name") {
-                AppGraph.repo.writeConfirmed("centers", JSONObject().put("id", UUID.randomUUID().toString()).put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).put("active", true).also { if (assoc.id.isNotBlank()) it.put("association_id", assoc.id); if (logo != null) it.put("logo_path", logo) })
+                AppGraph.repo.writeConfirmed("centers", JSONObject().put("id", UUID.randomUUID().toString()).put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).put("active", true).also { assoc?.id?.takeIf { id -> id.isNotBlank() }?.let { id -> it.put("association_id", id) }; if (logo != null) it.put("logo_path", logo) })
             } else act("حُفظت التعديلات") {
                 AppGraph.repo.patchConfirmed("centers", "id=eq.${ed.id}", JSONObject().put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).also { if (logo != ed.logo) it.put("logo_path", logo ?: JSONObject.NULL) })
             }
@@ -303,6 +328,43 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
             moving = null
             act("نُقلت ${h.name}") { AppGraph.repo.patchConfirmed("halaqas", "id=eq.${h.id}", JSONObject().put("center_id", target ?: JSONObject.NULL)) }
         }
+    }
+    retiringAssociation?.let { a ->
+        HalaqatiAlertDialog(
+            onDismissRequest = { if (!retiringBusy) retiringAssociation = null },
+            title = { Text("حذف ${a.name}؟") },
+            text = { Text("ستبقى المراكز والحلقات والبرامج والطلاب والمحفظون والمشرفون وبياناتهم، وتصبح الأطر مستقلة. لن تُحذف سجلات التسميع أو الدفعات.") },
+            confirmButton = {
+                TextButton(enabled = isOwner && !retiringBusy && a.id.isNotBlank(), onClick = {
+                    if (!retiringBusy) {
+                        retiringBusy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { AppGraph.repo.retireAssociationConfirmed(a.id, profile.id) }
+                                if (AppGraph.repo.currentUserId() == profile.id) {
+                                    retiringAssociation = null
+                                    openId = null
+                                    message = "حُذفت الجمعية من الهيكل الإداري وحُفظت البيانات"
+                                    tick++
+                                    onRefresh()
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (AppGraph.repo.currentUserId() == profile.id) {
+                                    message = e.message ?: "تعذر تأكيد حذف الجمعية. تحقق من الاتصال وأعد المحاولة."
+                                    retiringAssociation = null
+                                    tick++
+                                }
+                            } finally {
+                                retiringBusy = false
+                            }
+                        }
+                    }
+                }) { Text(if (retiringBusy) "جارٍ الحذف…" else "حذف الجمعية", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(enabled = !retiringBusy, onClick = { retiringAssociation = null }) { Text("إلغاء") } },
+        )
     }
     deleting?.let { c ->
         HalaqatiAlertDialog(
@@ -455,7 +517,7 @@ private fun OrgStat(label: String, value: String, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun AssociationCard(a: OrgAssociation, modifier: Modifier = Modifier, onEdit: () -> Unit, onOpen: () -> Unit) {
+private fun AssociationCard(a: OrgAssociation, modifier: Modifier = Modifier, onEdit: () -> Unit, onDelete: (() -> Unit)? = null, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(modifier.fillMaxWidth().clickable(onClick = onOpen), shape = RoundedCornerShape(24.dp), color = cs.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
@@ -471,6 +533,7 @@ private fun AssociationCard(a: OrgAssociation, modifier: Modifier = Modifier, on
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("تعديل البيانات والشعار") }, onClick = { menu = false; onEdit() })
                         DropdownMenuItem(text = { Text("إدارة الجمعية ومسؤوليها") }, onClick = { menu = false; onOpen() })
+                        if (onDelete != null) DropdownMenuItem(text = { Text("حذف الجمعية", color = cs.error) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = cs.error) }, onClick = { menu = false; onDelete() })
                     }
                 }
             }

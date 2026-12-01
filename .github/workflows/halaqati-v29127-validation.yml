@@ -336,6 +336,9 @@ jobs:
           docker cp source/migration/proposals/phase_four_association_retirement.sql "$PG_CONTAINER:/tmp/lifecycle/proposals/"
           docker cp source/migration/tests/phase_four_association_retirement.sql "$PG_CONTAINER:/tmp/lifecycle/tests/"
           docker exec "$PG_CONTAINER" psql -U postgres -d retirement_fixture -v ON_ERROR_STOP=1 -f /tmp/lifecycle/tests/phase_four_association_retirement.sql
+          docker cp source/migration/proposals/ux_phase4_association_retirement_api.sql "$PG_CONTAINER:/tmp/lifecycle/proposals/"
+          docker cp source/migration/tests/ux_phase4_association_retirement_api.sql "$PG_CONTAINER:/tmp/lifecycle/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d retirement_fixture -v ON_ERROR_STOP=1 -f /tmp/lifecycle/tests/ux_phase4_association_retirement_api.sql
 
   guardian-activity-sql:
     runs-on: ubuntu-24.04
@@ -630,7 +633,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: cd source && gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest --stacktrace
+          script: cd source && gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest,com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:
