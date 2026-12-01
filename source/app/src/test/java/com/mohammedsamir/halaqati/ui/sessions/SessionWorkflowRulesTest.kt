@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionWorkflowRulesTest {
+    @Test fun sardSessionOffersTathbitOnlyToTathbitStudents() {
+        assertEquals(listOf("tathbit"), SessionWorkflowRules.quickActivities("sard", false, true).map { it.first })
+        assertEquals(setOf("tathbit"), SessionWorkflowRules.planKeysForStudent("sard", true, false))
+        assertEquals(setOf("sard"), SessionWorkflowRules.planKeysForStudent("sard", false, false))
+        assertTrue(SessionWorkflowRules.matchesStudentRecitation("sard", "tathbit", true))
+        assertFalse(SessionWorkflowRules.matchesStudentRecitation("sard", "sard", true))
+        assertFalse(SessionWorkflowRules.matchesStudentRecitation("sard", "tathbit", false))
+        assertFalse(SessionWorkflowRules.matchesStudentRecitation("sard", "tathbit", true, true))
+        assertTrue(SessionWorkflowRules.quickActivities("sard", true, true).isEmpty())
+        val day = java.time.LocalDate.parse("2026-12-01")
+        assertTrue(SessionWorkflowRules.eligibleStudentLatest("sard", "tathbit", day.minusDays(1), day, true))
+        assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "sard", day, day, true))
+        assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "tathbit", day.plusDays(1), day, true))
+    }
     @Test fun mapsAssignmentKindsToSessionTypes() {
         assertEquals("sard", SessionWorkflowRules.sessionTypeForAssignment("sard"))
         assertEquals("tasmee", SessionWorkflowRules.sessionTypeForAssignment("tathbit"))

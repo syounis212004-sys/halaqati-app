@@ -82,6 +82,17 @@ object SessionWorkflowRules {
         else -> false
     }
 
+    fun planKeysForStudent(sessionType: String, tathbitStudent: Boolean, program: Boolean): Set<String> =
+        if (program) emptySet() else if (sessionType == "sard" && tathbitStudent) setOf("tathbit") else planKeysForSession(sessionType)
+
+    fun matchesStudentRecitation(sessionType: String, activityType: String, tathbitStudent: Boolean, program: Boolean = false): Boolean =
+        if (sessionType == "sard") !program && activityType == (if (tathbitStudent) "tathbit" else "sard")
+        else matchesRecitation(sessionType, activityType)
+
+    fun eligibleStudentLatest(sessionType: String, activityType: String, recitationDay: java.time.LocalDate, sessionDay: java.time.LocalDate?, tathbitStudent: Boolean): Boolean =
+        sessionDay != null && !recitationDay.isAfter(sessionDay) &&
+            matchesStudentRecitation(sessionType, if (sessionType == "sard" && tathbitStudent && activityType == "review_far") "tathbit" else activityType, tathbitStudent)
+
     fun eligibleLatest(sessionType: String, activityType: String, recitationDay: java.time.LocalDate, sessionDay: java.time.LocalDate?): Boolean =
         sessionDay != null && !recitationDay.isAfter(sessionDay) && matchesRecitation(sessionType, activityType)
 
@@ -91,7 +102,7 @@ object SessionWorkflowRules {
             sessionType in setOf("tilawah", "tajweed") -> listOf("tilawah" to "تلاوة")
             program -> emptyList()
             sessionType == "sard" && !tathbitStudent -> listOf("sard" to "سرد")
-            sessionType in setOf("tasmee", "review") && tathbitStudent -> listOf("tathbit" to "تثبيت")
+            sessionType in setOf("tasmee", "review", "sard") && tathbitStudent -> listOf("tathbit" to "تثبيت")
             sessionType == "tasmee" -> listOf("new_hifz" to "حفظ", "review_near" to "مراجعة")
             sessionType == "review" -> listOf("review_near" to "مراجعة")
             else -> emptyList()

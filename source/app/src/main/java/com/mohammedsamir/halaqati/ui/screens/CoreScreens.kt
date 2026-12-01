@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import com.mohammedsamir.halaqati.ui.components.items
 import com.mohammedsamir.halaqati.ui.components.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -2320,6 +2321,7 @@ private fun SessionRosterScreen(
     var closeConfirm by remember { mutableStateOf(false) }
     var transitionTarget by remember(session.id) { mutableStateOf<String?>(null) }
     var transitioning by remember(session.id) { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler { if (!transitioning) close() }
     var expandedStudentId by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf<String?>(null) }
     var sessionFiltersOpen by remember { mutableStateOf(false) }
     var deleteRecitationTarget by remember { mutableStateOf<Pair<Student, RecitationRow>?>(null) }
@@ -2577,7 +2579,8 @@ private fun SessionRosterScreen(
     fun snapshotForActivity(studentId: String, activityType: String): PlanSnapshot? {
         // Tilawah is an independent quality assessment. It must never inherit a Hifz/Tathbit
         // assignment merely because the student also has an active smart plan.
-        if (isProgramSession || activityType == "tilawah" || !SessionWorkflowRules.matchesRecitation(session.type, activityType)) return null
+        val tathbitStudent = students.firstOrNull { it.id == studentId }?.let { com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(it.track) } == true
+        if (isProgramSession || activityType == "tilawah" || !SessionWorkflowRules.matchesStudentRecitation(session.type, activityType, tathbitStudent, isProgramSession)) return null
         val key = when (activityType) {
             "sard" -> "sard"
             "review_near", "review_far", "review" -> "review"
@@ -2625,7 +2628,7 @@ private fun SessionRosterScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     IconButton(onClick = close, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "رجوع")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                     Column(Modifier.weight(1f)) {
                         Text(session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2905,8 +2908,9 @@ private fun SessionRosterScreen(
                                 }
 
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
-                                    if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForSession(session.type).isNotEmpty()) {
-                                        SessionSmartPlanCard(snapshots, session.date, session.type) { activity, snapshot ->
+                                    val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
+                                    if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
+                                        SessionSmartPlanCard(snapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
                                             selected = SessionRecitationTarget(student, activity, snapshot)
                                         }
                                     } else if (isProgramSession) {
@@ -3492,9 +3496,10 @@ private fun SessionSmartPlanCard(
     snapshots: List<PlanSnapshot>,
     sessionDate: String,
     sessionType: String,
+    tathbitStudent: Boolean,
     onRecite: (String, PlanSnapshot?) -> Unit,
 ) {
-    val allowedKeys = SessionWorkflowRules.planKeysForSession(sessionType)
+    val allowedKeys = SessionWorkflowRules.planKeysForStudent(sessionType, tathbitStudent, false)
     val sessionDay = remember(sessionDate) { runCatching { LocalDate.parse(sessionDate) }.getOrNull() }
     val activities = snapshots.flatMap { snapshot ->
         snapshot.activities.filter { it.key in allowedKeys }.map { activity -> snapshot to activity }
@@ -3532,17 +3537,17 @@ private fun SessionSmartPlanCard(
 
             val lastRecitation = (snapshots.mapNotNull { it.lastRecitation } + activities.mapNotNull { (_, activity) -> activity.lastRecitation })
                 .distinctBy { it.id }
-                .filter { SessionWorkflowRules.eligibleLatest(sessionType, it.activityType, it.date, sessionDay) }
+                .filter { SessionWorkflowRules.eligibleStudentLatest(sessionType, it.activityType, it.date, sessionDay, tathbitStudent) }
                 .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
             lastRecitation?.let { last ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${if (sessionType == "sard") "آخر سرد" else "آخر تسميع"} · ${last.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${if (sessionType == "sard") { if (tathbitStudent) "آخر تثبيت" else "آخر سرد" } else "آخر تسميع"} · ${last.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${assignmentKindAr(last.activityType)} · ${smartRecitationRangeText(last)}", style = MaterialTheme.typography.bodySmall)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
             }
             if (sessionType == "sard" && lastRecitation == null) {
-                Text("لا يوجد سرد سابق ضمن البيانات المتاحة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (tathbitStudent) "لا يوجد تثبيت سابق ضمن البيانات المتاحة" else "لا يوجد سرد سابق ضمن البيانات المتاحة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             if (tathbit != null) {
@@ -3652,7 +3657,7 @@ private fun SessionSmartPlanCard(
 
             if (anyScheduled.isEmpty()) {
                 Text(
-                    if (sessionType == "sard") "لا يوجد سرد مقرر اليوم." else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
+                    if (sessionType == "sard") { if (tathbitStudent) "لا يوجد تثبيت مقرر اليوم." else "لا يوجد سرد مقرر اليوم." } else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

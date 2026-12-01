@@ -479,7 +479,7 @@ internal fun RecitationDialog(
                     Triple("new_hifz", "حفظ", Icons.Default.MenuBook), Triple("review_near", "مراجعة", Icons.Default.Replay),
                     Triple("sard", "سرد", Icons.Default.RecordVoiceOver), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
                 )).plus(Triple("test", "اختبار", Icons.Default.CheckCircle)).filter { option ->
-                    option.first == resolvedActivityType || SessionWorkflowRules.matchesRecitation(session.type, option.first)
+                    option.first == resolvedActivityType || SessionWorkflowRules.matchesStudentRecitation(session.type, option.first, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))
                 }
                 ResponsiveChipGrid(items = recitationTypes, minItemWidth = 105.dp, maxColumns = 4) { option, itemModifier ->
                     val (value, label, icon) = option
@@ -659,7 +659,7 @@ internal fun RecitationDialog(
                         scope.launch {
                             try {
                                 if (existing == null && SessionWorkflowRules.usesRecitationTools(session.type))
-                                    require(SessionWorkflowRules.matchesRecitation(session.type, resolvedActivityType)) { "نوع التسميع لا يطابق نوع الجلسة" }
+                                    require(SessionWorkflowRules.matchesStudentRecitation(session.type, resolvedActivityType, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))) { "نوع التسميع لا يطابق نوع الجلسة" }
                                 val startPage = start.toIntOrNull()
                                 val endPage = end.toIntOrNull()
                                 if (startPage != null && startPage !in 1..604) error("صفحة البداية يجب أن تكون بين 1 و604")
@@ -1049,7 +1049,7 @@ private fun initialRecitationActivity(existing: RecitationRow?, student: Student
     existing?.activityType?.let { old -> runCatching { com.mohammedsamir.halaqati.data.TrackActivityPolicy.recitationActivityFor(student.track, old) }.getOrDefault(old) }
     ?: activityTypeOverride?.let { runCatching { com.mohammedsamir.halaqati.data.TrackActivityPolicy.recitationActivityFor(student.track, it) }.getOrNull() }
     ?: when (session.type) {
-    "sard" -> "sard"
+    "sard" -> if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) "tathbit" else "sard"
     "review" -> if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) "tathbit" else "review_near"
     "test" -> "test"
     "tajweed", "tilawah" -> "tilawah"
