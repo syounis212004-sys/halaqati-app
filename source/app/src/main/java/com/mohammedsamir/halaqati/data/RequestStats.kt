@@ -1,7 +1,7 @@
 package com.mohammedsamir.halaqati.data
 
 /**
- * In-memory counters of Supabase requests and response bytes per endpoint (query values are never kept). Used by DEBUG builds to take the
+ * In-memory counters of Supabase requests and decoded UTF-8 response payload bytes per endpoint (not wire bytes) (query values are never kept). Used by DEBUG builds to take the
  * before/after baseline on a device or emulator; it is bounded so it cannot grow forever. Release builds do not record.
  */
 class RequestStats(private val maxEndpoints: Int = 200) {
@@ -15,6 +15,8 @@ class RequestStats(private val maxEndpoints: Int = 200) {
         val afterHost = url.substringAfter("://", url).let { rest -> rest.indexOf('/').let { i -> if (i >= 0) rest.substring(i) else "/" } }
         return method.uppercase() + " " + afterHost.substringBefore('?')
     }
+
+    fun recordResponse(method: String, url: String, text: String) = record(method, url, text.toByteArray(Charsets.UTF_8).size.toLong())
 
     @Synchronized fun record(method: String, url: String, bytes: Long) {
         var key = endpointOf(method, url)

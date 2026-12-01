@@ -234,8 +234,7 @@ fun StudentsScreen(
     }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(Unit) { reload() }
-    LaunchedEffect(syncEpoch) { if (syncEpoch > 0L) reload() }
+    LaunchedEffect(syncEpoch) { reload() }
 
     LaunchedEffect(initialStudentId, rows) {
         val id = initialStudentId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -1513,12 +1512,11 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     val defaultOpenMonths = remember(monthGroups, todayMonth) { MonthGrouping.defaultExpanded(monthGroups.map { it.key }, todayMonth) }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { if (syncEpoch > 0L) reload() }
-    LaunchedEffect(showArchived) { reload(force = false) }
-
-    LaunchedEffect(openTodayOnLaunch) {
+    var openedTodayOnLaunch by rememberSaveable(openTodayOnLaunch) { mutableStateOf(false) }
+    LaunchedEffect(syncEpoch, showArchived, openTodayOnLaunch) {
         reload()
-        if (openTodayOnLaunch && !showArchived) {
+        if (openTodayOnLaunch && !showArchived && !openedTodayOnLaunch) {
+            openedTodayOnLaunch = true
             val activeHalaqas = halaqas.filter { it.optBoolean("active", true) }
             val scopedId = currentScopeId()
             when (if (scopedId != null) -1 else activeHalaqas.size) {
@@ -2376,6 +2374,8 @@ private fun SessionRosterScreen(
             blockedStudents = blocked
             message = null
             rosterReady = true
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             message = "تعذر تحديث بعض تفاصيل الجلسة الآن؛ البيانات المحلية ما زالت متاحة"
         }
@@ -4125,9 +4125,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { if (syncEpoch > 0L) reload() }
-
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(syncEpoch) { reload() }
 
     val guardianChildren = rows.map { it.student }.distinctBy { it.id }
     LaunchedEffect(profile.role, guardianChildren.map { it.id }) {

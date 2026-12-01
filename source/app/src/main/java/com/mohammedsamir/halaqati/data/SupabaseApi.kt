@@ -60,17 +60,15 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (BuildConfig.DEBUG) RequestStats.global.record(method, url, text.length.toLong())
+        if (BuildConfig.DEBUG) RequestStats.global.recordResponse(method, url, text)
         if (code !in 200..299) {
-            val detail = runCatching {
-                val json = JSONObject(text)
-                json.optString("message")
-                    .ifBlank { json.optString("msg") }
-                    .ifBlank { json.optString("error_description") }
-                    .ifBlank { text }
-            }.getOrDefault(text)
-            val sqlState = runCatching { JSONObject(text).optString("code").takeIf { it.isNotBlank() } }.getOrNull()
-            val errorCode = runCatching { JSONObject(text).optString("error_code").takeIf { it.isNotBlank() } }.getOrNull()
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            val detail = json?.optString("message").orEmpty()
+                .ifBlank { json?.optString("msg").orEmpty() }
+                .ifBlank { json?.optString("error_description").orEmpty() }
+                .ifBlank { text }
+            val sqlState = json?.optString("code")?.takeIf { it.isNotBlank() }
+            val errorCode = json?.optString("error_code")?.takeIf { it.isNotBlank() }
             throw SupabaseException(detail.ifBlank { "HTTP $code" }, code, sqlState, errorCode)
         }
         return text
