@@ -13,6 +13,7 @@ import com.mohammedsamir.halaqati.ui.components.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import com.mohammedsamir.halaqati.ui.components.AnimatedLinearProgress
@@ -106,7 +107,7 @@ fun PlanPhaseTimelineInline(snapshot: PlanSnapshot) {
                             Text("${phase.startDate} ← ${phase.endDate}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (index < ordered.lastIndex) Icon(Icons.Default.ArrowBack, contentDescription = null, modifier = Modifier.align(Alignment.CenterVertically))
+                    if (index < ordered.lastIndex) Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
             snapshot.phaseProgress?.let { progress ->

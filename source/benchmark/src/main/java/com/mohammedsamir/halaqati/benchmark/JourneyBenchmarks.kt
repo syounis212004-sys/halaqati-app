@@ -65,7 +65,7 @@ class JourneyBenchmarks {
     @Test fun homeScroll() { fixtureRole(); journey { scrollMain() } }
     @Test fun homeToStudentsScroll() {
         requireRole("admin", "supervisor", "teacher")
-        journey { openDrawerRoute("الطلاب"); scrollMain(); tapText("الرئيسية") }
+        journey { openDrawerRoute(if (fixtureRole() == "teacher") "طلابي" else "الطلاب"); scrollMain(); tapText("الرئيسية") }
     }
     @Test fun sessionsTab() {
         requireRole("admin", "supervisor", "teacher")
@@ -93,7 +93,7 @@ class BaselineProfileGenerator {
             if (role == "guardian") {
                 tapText("أبنائي"); scrollMain(); tapText("الإنجازات"); scrollMain()
             } else {
-                openDrawerRoute("الطلاب"); scrollMain(); tapText("الرئيسية")
+                openDrawerRoute(if (fixtureRole() == "teacher") "طلابي" else "الطلاب"); scrollMain(); tapText("الرئيسية")
                 if (role == "supervisor") openDrawerRoute("الجلسات اليومية") else tapText("الجلسات")
                 scrollMain()
             }

@@ -2,6 +2,7 @@ package com.mohammedsamir.halaqati.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,7 +47,10 @@ fun RubStar(
     outline: Color = fill,
     description: String? = null,
 ) {
-    val f by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(800), label = "rubStar")
+    val reduced = LocalReducedMotion.current
+    val target = fraction.coerceIn(0f, 1f)
+    val animated by animateFloatAsState(target, tween(if (reduced) 0 else 800), label = "rubStar")
+    val f = if (reduced) target else animated
     val sem = if (description != null) Modifier.semantics { contentDescription = description } else Modifier
     Canvas(modifier.then(sem).size(starSize)) {
         val r = this.size.minDimension / 2f

@@ -393,7 +393,7 @@ private fun OwnerHero(r: OrgRoot) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OrgStat("جمعيات", r.associations.size.toString(), Modifier.weight(1f))
-                OrgStat("مسؤولو جمعيات", r.associations.sumOf { it.admins.size }.toString(), Modifier.weight(1f))
+                OrgStat("مسؤولون", r.associations.sumOf { it.admins.size }.toString(), Modifier.weight(1f))
                 OrgStat("حلقات", r.halaqat.size.toString(), Modifier.weight(1f))
                 OrgStat("طلاب", r.uniqueStudents.toString(), Modifier.weight(1f))
             }
@@ -449,7 +449,7 @@ private fun OrgStat(label: String, value: String, modifier: Modifier = Modifier)
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = .16f)) {
         Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, color = Color.White)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = .95f), maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = .95f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

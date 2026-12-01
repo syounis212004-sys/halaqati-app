@@ -103,6 +103,19 @@ class ContrastTest {
         done()
     }
 
+    @Test fun statusAndEntityColorsRemainReadable() {
+        HalaqatiPalette.textPairs().forEach { (label, foreground, background) ->
+            need(label, Color(foreground), Color(background), 4.5f)
+        }
+        for (dark in listOf(false, true)) {
+            for (entity in com.mohammedsamir.halaqati.ui.theme.Entity.entries) {
+                val tone = com.mohammedsamir.halaqati.ui.theme.EntityColors.tone(entity, dark)
+                need("$entity/$dark onContainer", tone.onContainer, tone.container, 4.5f)
+            }
+        }
+        done()
+    }
+
     @Test fun heroBaseKeepsTheUsersHue() {
         // The darkening must only move lightness: a pure blue stays blue, it must not turn grey or green.
         val blue = Color(0xFF3F6FD8)

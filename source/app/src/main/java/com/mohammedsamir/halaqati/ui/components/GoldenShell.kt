@@ -233,8 +233,6 @@ private fun drawerGroupOf(destination: AppDestination): Int = when (destination)
 }
 
 private val DRAWER_GROUP_TITLES = listOf("إدارة الحلقة", "التقارير والإنجاز", "التواصل والأدوات", "إدارة النظام", "الحساب والإعدادات")
-private val DrawerOnline = Color(0xFF2E9E5B)
-private val DrawerOffline = Color(0xFFB7791F)
 
 @Composable
 fun GoldenDrawerContent(
@@ -299,7 +297,7 @@ fun GoldenDrawerContent(
                         Modifier
                             .size(8.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(if (online) DrawerOnline else DrawerOffline),
+                            .background(com.mohammedsamir.halaqati.ui.theme.statusColors(if (online) "success" else "warning").first),
                     )
                     Text(
                         if (online) "متصل" else "دون اتصال",
