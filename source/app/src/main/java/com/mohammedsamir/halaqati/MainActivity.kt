@@ -26,6 +26,7 @@ import com.mohammedsamir.halaqati.ui.theme.HalaqatiTheme
 
 class MainActivity : ComponentActivity() {
     private val deepLink = mutableStateOf<String?>(null)
+    private val deepLinkEventId = mutableStateOf(0L)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,7 +42,13 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     // RC27.35: a newer published version must be installed before the app opens.
                     com.mohammedsamir.halaqati.ui.update.ForcedUpdateGate {
-                        HalaqatiApp(initialDeepLink = deepLink.value)
+                        HalaqatiApp(initialDeepLink = deepLink.value, deepLinkEventId = deepLinkEventId.value, onDeepLinkConsumed = { id ->
+                            if (id == deepLinkEventId.value) {
+                                deepLink.value = null
+                                intent?.data = null
+                                intent?.removeExtra("deep_link")
+                            }
+                        })
                         HalaqatiSuccessHost()
                     }
                     HalaqatiLaunchSplash(visible = showSplash, onDone = { showSplash = false })
@@ -54,6 +61,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         deepLink.value = intent.dataString ?: intent.getStringExtra("deep_link")
+        deepLinkEventId.value += 1
     }
 
     override fun onResume() {

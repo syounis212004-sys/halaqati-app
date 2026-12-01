@@ -24,6 +24,13 @@ data class WorkModeState(
 }
 
 object WorkModeHolder {
+    private var ownerId: String? = null
+    fun bindOwner(id: String?) {
+        if (ownerId == id) return
+        ownerId = id
+        _state.value = WorkModeState()
+        _kind.value = null
+    }
     private val _state = MutableStateFlow(WorkModeState())
     val state: StateFlow<WorkModeState> = _state.asStateFlow()
 
@@ -31,6 +38,10 @@ object WorkModeHolder {
     /** MIXED mode only: which kind the person is looking at on ranking / reports / certificates / students. */
     val kind: StateFlow<WorkMode?> = _kind.asStateFlow()
     fun setKind(kind: WorkMode?) { _kind.value = kind }
+
+    fun updateForOwner(id: String, typeById: Map<String, String?>, activeIds: Collection<String>, selectedId: String?, nameById: Map<String, String>) {
+        if (ownerId == id) update(typeById, activeIds, selectedId, nameById)
+    }
 
     /** [typeById] covers every halaqa (so inactive ones still classify students); [activeIds] decide the mode. */
     fun update(typeById: Map<String, String?>, activeIds: Collection<String>, selectedId: String?, nameById: Map<String, String> = emptyMap()) {

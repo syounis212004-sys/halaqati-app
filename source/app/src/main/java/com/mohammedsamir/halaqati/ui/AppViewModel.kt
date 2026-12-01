@@ -88,6 +88,9 @@ class AppViewModel : ViewModel() {
 
     private fun authStateFor(profile: Profile): AuthState =
         if (profile.approvalStatus == "approved" && profile.active && profile.frozen && profile.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) AuthState.Frozen(profile)
+        else if (profile.approvalStatus == "approved" && profile.active &&
+            !com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.hasOperationalHome(profile.role))
+            AuthState.Error("لا توجد واجهة تشغيلية معتمدة لهذا الدور. راجع مسؤول النظام.")
         else if (profile.approvalStatus == "approved" && profile.active) AuthState.Ready(profile)
         else if (profile.approvalStatus == "pending" && !profile.onboarded) AuthState.NeedsSetup(profile)
         else AuthState.Pending(profile)
@@ -284,6 +287,8 @@ class AppViewModel : ViewModel() {
     }
 
     fun logout() {
+        com.mohammedsamir.halaqati.data.WorkModeHolder.bindOwner(null)
+        com.mohammedsamir.halaqati.ui.navigation.AddActionBus.bindOwner(null)
         _auth.value = AuthState.Loading
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repo.unregisterPushDevice() }
