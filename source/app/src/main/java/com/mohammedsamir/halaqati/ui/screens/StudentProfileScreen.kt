@@ -48,14 +48,14 @@ import java.time.YearMonth
 private data class StudentProfileActivity(val id: String, val name: String, val program: Boolean, val primary: Boolean)
 
 @Composable
-fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, navigate: (String) -> Unit) {
+fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, navigate: (String) -> Unit, initialActivityId: String? = null) {
     var activities by remember(studentId) { mutableStateOf<List<StudentProfileActivity>>(emptyList()) }
-    var selected by rememberSaveable(studentId) { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable(studentId, initialActivityId) { mutableStateOf(initialActivityId) }
     var loadingScopes by remember(studentId) { mutableStateOf(true) }
     var scopeError by remember(studentId) { mutableStateOf<String?>(null) }
     var refreshScopes by remember(studentId) { mutableIntStateOf(0) }
     val epoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(studentId, epoch, refreshScopes) {
+    LaunchedEffect(studentId, initialActivityId, epoch, refreshScopes) {
         try {
             val available = withContext(Dispatchers.IO) {
                 val repo = AppGraph.repo
@@ -71,8 +71,8 @@ fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, na
             }
             activities = available
             selected = selected?.takeIf { id -> available.any { it.id == id } }
-                ?: available.singleOrNull()?.id ?: available.firstOrNull { it.primary }?.id
-            scopeError = null
+                ?: if (initialActivityId == null) available.singleOrNull()?.id ?: available.firstOrNull { it.primary }?.id else null
+            scopeError = if (initialActivityId != null && available.none { it.id == initialActivityId }) "النشاط المطلوب غير متاح لهذا الطالب" else null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { activities = emptyList(); selected = null; scopeError = e.message ?: "تعذر تحميل العضويات" }
         finally { loadingScopes = false }

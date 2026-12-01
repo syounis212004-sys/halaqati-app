@@ -66,7 +66,10 @@ internal fun ProgramDailyScreen(
     ProgramDailyContent(
         scopeName = mode.selectedId?.let { mode.nameById[it] } ?: "البرامج المحددة",
         hasScope = ids.isNotEmpty(), data = data, error = error,
-        role = profile.role, navigate = navigate, onBack = onBack, onRefresh = { refresh++ },
+        role = profile.role, navigate = { raw ->
+            val selected = mode.selectedId
+            navigate(if (raw.startsWith("student:") && selected != null) "$raw?activityId=$selected" else raw)
+        }, onBack = onBack, onRefresh = { refresh++ },
         followUpOnly = followUpOnly, scopeBar = { WorkScopeBar(profile.role) },
     )
 }

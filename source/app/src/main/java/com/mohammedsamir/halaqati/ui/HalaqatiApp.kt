@@ -226,6 +226,16 @@ private fun MainShell(
         )
     }
 
+    fun openStudentRoute(raw: String) {
+        if (!staffMode || AppDestination.Students.route !in destinationRoutes) return
+        val value = raw.substringAfter("student:")
+        val id = value.substringBefore('?').takeIf { it.isNotBlank() } ?: return
+        val activity = value.substringAfter("?activityId=", "").takeIf { it.isNotBlank() }
+        val route = "student/" + android.net.Uri.encode(id) +
+            (activity?.let { "?activityId=" + android.net.Uri.encode(it) } ?: "")
+        nav.navigate(route) { launchSingleTop = true }
+    }
+
     fun navigateTo(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
         if (destination.route in setOf("guardian_profile", "guardian_achievements", "guardian_competition")) guardianFocus = null
@@ -456,10 +466,7 @@ private fun MainShell(
                                             if (!openDeepLink(raw.substringAfter("deep_link:"))) android.widget.Toast.makeText(shellContext, "الرابط غير متاح لهذا الحساب", android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                         raw.startsWith("student:") -> {
-                                            val id = raw.substringAfter("student:").takeIf { it.isNotBlank() }
-                                            if (id != null && AppDestination.Students.route in destinationRoutes) {
-                                                nav.navigate("student/$id") { launchSingleTop = true }
-                                            }
+                                            openStudentRoute(raw)
                                         }
                                         raw == "follow_up" -> {
                                             if (staffMode && AppDestination.Students.route in destinationRoutes) nav.navigate("follow_up") { launchSingleTop = true }
@@ -496,18 +503,19 @@ private fun MainShell(
                             onBack = { nav.popBackStack() },
                             navigate = { raw ->
                                 if (raw.startsWith("student:")) {
-                                    val id = raw.substringAfter("student:").takeIf { it.isNotBlank() }
-                                    if (id != null) nav.navigate("student/$id") { launchSingleTop = true }
+                                    openStudentRoute(raw)
                                 }
                             },
                         )
                     }
                     if (staffMode && AppDestination.Students.route in destinationRoutes) composable(
-                        route = "student/{studentId}",
-                        arguments = listOf(navArgument("studentId") { type = NavType.StringType }),
+                        route = "student/{studentId}?activityId={activityId}",
+                        arguments = listOf(navArgument("studentId") { type = NavType.StringType },
+                            navArgument("activityId") { type = NavType.StringType; nullable = true; defaultValue = null }),
                     ) { entry ->
                         StudentProfileScreen(
                             studentId = entry.arguments?.getString("studentId").orEmpty(),
+                            initialActivityId = entry.arguments?.getString("activityId"),
                             pending = sync.pending,
                             onBack = { nav.popBackStack() },
                             navigate = { raw ->
@@ -535,7 +543,7 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "observer_requests"->ObserverRequestsAdminScreen(profile)
         "contests"->com.mohammedsamir.halaqati.ui.screens.ContestsScreen(profile,sync.pending,onSync)
         "contribute"->com.mohammedsamir.halaqati.ui.screens.ContributeScreen(profile,sync.pending,onSync,navigate)
-        "students"->StudentsScreen(sync.pending,onSync,initialStudentId=deepLinkedStudentId,onInitialStudentConsumed=onStudentFocusConsumed,openStudentProfile={ navigate("student:$it") },role=profile.role.name.lowercase())
+        "students"->StudentsScreen(sync.pending,onSync,initialStudentId=deepLinkedStudentId,onInitialStudentConsumed=onStudentFocusConsumed,openStudentProfile={ navigate("student:$it") },role=profile.role.name.lowercase(),openScopedStudentProfile={ id, activity -> navigate("student:$id" + (activity?.let { "?activityId=$it" } ?: "")) })
         "sessions"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorSessionsScreen(profile,sync.pending,onSync) else SessionsScreen(sync.pending,onSync,role=profile.role.name.lowercase(),onOpenSyncCenter={ navigate("sync_center") })
         "session_today"->SessionsScreen(sync.pending,onSync,openTodayOnLaunch=true,role=profile.role.name.lowercase(),onOpenSyncCenter={ navigate("sync_center") })
         "quick_memorization"->QuickMemorizationScreen(sync.pending,onSync)

@@ -114,6 +114,7 @@ fun StudentsScreen(
     onInitialStudentConsumed: () -> Unit = {},
     openStudentProfile: (String) -> Unit = {},
     role: String = "",
+    openScopedStudentProfile: ((String, String?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<Student>>(emptyList()) }
@@ -451,7 +452,10 @@ GoldenStudentCard(
                         programContext = programContext,
                         expanded = expandedStudentId == student.id,
                         onToggle = { expandedStudentId = if (expandedStudentId == student.id) null else student.id },
-                        onOpenProfile = { openStudentProfile(student.id) },
+                        onOpenProfile = {
+                            if (openScopedStudentProfile != null) openScopedStudentProfile(student.id, halaqaFilter.takeUnless { it == "all" })
+                            else openStudentProfile(student.id)
+                        },
                         onRecitation = { startTodayRecitation(student) },
                         onPlan = { selectedStudent = student },
                         onEdit = { selectedStudent = student },

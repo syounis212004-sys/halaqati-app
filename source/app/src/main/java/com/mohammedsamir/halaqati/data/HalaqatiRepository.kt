@@ -1976,7 +1976,7 @@ class HalaqatiRepository(
         phaseProgress: SmartPlanPhaseEngine.Progress? = null,
     ): List<PlanActivitySnapshot> {
         val enabled = SmartPlanActivityRules.enabledActivities(row.type, row.settings.enabledActivities)
-        val passingRecitations = recitations.filter { SmartPlanEngine.isPassing(it, plan) }
+        val passingRecitations = recitations.filter { SmartPlanEngine.isPassing(it, plan) && (row.type != "tathbit" || it.date <= today) }
         val schedule = SmartPlanEngine.planDates(plan)
         val nextDate = schedule.firstOrNull { it > today }
         val activeToday = today in schedule || primaryProgress.assignment.isCatchUp || primaryProgress.assignment.blockedByRetry
