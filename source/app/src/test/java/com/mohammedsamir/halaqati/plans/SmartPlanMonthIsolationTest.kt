@@ -5,6 +5,31 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SmartPlanMonthIsolationTest {
+    @Test fun continuousTathbitCountsWrappedLinesOnlyOnceInCurrentMonth() {
+        val month = LocalDate.parse("2026-12-01")
+        val cycle = SmartPlanEngine.Plan(id = "t", halaqaId = "h", planType = "tathbit", targetPages = 50.0,
+            startDate = month, endDate = month.plusDays(30),
+            settings = SmartPlanEngine.Settings(memorizationLineKeys = listOf("604:15"), tathbitContinuousCycle = true))
+        fun rec(id: String, day: LocalDate, lines: List<String>) = SmartPlanEngine.Recitation(
+            id = id, studentId = "s", activityType = "tathbit", date = day, evaluation = "excellent", qcfLineKeys = lines)
+        val old = rec("old", month.minusDays(1), listOf("603:1"))
+        val tail = rec("tail", month, listOf("604:15"))
+        val head = rec("head", month.plusDays(1), listOf("1:1", "1:2"))
+        val duplicate = rec("again", month.plusDays(2), listOf("1:1"))
+        val p = SmartPlanEngine.calculateProgress(cycle, "s", listOf(old, tail, head, duplicate), today = month.plusDays(2))
+        assertEquals(0.2, p.completed, 0.0001)
+    }
+
+    @Test fun tathbitWrapsOnlyWhenContinuousAndAtQuranBoundary() {
+        val forward = "forward_surahs_forward_ayahs"
+        val reverse = "reverse_surahs_forward_ayahs"
+        val nas = com.mohammedsamir.halaqati.quran.QuranLocation(114, 6)
+        val fatiha = com.mohammedsamir.halaqati.quran.QuranLocation(1, 7)
+        assertEquals(null, SmartPlanActivityRules.nextTathbitLocation(nas, forward, false))
+        assertEquals(com.mohammedsamir.halaqati.quran.QuranLocation(1, 1), SmartPlanActivityRules.nextTathbitLocation(nas, forward, true))
+        assertEquals(com.mohammedsamir.halaqati.quran.QuranLocation(114, 1), SmartPlanActivityRules.nextTathbitLocation(fatiha, reverse, true))
+        assertEquals(com.mohammedsamir.halaqati.quran.QuranLocation(54, 9), SmartPlanActivityRules.nextTathbitLocation(com.mohammedsamir.halaqati.quran.QuranLocation(54, 8), forward, true))
+    }
     private val plan = SmartPlanEngine.Plan(
         id = "plan-oct",
         halaqaId = "h",

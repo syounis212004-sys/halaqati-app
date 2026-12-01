@@ -301,6 +301,9 @@ data class PlanSettingsRow(
     val sardTargetPages: Double = 0.0,
     val sardRouteDirection: String? = null,
     val monthlyHifzTargetPages: Double = 0.0,
+    val tathbitContinuousCycle: Boolean = false,
+    val continuationAnchorSurah: Int? = null,
+    val continuationAnchorAyah: Int? = null,
 )
 
 data class SmartPlanDraft(
@@ -459,6 +462,14 @@ data class PlanRow(
                     sardTargetPages = settingsJson.optDouble("sard_target_pages", settingsJson.optDouble("rc19_sard_target_pages", 0.0)),
                     sardRouteDirection = settingsJson.optNullableString("sard_route_direction"),
                     monthlyHifzTargetPages = settingsJson.optDouble("monthly_hifz_target_pages", 0.0),
+                    tathbitContinuousCycle = j.optString("plan_type") == "tathbit" &&
+                        (settingsJson.optString("tathbit_cycle_mode") == "continuous" ||
+                            (settingsJson.optString("tathbit_cycle_mode").isBlank() &&
+                                settingsJson.optString("continuation_mode") == "last_activity" &&
+                                nullableInt("range_end_surah", 1, 114) == null &&
+                                listOf("selected_surahs", "selected_juz", "selected_rubs").all { (j.optJSONArray(it)?.length() ?: 0) == 0 })),
+                    continuationAnchorSurah = settingsJson.optInt("continuation_anchor_surah").takeIf { it in 1..114 },
+                    continuationAnchorAyah = settingsJson.optInt("continuation_anchor_ayah").takeIf { it > 0 },
                 ),
             )
         }

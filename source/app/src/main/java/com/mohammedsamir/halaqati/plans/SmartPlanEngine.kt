@@ -42,6 +42,7 @@ object SmartPlanEngine {
         val intensiveWeekdays: Set<Int> = setOf(0, 1, 2, 3, 4, 5),
         val memorizationLineKeys: List<String> = emptyList(),
         val routeDirection: String? = null,
+        val tathbitContinuousCycle: Boolean = false,
     )
 
     data class Plan(
@@ -441,19 +442,21 @@ object SmartPlanEngine {
         val exactPagePlan = !linePlan && plan.planType != "sard" && plan.rangeStartPage != null && plan.rangeEndPage != null
         val dailyAmounts = linkedMapOf<LocalDate, Double>()
 
-        if (linePlan) {
+        val continuousTathbit = plan.planType == "tathbit" && plan.settings.tathbitContinuousCycle
+        if (linePlan || continuousTathbit) {
             data class LineState(val passing: Boolean, val date: LocalDate)
             val state = linkedMapOf<String, LineState>()
             val allowed = orderedLineKeys.toSet()
             relevant.forEach { rec ->
                 val passing = isPassing(rec, plan)
-                recordLineKeys(rec).forEach { key -> if (key in allowed) state[key] = LineState(passing, rec.date) }
+                recordLineKeys(rec).forEach { key -> if (continuousTathbit || key in allowed) state[key] = LineState(passing, rec.date) }
             }
             state.forEach { (_, item) ->
                 if (item.passing) dailyAmounts[item.date] = (dailyAmounts[item.date] ?: 0.0) + 1.0 / 15.0
             }
-            val completedLineKeys = orderedLineKeys.filter { state[it]?.passing == true }
-            val retryLineKeys = orderedLineKeys.filter { state.containsKey(it) && state[it]?.passing == false }
+            val countedKeys = if (continuousTathbit) state.keys.toList() else orderedLineKeys
+            val completedLineKeys = countedKeys.filter { state[it]?.passing == true }
+            val retryLineKeys = countedKeys.filter { state.containsKey(it) && state[it]?.passing == false }
             val completedPages = completedLineKeys.map { it.substringBefore(':').toInt() }.distinct().sorted()
             val retryPages = retryLineKeys.map { it.substringBefore(':').toInt() }.distinct().sorted()
             val nextKey = orderedLineKeys.firstOrNull { state[it]?.passing != true }

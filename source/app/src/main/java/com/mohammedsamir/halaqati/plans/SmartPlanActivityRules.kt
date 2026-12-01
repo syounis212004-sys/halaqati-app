@@ -56,6 +56,14 @@ object SmartPlanActivityRules {
         }
     }
 
+    /** A continuous tathbit cycle wraps only at a real Quran boundary; other activities remain finite. */
+    fun nextTathbitLocation(anchorEnd: QuranLocation, routeDirection: String, continuous: Boolean): QuranLocation? {
+        if (anchorEnd.surah !in 1..114 || anchorEnd.ayah !in 1..QuranMetadata.maxAyah(anchorEnd.surah)) return null
+        val next = nextLocation(anchorEnd, routeDirection)
+        if (next != null || !continuous) return next
+        return QuranLocation(if (routeDirection == "reverse_surahs_forward_ayahs") 114 else 1, 1)
+    }
+
     fun routeFor(activity: String, primaryPlanType: String, hifzRoute: String?, sardRoute: String?): String = when (activity) {
         "hifz" -> hifzRoute ?: if (primaryPlanType == "hifz") "reverse_surahs_forward_ayahs" else "forward_surahs_forward_ayahs"
         "sard" -> sardRoute ?: if (primaryPlanType == "hifz") "reverse_surahs_forward_ayahs" else "forward_surahs_forward_ayahs"

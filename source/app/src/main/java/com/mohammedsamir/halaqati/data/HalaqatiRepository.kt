@@ -1890,7 +1890,8 @@ class HalaqatiRepository(
                 val ayah = last.endAyah ?: return@let null
                 QuranLocation(surah, ayah)
             } ?: return null
-            SmartPlanActivityRules.nextLocation(anchor, route) ?: return null
+            (if (activity == "tathbit") SmartPlanActivityRules.nextTathbitLocation(anchor, route, row.settings.tathbitContinuousCycle)
+                else SmartPlanActivityRules.nextLocation(anchor, route)) ?: return null
         }
         val reverse = route == "reverse_surahs_forward_ayahs"
         // Both Hifz and Sard in the general-hifz reverse route are defined as Nas -> Baqarah.
@@ -1903,7 +1904,7 @@ class HalaqatiRepository(
             else -> null
         }
         val globalTerminal = QuranLocation(globalTerminalSurah, QuranMetadata.maxAyah(globalTerminalSurah))
-        val terminal = configuredTerminal ?: globalTerminal
+        val terminal = if (activity == "tathbit" && row.settings.tathbitContinuousCycle) globalTerminal else configuredTerminal ?: globalTerminal
         val direction = planTraversalDirection(route)
         val track = if (activity == "tathbit") "tathbit" else "general_hifz"
         val activityType = SmartPlanActivityRules.activityTypeFor(activity)
@@ -1991,6 +1992,7 @@ class HalaqatiRepository(
             } else passingRecitations.filter { it.date <= today }
             val phaseLast = SmartPlanActivityRules.latestAnchor(currentPhaseRecitations, activity)
             val assignmentAnchorRecitations = when {
+                activity == "tathbit" && !row.settings.tathbitContinuousCycle -> passingRecitations.filter { it.date in plan.startDate..plan.endDate && (it.taggedPlanId == null || it.taggedPlanId == plan.id) }
                 activity != "sard" -> passingRecitations
                 activePhase?.phaseType != "sard" -> passingRecitations
                 activePhase.startMode in setOf(SmartPlanPhaseEngine.START_LAST_SARD, SmartPlanPhaseEngine.START_LAST_ACTIVITY) -> passingRecitations
@@ -2012,6 +2014,10 @@ class HalaqatiRepository(
                     else -> null
                 }
             } else null
+            val tathbitStart = if (activity == "tathbit" && assignmentLast == null) {
+                if (row.rangeStartSurah != null && row.rangeStartAyah != null) QuranLocation(row.rangeStartSurah, row.rangeStartAyah)
+                else row.rangeStartPage?.let(QuranMetadata::pageStart)
+            } else null
             val target = when {
                 activity == "sard" && activePhase?.phaseType == "sard" -> phaseProgress?.targetPages ?: 0.0
                 activity == "sard" -> row.settings.sardTargetPages.takeIf { it > 0.0 } ?: 0.0
@@ -2026,6 +2032,7 @@ class HalaqatiRepository(
             }
             val continueSurplus = activity == "sard" && activePhaseState?.settings?.optBoolean("continue_surplus", false) == true
             val dailyComputed = when {
+                activity == "tathbit" -> primaryProgress.assignment.pages.coerceIn(0.0, primaryProgress.remaining)
                 activity == "sard" && activePhase?.phaseType == "sard" && phaseProgress?.targetPages == null -> 0.0
                 activity == "sard" && activePhase?.phaseType == "sard" && phaseProgress?.goalComplete == true && continueSurplus -> plannedDaily
                 activity == "sard" && activePhase?.phaseType == "sard" -> phaseProgress?.suggestedTodayPages ?: 0.0
@@ -2056,7 +2063,7 @@ class HalaqatiRepository(
                     recitations = assignmentAnchorRecitations,
                     activity = activity,
                     requestedPages = daily,
-                    startOverride = explicitPhaseStart,
+                    startOverride = explicitPhaseStart ?: tathbitStart,
                 )
             }
             // RC27.9: students may recite on days the plan does not schedule: offer the usual daily amount from
@@ -2065,7 +2072,7 @@ class HalaqatiRepository(
                 activity == "sard" && assignmentLast == null && explicitPhaseStart == null -> null
                 activity == "sard" && phaseProgress?.goalComplete == true && !continueSurplus -> null
                 else -> {
-                    val pages = if (daily > 0.001) daily else plannedDaily
+                    val pages = if (activity == "tathbit") minOf(primaryProgress.remaining, plannedDaily) else if (daily > 0.001) daily else plannedDaily
                     if (pages <= 0.001) null else runCatching {
                         activityAssignmentFromAnchor(
                             row = row,
@@ -2073,7 +2080,7 @@ class HalaqatiRepository(
                             recitations = assignmentAnchorRecitations,
                             activity = activity,
                             requestedPages = pages,
-                            startOverride = explicitPhaseStart,
+                            startOverride = explicitPhaseStart ?: tathbitStart,
                         )
                     }.getOrNull()
                 }
@@ -2084,14 +2091,18 @@ class HalaqatiRepository(
                 recitations = assignmentAnchorRecitations,
                 activity = activity,
                 todayAssignment = assignment,
-                nextDate = nextDate,
-                requestedPages = daily.coerceAtLeast(1.0 / 15.0),
+                nextDate = nextDate.takeUnless { activity == "tathbit" && primaryProgress.remaining <= 0.001 },
+                requestedPages = if (activity == "tathbit") minOf(primaryProgress.remaining, plannedDaily) else daily.coerceAtLeast(1.0 / 15.0),
             )
             PlanActivitySnapshot(
                 key = activity,
                 label = when (activity) { "sard" -> "السرد"; "review" -> "المراجعة"; "tathbit" -> "التثبيت"; else -> "الحفظ" },
                 scheduledToday = activeToday,
-                lastRecitation = if (activity == "sard") (phaseLast ?: globalLast) else globalLast,
+                lastRecitation = when (activity) {
+                    "sard" -> phaseLast ?: globalLast
+                    "tathbit" -> SmartPlanActivityRules.latestAnchor(recitations.filter { it.date <= today }, "tathbit")
+                    else -> globalLast
+                },
                 assignment = assignment,
                 nextDuty = next,
                 needsStart = activity == "sard" && assignmentLast == null && explicitPhaseStart == null,
@@ -2154,6 +2165,21 @@ class HalaqatiRepository(
         val rolled = rollTathbitMonthsOncePerDay(today)
         val students = students(forceRefresh = forceRefresh && !baseInputsFresh).filter { it.halaqaId !in ineligible }
         val planRows = plans(forceRefresh = (forceRefresh && !baseInputsFresh) || rolled).filter { it.halaqaId !in ineligible }
+            .map { row ->
+                // Older servers copied the previous month's range at a Quran boundary. Normalize the
+                // read model until the guarded database repair is deployed; never change stored recitations.
+                val settings = row.settings
+                val anchor = if (settings.continuationAnchorSurah != null && settings.continuationAnchorAyah != null)
+                    QuranLocation(settings.continuationAnchorSurah, settings.continuationAnchorAyah) else null
+                val route = settings.routeDirection ?: defaultPlanRouteDirection(row.type)
+                if (row.type == "tathbit" && settings.tathbitContinuousCycle && anchor != null &&
+                    SmartPlanActivityRules.nextLocation(anchor, route) == null) {
+                    val next = SmartPlanActivityRules.nextTathbitLocation(anchor, route, true)
+                    if (next != null) row.copy(rangeStartSurah = next.surah, rangeStartAyah = next.ayah,
+                        rangeStartPage = null, rangeEndPage = null, rangeEndSurah = null, rangeEndAyah = null,
+                        settings = settings.copy(memorizationLineKeys = emptyList())) else row
+                } else row
+            }
         if (students.isEmpty() || planRows.isEmpty()) return emptyList()
         val phaseRows = planPhases(forceRefresh = forceRefresh)
         val phaseStates = planPhaseStates(forceRefresh = forceRefresh)
@@ -2266,9 +2292,15 @@ class HalaqatiRepository(
                         )
                         val hifzActivity = activities.firstOrNull { it.key == "hifz" }
                         val sardActivity = activities.firstOrNull { it.key == "sard" }
+                        val tathbitActivity = activities.firstOrNull { it.key == "tathbit" }
                         val progress = when {
                             phaseAwareEnginePlan.planType == "hifz" && rawProgress.assignment.kind == "hifz" && hifzActivity?.assignment != null -> rawProgress.copy(assignment = hifzActivity.assignment)
                             phaseAwareEnginePlan.planType == "sard" && sardActivity?.assignment != null -> rawProgress.copy(assignment = sardActivity.assignment)
+                            phaseAwareEnginePlan.planType == "tathbit" && !rawProgress.assignment.blockedByRetry -> {
+                                val duty = tathbitActivity?.assignment
+                                if (duty != null) rawProgress.copy(assignment = duty, nextPage = duty.startPage)
+                                else rawProgress.copy(assignment = rawProgress.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                            }
                             else -> rawProgress
                         }.let { p ->
                             // RC52: today's ward must never start at or before the last passing recitation's end
@@ -2278,6 +2310,7 @@ class HalaqatiRepository(
                         val last = when (phaseAwareEnginePlan.planType) {
                             "hifz" -> hifzActivity?.lastRecitation
                             "sard" -> sardActivity?.lastRecitation
+                            "tathbit" -> tathbitActivity?.lastRecitation
                             else -> progressRecitations
                                 .asSequence()
                                 .filter { recitationMatchesPlanType(phaseAwareEnginePlan.planType, it.activityType) }
@@ -2288,6 +2321,7 @@ class HalaqatiRepository(
                         val next = when (phaseAwareEnginePlan.planType) {
                             "hifz" -> hifzActivity?.nextDuty
                             "sard" -> sardActivity?.nextDuty
+                            "tathbit" -> tathbitActivity?.nextDuty
                             else -> smartPlanNextDuty(phaseAwareEnginePlan, student.id, studentRecitations, planEvents, today)
                         }
                         val weeklyTargetOverride = when (phaseAwareEnginePlan.planType) {
@@ -2697,6 +2731,7 @@ class HalaqatiRepository(
                 intensiveWeekdays = settings.intensiveWeekdays.filter { it in 0..6 }.toSet(),
                 memorizationLineKeys = canonicalLineKeys,
                 routeDirection = effectiveRouteDirection,
+                tathbitContinuousCycle = settings.tathbitContinuousCycle,
             ),
         )
     }
