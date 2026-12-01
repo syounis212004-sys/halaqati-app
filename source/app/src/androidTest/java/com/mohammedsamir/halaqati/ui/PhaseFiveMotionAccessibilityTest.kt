@@ -44,12 +44,14 @@ class PhaseFiveMotionAccessibilityTest {
                 CompositionLocalProvider(LocalReducedMotion provides true) {
                     Column {
                         NourSectionTitle("عنوان القسم")
+                        NourSectionTitle("عنوان الحلقة", entity = com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA)
                         StateNotice("تعذر الحفظ", "error")
                     }
                 }
             }
         }
         compose.onNodeWithText("عنوان القسم").assert(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit))
+        compose.onNodeWithText("عنوان الحلقة").assert(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit))
         compose.onNodeWithText("تعذر الحفظ")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
