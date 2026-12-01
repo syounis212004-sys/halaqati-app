@@ -1399,7 +1399,7 @@ private fun studentStatusAr(status: String): String = when (status) {
 }
 
 @Composable
-fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boolean = false, role: String = "") {
+fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boolean = false, role: String = "", onOpenSyncCenter: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var rows by remember { mutableStateOf<List<SessionRow>>(emptyList()) }
@@ -1561,6 +1561,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
             onEditSession = { editingSession = it; activeId = null },
             onChanged = { scope.launch { reload() } },
             onSync = onRefresh,
+            onOpenSyncCenter = onOpenSyncCenter,
         )
         return
     }
@@ -2281,6 +2282,7 @@ private fun SessionRosterScreen(
     onEditSession: (SessionRow) -> Unit,
     onChanged: () -> Unit,
     onSync: () -> Unit,
+    onOpenSyncCenter: (() -> Unit)?,
 ) {
     // RC27.9: the halaqa decides the kind of session; programs never offer hifz/sard/review or smart plans.
     val educational = session.type == "lesson"
@@ -2301,6 +2303,7 @@ private fun SessionRosterScreen(
     var educationReady by remember(session.id) { mutableStateOf(false) }
     var educationError by remember(session.id) { mutableStateOf<String?>(null) }
     var savingEducation by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var savingAttendance by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var bulkEducationIds by remember(session.id) { mutableStateOf<Set<String>?>(null) }
     var bulkEducationScore by remember(session.id) { mutableStateOf<Int?>(null) }
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
@@ -2396,6 +2399,8 @@ private fun SessionRosterScreen(
     }
 
     fun saveStatus(student: Student, status: String, reason: String = "", lateMinutes: Int = 0) {
+        if (!editable || transitioning || student.id in savingAttendance) return
+        savingAttendance = savingAttendance + student.id
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { AppGraph.repo.saveAttendance(session.id, student.id, status, reason, lateMinutes) }
@@ -2409,6 +2414,7 @@ private fun SessionRosterScreen(
             } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) { message = e.message ?: "تعذر حفظ الحضور" }
+            finally { savingAttendance = savingAttendance - student.id }
         }
     }
 
@@ -2806,7 +2812,7 @@ private fun SessionRosterScreen(
                                         contentDescription = syncLabel,
                                         tint = if (student.id in blockedStudents) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     )
-                                    if (editable && rosterReady && !transitioning && expandedStudentId != student.id && status == null) {
+                                    if (editable && rosterReady && !transitioning && student.id !in savingAttendance && expandedStudentId != student.id && status == null) {
                                         IconButton(onClick = { saveStatus(student, "present") }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                                             Icon(Icons.Default.Check, contentDescription = "تسجيل حاضر", tint = MaterialTheme.colorScheme.primary)
                                         }
@@ -3110,7 +3116,8 @@ private fun SessionRosterScreen(
                     Text("تحتاج هذه العملية اتصالًا بالإنترنت وإتمام مزامنة عمليات هذه الجلسة.", style = MaterialTheme.typography.bodySmall)
                     if (!AppGraph.repo.online()) StateNotice("أنت غير متصل. لا تُغلق الجلسة محليًا حتى لا تختلف حالتها بين الأجهزة.", "warning")
                     if (blockedStudents.isNotEmpty()) {
-                        StateNotice("توجد عمليات محجوبة لهذه الجلسة. راجع مركز المزامنة من قائمة التطبيق ثم أعد المحاولة.", "warning")
+                        StateNotice("توجد عمليات محجوبة لهذه الجلسة. راجع مركز المزامنة ثم أعد المحاولة.", "warning")
+                        if (onOpenSyncCenter != null) OutlinedButton(onClick = { transitionTarget = null; onOpenSyncCenter() }, enabled = !transitioning, modifier = Modifier.fillMaxWidth()) { Text("فتح مركز المزامنة") }
                     } else if (queuedStudents.isNotEmpty() && AppGraph.repo.online()) {
                         OutlinedButton(onClick = onSync, enabled = !transitioning, modifier = Modifier.fillMaxWidth()) { Text("مزامنة الآن") }
                     }
@@ -3252,6 +3259,9 @@ private fun SessionRosterScreen(
                         notes = notes + (target.student.id to currentNote.copy(participation = ""))
                     }
                     loadRosterLocal(includePlans = true)
+                    if (!wasEdit && attendance[target.student.id]?.status in setOf("absent", "excused")) {
+                        message = "حُفظ التسميع مع حالة الغياب المسجلة؛ راجع الحضور عند الحاجة."
+                    }
                     // RC27.5: tell the teacher when a new hifz jumps over whole surahs (lost session / typo).
                     if (!wasEdit && target.activityType == "new_hifz") {
                         val saved = recitations[target.student.id].orEmpty().firstOrNull { it.id == savedId }

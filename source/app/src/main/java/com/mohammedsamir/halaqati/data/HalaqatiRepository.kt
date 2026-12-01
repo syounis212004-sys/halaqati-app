@@ -6335,6 +6335,35 @@ class HalaqatiRepository(
 
     fun saveRecitationLocalFirst(draft: RecitationDraft): String = saveRecitationNormalized(prepareRecitation(draft))
 
+    /** New same-day recitations may create attendance, but never overwrite an explicit status.
+     * The conditional write is local-first and uses ignore-duplicates at the cloud boundary. */
+    internal fun saveRecitationForSession(draft: RecitationDraft, session: SessionRow, isNew: Boolean): String {
+        if (!isNew || session.archived || session.status != "open" ||
+            session.date != LocalDate.now(java.time.ZoneId.of("Asia/Gaza")).toString()) return saveRecitation(draft)
+        require(session.id == draft.sessionId)
+        val owner = queueOwnerId()
+        val normalized = prepareRecitation(draft)
+        val planId = resolveRecitationPlanId(normalized)
+        return synchronized(pushLock) {
+            offlineDb.runInTransaction(java.util.concurrent.Callable {
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val id = saveRecitationNormalized(normalized, planId)
+                val dedupe = "attendance:${session.id}:${draft.studentId}"
+                val cached = attendanceForSession(session.id, allowNetwork = false)[draft.studentId]
+                if (cached == null && offlineDb.outbox().byDedupe(owner, dedupe) == null) {
+                    val row = JSONObject()
+                        .put("id", UUID.nameUUIDFromBytes("${session.id}:${draft.studentId}".toByteArray()).toString())
+                        .put("session_id", session.id).put("student_id", draft.studentId)
+                        .put("status", "present").put("arrival_minutes_late", 0).put("recorded_by", owner)
+                    queued("POST_IF_ABSENT", "/rest/v1/attendance_records?on_conflict=session_id,student_id",
+                        row, dedupe, preserveExisting = true)
+                }
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                id
+            })
+        }
+    }
+
     private fun prepareRecitation(draft: RecitationDraft): RecitationDraft {
         val localSession = currentUserId()?.let { cachedSessions(it, null, true) }?.firstOrNull { it.id == draft.sessionId }
         val program = localSession?.let { session ->
@@ -6353,7 +6382,13 @@ class HalaqatiRepository(
         return normalized
     }
 
-    private fun saveRecitationNormalized(draft: RecitationDraft): String {
+    private fun resolveRecitationPlanId(draft: RecitationDraft): String? =
+        draft.smartPlanId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
+            ?: draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { phaseId ->
+                planPhases(forceRefresh = false).firstOrNull { it.id == phaseId }?.planId
+            }
+
+    private fun saveRecitationNormalized(draft: RecitationDraft, resolvedSmartPlanId: String? = resolveRecitationPlanId(draft)): String {
         require(draft.activityType in setOf("new_hifz", "review_near", "review_far", "sard", "tilawah", "test", "tathbit")) {
             "نوع التسميع غير صالح"
         }
@@ -6413,10 +6448,6 @@ class HalaqatiRepository(
         } else SafetyScoring.points(actualPages, draft.mistakes, draft.prompts)
         val penaltyUnits = if (draft.activityType == "tilawah") draft.mistakes.toDouble() else SafetyScoring.penaltyUnits(draft.mistakes, draft.prompts)
         val penaltyPerPage = if (actualPages > 0.0) penaltyUnits / actualPages else 0.0
-        val resolvedSmartPlanId = draft.smartPlanId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
-            ?: draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { phaseId ->
-                planPhases(forceRefresh = false).firstOrNull { it.id == phaseId }?.planId
-            }
         val resolvedSmartPlanPhaseId = draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
 
         val selectionData = JSONObject()
@@ -6521,6 +6552,7 @@ class HalaqatiRepository(
             !draft.clientId.isNullOrBlank() && !draft.smartPlanId.isNullOrBlank()))
         // Preparation can consult cached/network activity policy; never do it in a Room transaction.
         val normalized = draft?.let(::prepareRecitation)
+        val planId = normalized?.let(::resolveRecitationPlanId)
         val attendanceKey = "attendance:$sessionId:$studentId"
         return synchronized(pushLock) {
             offlineDb.runInTransaction(java.util.concurrent.Callable {
@@ -6537,9 +6569,20 @@ class HalaqatiRepository(
                 }
                 val recitationKey = normalized?.clientId?.let { "recitation:$sessionId:$studentId:$it" }
                 check(recitationKey == null || outbox.byDedupe(owner, recitationKey) == null) { "سبق تسجيل هذه العملية" }
+                if (normalized != null) {
+                    val existing = recitationsForSession(sessionId, allowNetwork = false)[studentId].orEmpty()
+                    val sameDuty = existing.any { row ->
+                        row.smartPlanId == planId && row.smartPlanDate == normalized.smartPlanDate &&
+                            row.activityType == normalized.activityType &&
+                            if (normalized.qcfLineKeys.isNotEmpty()) row.qcfLineKeys.toSet() == normalized.qcfLineKeys.toSet()
+                            else row.startPage == normalized.startPage && row.endPage == normalized.endPage &&
+                                kotlin.math.abs(row.pages - normalized.pages) < .001
+                    }
+                    check(!sameDuty) { "هذا الورد مسجل بالفعل؛ استخدم نموذج التسميع الكامل للإضافة أو التعديل" }
+                }
                 saveAttendanceLocalFirst(sessionId, studentId, status, if (status == "excused") "غياب بعذر" else "")
                 check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
-                val recitationId = normalized?.let(::saveRecitationNormalized)
+                val recitationId = normalized?.let { saveRecitationNormalized(it, planId) }
                 check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
                 val writes = listOfNotNull(attendanceKey, recitationKey).map { key ->
                     checkNotNull(outbox.byDedupe(owner, key)) { "تعذر تثبيت عملية الحفظ محليًا" }
@@ -6870,6 +6913,28 @@ class HalaqatiRepository(
                     }
                     removeSessionFromLocalCache(sessionDeleteId)
                     invalidateSessionDerivedCaches()
+                } else if (item.method == "POST_IF_ABSENT" && item.path == "/rest/v1/attendance_records?on_conflict=session_id,student_id" && parsed != null) {
+                    // An explicit attendance from another device wins. Read its actual row before
+                    // acknowledging the conditional outbox item; a lost response remains retryable.
+                    val sid = parsed.optString("session_id")
+                    val student = parsed.optString("student_id")
+                    withAuthRetry { api.raw(item.method, item.path, body) }
+                    val actual = withAuthRetry {
+                        api.select("attendance_records", "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=eq.$sid&student_id=eq.$student&limit=1")
+                    }.optJSONObject(0) ?: throw SupabaseException("لم يؤكد الخادم حالة الحضور", status = 403, sqlState = "42501")
+                    offlineDb.runInTransaction(Runnable {
+                        val key = "attendance:$sid:$student"
+                        if (currentUserId() == owner && offlineDb.outbox().byDedupe(owner, key)?.id == item.id) {
+                            cache.update(owner, CACHE_SESSION_ATTENDANCE_PREFIX + sid) { raw ->
+                                val previous = raw?.let(::JSONArray) ?: JSONArray()
+                                val merged = JSONArray()
+                                for (i in 0 until previous.length()) {
+                                    previous.optJSONObject(i)?.takeUnless { it.optString("student_id") == student }?.let { merged.put(it) }
+                                }
+                                merged.put(actual).toString()
+                            }
+                        }
+                    })
                 } else if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
                     val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
                     val actual = ack.optInt("score")

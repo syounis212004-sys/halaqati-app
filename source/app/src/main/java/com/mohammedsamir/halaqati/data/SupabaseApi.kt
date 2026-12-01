@@ -422,9 +422,12 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
      * making foreground queue flushes substantially lighter.
      */
     fun raw(method: String, path: String, body: String?, confirmRow: Boolean = false): String {
-        val normalized = method.uppercase()
+        val conditionalAttendance = method.uppercase() == "POST_IF_ABSENT"
+        require(!conditionalAttendance || path == "/rest/v1/attendance_records?on_conflict=session_id,student_id")
+        val normalized = if (conditionalAttendance) "POST" else method.uppercase()
         val representation = if (confirmRow) "return=representation" else "return=minimal"
         val prefer = when {
+            conditionalAttendance -> "resolution=ignore-duplicates,$representation"
             normalized == "POST" && path.contains("on_conflict=") -> "resolution=merge-duplicates,$representation"
             normalized in setOf("POST", "PATCH", "DELETE") -> representation
             else -> null

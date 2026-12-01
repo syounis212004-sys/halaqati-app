@@ -369,7 +369,7 @@ private fun GuardianSmallMetric(label: String, value: Int, modifier: Modifier = 
 }
 
 @Composable
-private fun SingleChoiceDropdown(value: String, options: List<Pair<String,String>>, onValueChange: (String)->Unit, label: String, emptyLabel: String = label) {
+internal fun SingleChoiceDropdown(value: String, options: List<Pair<String,String>>, onValueChange: (String)->Unit, label: String, emptyLabel: String = label) {
     HalaqatiLazySelectField(
         label = label,
         selectedKey = value,

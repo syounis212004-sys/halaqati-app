@@ -396,10 +396,11 @@ internal fun RecitationDialog(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { draftWriteError = e.message ?: "تعذر حفظ المسودة محليًا" }
     }
-    val initialForm = remember(student.id, session.id, recordKey) {
-        listOf(start, end, pages, mistakes, prompts, note, resolvedActivityType, effectiveQcfLineKeys.joinToString(","), selectedQuranRange?.toString().orEmpty())
-    }
-    val formDirty = initialForm != listOf(start, end, pages, mistakes, prompts, note, resolvedActivityType, effectiveQcfLineKeys.joinToString(","), selectedQuranRange?.toString().orEmpty()) || !mushafSession.isEmpty
+    fun formSignature(): List<Any?> = listOf(start, end, pages, mistakes, prompts, note,
+        resolvedActivityType, effectiveQcfLineKeys, selectedQuranRange, tilawahRiwayah,
+        lahnJali, lahnKhafi, makharijRating, tajweedRating, waqfRating, fluencyRating, tilawahIssues)
+    val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
+    val formDirty = initialForm != formSignature() || !mushafSession.isEmpty
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
     val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
@@ -681,7 +682,7 @@ internal fun RecitationDialog(
                                         check(draftReady && AppGraph.repo.currentUserId() == draftOwner) { "تعذر تأكيد الحساب أو المسودة" }
                                         require(tilawahMarks.all { mark -> com.mohammedsamir.halaqati.quran.MushafEngine.parseWordId(mark.wordId)?.let { insideTilawahRange(it.first, it.second, mark.page) } == true }) { "توجد علامات خارج المقرر" }
                                     }
-                                    val id = AppGraph.repo.saveRecitation(
+                                    val id = AppGraph.repo.saveRecitationForSession(
                                         RecitationDraft(
                                             studentId = student.id,
                                             sessionId = session.id,
@@ -754,6 +755,8 @@ internal fun RecitationDialog(
                                             overLimitPages = if (isTilawah) emptyList() else overLimitPages,
                                             createdAt = existing?.createdAt,
                                         ),
+                                        session = session,
+                                        isNew = existing == null,
                                     )
                                     // The durable existing outbox owns the complete record now. Clearing a
                                     // local draft is best effort; the stable client id makes retry idempotent.
@@ -798,7 +801,10 @@ internal fun RecitationDialog(
                     currentRange.startPage == selected.startPage && currentRange.endPage == selected.endPage
                 showQuranPicker = false
                 val apply: () -> Unit = {
-                    if (!same) resetRangeMarks(clearManual = false)
+                    if (!same) {
+                        if (isTilawah) { mushafEpoch++; mushafTick++ }
+                        else resetRangeMarks(clearManual = false)
+                    }
                     selectedQuranRange = selected
                     effectiveQcfLineKeys = selected.qcfLineKeys
                     start = selected.startPage?.toString().orEmpty()
