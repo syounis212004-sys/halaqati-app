@@ -1840,18 +1840,18 @@ private fun ConfirmDeleteDialog(title: String, message: String, close: () -> Uni
 }
 
 @Composable
-fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpenDeepLink: (String) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var unreadOnly by remember { mutableStateOf(false) }
+    var unreadOnly by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf(false) }
     var preferences by remember { mutableStateOf<JSONObject?>(null) }
     var showPreferences by remember { mutableStateOf(false) }
     var chatThread by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
-    var kindFilter by remember { mutableStateOf("all") }
-    var showArchived by remember { mutableStateOf(false) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf("") }
+    var kindFilter by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf("all") }
+    var showArchived by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf(false) }
     var expandedGroups by remember { mutableStateOf(setOf<String>()) }
     var showCenter by remember { mutableStateOf(false) }
 
@@ -1924,9 +1924,13 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
     }
 
     fun chatOpener(n: JSONObject): (() -> Unit)? {
-        if (n.optString("kind") != "support_thread") return null
-        val tid = chatThreadIdOf(n) ?: return null
-        return { markRead(listOf(n)); chatThread = tid }
+        if (n.optString("kind") == "support_thread") {
+            val tid = chatThreadIdOf(n)
+            if (tid != null) return { markRead(listOf(n)); chatThread = tid }
+        }
+        val link = n.optString("deep_link").trim()
+        if (com.mohammedsamir.halaqati.data.DeepLinkRules.navigation(link) == null) return null
+        return { markRead(listOf(n)); onOpenDeepLink(link) }
     }
 
     if (showCenter) BroadcastCenter(profile) { showCenter = false; scope.launch { reload() } } else Column {
@@ -2131,6 +2135,7 @@ private fun notificationIsArchived(n: JSONObject, cutoff: Instant): Boolean =
 @Composable
 private fun NotificationCompactRow(n: JSONObject, showSubject: Boolean, onOpen: (() -> Unit)? = null, onRead: () -> Unit) {
     val isUnread = notificationUnread(n)
+    var expandedBody by androidx.compose.runtime.saveable.rememberSaveable(n.optString("id")) { mutableStateOf(false) }
     val unreadTone = MaterialTheme.colorScheme.primary
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -2139,7 +2144,7 @@ private fun NotificationCompactRow(n: JSONObject, showSubject: Boolean, onOpen: 
                 val w = 4.dp.toPx()
                 drawRect(unreadTone, androidx.compose.ui.geometry.Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - w else 0f, 0f), androidx.compose.ui.geometry.Size(w, size.height))
             } else Modifier)
-            .then(if (onOpen != null) Modifier.clickable { onOpen() } else Modifier)
+            .clickable { if (onOpen != null) onOpen() else expandedBody = !expandedBody }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2149,7 +2154,7 @@ private fun NotificationCompactRow(n: JSONObject, showSubject: Boolean, onOpen: 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val head = if (showSubject) notificationSubject(n).ifBlank { n.optString("title", "إشعار") } else n.optString("title", "إشعار")
             Text(head, fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(n.optString("body"), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(n.optString("body"), style = MaterialTheme.typography.bodySmall, maxLines = if (expandedBody) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(
                 notificationKindAr(n.optString("kind")) + n.optString("created_at").takeIf { it.isNotBlank() }?.let { " · ${notificationTime(it)}" }.orEmpty(),
                 style = MaterialTheme.typography.labelSmall,

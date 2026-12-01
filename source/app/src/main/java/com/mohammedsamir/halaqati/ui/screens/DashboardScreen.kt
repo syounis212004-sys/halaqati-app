@@ -178,7 +178,7 @@ fun DashboardScreen(
                 }
             }
 
-            if (showPlans) item {
+            if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.canQuickMemorize(p.role, workKind)) item {
                 FilledTonalButton(
                     onClick = { navigate("quick_memorization") },
                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),

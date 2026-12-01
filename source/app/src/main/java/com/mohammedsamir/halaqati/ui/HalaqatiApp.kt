@@ -545,7 +545,7 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "team"->com.mohammedsamir.halaqati.ui.screens.TeamScreen(profile,sync.pending,onSync,navigate)
         "exams"->com.mohammedsamir.halaqati.ui.screens.ExamsScreen(profile,sync.pending,onSync,navigate)
         "certificates"->CertificatesScreen(profile,sync.pending,onSync)
-        "notifications"->NotificationsNativeScreen(profile,sync.pending,onSync)
+        "notifications"->NotificationsNativeScreen(profile,sync.pending,onSync,onOpenDeepLink={ navigate("deep_link:$it") })
         "halaqas"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHalaqasScreen(profile,sync.pending,onSync,navigate,initialHalaqaId=deepLinkedStudentId) else HalaqasManagementScreen(profile,sync.pending,onSync)
         "community"->CommunityNativeScreen(profile,sync.pending,onSync)
         "rankings"->RankingsScreen(profile,sync.pending,onSync)

@@ -168,14 +168,14 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var notesRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var absenceRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var reportStudents by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var reportView by remember { mutableStateOf(ReportDocumentType.HALAQA) }
-    var mode by remember { mutableStateOf("month") }
-    var track by remember { mutableStateOf("all") }
+    var reportView by rememberSaveable(profile.id) { mutableStateOf(ReportDocumentType.HALAQA) }
+    var mode by rememberSaveable(profile.id) { mutableStateOf("month") }
+    var track by rememberSaveable(profile.id) { mutableStateOf("all") }
     var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var halaqaId by remember { mutableStateOf("all") }
-    var sessionType by remember { mutableStateOf("all") }
-    var from by remember { mutableStateOf(YearMonth.now().atDay(1).toString()) }
-    var to by remember { mutableStateOf(YearMonth.now().atEndOfMonth().toString()) }
+    var halaqaId by rememberSaveable(profile.id) { mutableStateOf("all") }
+    var sessionType by rememberSaveable(profile.id) { mutableStateOf("all") }
+    var from by rememberSaveable(profile.id) { mutableStateOf(YearMonth.now().atDay(1).toString()) }
+    var to by rememberSaveable(profile.id) { mutableStateOf(YearMonth.now().atEndOfMonth().toString()) }
     var loading by remember { mutableStateOf(false) }
     var reportPdfBusy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -196,7 +196,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     // RC27.10: reports follow the work mode. Programs: attendance, evaluation results, course report (no hifz/sard/tathbit).
     val reportKind = rememberWorkKind()
     val reportMode by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsState()
-    val programReports = reportKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM
+    val programReports = com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role) && reportKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM
     val hifzColumns = setOf("hifz", "tathbit", "review", "sard")
     fun reportTitleFor(type: String): String = if (programReports) when (type) {
         ReportDocumentType.ATTENDANCE -> "تقرير الحضور"
@@ -204,7 +204,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         else -> "تقرير الدورة"
     } else ReportDocumentType.title(type)
     fun reportColumnsFor(type: String): Set<String> = defaultReportColumns(type).let { cols -> if (programReports) cols.filterNot { it in hifzColumns }.toSet() else cols }
-    LaunchedEffect(reportMode.selectedId) { halaqaId = reportMode.selectedId ?: "all" }
+    LaunchedEffect(profile.id, reportMode.selectedId) { if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) halaqaId = reportMode.selectedId ?: "all" }
     LaunchedEffect(programReports) {
         if (programReports) {
             track = "all"
