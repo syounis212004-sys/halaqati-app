@@ -244,7 +244,8 @@ fun StudentsScreen(
         }
     }
 
-    LaunchedEffect(rows.map { it.id }, halaqaFilter) {
+    val studentMutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
+    LaunchedEffect(rows.map { it.id }, halaqaFilter, syncEpoch, studentMutationEpoch) {
         val requestedScope = halaqaFilter
         if (rows.isEmpty()) {
             snapshotsByStudent = emptyMap()
@@ -2331,10 +2332,10 @@ private fun SessionRosterScreen(
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
         try {
             val result = withContext(Dispatchers.IO) {
-                val q = AppGraph.repo.queueSnapshot(1000)
-                val a = runCatching { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false) }.getOrDefault(emptyMap())
-                val n = runCatching { AppGraph.repo.notesForSession(session.id, allowNetwork = false) }.getOrDefault(emptyMap())
-                val r = runCatching { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false) }.getOrDefault(emptyMap())
+                val q = AppGraph.repo.queueSnapshot(1500)
+                val a = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
+                val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
+                val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val plans = if (includePlans) {
                     val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
                     runCatching { AppGraph.repo.planSnapshots(sessionDay, forceRefresh = false) }
@@ -2342,7 +2343,7 @@ private fun SessionRosterScreen(
                         .filter { !isProgramSession && it.plan.halaqaId == session.halaqaId }
                         .groupBy { it.student.id }
                 } else emptyMap()
-                SessionRosterLoad(a, n, r, q, plans)
+                SessionRosterLoad(a, n, r, q.take(1000), plans)
             }
             val attendanceOverlay = result.attendance.toMutableMap()
             val notesOverlay = result.notes.toMutableMap()
@@ -2490,13 +2491,29 @@ private fun SessionRosterScreen(
         }
     }
 
+    val rosterSyncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    var rosterLastEpoch by remember(session.id) { mutableStateOf(rosterSyncEpoch) }
     LaunchedEffect(session.id) {
         loadRosterLocal(includePlans = false)
-        launch { loadRosterLocal(includePlans = true) }
+        launch {
+            if (!isProgramSession) {
+                val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        AppGraph.repo.planSnapshots(sessionDay, forceRefresh = false)
+                            .filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
+                    }
+                }.onSuccess { planSnapshotsByStudent = it }
+            }
+        }
         launch { refreshRosterInBackground() }
     }
-    val rosterSyncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(rosterSyncEpoch) { if (rosterSyncEpoch > 0L) loadRosterLocal(includePlans = false) }
+    LaunchedEffect(session.id, rosterSyncEpoch) {
+        if (rosterLastEpoch != rosterSyncEpoch) {
+            rosterLastEpoch = rosterSyncEpoch
+            loadRosterLocal(includePlans = false)
+        }
+    }
 
     suspend fun refreshEducation() {
         if (!educational) return
@@ -4078,8 +4095,9 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 loadedSnapshots.filter { it.student.id in allowed }
             } else loadedSnapshots
             if (canManage) {
-                allPlans = withContext(Dispatchers.IO) { AppGraph.repo.plans(forceRefresh = force) }
-                students = withContext(Dispatchers.IO) { AppGraph.repo.students(forceRefresh = force) }
+                // planSnapshots already attempted the base refresh above. Reuse its stored inputs, including a valid empty plan list.
+                allPlans = withContext(Dispatchers.IO) { AppGraph.repo.cachedPlans(profile.id) ?: AppGraph.repo.plans() }
+                students = withContext(Dispatchers.IO) { AppGraph.repo.students() }
                 halaqas = withContext(Dispatchers.IO) {
                     val arr = AppGraph.repo.table("halaqas", "select=id,name,active&order=name.asc&limit=200")
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }

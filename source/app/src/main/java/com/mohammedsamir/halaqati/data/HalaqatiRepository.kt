@@ -1742,7 +1742,10 @@ class HalaqatiRepository(
         return arr
     }
 
-    fun attendanceForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, AttendanceRow> {
+    fun attendanceForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, AttendanceRow> =
+        attendanceForSession(sessionId, allowNetwork, null)
+
+    internal fun attendanceForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, AttendanceRow> {
         val owner = currentUserId()
         val key = CACHE_SESSION_ATTENDANCE_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -1762,7 +1765,7 @@ class HalaqatiRepository(
         val rows = linkedMapOf<String, AttendanceRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(AttendanceRow::from)?.let { rows[it.studentId] = it }
-        queueSnapshot(1200).forEach { item ->
+        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("attendance:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = AttendanceRow.from(body)
@@ -1771,7 +1774,10 @@ class HalaqatiRepository(
         return rows
     }
 
-    fun notesForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, DailyNoteRow> {
+    fun notesForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, DailyNoteRow> =
+        notesForSession(sessionId, allowNetwork, null)
+
+    internal fun notesForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, DailyNoteRow> {
         val owner = currentUserId()
         val key = CACHE_SESSION_NOTES_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -1791,7 +1797,7 @@ class HalaqatiRepository(
         val rows = linkedMapOf<String, DailyNoteRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(DailyNoteRow::from)?.let { rows[it.studentId] = it }
-        queueSnapshot(1200).forEach { item ->
+        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("note:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = DailyNoteRow.from(body)
@@ -1800,7 +1806,10 @@ class HalaqatiRepository(
         return rows
     }
 
-    fun recitationsForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, List<RecitationRow>> {
+    fun recitationsForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, List<RecitationRow>> =
+        recitationsForSession(sessionId, allowNetwork, null)
+
+    internal fun recitationsForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, List<RecitationRow>> {
         val owner = currentUserId()
         val cacheKey = CACHE_SESSION_RECITATIONS_PREFIX + sessionId
         var source: JSONArray? = null
@@ -1838,7 +1847,7 @@ class HalaqatiRepository(
 
         // Optimistic/local-first overlay. The exact object that will be uploaded is rendered now,
         // so "حفظ" immediately changes the roster even with no internet.
-        queueSnapshot(1500).forEach { item ->
+        (prefetchedQueue?.take(1500) ?: queueSnapshot(1500)).forEach { item ->
             val dedupe = item.dedupe.orEmpty()
             if (!dedupe.startsWith("recitation:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
@@ -4146,7 +4155,6 @@ class HalaqatiRepository(
         preserveExisting: Boolean = false,
     ) {
         queue.add(queueOwnerId(), method, path, obj?.toString(), dedupe, baseUpdatedAt, entityTable, entityId, preserveExisting)
-        signalLocalMutation()
         if (entityTable in setOf("smart_plans", "smart_plan_events", "smart_plan_phases", "smart_plan_phase_states", "recitation_entries", "sessions")) {
             planSnapshotMemoryDate = null
             planSnapshotMemory = emptyList()
@@ -4157,6 +4165,7 @@ class HalaqatiRepository(
         if (method.equals("DELETE", ignoreCase = true) && entityTable != "sessions" &&
             path.substringAfter("/rest/v1/").substringBefore('?') in SESSION_DERIVED_TABLES
         ) invalidateSessionDerivedCaches()
+        signalLocalMutation()
         // WorkManager is the durable fallback. While the app is open and Android has already
         // validated the network, also kick the lightweight Outbox flusher immediately instead of
         // waiting for WorkManager scheduling latency.
