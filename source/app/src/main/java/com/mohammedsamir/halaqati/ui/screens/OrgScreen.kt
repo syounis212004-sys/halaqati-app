@@ -453,11 +453,23 @@ private fun OwnerHero(r: OrgRoot) {
                     Text("أنت: مسؤول النظام · تربط الجمعيات ومسؤوليها", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f))
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrgStat("جمعيات", r.associations.size.toString(), Modifier.weight(1f))
-                OrgStat("مسؤولون", r.associations.sumOf { it.admins.size }.toString(), Modifier.weight(1f))
-                OrgStat("حلقات", r.halaqat.size.toString(), Modifier.weight(1f))
-                OrgStat("طلاب", r.uniqueStudents.toString(), Modifier.weight(1f))
+            OwnerOrgStats(r.associations.size, r.associations.sumOf { it.admins.size }, r.halaqat.size, r.uniqueStudents)
+        }
+    }
+}
+
+/** Keep four statistics on ordinary screens; use two columns when text would be crowded. */
+@Composable
+internal fun OwnerOrgStats(associations: Int, admins: Int, halaqas: Int, students: Int) {
+    val values = listOf("جمعيات" to associations, "مسؤولون" to admins, "حلقات" to halaqas, "طلاب" to students)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+        val columns = if (largeText || maxWidth < 280.dp) 2 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            values.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { (label, count) -> OrgStat(label, count.toString(), Modifier.weight(1f)) }
+                }
             }
         }
     }

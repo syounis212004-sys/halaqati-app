@@ -9,7 +9,7 @@ for package in ('screens', 'guardian'):
 tabs = read('components/SegmentedTabs.kt')
 assert 'LocalReducedMotion.current' in tabs and 'offset { IntOffset(' in tabs
 assert 'height(44.dp)' not in tabs and 'HalaqatiUiTokens.TouchTarget' in tabs
-assert 'OrgStat("مسؤولون",' in read('screens/OrgScreen.kt')
+assert '"مسؤولون" to admins' in read('screens/OrgScreen.kt') and 'OwnerOrgStats(' in read('screens/OrgScreen.kt')
 assert 'Icons.AutoMirrored.Filled.ArrowBack' in read('screens/SmartPlanPhasesUi.kt')
 for name in ('components/RubStar.kt','screens/DonorScreen.kt'):
     assert 'LocalReducedMotion.current' in read(name)

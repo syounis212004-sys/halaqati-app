@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -43,11 +44,28 @@ class PhaseFourDesignComponentsTest {
                 }
             }
         }
-        compose.onNodeWithText("الحفظ").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("الحفظ").assertIsDisplayed().assertIsSelected().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("التثبيت").assertIsDisplayed().performClick()
         compose.onNodeWithText("التثبيت").assertIsSelected()
         compose.onNodeWithText("الحفظ").assertIsNotSelected()
         compose.runOnIdle { assertEquals(1, selected.value) }
+    }
+
+    @Test fun administrativeStatsRetainCompleteArabicLabelsAtLargeScale() {
+        compose.setContent {
+            val density = LocalDensity.current
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f),
+                    LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Box(Modifier.width(248.dp)) {
+                        com.mohammedsamir.halaqati.ui.screens.OwnerOrgStats(1, 0, 2, 53)
+                    }
+                }
+            }
+        }
+        listOf("جمعيات", "مسؤولون", "حلقات", "طلاب", "53").forEach {
+            compose.onNodeWithText(it).assertIsDisplayed()
+        }
     }
 
     @Test fun packageCardsPreserveClickableAndDisabledContracts() {

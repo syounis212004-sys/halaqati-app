@@ -622,7 +622,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Compile instrumentation APKs before booting emulator
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Run real renderer and navigation instrumentation
+        id: core_device
         uses: reactivecircus/android-emulator-runner@v2
         env:
           SUPABASE_URL: https://staging.invalid
@@ -632,13 +639,38 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: cd source && gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest,com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest --stacktrace
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-phase4-device-tests.sh core_device com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest
+      - name: Run Phase 4 design and report instrumentation on a fresh emulator
+        id: design_device
+        if: ${{ !cancelled() && (steps.core_device.outcome == 'success' || steps.core_device.outcome == 'failure') }}
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-phase4-device-tests.sh design_device com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest
+      - name: Collect emulator host diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/phase4-device/host"
+          adb devices -l > "$RUNNER_TEMP/phase4-device/host/adb.txt" 2>&1 || true
+          free -m > "$RUNNER_TEMP/phase4-device/host/memory.txt"
+          sudo dmesg -T | tail -200 > "$RUNNER_TEMP/phase4-device/host/kernel.txt" || true
+          if [ -d /tmp/android-runner ]; then
+            find /tmp/android-runner -maxdepth 2 -type f -printf '%f %s bytes\n' > "$RUNNER_TEMP/phase4-device/host/emulator-files.txt"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: onboarding-v29127-device
           path: |
+            ${{ runner.temp }}/phase4-device/
             source/app/build/outputs/androidTest-results/
             source/app/build/reports/androidTests/
           if-no-files-found: warn
@@ -665,7 +697,11 @@ jobs:
           "$interpreter" tools/knowledge/manage.py verify
           "$interpreter" -m unittest discover -s tools/knowledge/tests
           target=refs/heads/fix/android-phase4-v29127
-          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
+          actual_head="$(git ls-remote origin "$target" | cut -f1)"
+          if [ "$actual_head" != "$GITHUB_SHA" ]; then
+            echo "::error::Superseded source: branch is $actual_head, verified run is $GITHUB_SHA. Refusing to publish stale Graphify evidence."
+            exit 1
+          fi
           git add -- graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
