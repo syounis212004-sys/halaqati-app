@@ -166,6 +166,7 @@ fun DashboardScreen(
             if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = showPlans, navigate = navigate, showAwards = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = p.role) }
             if (!state.loaded) {
+                state.cachedPreview?.let { preview -> item { StateNotice("آخر بيانات محفوظة · $preview", kind = "info") } }
                 item { LoadingSkeleton(rows = 2) }
             } else {
                 item {
@@ -244,7 +245,8 @@ fun DashboardScreen(
         if (showPlans) item {
             Text("متابعة الخطة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
-        if (showPlans) item {
+        if (showPlans && !state.loaded) item { LoadingSkeleton(rows = 1) }
+        if (showPlans && state.loaded) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 planBuckets.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

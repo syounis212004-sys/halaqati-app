@@ -294,12 +294,17 @@ private fun MainShell(
     // RC27.10: warm the heavy reads in the background (after login and after every sync) so Plans / Sessions / Students
     // open instantly from memory instead of computing on first tap. Timings go to the diagnostics log.
     val warmEpoch by com.mohammedsamir.halaqati.data.AppGraph.connectivity.syncEpoch.collectAsStateWithLifecycle()
-    LaunchedEffect(profile.role, warmEpoch) {
+    LaunchedEffect(profile.id, profile.role, warmEpoch) {
         if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN || profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) return@LaunchedEffect
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val repo = com.mohammedsamir.halaqati.data.AppGraph.repo
             val today = java.time.LocalDate.now()
-            com.mohammedsamir.halaqati.data.PerfLog.time("warm.planSnapshots") { runCatching { repo.planSnapshots(today) } }
+            // The staff home ViewModel already computes plans. Avoid competing startup reads.
+            val dashboardOwnsPlans = current == AppDestination.Home.route &&
+                profile.role in setOf(com.mohammedsamir.halaqati.model.UserRole.ADMIN, com.mohammedsamir.halaqati.model.UserRole.TEACHER)
+            if (!dashboardOwnsPlans) {
+                com.mohammedsamir.halaqati.data.PerfLog.time("warm.planSnapshots") { runCatchingCancellable { repo.planSnapshots(today) } }
+            }
             com.mohammedsamir.halaqati.data.PerfLog.time("warm.monthSummary") {
                 runCatching { repo.reportSummary(today.withDayOfMonth(1).toString(), today.toString(), "all", "all", "all") }
             }

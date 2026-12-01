@@ -36,6 +36,7 @@ data class DashboardUiState(
         sessions = emptyList(),
     ),
     val sync: SyncState = SyncState(),
+    val cachedPreview: String? = null,
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
     val errors: Map<String, String> = emptyMap(),
