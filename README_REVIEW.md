@@ -1,0 +1,1 @@
+Read Halaqati_Phase4_Gemini_Review.md supplied separately. Static review only. Pinned source 10af41f4b4791043dc0cd7f64a2f57de435a203f. Graphify is historical; verify against source, not current graph. Workflows are copied to review-evidence/workflows. No APK or production data. See manifest for exclusions.

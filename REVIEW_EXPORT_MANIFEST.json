@@ -1,0 +1,1956 @@
+{
+  "source_commit": "10af41f4b4791043dc0cd7f64a2f57de435a203f",
+  "source_tree": "40642cb24cee6ee9d3399ead24cd5feb4b6518a5",
+  "graph_source_tree": "87a31f668f0cb219797c3f664e5aac08a30abb5a",
+  "graph_status": "Historical Phase 2; not fresh for Phase 3",
+  "count": 389,
+  "bytes": 16452392,
+  "scope": "All native Java/Kotlin source subtrees (main/debug/test/androidTest, benchmark/offline-db), selected XML, Gradle, SQL, tests, skill docs, historical graph and CI evidence. Not a buildable checkout; assets/fonts and historical archives omitted; no full secret scan. Workflows relocated to avoid CI.",
+  "files": [
+    {
+      "path": ".agents/skills/debugging-and-error-recovery/SKILL.md",
+      "sha": "03775802b244cddf2f58f6c54039f6e6ee8702f2",
+      "size": 10837
+    },
+    {
+      "path": ".agents/skills/test-driven-development/SKILL.md",
+      "sha": "4320d8879a639d0536c2239bb80c9d7257ad8947",
+      "size": 9015
+    },
+    {
+      "path": ".claude/skills/android-design/SKILL.md",
+      "sha": "26b0c6e3a9f9ac674826aa6d2308972019001d87",
+      "size": 40752
+    },
+    {
+      "path": ".claude/skills/frontend-design/SKILL.md",
+      "sha": "a5333457c414d20d625f307df945842c0952ecc3",
+      "size": 9390
+    },
+    {
+      "path": ".claude/skills/halaqati-motion-guidance/SKILL.md",
+      "sha": "77466d7b2dc348394d78f7ef016f5444a2a4ca4e",
+      "size": 3567
+    },
+    {
+      "path": ".claude/skills/ponytail-review/SKILL.md",
+      "sha": "a50e3ac6ded6fccc9edae34ce37877bbce11e3fa",
+      "size": 5143
+    },
+    {
+      "path": ".claude/skills/ponytail/SKILL.md",
+      "sha": "d64edd32265ba21cbf5270158f04e97d96925f27",
+      "size": 3496
+    },
+    {
+      "path": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "sha": "37f23bd1e6155bf158f27bbc79a5ef5bb2ac9b66",
+      "size": 16404
+    },
+    {
+      "path": ".github/workflows/halaqati-v29124-validation.yml",
+      "sha": "d48a9ad6bfe58ccc6a5c1a0b9af8210112f1bce5",
+      "size": 42144
+    },
+    {
+      "path": ".github/workflows/halaqati-v29125-validation.yml",
+      "sha": "9a6ab6c664eb63a36eff5a2d88b76cf8d24005f3",
+      "size": 42482
+    },
+    {
+      "path": ".github/workflows/halaqati-v29126-validation.yml",
+      "sha": "d813f2f77c0379ce96b8c3f1793e54ad7fdd03e3",
+      "size": 42672
+    },
+    {
+      "path": "AGENTS.md",
+      "sha": "8371909b1da4abfa97deaa65877fdff543b3afd3",
+      "size": 6677
+    },
+    {
+      "path": "docs/PROJECT_MEMORY.md",
+      "sha": "9fe4b38cd6cee5990948a288ae10d476c7c67a32",
+      "size": 17645
+    },
+    {
+      "path": "docs/superpowers/plans/2026-12-01-phase1-performance-stability.md",
+      "sha": "923a1a5843b8e4b99182cf65f9041cc5a9c0bf31",
+      "size": 5530
+    },
+    {
+      "path": "docs/superpowers/plans/2026-12-01-phase2-workflow-optimization.md",
+      "sha": "2d9a48f10d1d1b3bcc649878365f0bc26e513beb",
+      "size": 2293
+    },
+    {
+      "path": "graphify-out/coverage.json",
+      "sha": "066473afecb98e723683dbfd3a67db15ad5ce432",
+      "size": 853
+    },
+    {
+      "path": "graphify-out/graph.json",
+      "sha": "e8748969d9548f8caa695499e759139d1a21873a",
+      "size": 11757820
+    },
+    {
+      "path": "graphify-out/manifest.json",
+      "sha": "6b03e14771aca1323c3d935b2fac568143614e66",
+      "size": 179950
+    },
+    {
+      "path": "source/app/build.gradle.kts",
+      "sha": "5b3021115e8b2edfb0b777be97ab6547417fa5fc",
+      "size": 7399
+    },
+    {
+      "path": "source/app/proguard-rules.pro",
+      "sha": "c0e3210e050282562433ff698e145135bed09904",
+      "size": 260
+    },
+    {
+      "path": "source/app/schemas/com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase/1.json",
+      "sha": "fbc5af4fc5df1f41ee93132f16b58b3b63f74e27",
+      "size": 13513
+    },
+    {
+      "path": "source/app/src/androidTest/java/com/mohammedsamir/halaqati/quran/dk/DkPerfTest.kt",
+      "sha": "db9dadcf29910c78cf7f8dfc7ad1a276f633fff2",
+      "size": 19828
+    },
+    {
+      "path": "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/MushafMarkRenderingTest.kt",
+      "sha": "0b53fa38f27a4a13398d4e067442456a6c66b5b6",
+      "size": 10012
+    },
+    {
+      "path": "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingDeviceTest.kt",
+      "sha": "857b8d8629dc45444f5bfc6f352eefe6cdcde097",
+      "size": 8245
+    },
+    {
+      "path": "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioScrollTest.kt",
+      "sha": "975dfc92544acfcb58973cb00868832d02519c08",
+      "size": 1669
+    },
+    {
+      "path": "source/app/src/benchmark/AndroidManifest.xml",
+      "sha": "20c9668bf40e5b02f14e6c1b19402460b06b33ca",
+      "size": 164
+    },
+    {
+      "path": "source/app/src/debug/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingStoryboardPreviews.kt",
+      "sha": "1ec9b40fa04d3ba515e0ac404bf07d40c0bc45db",
+      "size": 1588
+    },
+    {
+      "path": "source/app/src/main/AndroidManifest.xml",
+      "sha": "c4c0ce40deb0281a407192afe098cb8fdd1a6cbb",
+      "size": 2408
+    },
+    {
+      "path": "source/app/src/main/java/android/print/HalaqatiWebViewPdfWriter.java",
+      "sha": "fc675b1bfe97ad8a0bba17da9d108a111b0d8960",
+      "size": 6663
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/HalaqatiApplication.kt",
+      "sha": "0effe41f11dd9dedc551cfb2f18d79f34335f1db",
+      "size": 2189
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/MainActivity.kt",
+      "sha": "6eecb390d6b628da5bbab129f4ba2918415a0cd3",
+      "size": 3676
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/AppGraph.kt",
+      "sha": "040351936fcd13704996824455cf8921f474bd44",
+      "size": 5022
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/ApprovalModels.kt",
+      "sha": "b0332f9e71dbfcf73e7bf979ade295a0193f18e2",
+      "size": 453
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/AuthCallbackRules.kt",
+      "sha": "cd5694152aafbd5adbd57a7542fa557b2930095a",
+      "size": 4124
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/AuthFailureRules.kt",
+      "sha": "c17ff2984e359f094abed4a4582b12973c0fbdbd",
+      "size": 1551
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/BackupRules.kt",
+      "sha": "38233015e2503f459124ba44405465df8e237c62",
+      "size": 1936
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/ConflictRules.kt",
+      "sha": "e5a0f832120ce83bd957eb907dcdfe31d1a13c1d",
+      "size": 719
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/ConnectivitySyncCoordinator.kt",
+      "sha": "ed1a15612e7a71b66a60ee9079f2ce787ffd912f",
+      "size": 5828
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/ContestRules.kt",
+      "sha": "3bde0356caa4e619dc95e3f95248870356053ba7",
+      "size": 7858
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/DeepLinkRules.kt",
+      "sha": "6744d088b8004b9857e9bb9b177f9319554e281b",
+      "size": 2254
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/FullRefreshPolicy.kt",
+      "sha": "fe411e0f8bb35c4e4254d7267ae227637aadf2d8",
+      "size": 2228
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/GoogleAuthRules.kt",
+      "sha": "4139135167c0ab97bf981d783484bf26913b3352",
+      "size": 519
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqaScopeStore.kt",
+      "sha": "efbfb5530c336b0f44d89ce72d2be71d72a42e57",
+      "size": 1348
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt",
+      "sha": "6952af91be47d802536673bdd2bd3e192eafd467",
+      "size": 426528
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/ImportRules.kt",
+      "sha": "14e90cc86a665c9065da5b11a1a94027b88401d2",
+      "size": 6921
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/LocalAccountScopeRules.kt",
+      "sha": "821a1ec4e1d969be71656da63268f23afa0fcfb5",
+      "size": 888
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/LocalCache.kt",
+      "sha": "e09d5b7025d87ad74b69e7ad2eeb18c682e44312",
+      "size": 3487
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/MutationAcknowledgementRules.kt",
+      "sha": "2768f6de9cc8748faed74883bce44d1f0b10c8f9",
+      "size": 1306
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/OfflineLegacyImporter.kt",
+      "sha": "05ad0702569e2e62850a05158a57f97fc619b695",
+      "size": 3846
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/OfflineQueue.kt",
+      "sha": "a3abcdc774becf2ea77f44ed56004f7e9e71822d",
+      "size": 5145
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/PerfLog.kt",
+      "sha": "6db2c6515c118babfddbe64ce619298318846c5b",
+      "size": 804
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/PlanHealthMemo.kt",
+      "sha": "8ad724455478d5ddc47422053d642d4725aa725f",
+      "size": 2283
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/PlanRebaseModels.kt",
+      "sha": "deb5481c2df15580e0615a8881da7df523978a76",
+      "size": 655
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/QueryWindowRules.kt",
+      "sha": "a286824ca36bf4bb44c6da27947eef7cbd9d2e3f",
+      "size": 633
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/RefreshGate.kt",
+      "sha": "aedfd349fd9732a82fdd21b1a3b01a106d72729e",
+      "size": 1965
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/RequestStats.kt",
+      "sha": "222cc147989174c7e7859eb83d33c0dde8ef16c9",
+      "size": 1837
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/RpcAvailability.kt",
+      "sha": "2ef629ca3b6345b9eb023459075396e047159f66",
+      "size": 664
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/RuntimeStabilityRules.kt",
+      "sha": "c5ecd8209dfb8bc29ea676334b0dd7cbb4a50cb4",
+      "size": 730
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SafetyScoring.kt",
+      "sha": "6e407f44b8defb4dafe3e16d363cbf9d2c5919c6",
+      "size": 2505
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SecureSessionStore.kt",
+      "sha": "8e913d4aa4f5bcf58824d3be694edbfb8527d0d4",
+      "size": 3046
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SessionDeleteGuard.kt",
+      "sha": "fdf854a9004b368f733bd83582785bbe7ac431f9",
+      "size": 457
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SessionExpiry.kt",
+      "sha": "661e7b8f6606325e70d05c76675c2cd45beb7c46",
+      "size": 310
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SessionPendingMerge.kt",
+      "sha": "c549005dd844d7adcb7cd6ab31c6baf4460fbe57",
+      "size": 813
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SmartPlanAlertRules.kt",
+      "sha": "2cfe3138488644980dacc6c251a634002468d1a4",
+      "size": 2473
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/StudentEnrollmentRules.kt",
+      "sha": "ce576af25faf90496139f3fae5acb47547058dce",
+      "size": 1298
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/StudentGuardianRules.kt",
+      "sha": "1b75ad4f13edc17a5e746c529b234b2245a67483",
+      "size": 1664
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/StudentInsightEngine.kt",
+      "sha": "459a5f219ef52c1a3463556c239a6a6b2ed297f6",
+      "size": 2891
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/StudentSchemaContract.kt",
+      "sha": "163fea8564aad9882123b053ee2a7fb28c4af873",
+      "size": 957
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SupabaseApi.kt",
+      "sha": "ddb92ef1b818836c92fe28a69ded5f8e51b2c27d",
+      "size": 21563
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SyncErrorRules.kt",
+      "sha": "204c753d3795234b6bf5451a6406c63ef6794933",
+      "size": 4481
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/SyncRetryPolicy.kt",
+      "sha": "eba6d7a3b89a9daa63af4e7c763db93160d8bcfb",
+      "size": 349
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/UiPreferencesStore.kt",
+      "sha": "50273655690744a23fa114169f69c74997386971",
+      "size": 4243
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/WorkModeHolder.kt",
+      "sha": "1d72b2a067d316a84760961dbcc2f745179d015c",
+      "size": 2549
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/CertificateHtmlRenderer.kt",
+      "sha": "e409c6f264e6d6849bb7a3c1adb6ad096aebd3f9",
+      "size": 12779
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/CertificateRenderGate.kt",
+      "sha": "9f168cd43a546db07f6983c78825cfb9c8400bc7",
+      "size": 5083
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/DocumentExportManager.kt",
+      "sha": "4795bd1715251d996beb5c71bdc2f9de57f6e19e",
+      "size": 1438
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/DocumentImageEncoder.kt",
+      "sha": "aa5c4df1a6b90b3a98f96581d81954892e02e0c5",
+      "size": 4750
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/HtmlDocumentPreview.kt",
+      "sha": "c8b22e551a3c1521c4012338928c30a3ecd7990f",
+      "size": 13309
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/LogoPolicy.kt",
+      "sha": "83e8dbd83480236ff4727f74b37a64c9fb5173c9",
+      "size": 248
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/RecitationMatrix.kt",
+      "sha": "6c49fca18d406db3a9be30920e100492cc164317",
+      "size": 5964
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/ReportHtmlRenderer.kt",
+      "sha": "ca4672c1389406a2cc2b5104634d80c8b7ecbac8",
+      "size": 38728
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/documents/VectorDocumentRenderer.kt",
+      "sha": "93f2ca2781d46c2dba4decdebc57732bb999aaaf",
+      "size": 48273
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/exams/ExamRules.kt",
+      "sha": "265cbb375d983f4619baff0ee8f93e631acb6e55",
+      "size": 2920
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/model/CertificateCore.kt",
+      "sha": "0bb05095cae03aa8507386ff3485d8b972f3be36",
+      "size": 8863
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/model/CertificateRules.kt",
+      "sha": "1d6b2f051eaddf9fe4316af71804b2c255679dc5",
+      "size": 3308
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/model/JsonCompat.kt",
+      "sha": "ef94d43adb77f4b36104699045934089f919561d",
+      "size": 628
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/model/Models.kt",
+      "sha": "4f2fed857d3ec56a97d8d3706be8324b2596fbe3",
+      "size": 29370
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/BadgeRules.kt",
+      "sha": "b025a44b92ff77ab8d5f6bae6d0cf15ee3d68b59",
+      "size": 6720
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/HifzSpanRules.kt",
+      "sha": "fc9df83849bbf79ee354c1c4957b1ebb8d263fa5",
+      "size": 1964
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/OrgAttentionRules.kt",
+      "sha": "2c518f071545bd3a622e3cb65167bc92b80f61ff",
+      "size": 1766
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/OrgInsightRules.kt",
+      "sha": "b5d9bd75f25296b6e7cc5a4611f3e82d9cd80907",
+      "size": 9117
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/PhaseDaysRules.kt",
+      "sha": "97b6b25cbc6c4790e6c1ec4295871b41eb0da55a",
+      "size": 5085
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/PlanErrorRules.kt",
+      "sha": "196960fe29fc0fa9f637c19898fc21be15d9f7d2",
+      "size": 1093
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/PlanHistoryRules.kt",
+      "sha": "8b4c1c370ba7f924c0df21a3dad5276557d814c6",
+      "size": 3048
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/PlanRangeRebaseRules.kt",
+      "sha": "1bd8d09bf2ccbd93107d04ead5ba897a0a18554b",
+      "size": 6571
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/RecitationGapRules.kt",
+      "sha": "6bc11c494170c53aecdcb9ad6687e7a00bf9931b",
+      "size": 1342
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/RecitationQualityRules.kt",
+      "sha": "f9275ea29af38025c079a4429e03790dcf3d1fa9",
+      "size": 702
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/ReportScopeRules.kt",
+      "sha": "8276b4365c47597c0a41fdfef1d8840210689530",
+      "size": 1629
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SardAnchorResolver.kt",
+      "sha": "dccadc39bd8ec5485b3bdce4aa62ac658cb91737",
+      "size": 1524
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanActivityRules.kt",
+      "sha": "dcb250d4de8a270853014ed7bc03cc1512e990ae",
+      "size": 5653
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanCoreState.kt",
+      "sha": "007e6d2b39073a87394a77325ff387ccc711fd2f",
+      "size": 7262
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanEligibility.kt",
+      "sha": "9a80749551428495c7b1d15f722a26f466b815f6",
+      "size": 3568
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanEngine.kt",
+      "sha": "9f115279c897df959c7c17ac73c71b0798a2d9bd",
+      "size": 47162
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanHealthRules.kt",
+      "sha": "d66d94cba14f5de35c385cce2f4a7d108bc563e6",
+      "size": 1745
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanPhaseEngine.kt",
+      "sha": "425bd299a1fab3d4a0cef2a8e7126d2fa7922cff",
+      "size": 13116
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanTagRules.kt",
+      "sha": "f8b38db6bc66bf4b004a2647bc8bcd1aef6de02d",
+      "size": 319
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanUiRules.kt",
+      "sha": "f46cd0cc86bdab263eeb96a6016770337ddc98f0",
+      "size": 2351
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/TilawahScoreV2.kt",
+      "sha": "17d84352416ce13825bb7b93b27dd439b4dffb12",
+      "size": 633
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/WorkModeRules.kt",
+      "sha": "17105f863c75b16cdd6a6592e4205e02c8662163",
+      "size": 5331
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/push/HalaqatiMessagingService.kt",
+      "sha": "67374f7f0fbaa8384af09e7c3c154fa81abdf07d",
+      "size": 1407
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/push/NotificationHelper.kt",
+      "sha": "d349b2450f65495839fb48e0a2b4b16a976691a9",
+      "size": 3609
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafEngine.kt",
+      "sha": "1eb0ccd0ce8c3ba89e849ccd3283313b084ad76a",
+      "size": 14337
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafOfflinePlan.kt",
+      "sha": "55f741cbd844a7731eefaa05a2214e77b54a0da3",
+      "size": 761
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranCore.kt",
+      "sha": "57d5824bb9f9a147fa88ce13e3c0adaeaefc850d",
+      "size": 711
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranMetadata.kt",
+      "sha": "6f94a6db153c83081c859391f8229e8540130078",
+      "size": 12239
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranRangeEngine.kt",
+      "sha": "999aecca9e1ac0ead077979f3ac315898f54ddc6",
+      "size": 22003
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/RecitationParityRules.kt",
+      "sha": "b507aa1039c6d2064d76c81483c8eb92fe922b2d",
+      "size": 2887
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/TilawahDraftJson.kt",
+      "sha": "5441972131991f7248ab1472e14356a78eba476a",
+      "size": 3016
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/TilawahMarkJson.kt",
+      "sha": "962700d782c6dee05f4551d33ad934a15c0ba28b",
+      "size": 2141
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/TilawahMarks.kt",
+      "sha": "03e6adf66cc281e5ecf97b2029a31baf5ed50640",
+      "size": 5418
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/dk/DkBitmaps.kt",
+      "sha": "01b0059f878c150e1feea562fb4711201a76e0a0",
+      "size": 2149
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/dk/DkData.kt",
+      "sha": "8e3654774a8c6baac305512b52bc7d6fcd0f5fcb",
+      "size": 5833
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/quran/dk/DkPack.kt",
+      "sha": "f3a5be86db2c4a70d42209f9dc0cf6732b01630d",
+      "size": 5561
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/reminders/ReminderPrefs.kt",
+      "sha": "233f7c98a56cbfc1892407a823282b867e732262",
+      "size": 1712
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/reminders/ReminderScheduler.kt",
+      "sha": "b684a23408eef32f78a6e70380e8fc732b24d70e",
+      "size": 3161
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/reminders/ReminderWorker.kt",
+      "sha": "5e07a362dece3a2d3dafa050cd42b6a1905c5bb7",
+      "size": 1528
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/AppViewModel.kt",
+      "sha": "621b9ae648d43c7ded909097098fe3460261d90d",
+      "size": 13860
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/CoroutineSafety.kt",
+      "sha": "39a531fc0fc44f9b2c46e27ca57e06a9a386e005",
+      "size": 558
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/HalaqatiApp.kt",
+      "sha": "3f834d3816b7bbcf02b2ab60ce1ba0d16dad978b",
+      "size": 36776
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/Navigation.kt",
+      "sha": "76480cc70a4e5d23874cf482ba5f2cc00ee538c2",
+      "size": 1733
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/auth/NativeGoogleSignIn.kt",
+      "sha": "669026e267e63aa3fece2573ec3badc12a33fb9c",
+      "size": 4099
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/AdaptiveControls.kt",
+      "sha": "845e6c567300b5a15f52cb242c33b362b2b165e7",
+      "size": 15180
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/AdminHalaqaTodayCard.kt",
+      "sha": "1a647d9c21fbd30830240a4bc9620e10ef6f18e6",
+      "size": 2852
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/CollapsingFab.kt",
+      "sha": "f7d16bd3778a86a945e7cf1fe0fc2c2fa43f5a28",
+      "size": 1557
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Components.kt",
+      "sha": "b8309d7a47d15ac99211833ba75c2d7b30de03f3",
+      "size": 27639
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/EducationRatingSlider.kt",
+      "sha": "afc06623ef3830865d50a6f5d12cf89e07930360",
+      "size": 1727
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/EntityKit.kt",
+      "sha": "c3b18b638fd528dd1a8669a8e57ab7284d2d601a",
+      "size": 6043
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/FollowUpBoard.kt",
+      "sha": "bd5960b9279d6647dfbcc6aebd6e4bfe7122e775",
+      "size": 16228
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/GazaTime.kt",
+      "sha": "55e6136c460a02352c7ee82533dc7a8c91974f3a",
+      "size": 2494
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Girih.kt",
+      "sha": "5694976797130d3e67d05a5a351ea889b306a7d7",
+      "size": 3135
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/GoldenShell.kt",
+      "sha": "9436533a07fe8d8b0b68a5344418ab03b8902ddb",
+      "size": 28645
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqaCard.kt",
+      "sha": "c3d9ff391192ce6a999a0fee5eaeb07428c1dee5",
+      "size": 9897
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqaScopeUi.kt",
+      "sha": "3331b4e329cd16a4ba7df9c83dff6bdd14aba663",
+      "size": 7803
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiDialog.kt",
+      "sha": "d5e6b3f712546daa7747873b4a5a9241905558d4",
+      "size": 3407
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiInsightKit.kt",
+      "sha": "85220a41eadcb82a12216a82007366eb2dc00944",
+      "size": 7262
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiMotion.kt",
+      "sha": "a11edd96edd1f2de98ab7266bc6400800bc68d85",
+      "size": 15836
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiMotionKit.kt",
+      "sha": "89575d442d1e1e6251914efaa768df3efcfdd83b",
+      "size": 5286
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiNavMotion.kt",
+      "sha": "9bf0d6356748a6c0a7fad222a9c60f4664126fdb",
+      "size": 6164
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HomeShortcuts.kt",
+      "sha": "f99872525b769d6104bf34bd0c14e4bfd65dc212",
+      "size": 6342
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/IslamicPattern.kt",
+      "sha": "4b03aee80bb600cfc4257466e55446d8ae8a0810",
+      "size": 2660
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Lattice.kt",
+      "sha": "2a6f949591643474c93db51482d307dea782042d",
+      "size": 1623
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/MonthPicker.kt",
+      "sha": "9940fce687c99ec90ddbabe1c2daca4b0bf7088e",
+      "size": 6944
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/NourButton.kt",
+      "sha": "13d6c6dee10ddc1d64232fa580ac0ee04f7ff5ff",
+      "size": 3041
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/NourKit.kt",
+      "sha": "237dd630970129cd679e6aba1a15c85588d89dca",
+      "size": 15331
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/NourLists.kt",
+      "sha": "8c46b42fd58e98372e3f120dac8d12ade31bc33a",
+      "size": 1698
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/NourPattern.kt",
+      "sha": "92be30201789cc1fc233c88c90ab66fe3169adfc",
+      "size": 2069
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/OneLineName.kt",
+      "sha": "c062ea94a64d7b966ee824f32e97ec39450624a4",
+      "size": 2597
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/OrgAttentionCard.kt",
+      "sha": "737acb85326b7251f245427fc23bf2477bb7fd43",
+      "size": 3976
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/OrgInsightCards.kt",
+      "sha": "d7dad38ac61ae4b1bdefbd2ac8c06b33bd88ad73",
+      "size": 22887
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/OrgLogo.kt",
+      "sha": "336362efbce053c1cc94e6ef52e782f40c4c0241",
+      "size": 2691
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/PatternTile.kt",
+      "sha": "76ee8601f0859ff4297481ee4170ba42179c2e13",
+      "size": 4416
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/PlansNeedAttentionCard.kt",
+      "sha": "f00020886d3bcc3fcb11b2a2c42f5acd9b66cefb",
+      "size": 2100
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/ProCards.kt",
+      "sha": "f2c883ae8b98a9e75512224d613f23f787ba1c98",
+      "size": 2319
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/QuickAddSheet.kt",
+      "sha": "2af320753b6d1eac4b7fb3599e78ccc5603b4bd2",
+      "size": 6314
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/RoleWelcomeCard.kt",
+      "sha": "1fa9873c3a89476c1d917781794e9c2917170b5c",
+      "size": 3038
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/RubStar.kt",
+      "sha": "689fb98c41d9ec7d49891541f6b1b98b13dfda37",
+      "size": 4894
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/SeasonsCard.kt",
+      "sha": "21b7b9d59caab9e29d129861948c21bbefbb3d68",
+      "size": 14419
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/SegmentedTabs.kt",
+      "sha": "e5593bd034f860b37b4c321e18913e6116b8e761",
+      "size": 5413
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/StudentAvatar.kt",
+      "sha": "b2ce2d26c86e5a37e74d2d49c7ae80a3bd0fcdaa",
+      "size": 4380
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/TodayHero.kt",
+      "sha": "61cb0ce8bb506f562e822ac577db5f81f2e507cc",
+      "size": 8628
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Waves.kt",
+      "sha": "1afe2c9c8e79e7b04b63247a4b7ad9e68519433a",
+      "size": 1360
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/WorkModeUi.kt",
+      "sha": "fa147a161d4d142f67db62adbd8407348617dcac",
+      "size": 2946
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/DailyOperationStateEngine.kt",
+      "sha": "3aa11d2e3bb7ddcd2fa177e9cb97d853bda4f410",
+      "size": 6326
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/DashboardRules.kt",
+      "sha": "c3f8bb8928792156ad8afc12223388ba4b2c4959",
+      "size": 538
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/DashboardUiState.kt",
+      "sha": "498068a9c0fa2aadf04752c6208c46575e58f10c",
+      "size": 1628
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/DashboardViewModel.kt",
+      "sha": "2aa6c3017fb68318bea289a2dcc635e70fb285eb",
+      "size": 21790
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/FollowUpRules.kt",
+      "sha": "546900f80b1273099b2d1b0a8d857306d3210112",
+      "size": 1471
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/HomeMessages.kt",
+      "sha": "7d58b4b6341674909c0582acc364215389557783",
+      "size": 5424
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/dashboard/RolePhrases.kt",
+      "sha": "5ceb8b23d347eeb71f9bd7d33c3f30bec996e32a",
+      "size": 8456
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianBadgesCard.kt",
+      "sha": "5c1262e25f627e4ae191d12566569b7d0bf8fd2c",
+      "size": 4304
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianHomeScreen.kt",
+      "sha": "d4b19c264648e62d1eb51f8399276c264cc8e018",
+      "size": 31239
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianHomeViewModel.kt",
+      "sha": "ad0749c51ea9c5e2bfe5a14e8996c6db7afb2ce1",
+      "size": 5259
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianPraise.kt",
+      "sha": "21ce3fe0c26961ddee7c31170b1cdc293fe76208",
+      "size": 759
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianReportText.kt",
+      "sha": "3eefce55020e65c1587f5ff0caf26a854b83ee8f",
+      "size": 3516
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianUiState.kt",
+      "sha": "9c6d8624c76d164cd6636f88a101b241b537ae88",
+      "size": 12514
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianWeeklySummary.kt",
+      "sha": "607d56f252d660b75dfc30ffbc2c7c112267e741",
+      "size": 3892
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/UnifiedCards.kt",
+      "sha": "6d72d854302d7ae56e1c232409f3001ef3de2e6d",
+      "size": 6802
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/AddActionBus.kt",
+      "sha": "56e9c632bca5b999adc91a1c484fb12015560ca0",
+      "size": 733
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/AppDestination.kt",
+      "sha": "5601a4d25c01b70c065c7e45c20b5f91aa28de3e",
+      "size": 7022
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/NavigationContract.kt",
+      "sha": "e55b9739f6980f2b114413d7a212423e02474d12",
+      "size": 1365
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/RoleNavigationPolicy.kt",
+      "sha": "4987a7efa4dbcea7db6074f4a4fbdae9b1c401f3",
+      "size": 14801
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/GuidedProductTour.kt",
+      "sha": "d349625982bb90b0f600a480c97f111088d77a35",
+      "size": 20923
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingContent.kt",
+      "sha": "8f93c11a41878d7af5a23d43e74b79a937f0946f",
+      "size": 7580
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingGeneralScenes.kt",
+      "sha": "db8dc242718faf5386774ff82fb60985304cc1c3",
+      "size": 8467
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingMushafDemo.kt",
+      "sha": "d3ae45e81ea5a3ffa90218bf5a99f8207ee3f7fc",
+      "size": 2489
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingRoleSelection.kt",
+      "sha": "a2d14cd78066bb421e02773b05a640a07fb898f0",
+      "size": 3316
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingScenes.kt",
+      "sha": "72812650c8b7d85d082c3ec16e98c15464822232",
+      "size": 17657
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingScreen.kt",
+      "sha": "ab85bfe7f43ee1d0c560e0cada51e1b65f05f4c7",
+      "size": 13924
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/presentation/SyncPresentationRules.kt",
+      "sha": "cacc6e9405fa02d26d7723ee5cda85f455ca9d19",
+      "size": 2197
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/scope/HalaqaScopeRules.kt",
+      "sha": "71d1f52fae2f8663f053b2385286cb311c92090e",
+      "size": 4602
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/AppSupportInfoCard.kt",
+      "sha": "61696cf091ae1cd500b58f515469ace2923ddeb6",
+      "size": 5952
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ApprovalsScreen.kt",
+      "sha": "a9c5669e7f00da97cc0f6499b68b2889a039624d",
+      "size": 16135
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/AuthScreens.kt",
+      "sha": "644d3d16983c179d326a40b515e71f62bf638fee",
+      "size": 35945
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/AwardsScreen.kt",
+      "sha": "dd103fdcb77c460e119db233c00bf2fedfcbe580",
+      "size": 16870
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/BirthDateField.kt",
+      "sha": "b134e7062c43e50751364475d0acff1b689ec993",
+      "size": 4178
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/BroadcastCenter.kt",
+      "sha": "3fa56292c2495ccc36bcb5ea4ee4ae9ecfcb9814",
+      "size": 20081
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ContestsScreens.kt",
+      "sha": "a4fd89a66c6054147e4fe9efeb93bb94d1421a39",
+      "size": 28960
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ContributeScreen.kt",
+      "sha": "b9896e8e50abeff34b5032587744711b1313ab5f",
+      "size": 5563
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt",
+      "sha": "2f33deb8be99c3495531779291014827f3e6b3bf",
+      "size": 415483
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DashboardScreen.kt",
+      "sha": "f3cac22f8840804dfdb4eb3e73f3434609d95b8b",
+      "size": 23794
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DeletedSessionsDialog.kt",
+      "sha": "e52208f021b0e05c7403a701b1d661dfca2d55f7",
+      "size": 6822
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DonorChatsScreen.kt",
+      "sha": "2e433fb6893cd2ecfbf2548e9bd47e531ad30f16",
+      "size": 12674
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DonorImpactScreen.kt",
+      "sha": "df429d9a05ce585bfb48c880d6daeec36922ba52",
+      "size": 13570
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DonorScreen.kt",
+      "sha": "f51018ddad41a1547ff4cfd9ae06dd187e4366da",
+      "size": 37735
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ExamsScreen.kt",
+      "sha": "9e3b933d03ef0d94d2b07c560c6d70a83bbebb76",
+      "size": 40307
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/GuardianParityScreens.kt",
+      "sha": "f93612ca981673fe6724818b9cbae0f346712625",
+      "size": 24343
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/IdentityImport.kt",
+      "sha": "0d9e7c5f1580e5a1c9303c9668a256aad3002cfd",
+      "size": 2685
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/InsightsScreen.kt",
+      "sha": "c8cf1b1d3bbe46ce31a9772dcada9bf44a09aa58",
+      "size": 3738
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ManagementScreens.kt",
+      "sha": "b6f6e041f60679af54ee2bbcb1ab1241d2088f90",
+      "size": 188633
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDkPage.kt",
+      "sha": "ef17c2fc704269630dbcb47e60109b506733b353",
+      "size": 17795
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDock.kt",
+      "sha": "3ce955f35d2d755c28dfe09ed4fbaca31a3a3744",
+      "size": 23676
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafHomeScreen.kt",
+      "sha": "83d7ab3759f205b67d188c91923b911e300cb1b8",
+      "size": 5280
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafJump.kt",
+      "sha": "3291cab71d1185b19fec7adfc88a7a1b8adc547d",
+      "size": 14577
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafScreen.kt",
+      "sha": "0d3198f72acde5e47501a2d502122763c657088f",
+      "size": 37367
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/NativeReportExport.kt",
+      "sha": "d261f437de724790974c7ae392543be55a7cf0c0",
+      "size": 15195
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/NativeStudentExport.kt",
+      "sha": "332285a3fd97edd14b8902c535b90028d776ed80",
+      "size": 10338
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ObserverScreens.kt",
+      "sha": "ab7ad8800671b4a424a9f4be45c0661cd558cd53",
+      "size": 28476
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/OrgScreen.kt",
+      "sha": "72691ddcb7417e352c68c9e563ed519781d139c7",
+      "size": 58098
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/PhaseDaysUi.kt",
+      "sha": "a943a1e2542f37317af34045898f8ab06cfc4808",
+      "size": 4203
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/PlanRangeRebaseDialog.kt",
+      "sha": "81e5043ad05dedd6d64d049a3b5f16db4a7ad256",
+      "size": 7770
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ProgramDailyScreen.kt",
+      "sha": "085cbfc692bc822358198e13381f338605febfd2",
+      "size": 7085
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/QuickActionSheet.kt",
+      "sha": "04cebc9574ca6f177ab967aec502421a8a7c0a92",
+      "size": 1937
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/QuranPicker.kt",
+      "sha": "42d07dfae0fa2d7d7d87328047a75386969b8663",
+      "size": 25610
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RecitationDialog.kt",
+      "sha": "598e80207399c4045e4087cebf533e15cc5867ea",
+      "size": 71827
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReminderPanel.kt",
+      "sha": "0efcf63ca96b8a87d8c02bfaeb1c2bcb0e912ff0",
+      "size": 9209
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioControls.kt",
+      "sha": "9e147fbc576f0b43237dfef6a13dbff365238c88",
+      "size": 9126
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt",
+      "sha": "a76f1182b55e036c06c86f5e2ab4d0aa85684c80",
+      "size": 334619
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RewardFlow.kt",
+      "sha": "8d9ab57d423fc1c6372fbe35e4477e55015a70fd",
+      "size": 42937
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SettingsParitySections.kt",
+      "sha": "ad5d0eb79cc5f7e35fa7913b4d96be4a52b02033",
+      "size": 24916
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanBulkCycleUi.kt",
+      "sha": "92bb050ab983e70753f4e9627f1d721466564143",
+      "size": 34948
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanPhasesUi.kt",
+      "sha": "4fa1168a9baad788eb8ac000c7d28c84408f119b",
+      "size": 115933
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StaffMonitorScreen.kt",
+      "sha": "f60fe9fbabf5f67a0afdc28024d954255f981925",
+      "size": 18146
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentFollowUpScreen.kt",
+      "sha": "13c26bdd980fdb86633582fe82cfcaafe2890409",
+      "size": 8590
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentIdentitySection.kt",
+      "sha": "d1aa67707539a59450732b79ae925d675eed65bc",
+      "size": 10769
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentProfileScreen.kt",
+      "sha": "0a2aa515224250a3168709e17fc624a3631a5b95",
+      "size": 59776
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorData.kt",
+      "sha": "9ff3031d410e8ffb58227e534a668856e2582f9d",
+      "size": 21607
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorMoreScreens.kt",
+      "sha": "19cf831bc1d25a7a087a2dc5a9d94533fa730f79",
+      "size": 21109
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorScreens.kt",
+      "sha": "6aaee07817058966ca714fa1f97f14ef473decd8",
+      "size": 43264
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupportExtras.kt",
+      "sha": "3213be9ee44c6931241f1e0b0f0379bc9e5bdc9e",
+      "size": 9008
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupportScreens.kt",
+      "sha": "cfe058265770ad878342d32921d3fd70b31725a9",
+      "size": 48989
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SuraOrnament.kt",
+      "sha": "7581be672f1cfba40b988502363dcc0715f8a23e",
+      "size": 3465
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SyncCenterScreen.kt",
+      "sha": "f38bbb881a3f17032872a7d7a8c15beb74703cde",
+      "size": 21711
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/TeamScreen.kt",
+      "sha": "c3b3c64e75a2058d4b6de452b1cc5e997a9da2df",
+      "size": 16746
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/TilawahMushafTools.kt",
+      "sha": "1b6dd973a3b38746ffd981141d781862d22c80f4",
+      "size": 8388
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/UnifiedCards.kt",
+      "sha": "25a0683023a178b1a1ca3a17486c431b412729eb",
+      "size": 7399
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/sessions/EducationScoreRules.kt",
+      "sha": "09f6598200c390bdd33f8b38dbe2d1df53585cb2",
+      "size": 1035
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/sessions/SessionScheduleRules.kt",
+      "sha": "5a45d76d224b17e5b8b5d44f5b3137d7c235544c",
+      "size": 1282
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/sessions/SessionWorkflowRules.kt",
+      "sha": "dbe15e4e9f5e92caa00e6b22a0bcc12dadcc6991",
+      "size": 8864
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/theme/CairoTypography.kt",
+      "sha": "259e5be0fa866072e27f3037d9260e492ae83840",
+      "size": 3563
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/theme/EntityColors.kt",
+      "sha": "24430fd2823782deaf8a84180a4e750e99f09322",
+      "size": 2586
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/theme/HalaqatiPalette.kt",
+      "sha": "21c742c9d5b4fcc315d5084814861baa98d07444",
+      "size": 9410
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/theme/Motion.kt",
+      "sha": "422ef0e2f37db94e0dea97b7ec9a41d871a699cd",
+      "size": 1280
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/theme/Theme.kt",
+      "sha": "8b4bcccb3a9da1c379753a4506a2a529d3b2287a",
+      "size": 12437
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/update/ForcedUpdateGate.kt",
+      "sha": "3ee62f31c7aafdccf6f1139e2822f61abe42334b",
+      "size": 9188
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/update/NativeAppUpdater.kt",
+      "sha": "69c2566c6c0772032f5e3301e8cf150ce29d2ca3",
+      "size": 9285
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/update/UpdateTrustRules.kt",
+      "sha": "482ba320ecc0fc67b512712b70ef794ccdb4281a",
+      "size": 1520
+    },
+    {
+      "path": "source/app/src/main/res/values-v31/styles.xml",
+      "sha": "d55ea655a509861c31050e3f9196c03374a53b68",
+      "size": 703
+    },
+    {
+      "path": "source/app/src/main/res/values/colors.xml",
+      "sha": "4a7b0c452f372786a43772a8fe0935b2dac11d55",
+      "size": 189
+    },
+    {
+      "path": "source/app/src/main/res/values/styles.xml",
+      "sha": "ef5b8f5d75e87eae0a0ea4b9c6b08b816e7ff0b4",
+      "size": 503
+    },
+    {
+      "path": "source/app/src/main/res/xml/backup_rules.xml",
+      "sha": "8cd05c60437c8bc5a7b928eefd0853a9bb1e8d6b",
+      "size": 1317
+    },
+    {
+      "path": "source/app/src/main/res/xml/data_extraction_rules.xml",
+      "sha": "ceea5642e7db43199d2990898d03bffcb5ab8a4f",
+      "size": 1971
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/AuthCallbackRulesTest.kt",
+      "sha": "78b656095a177b58e65007d9c6f1b79762b869b1",
+      "size": 4041
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/AuthFailureRulesTest.kt",
+      "sha": "3175f4ce320ce02f4c340965719b82d554c8cb5a",
+      "size": 1277
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/ContestCreatorRoleTest.kt",
+      "sha": "55db16b397620354399564395f73c14bfe7c0181",
+      "size": 748
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/ContestRulesTest.kt",
+      "sha": "106e9510d5f18837b2cf9b131113bec956e1d13d",
+      "size": 7384
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/DeepLinkRulesTest.kt",
+      "sha": "7eb1ed5ac22a4cb149602fc7434f2672a3df8f23",
+      "size": 1675
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/EducationOutboxPersistenceTest.kt",
+      "sha": "c5f2bccf873623f933c5e2b791ffe0da75181eb3",
+      "size": 3662
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/FullRefreshPolicyTest.kt",
+      "sha": "c7a7a51af229ba84c2527000bd5d150ed2207530",
+      "size": 2517
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/ImportRulesTest.kt",
+      "sha": "a9c3e91dc5866ffa143b420a431c6bd03ef12a3c",
+      "size": 2999
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/LocalAccountScopeRulesTest.kt",
+      "sha": "0a61fdc57ba25c3b328bf78a514746e15fc6efd6",
+      "size": 725
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/LocalCacheTest.kt",
+      "sha": "ac92ded41d6e24eddddca2a7464408041e26b677",
+      "size": 789
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/MutationAcknowledgementRulesTest.kt",
+      "sha": "1e8d54bc91bd79cb48f21b1293364072ce947e1c",
+      "size": 1408
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/PlanHealthMemoTest.kt",
+      "sha": "6697bd870194ed5f6abb3663f005c862e862c9c7",
+      "size": 3501
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/QueryWindowRulesTest.kt",
+      "sha": "afd76c59b7a395ee603101006c23544535497e14",
+      "size": 1129
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/QuickSaveOutboxTest.kt",
+      "sha": "23fce5187b86a5430e55fa7a7ca2515e1efa4ea9",
+      "size": 2552
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/RequestStatsTest.kt",
+      "sha": "80ab3778aaef09768031991f8e10bc5f5605badc",
+      "size": 2071
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/RoomKspUpgradeCompatibilityTest.kt",
+      "sha": "4890c3b1fd4169bdc2624942b524fbc8ec69c64f",
+      "size": 4301
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/RpcAvailabilityTest.kt",
+      "sha": "c6a39b3fd764898f390b2b7f09e534bb14abec6c",
+      "size": 1373
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/RuntimeStabilityRulesTest.kt",
+      "sha": "356a4a4af7292f08420f05ad25ccb7381ee0a47f",
+      "size": 898
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SafetyScoringTest.kt",
+      "sha": "9ef8dabbe6ccfb4c28773f1d385497760cc6b675",
+      "size": 3210
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SessionCacheConcurrencyTest.kt",
+      "sha": "ab2e82bd7ef81710a2bab25ab7da08eaf4a73f92",
+      "size": 3200
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SessionPendingMergeTest.kt",
+      "sha": "d95634ec4b7b8b825f348caead2e019cd52b7082",
+      "size": 1335
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SmartPlanAlertRulesTest.kt",
+      "sha": "e2596c6176e5e298353d41dbf1614aee73ed7f2a",
+      "size": 1938
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentEnrollmentRulesTest.kt",
+      "sha": "d191e884e7b3037dd899305ee3cff077d246a6b9",
+      "size": 2167
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentGuardianRulesTest.kt",
+      "sha": "1eef4e606cf85f5639a72e60cf384f5d13aa36e9",
+      "size": 1594
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentInsightEngineTest.kt",
+      "sha": "27a7144d39682c43244bc4bd95fc65736945d077",
+      "size": 1155
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentLocalEnrollmentTest.kt",
+      "sha": "b1d00259014bd47cd80b3e6ce32c7738170e92a5",
+      "size": 1284
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentSchemaContractTest.kt",
+      "sha": "d5ad0fe96c74487e92125a2f1977e9bb43820c1d",
+      "size": 762
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/StudentTrackRulesTest.kt",
+      "sha": "315784b9077383a24effab275174d1e7e3279fd7",
+      "size": 2618
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SyncErrorRulesClassifyTest.kt",
+      "sha": "19819dc210b3b095c28b9834195c77cfbacce9f0",
+      "size": 1367
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/SyncRetryPolicyTest.kt",
+      "sha": "73af6772472c7b02cdf9dd02c55c3e5a39c6bf9b",
+      "size": 699
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/UiPreferencesStoreTest.kt",
+      "sha": "832ba32d78684eb0bf8fc0e252935f1c1b0a55ee",
+      "size": 341
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/navigation/NavigationContractTest.kt",
+      "sha": "a764060d1f9e22cdd0ab76635bef2f812a78ab53",
+      "size": 1039
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/navigation/RoleNavigationPolicyTest.kt",
+      "sha": "f4f99aa67b9f5566aab547af9b0fdfdb85dcb143",
+      "size": 9179
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/PhaseDaysRulesTest.kt",
+      "sha": "c9395339cc436aa974cd2a07a99f6b43c444dfe8",
+      "size": 3624
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/PlanErrorRulesTest.kt",
+      "sha": "34a1cb151c253480f38ac5bcb59cc488628ed8e1",
+      "size": 1002
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/ProgramStageRulesTest.kt",
+      "sha": "057674bbb8f780ce825ef22cc8ebf67200ac8d00",
+      "size": 1127
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/ReportScopeRulesTest.kt",
+      "sha": "7aea25afce1bd7f443af1e60ea1bbeddcd031671",
+      "size": 1843
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanCoreStateTest.kt",
+      "sha": "cc6fbede18cf9ee19ad29978b6bfa1a6d3ab757c",
+      "size": 5368
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanEngineTest.kt",
+      "sha": "a488cc2abd23224d8df948d994a43a2a255ea081",
+      "size": 9718
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanHealthRulesTest.kt",
+      "sha": "b10dc98d8ceb0b31d7dfcd251707cc21ca68ab80",
+      "size": 1000
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanMonthIsolationTest.kt",
+      "sha": "36795e3060d92a5ca2ce099f1003c874f87369b7",
+      "size": 3548
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanPhaseEngineTest.kt",
+      "sha": "d12e35473d40c3238561dd900fd6a0aa2b02f0c2",
+      "size": 6236
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanTagRulesTest.kt",
+      "sha": "fe2af8e1b08d32967f377dc78737077ba7658d19",
+      "size": 526
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/SmartPlanUiRulesTest.kt",
+      "sha": "846b1291d3b437696798c24510e93f177c9fa8f3",
+      "size": 1493
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/plans/TilawahScoreV2Test.kt",
+      "sha": "e320b7329c6a0b7371c1a49988a22d04d0f901c4",
+      "size": 1617
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/MushafEngineTest.kt",
+      "sha": "84012453b7811720e6df284c47d4cf2cd975a167",
+      "size": 3962
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/MushafJuzPagesTest.kt",
+      "sha": "90c8dc5999d0d3541c9aa6edb7de82a8618e5aa7",
+      "size": 383
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/QuranMetadataTest.kt",
+      "sha": "2c2184501aefc87c3f111cc67f4d8a9b4095e940",
+      "size": 1182
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/QuranRangeEngineTest.kt",
+      "sha": "8b091001ce63c34bf35fd64456ee700b797f3b71",
+      "size": 4396
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/RecitationParityRulesCountTest.kt",
+      "sha": "7ef768c26e20769fbaca852134ecc9f3cc71870b",
+      "size": 1049
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/TilawahMarksTest.kt",
+      "sha": "ab31f418f852808250b771ebb72d54b20a402e4e",
+      "size": 4256
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/dk/DkBitmapsTest.kt",
+      "sha": "2c770eaefadc7ce4b81c0f7dd132c8d3d8d13531",
+      "size": 2202
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/dk/DkPackTest.kt",
+      "sha": "620f316b8f040a4fbbb70b3500eaa0d57921c2a1",
+      "size": 4313
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/quran/dk/DkRenderCostTest.kt",
+      "sha": "42db2924af2e78f7c57970290a5aaaa3c3c1ce68",
+      "size": 1875
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/reminders/ReminderPrefsTest.kt",
+      "sha": "3204d1429899a44317071db9cf7fad5afac6f45f",
+      "size": 1106
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/reminders/ReminderScheduleTest.kt",
+      "sha": "efd1b79a814f236718aac045d47f4f6fcd6430bb",
+      "size": 2531
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/ContrastTest.kt",
+      "sha": "e3fb11f3c3a17a1f9c3f0da26cd55e6b40647499",
+      "size": 5940
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/DkHitAccuracyTest.kt",
+      "sha": "3307399be17643f7bc93bd34172fbb1d1fb9f8d0",
+      "size": 5957
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/DkPagePreviewTest.kt",
+      "sha": "576a2d8114c19a66279735325c6f3e699ad7b1a4",
+      "size": 10494
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/HalaqaCardPreviewTest.kt",
+      "sha": "39905a13a01f2bf93aae781063eef88b9812627b",
+      "size": 20605
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/MushafReaderPolishTest.kt",
+      "sha": "07136b762cdd68aca799d1fda9d304bcd7a92658",
+      "size": 11705
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/PremiumUiPreviewTest.kt",
+      "sha": "74900417357827be0ae7f9c52b9e91c2a81c6512",
+      "size": 3697
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/ReminderAndDateUiTest.kt",
+      "sha": "a70c5795a6b859338a8d2b2f5ea14377ff540d4b",
+      "size": 9344
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/ZoomPinchTest.kt",
+      "sha": "543cac73234c948734c6463d39c45a94f1afaca4",
+      "size": 3776
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/dashboard/DailyOperationStateEngineTest.kt",
+      "sha": "7abe9133eaaa6bcc8f6217ad7d4a1df684e29964",
+      "size": 2405
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/dashboard/DashboardRulesTest.kt",
+      "sha": "2f2eed31a6b1189dee32c8faef43f4e9a001244b",
+      "size": 770
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/guardian/GuardianMistakesTest.kt",
+      "sha": "d4fb163af01de2f036ffeb2c7025ff98e15437e2",
+      "size": 1315
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/guardian/GuardianWeeklySummaryTest.kt",
+      "sha": "9a74b2ce06e6d7f83ebd4f4b708688663bd7edeb",
+      "size": 1727
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingContentTest.kt",
+      "sha": "0244ed1b4079ac5ece25871be8cb06580a2e7285",
+      "size": 1747
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingVisualTest.kt",
+      "sha": "4cedc7f622c8afd3dff82e391e80f6c544d746b5",
+      "size": 3531
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/screens/IdentityImportTest.kt",
+      "sha": "f0d90fdb45e86e04e3c1753e94223b364ae31285",
+      "size": 1575
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/screens/NormalizeBirthDateTest.kt",
+      "sha": "dfbbf6b6123e9aa1a354592b45991494d7265702",
+      "size": 814
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/sessions/EducationScoreRulesTest.kt",
+      "sha": "c999ac6171747e9c88ece3670283cba5cc47ed07",
+      "size": 738
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/sessions/PhaseFourSessionRulesTest.kt",
+      "sha": "30fc4a052885ac2147f4ba755581b2f3c22d95e9",
+      "size": 1761
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/sessions/SessionScheduleRulesTest.kt",
+      "sha": "8e8ee7bb5c3de217e202163eedcefd0de144a747",
+      "size": 1632
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/sessions/SessionWorkflowRulesTest.kt",
+      "sha": "d18277eccb58961b8ca1c945e03500a1439aa545",
+      "size": 8760
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/ui/update/UpdateTrustRulesTest.kt",
+      "sha": "eb6af887a28d9ebba348bc787355f57ae11ea31a",
+      "size": 1889
+    },
+    {
+      "path": "source/benchmark/build.gradle.kts",
+      "sha": "bae6c72cc125e7b792020a80cfe5aaa7b23e126b",
+      "size": 824
+    },
+    {
+      "path": "source/benchmark/src/main/java/com/mohammedsamir/halaqati/benchmark/JourneyBenchmarks.kt",
+      "sha": "0df21dd1b0103762d2e70892b829b4e926b11820",
+      "size": 4489
+    },
+    {
+      "path": "source/benchmark/src/main/java/com/mohammedsamir/halaqati/benchmark/StartupBenchmark.kt",
+      "sha": "e3d1c473d1f3ad2d5f707ca1834f0308396dc2b0",
+      "size": 1150
+    },
+    {
+      "path": "source/build.gradle.kts",
+      "sha": "1dec7d62863b78903c1ad35a18bd4ed6d2a85dcd",
+      "size": 552
+    },
+    {
+      "path": "source/gradle.properties",
+      "sha": "b665950dd742b5ea53860f25d562e3ccdc285736",
+      "size": 493
+    },
+    {
+      "path": "source/migration/20260928_v2500_rc15_tathbit_first_class_sync_integrity.sql",
+      "sha": "f73244986e40d846d4d065f3a6f5d87614350693",
+      "size": 5817
+    },
+    {
+      "path": "source/migration/20260928_v2501_rc15_1_tathbit_phase_isolation.sql",
+      "sha": "2ff7836d52595aa80bb27f8e571b64be1528a11c",
+      "size": 3067
+    },
+    {
+      "path": "source/migration/20260929_v2502_rc15_2_tathbit_core_monthly.sql",
+      "sha": "d97c0d9f398a4dc903dae46a0109980b6246e175",
+      "size": 12522
+    },
+    {
+      "path": "source/migration/20260929_v2520_rc17_guardian_experience.sql",
+      "sha": "ad5677ba28c627aae2f1b11b7ef0b6a197cee15c",
+      "size": 10616
+    },
+    {
+      "path": "source/migration/20261002_v2542_rc18_2_session_monthly_continuity.sql",
+      "sha": "5c348bc48a9350a8c8cc1c6c2b7706774ad6f8b2",
+      "size": 35580
+    },
+    {
+      "path": "source/migration/20261004_v2570_rc21_multi_halaqa_compact_sessions.sql",
+      "sha": "a6fc1cbcc1d2e67cf24f7e510cb1249667b2eeca",
+      "size": 7395
+    },
+    {
+      "path": "source/migration/20261008_v2590_rc23_student_session_plan_consistency.sql",
+      "sha": "42b7b33563a2b7e1c173786497c53d4d5c779702",
+      "size": 6274
+    },
+    {
+      "path": "source/migration/20261012_v2604_rc24_4_session_delete_snapshot.sql",
+      "sha": "b025993ec23174db2b62f21e54e80ec9daa1844c",
+      "size": 2541
+    },
+    {
+      "path": "source/migration/20261028_v2750_rc39_guard_tathbit_functions.sql",
+      "sha": "f6e9bb4520e975434fc0e35e1dcd9ea02cf75093",
+      "size": 1974
+    },
+    {
+      "path": "source/migration/20261126_v2921_staff_contests_guardian_sponsorship.sql",
+      "sha": "cc8b53fb0602015fa3d4b4bc8b4584e5b1e74ea4",
+      "size": 29360
+    },
+    {
+      "path": "source/migration/20261128120000_guardian_link_review_scope.sql",
+      "sha": "f6ba47a1d821482debafd9347accc559a2b1b79d",
+      "size": 12172
+    },
+    {
+      "path": "source/migration/20261128120200_guardian_overview_primary_scope.sql",
+      "sha": "ab0cf472cc4421de4a836166d36761bddfc67f4a",
+      "size": 9859
+    },
+    {
+      "path": "source/migration/20261128120500_session_schedule_and_transition_v12.sql",
+      "sha": "53fbb82178b6454d5b79e7a78c93ba2a04c4bf08",
+      "size": 3239
+    },
+    {
+      "path": "source/migration/20261128120600_safe_session_edit_v12.sql",
+      "sha": "ced0f48358fe45bdfb7cabb9a2e75b2a4d6caed1",
+      "size": 5560
+    },
+    {
+      "path": "source/migration/20261128120800_guardian_activity_overview_v12.sql",
+      "sha": "a541d6050003a4bd6cfdddb8a08e8e0da4b203ba",
+      "size": 12342
+    },
+    {
+      "path": "source/migration/20261129125259_phase_frozen_zero_guard.sql",
+      "sha": "a0b8008616e48694e367c8432ee9cf9be5b8f52c",
+      "size": 3761
+    },
+    {
+      "path": "source/migration/RC27_18_OPTIONAL_CHECK_ORPHAN_SESSION_DATA.sql",
+      "sha": "a7e3074f09d9d4c25a06189edfeb48d0eef0c883",
+      "size": 1486
+    },
+    {
+      "path": "source/migration/tests/educational_assessments_v12.sql",
+      "sha": "c51de58e2e417f241be7c194649957003cd1ffa6",
+      "size": 6309
+    },
+    {
+      "path": "source/migration/tests/guardian_activity_overview_v12.sql",
+      "sha": "ea2b03bc7d00b6c6be24612355abac9a750dfd46",
+      "size": 7910
+    },
+    {
+      "path": "source/migration/tests/guardian_link_review_scope.sql",
+      "sha": "63598baa483bd18a240ca5a72a00854a019e6203",
+      "size": 7996
+    },
+    {
+      "path": "source/migration/tests/guardian_overview_primary_scope.sql",
+      "sha": "855859b82d0d2424f48b50201191c990615186b6",
+      "size": 4229
+    },
+    {
+      "path": "source/migration/tests/manual_session_finish_v13.sql",
+      "sha": "af3c5e79e5bb79432c53fc9e82d96dfee8d045f7",
+      "size": 4731
+    },
+    {
+      "path": "source/migration/tests/phase_four_association_retirement.sql",
+      "sha": "bdd3cd79153ad0557bdbd5de18c3510c84d753a4",
+      "size": 7230
+    },
+    {
+      "path": "source/migration/tests/phase_four_independent_scope.sql",
+      "sha": "19048f89369c510a1d38e81cb43e9253e4d90ff8",
+      "size": 13267
+    },
+    {
+      "path": "source/migration/tests/phase_four_lifecycle.sql",
+      "sha": "2968bc4c6a478aedccde2a9308e0fe4a7d3fb03e",
+      "size": 6392
+    },
+    {
+      "path": "source/migration/tests/recitation_program_context.sql",
+      "sha": "348bb275db957ca518ad589e83efa052b421a651",
+      "size": 3155
+    },
+    {
+      "path": "source/migration/tests/seven_points_contracts.sql",
+      "sha": "d312b70fde6ccb44347ab0b2de06cfc28713ef5d",
+      "size": 7577
+    },
+    {
+      "path": "source/offline-db/build.gradle.kts",
+      "sha": "ea4cef8105fedc62652c0f9fb9840e8a5ec3c77c",
+      "size": 1038
+    },
+    {
+      "path": "source/offline-db/src/main/AndroidManifest.xml",
+      "sha": "94cbbcfc396aca20240417158bac4d52ba4e1a14",
+      "size": 72
+    },
+    {
+      "path": "source/offline-db/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiMigrations.kt",
+      "sha": "8ce875c50a715c95767a65ec02bc53a6c0ee11cf",
+      "size": 438
+    },
+    {
+      "path": "source/offline-db/src/main/java/com/mohammedsamir/halaqati/data/OfflineDatabase.kt",
+      "sha": "4685735065b99c80aba26481cc7037e8f6bc9257",
+      "size": 14634
+    },
+    {
+      "path": "source/offline-db/src/main/java/com/mohammedsamir/halaqati/data/StudentTrackRules.kt",
+      "sha": "c9786224aa315bd55456f7214e51308b25cb8276",
+      "size": 5342
+    },
+    {
+      "path": "source/scripts/navigation-contract-check.py",
+      "sha": "0be3f9d35319ad035ad9adeb1443848208572640",
+      "size": 1975
+    },
+    {
+      "path": "source/scripts/phase1-performance-contract-check.py",
+      "sha": "c29924656ee3d2b12537d569b42a6ec9bc19f86e",
+      "size": 2310
+    },
+    {
+      "path": "source/scripts/phase2-workflow-contract-check.py",
+      "sha": "b7f60d9cb25432d2909cccef7191b954493a1c16",
+      "size": 1845
+    },
+    {
+      "path": "source/settings.gradle.kts",
+      "sha": "8d88aebfbea238eb09f960a1452cca887ede4e25",
+      "size": 391
+    }
+  ]
+}
