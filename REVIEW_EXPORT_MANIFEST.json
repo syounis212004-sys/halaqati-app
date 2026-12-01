@@ -1,0 +1,330 @@
+{
+  "purpose": "READ-ONLY source review export; not a buildable project; never merge this export branch",
+  "original_commit": "a6c8d7caf26481d236c25e3ad1f1d9ba07667d0d",
+  "original_branch": "fix/android-phase1-v29124",
+  "original_source_tree": "0dfcaeb97acd829b87d78ad77ae180da73901da2",
+  "graphify": "Full graph and original coverage/manifest included; graph covers full original source, not subset.",
+  "files": [
+    {
+      "path": ".agents/skills/test-driven-development/SKILL.md",
+      "git_blob_sha": "4320d8879a639d0536c2239bb80c9d7257ad8947",
+      "bytes": 9015
+    },
+    {
+      "path": ".claude/skills/android-design/SKILL.md",
+      "git_blob_sha": "26b0c6e3a9f9ac674826aa6d2308972019001d87",
+      "bytes": 40752
+    },
+    {
+      "path": ".claude/skills/android-design/references/android-conventions.md",
+      "git_blob_sha": "2005e9bf103732dae4072706f2ca86561167c5bb",
+      "bytes": 1448
+    },
+    {
+      "path": ".claude/skills/android-design/references/components.md",
+      "git_blob_sha": "83eb994929f65e4d4e917dc6d83c4a251f085c8f",
+      "bytes": 36416
+    },
+    {
+      "path": ".claude/skills/android-design/references/layout.md",
+      "git_blob_sha": "f0621990d013527cd2358948ca81661f9469df22",
+      "bytes": 10997
+    },
+    {
+      "path": ".claude/skills/android-design/references/theming.md",
+      "git_blob_sha": "b0c566d3748fca8179a776affb32371cd231fa72",
+      "bytes": 22238
+    },
+    {
+      "path": ".claude/skills/android-design/references/wear-os.md",
+      "git_blob_sha": "d0858e02c12caf1bee7181aa863ad4c3b48b21cc",
+      "bytes": 10629
+    },
+    {
+      "path": ".claude/skills/frontend-design/SKILL.md",
+      "git_blob_sha": "a5333457c414d20d625f307df945842c0952ecc3",
+      "bytes": 9390
+    },
+    {
+      "path": ".claude/skills/halaqati-motion-guidance/SKILL.md",
+      "git_blob_sha": "77466d7b2dc348394d78f7ef016f5444a2a4ca4e",
+      "bytes": 3567
+    },
+    {
+      "path": ".claude/skills/ponytail-audit/SKILL.md",
+      "git_blob_sha": "ff9a95480700600fe2664d2d0906a4d750b2da0b",
+      "bytes": 5417
+    },
+    {
+      "path": ".claude/skills/ponytail-review/SKILL.md",
+      "git_blob_sha": "a50e3ac6ded6fccc9edae34ce37877bbce11e3fa",
+      "bytes": 5143
+    },
+    {
+      "path": ".claude/skills/ponytail/SKILL.md",
+      "git_blob_sha": "d64edd32265ba21cbf5270158f04e97d96925f27",
+      "bytes": 3496
+    },
+    {
+      "path": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "git_blob_sha": "37f23bd1e6155bf158f27bbc79a5ef5bb2ac9b66",
+      "bytes": 16404
+    },
+    {
+      "path": ".claude/skills/ui-ux-pro-max/references/pro-rules.md",
+      "git_blob_sha": "b2ce233287e37ec9ca13476c4014b922e9d5a0e9",
+      "bytes": 10909
+    },
+    {
+      "path": ".claude/skills/ui-ux-pro-max/references/quick-reference.md",
+      "git_blob_sha": "ad9775068092fa9d2555d582db6c68b0548348cc",
+      "bytes": 24773
+    },
+    {
+      "path": ".codex/skills/graphify/SKILL.md",
+      "git_blob_sha": "400fbdef7b5e8e6c12cd9c328b8de836e09e7312",
+      "bytes": 51680
+    },
+    {
+      "path": "AGENTS.md",
+      "git_blob_sha": "8371909b1da4abfa97deaa65877fdff543b3afd3",
+      "bytes": 6677
+    },
+    {
+      "path": "docs/PROJECT_MEMORY.md",
+      "git_blob_sha": "9fe4b38cd6cee5990948a288ae10d476c7c67a32",
+      "bytes": 17645
+    },
+    {
+      "path": "graphify-out/coverage.json",
+      "git_blob_sha": "987d0356ca5629ef50e68b0fdfe94dbe53998197",
+      "bytes": 853
+    },
+    {
+      "path": "graphify-out/graph.json",
+      "git_blob_sha": "a7a6db2c81e91578f0145ca5b32a3f551538721f",
+      "bytes": 11729774
+    },
+    {
+      "path": "graphify-out/manifest.json",
+      "git_blob_sha": "b91a0bae7979e4e11fde405f02213a23c93c3690",
+      "bytes": 179180
+    },
+    {
+      "path": "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/onboarding/OnboardingDeviceTest.kt",
+      "git_blob_sha": "857b8d8629dc45444f5bfc6f352eefe6cdcde097",
+      "bytes": 8245
+    },
+    {
+      "path": "source/app/src/main/AndroidManifest.xml",
+      "git_blob_sha": "c4c0ce40deb0281a407192afe098cb8fdd1a6cbb",
+      "bytes": 2408
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/MainActivity.kt",
+      "git_blob_sha": "4d3401a129d67747de2670293524128b16c9ef35",
+      "bytes": 3227
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/DeepLinkRules.kt",
+      "git_blob_sha": "6744d088b8004b9857e9bb9b177f9319554e281b",
+      "bytes": 2254
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqaScopeStore.kt",
+      "git_blob_sha": "efbfb5530c336b0f44d89ce72d2be71d72a42e57",
+      "bytes": 1348
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt",
+      "git_blob_sha": "4ec6fdce1a84fa0fcc6493fb948c9764819af634",
+      "bytes": 414400
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/data/WorkModeHolder.kt",
+      "git_blob_sha": "d72ebdfa1f555a481567fe31450b43e2e0925814",
+      "bytes": 2113
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/model/Models.kt",
+      "git_blob_sha": "3255cfe4a837e11a06e20345e4a2c2050921383a",
+      "bytes": 28413
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/plans/WorkModeRules.kt",
+      "git_blob_sha": "17105f863c75b16cdd6a6592e4205e02c8662163",
+      "bytes": 5331
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/push/HalaqatiMessagingService.kt",
+      "git_blob_sha": "67374f7f0fbaa8384af09e7c3c154fa81abdf07d",
+      "bytes": 1407
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/push/NotificationHelper.kt",
+      "git_blob_sha": "d349b2450f65495839fb48e0a2b4b16a976691a9",
+      "bytes": 3609
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/AppViewModel.kt",
+      "git_blob_sha": "bd711896cae7863760e65ef85bde72dbcb2b4a11",
+      "bytes": 13388
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/HalaqatiApp.kt",
+      "git_blob_sha": "caa5572f471315cfcb437c208b427b0bf27cbbaa",
+      "bytes": 31789
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/Navigation.kt",
+      "git_blob_sha": "76480cc70a4e5d23874cf482ba5f2cc00ee538c2",
+      "bytes": 1733
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/GoldenShell.kt",
+      "git_blob_sha": "35930bbfe435202a635e969642bd7a99956830ea",
+      "bytes": 28072
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiNavMotion.kt",
+      "git_blob_sha": "9bf0d6356748a6c0a7fad222a9c60f4664126fdb",
+      "bytes": 6164
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HomeShortcuts.kt",
+      "git_blob_sha": "161bde607052ed9939a75400a873e4bafc2a03f2",
+      "bytes": 6033
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/QuickAddSheet.kt",
+      "git_blob_sha": "13bf65fe6385a2b0567bd623499893fca819adcd",
+      "bytes": 6153
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/WorkModeUi.kt",
+      "git_blob_sha": "2fc3308fb14e4b3aa0cf1c082eacbd1935fe5b7d",
+      "bytes": 2866
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianHomeScreen.kt",
+      "git_blob_sha": "6d964756c0290a4ec019b9d66f9bad8af7729414",
+      "bytes": 31074
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/AddActionBus.kt",
+      "git_blob_sha": "6df6581966dc7c7cfb67be424aa679035c5c110e",
+      "bytes": 591
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/AppDestination.kt",
+      "git_blob_sha": "5601a4d25c01b70c065c7e45c20b5f91aa28de3e",
+      "bytes": 7022
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/NavigationContract.kt",
+      "git_blob_sha": "e55b9739f6980f2b114413d7a212423e02474d12",
+      "bytes": 1365
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/RoleNavigationPolicy.kt",
+      "git_blob_sha": "95e1cdec0db290d347c8319b9afdd667bf336c9e",
+      "bytes": 14558
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/scope/HalaqaScopeRules.kt",
+      "git_blob_sha": "71d1f52fae2f8663f053b2385286cb311c92090e",
+      "bytes": 4602
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt",
+      "git_blob_sha": "db6da75a146aa412953ac09d85be5fda17261d33",
+      "bytes": 407122
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DashboardScreen.kt",
+      "git_blob_sha": "9748e84d2c938ba0f7577d0aa8fd683e95ed421a",
+      "bytes": 23707
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DonorScreen.kt",
+      "git_blob_sha": "f51018ddad41a1547ff4cfd9ae06dd187e4366da",
+      "bytes": 37735
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/GuardianParityScreens.kt",
+      "git_blob_sha": "68dae88dbc539443fabad8018bc5057ee832b9a9",
+      "bytes": 23680
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ManagementScreens.kt",
+      "git_blob_sha": "fd0924470c4d8a5b03cdcf4dc2b7b8e739daa301",
+      "bytes": 186507
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ProgramDailyScreen.kt",
+      "git_blob_sha": "51033eb19822e9699cc48c656ecc97140d094402",
+      "bytes": 6921
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt",
+      "git_blob_sha": "01c5d587b9fd9777b8c8cfb09da3c4e61d19cdf5",
+      "bytes": 334291
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StaffMonitorScreen.kt",
+      "git_blob_sha": "f60fe9fbabf5f67a0afdc28024d954255f981925",
+      "bytes": 18146
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentFollowUpScreen.kt",
+      "git_blob_sha": "8c4f2716970fd9ad3442fe23257806342ea9585d",
+      "bytes": 8355
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentProfileScreen.kt",
+      "git_blob_sha": "793cfa54c0b2b719a7ad477ac0d795f12d6edb44",
+      "bytes": 59505
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorMoreScreens.kt",
+      "git_blob_sha": "19cf831bc1d25a7a087a2dc5a9d94533fa730f79",
+      "bytes": 21109
+    },
+    {
+      "path": "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorScreens.kt",
+      "git_blob_sha": "c209b88272aa9b2968fb06f154a0dce60f4087f6",
+      "bytes": 42730
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/data/DeepLinkRulesTest.kt",
+      "git_blob_sha": "7eb1ed5ac22a4cb149602fc7434f2672a3df8f23",
+      "bytes": 1675
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/navigation/NavigationContractTest.kt",
+      "git_blob_sha": "a764060d1f9e22cdd0ab76635bef2f812a78ab53",
+      "bytes": 1039
+    },
+    {
+      "path": "source/app/src/test/java/com/mohammedsamir/halaqati/navigation/RoleNavigationPolicyTest.kt",
+      "git_blob_sha": "66f400e5f369e2ad032ba0fda547343df49d1bb9",
+      "bytes": 8109
+    },
+    {
+      "path": "source/benchmark/src/main/java/com/mohammedsamir/halaqati/benchmark/JourneyBenchmarks.kt",
+      "git_blob_sha": "0df21dd1b0103762d2e70892b829b4e926b11820",
+      "bytes": 4489
+    },
+    {
+      "path": "source/scripts/kotlin-selftest/DeepLinkRulesSelfTest.kt",
+      "git_blob_sha": "e3ff08ce59e966d43b31781cc60c063e5a3df4c5",
+      "bytes": 882
+    },
+    {
+      "path": "source/scripts/navigation-contract-check.py",
+      "git_blob_sha": "0be3f9d35319ad035ad9adeb1443848208572640",
+      "bytes": 1975
+    }
+  ],
+  "note": "Skills include instructions and selected references only; no claim of complete executable skill environment. All listed source files retain original blob IDs. This manifest is the only generated file."
+}
