@@ -51,19 +51,19 @@ private data class Shortcut(val route: String, val label: String, val icon: Imag
 fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Boolean = false, role: UserRole? = null) {
     fun allowed(d: AppDestination) = role == null || RoleNavigationPolicy.canOpen(role, d)
     val items = buildList {
-        add(Shortcut("students", "الطلاب", Icons.Rounded.People, HalaqatiGradients.Emerald))
-        if (showPlans) add(Shortcut("plans", "الخطط", Icons.Rounded.Assignment, HalaqatiGradients.Gold))
-        add(Shortcut("sessions", "الجلسات", Icons.Rounded.CalendarMonth, HalaqatiGradients.Blue))
+        if (allowed(AppDestination.Students)) add(Shortcut("students", "الطلاب", Icons.Rounded.People, HalaqatiGradients.Emerald))
+        if (showPlans && allowed(AppDestination.Plans)) add(Shortcut("plans", "الخطط", Icons.Rounded.Assignment, HalaqatiGradients.Gold))
+        if (allowed(AppDestination.Sessions)) add(Shortcut("sessions", "الجلسات", Icons.Rounded.CalendarMonth, HalaqatiGradients.Blue))
         if (allowed(AppDestination.Exams)) add(Shortcut("exams", "الاختبارات", Icons.Rounded.Quiz, HalaqatiGradients.Violet))
         if (allowed(AppDestination.Certificates)) add(Shortcut("certificates", "الشهادات", Icons.Rounded.WorkspacePremium, HalaqatiGradients.Orange))
-        add(Shortcut("reports", "التقارير", Icons.Rounded.Assessment, HalaqatiGradients.Teal))
+        if (allowed(AppDestination.Reports)) add(Shortcut("reports", "التقارير", Icons.Rounded.Assessment, HalaqatiGradients.Teal))
         if (allowed(AppDestination.Insights)) add(Shortcut("insights", "المتابعة", Icons.Rounded.Insights, HalaqatiGradients.Rose))
-        add(Shortcut("rankings", "الترتيب", Icons.Rounded.EmojiEvents, HalaqatiGradients.Gold))
-        add(Shortcut("quran", "المصحف", Icons.Rounded.MenuBook, HalaqatiGradients.Deep))
+        if (allowed(AppDestination.Rankings)) add(Shortcut("rankings", "الترتيب", Icons.Rounded.EmojiEvents, HalaqatiGradients.Gold))
+        if (allowed(AppDestination.Mushaf)) add(Shortcut(AppDestination.Mushaf.route, "المصحف", Icons.Rounded.MenuBook, HalaqatiGradients.Deep))
         if (allowed(AppDestination.Org)) add(Shortcut("org", "الهيكل", Icons.Rounded.AccountTree, HalaqatiGradients.Deep))
         if (allowed(AppDestination.Team)) add(Shortcut("team", "الكادر", Icons.Rounded.Groups, HalaqatiGradients.Slate))
-        if (showAwards) add(Shortcut("awards", "التكريم", Icons.Rounded.Star, HalaqatiGradients.Orange))
-        if (showAwards) add(Shortcut("support", "الدعم", Icons.Rounded.Favorite, HalaqatiGradients.Rose))
+        if (showAwards && allowed(AppDestination.Awards)) add(Shortcut("awards", "التكريم", Icons.Rounded.Star, HalaqatiGradients.Orange))
+        if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", Icons.Rounded.Favorite, HalaqatiGradients.Rose))
     }
     val cs = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
