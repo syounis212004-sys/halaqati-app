@@ -206,6 +206,8 @@ interface OutboxDao {
     // A conditional bulk fill must never replace an unsent (even blocked) individual edit.
     @Insert(onConflict = OnConflictStrategy.IGNORE) fun insertIfAbsent(row: OutboxEntity): Long
     @Transaction fun replaceDedupe(row: OutboxEntity): Long { deleteDedupe(row.ownerUserId, row.dedupe); return insert(row) }
+    @Query("SELECT COUNT(*) FROM outbox WHERE ownerUserId=:owner AND substr(dedupe,1,length(:prefix))=:prefix")
+    fun countDedupePrefix(owner: String, prefix: String): Int
     @Query("SELECT COUNT(*) FROM outbox WHERE ownerUserId=:owner AND state=:state") fun count(owner: String, state: String): Int
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND state='pending' ORDER BY id LIMIT :limit") fun pending(owner: String, limit: Int): List<OutboxEntity>
     /** RC31: creation time of the oldest change that is still waiting to be uploaded (null when nothing waits). */

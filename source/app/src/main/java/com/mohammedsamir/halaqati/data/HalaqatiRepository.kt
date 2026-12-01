@@ -1750,6 +1750,7 @@ class HalaqatiRepository(
         val key = CACHE_SESSION_ATTENDANCE_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (source == null && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, key, "attendance:$sessionId:") }
             source = runCatching {
                 withAuthRetry {
                     api.select(
@@ -1759,7 +1760,9 @@ class HalaqatiRepository(
                     )
                 }
             }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, key, source.toString())
+            if (source != null && owner != null && !cache.putRemoteIfUnchanged(token, source.toString())) {
+                source = cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: source
+            }
         }
         if (source == null && owner != null) source = cache.get(owner, key, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         val rows = linkedMapOf<String, AttendanceRow>()
@@ -1782,6 +1785,7 @@ class HalaqatiRepository(
         val key = CACHE_SESSION_NOTES_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (source == null && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, key, "note:$sessionId:") }
             source = runCatching {
                 withAuthRetry {
                     api.select(
@@ -1791,7 +1795,9 @@ class HalaqatiRepository(
                     )
                 }
             }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, key, source.toString())
+            if (source != null && owner != null && !cache.putRemoteIfUnchanged(token, source.toString())) {
+                source = cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: source
+            }
         }
         if (source == null && owner != null) source = cache.get(owner, key, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         val rows = linkedMapOf<String, DailyNoteRow>()
@@ -1821,6 +1827,7 @@ class HalaqatiRepository(
                 ?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
         if (source == null && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, cacheKey, "recitation:$sessionId:") }
             source = runCatching {
                 withAuthRetry {
                     api.select(
@@ -1830,7 +1837,9 @@ class HalaqatiRepository(
                     )
                 }
             }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, cacheKey, source.toString())
+            if (source != null && owner != null && !cache.putRemoteIfUnchanged(token, source.toString())) {
+                source = cache.get(owner, cacheKey)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: source
+            }
         }
         if (source == null && owner != null) {
             source = cache.get(owner, cacheKey, maxAge = null)
@@ -5888,37 +5897,35 @@ class HalaqatiRepository(
     /** Merge an optimistic local mutation into a session-scoped JSONArray cache immediately. */
     private fun upsertSessionScopedCache(prefix: String, sessionId: String, row: JSONObject) {
         val owner = currentUserId() ?: return
-        val key = prefix + sessionId
-        val current = cache.get(owner, key, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-        val id = row.optString("id")
-        val merged = JSONArray()
-        var replaced = false
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (id.isNotBlank() && existing.optString("id") == id) {
-                merged.put(JSONObject(row.toString()))
-                replaced = true
-            } else {
-                merged.put(existing)
+        cache.update(owner, prefix + sessionId) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+            val id = row.optString("id")
+            val merged = JSONArray()
+            var replaced = false
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (id.isNotBlank() && existing.optString("id") == id) {
+                    merged.put(JSONObject(row.toString()))
+                    replaced = true
+                } else merged.put(existing)
             }
+            if (!replaced) merged.put(JSONObject(row.toString()))
+            merged.toString()
         }
-        if (!replaced) merged.put(JSONObject(row.toString()))
-        cache.put(owner, key, merged.toString())
     }
 
     private fun removeSessionScopedCacheRow(prefix: String, sessionId: String, rowId: String) {
         val owner = currentUserId() ?: return
         if (rowId.isBlank()) return
-        val key = prefix + sessionId
-        val current = cache.get(owner, key, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return
-        val remaining = JSONArray()
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") != rowId) remaining.put(existing)
+        cache.update(owner, prefix + sessionId) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val remaining = JSONArray()
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") != rowId) remaining.put(existing)
+            }
+            remaining.toString()
         }
-        cache.put(owner, key, remaining.toString())
     }
 
     private fun upsertPlanRecitationCacheRow(row: JSONObject, sessionId: String) {
@@ -6140,16 +6147,21 @@ class HalaqatiRepository(
         val ids = sessionIds.filter { it.isNotBlank() }.distinct().take(24)
         if (ids.isEmpty() || !online()) return
         val filter = ids.joinToString(",")
-        fun distribute(rows: JSONArray, keyPrefix: String) {
+        fun tokens(keyPrefix: String, dedupe: String) = ids.associateWith { id ->
+            cache.remoteToken(owner, keyPrefix + id, "$dedupe:$id:")
+        }
+        fun distribute(rows: JSONArray, tokens: Map<String, LocalCache.RemoteToken?>) {
             val grouped = linkedMapOf<String, JSONArray>()
             ids.forEach { grouped[it] = JSONArray() }
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
                 grouped[row.optString("session_id")]?.put(row)
             }
-            grouped.forEach { (sessionId, arr) -> cache.put(owner, keyPrefix + sessionId, arr.toString()) }
+            if (currentUserId() != owner) return
+            grouped.forEach { (sessionId, arr) -> cache.putRemoteIfUnchanged(tokens[sessionId], arr.toString()) }
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_ATTENDANCE_PREFIX, "attendance")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -6157,10 +6169,11 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=in.($filter)&limit=10000",
                     )
                 },
-                CACHE_SESSION_ATTENDANCE_PREFIX,
+                before,
             )
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_NOTES_PREFIX, "note")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -6168,10 +6181,11 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,behavior,behavior_score,teacher_comment,homework,parent_visible,participation&session_id=in.($filter)&limit=10000",
                     )
                 },
-                CACHE_SESSION_NOTES_PREFIX,
+                before,
             )
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_RECITATIONS_PREFIX, "recitation")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -6179,7 +6193,7 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,ayahs_count,surahs_count,mistakes,prompts,evaluation,safety_percentage,points,teacher_note,selected_surahs,selection_data,created_at&session_id=in.($filter)&order=created_at.asc&limit=10000",
                     )
                 },
-                CACHE_SESSION_RECITATIONS_PREFIX,
+                before,
             )
         }
     }

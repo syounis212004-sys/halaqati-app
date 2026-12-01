@@ -21,6 +21,39 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         return row.jsonValue
     }
 
+    /** Atomic local read/modify/write; callers perform no network I/O inside transform. */
+    internal fun update(ownerUserId: String, key: String, transform: (String?) -> String?) {
+        requireScope(ownerUserId, key)
+        db.runInTransaction {
+            val old = get(ownerUserId, key)
+            transform(old)?.let { put(ownerUserId, key, it) }
+        }
+    }
+
+    internal data class RemoteToken(val owner: String, val key: String, val dedupePrefix: String, val entry: CacheEntryEntity?)
+
+    /** A remote snapshot must not overwrite concurrent local writes or unresolved outbox rows. */
+    internal fun remoteToken(owner: String, key: String, dedupePrefix: String): RemoteToken? {
+        requireScope(owner, key)
+        require(dedupePrefix.isNotBlank())
+        return db.runInTransaction(java.util.concurrent.Callable {
+            if (db.outbox().countDedupePrefix(owner, dedupePrefix) != 0) null
+            else RemoteToken(owner, key, dedupePrefix, db.cache().get(owner, key))
+        })
+    }
+
+    internal fun putRemoteIfUnchanged(token: RemoteToken?, json: String): Boolean {
+        if (token == null) return false
+        return db.runInTransaction(java.util.concurrent.Callable {
+            if (db.cache().get(token.owner, token.key) != token.entry ||
+                db.outbox().countDedupePrefix(token.owner, token.dedupePrefix) != 0) false
+            else {
+                put(token.owner, token.key, json)
+                true
+            }
+        })
+    }
+
     fun invalidate(ownerUserId: String, prefix: String) {
         if (isValidScope(ownerUserId, prefix)) db.cache().invalidate(ownerUserId.trim(), prefix.trim())
     }
