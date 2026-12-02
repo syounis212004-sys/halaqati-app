@@ -255,6 +255,31 @@ class DashboardViewModel(
         }
         if (boundOwner != profile.id || refreshGeneration != generation) return
         _state.value = _state.value.copy(today = today, cachedPreview = preview)
+        val local = withContext(Dispatchers.IO) {
+            val students = repository.cachedStudents(profile.id)
+            val sessions = repository.cachedSessions(profile.id)
+            val recitations = repository.cachedDashboardRecitations(profile.id)
+            val plans = repository.cachedPlans(profile.id)
+            val snapshots = repository.cachedPlanSnapshots(LocalDate.parse(today))
+            if (students == null || sessions == null || recitations == null || plans == null || snapshots == null) null
+            else {
+                val daily = deriveDailyOperation(LocalDate.parse(today), students, sessions, plans, snapshots)
+                val attendance = if (daily.countDailyMetrics) startedSessionsForToday(sessions, today).flatMap { session ->
+                    repository.attendanceForSession(session.id, allowNetwork = false).values
+                } else emptyList()
+                val byId = students.associateBy { it.id }
+                val absent = attendance.filter { it.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(it.status) }
+                    .mapNotNull { row -> byId[row.studentId]?.let { DashboardAttentionItem(it.id, it.fullName, "غائب اليوم") } }.distinctBy { it.studentId }
+                buildState(profile, _state.value.sync, today, students, sessions, recitations, daily, _state.value, emptyMap()).copy(
+                    absentLate = absent,
+                    presentIds = attendance.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet(),
+                    attention = snapshots.filter { it.progress.behindBy > 0.01 }.map { DashboardAttentionItem(it.student.id, it.student.fullName, "متأخر عن الخطة") }.distinctBy { it.studentId },
+                    overTarget = snapshots.filter { it.progress.aheadBy > 0.01 }.map { DashboardAttentionItem(it.student.id, it.student.fullName, "تجاوز هدفه") }.distinctBy { it.studentId },
+                    loaded = true, cachedPreview = preview,
+                )
+            }
+        }
+        if (boundOwner == profile.id && refreshGeneration == generation && local != null) _state.value = local.copy(sync = _state.value.sync)
     }
 
     private fun buildState(

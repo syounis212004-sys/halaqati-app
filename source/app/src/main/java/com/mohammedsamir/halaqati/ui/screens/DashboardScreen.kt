@@ -166,6 +166,9 @@ fun DashboardScreen(
             if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate, refreshKey = orgRefreshKey) }
             if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = showPlans, navigate = navigate, showAwards = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = p.role) }
+            if (state.cachedPreview != null && state.loaded && state.refreshing) {
+                item { StateNotice("عرض البيانات المحفوظة · يجري تحديث التغييرات", kind = "info") }
+            }
             if (!state.loaded) {
                 state.cachedPreview?.let { preview -> item { StateNotice("آخر بيانات محفوظة · $preview", kind = "info") } }
                 item { LoadingSkeleton(rows = 2) }

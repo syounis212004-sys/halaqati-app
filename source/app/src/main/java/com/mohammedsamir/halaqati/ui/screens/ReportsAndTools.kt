@@ -248,6 +248,13 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         loading = true
         message = ""
         try {
+            val saved = withContext(Dispatchers.IO) { NativeReportCache.load(context, cacheKey) }
+            if (request != reportRequest) return
+            if (saved != null) {
+                summaryRows = saved.summary
+                detailRows = saved.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
+                message = "نسخة محفوظة للملخص والتسميع · يجري تحديث بقية البيانات · ${saved.savedAt}"
+            }
             val bundle = withContext(Dispatchers.IO) {
                 val currentSummary = AppGraph.repo.reportSummary(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
                 val details = AppGraph.repo.reportRecitations(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
@@ -363,10 +370,11 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val totalPages = summaryRows.sumOf { it.optDouble("total_pages", 0.0) }
     val totalPresent = summaryRows.sumOf { it.optInt("present", 0) + it.optInt("late", 0) }
     val totalAbsent = summaryRows.sumOf { it.optInt("absent", 0) }
-    val hasReportData = !loading && when (reportView) {
+    val hasPreviewData = when (reportView) {
         ReportDocumentType.RECITATIONS, ReportDocumentType.WEEKLY -> detailRows.isNotEmpty()
         else -> summaryRows.isNotEmpty()
     }
+    val hasReportData = !loading && hasPreviewData
 
     Column {
         AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "التقارير", onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending)
@@ -473,7 +481,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                 Spacer(Modifier.width(5.dp)); Text("تكبير")
                             }
                         }
-                        if (hasReportData) {
+                        if (hasPreviewData) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("${(previewZoom * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily)
                                 Slider(value = previewZoom, onValueChange = { previewZoom = it }, valueRange = .75f..1.2f, modifier = Modifier.weight(1f))

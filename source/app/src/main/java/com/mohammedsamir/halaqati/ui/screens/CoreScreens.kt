@@ -236,7 +236,8 @@ fun StudentsScreen(
     }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { reload() }
+    val remoteCoreEpoch by AppGraph.repo.remoteCoreEpoch.collectAsState()
+    LaunchedEffect(syncEpoch, remoteCoreEpoch) { reload() }
 
     LaunchedEffect(initialStudentId, rows) {
         val id = initialStudentId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -4240,7 +4241,8 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { reload() }
+    val remoteCoreEpoch by AppGraph.repo.remoteCoreEpoch.collectAsState()
+    LaunchedEffect(syncEpoch, remoteCoreEpoch) { reload() }
 
     val guardianChildren = rows.map { it.student }.distinctBy { it.id }
     LaunchedEffect(profile.role, guardianChildren.map { it.id }) {

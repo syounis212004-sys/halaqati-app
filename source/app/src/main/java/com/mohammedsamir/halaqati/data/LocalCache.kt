@@ -60,6 +60,46 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         })
     }
 
+    internal fun putIfChanged(owner: String, key: String, json: String): Boolean =
+        db.runInTransaction(java.util.concurrent.Callable {
+            val current = get(owner, key)
+            if (current == json) {
+                db.cache().touch(owner, key, System.currentTimeMillis())
+                false
+            } else {
+                put(owner, key, json)
+                true
+            }
+        })
+
+    internal fun storeEvidenceWindow(owner: String, key: String, json: String, rangeKey: String, range: String): Boolean =
+        db.runInTransaction(java.util.concurrent.Callable {
+            val changed = putIfChanged(owner, key, json)
+            val rangeChanged = putIfChanged(owner, rangeKey, range)
+            changed || rangeChanged
+        })
+
+    /** Reuse the existing Room schema: one server row per cache key, not one giant JSON cell. */
+    internal fun deltaEntries(owner: String, dataset: String): List<CacheEntryEntity> =
+        db.runInTransaction(java.util.concurrent.Callable {
+            val prefix = "mobile-delta:v1:$dataset:row:"
+            db.cache().firstChunks(owner, prefix).map { first ->
+                if (Character.codePointCount(first.jsonValue, 0, first.jsonValue.length) < 65536) first
+                else checkNotNull(db.cache().getLarge(owner, first.cacheKey))
+            }
+        })
+
+    internal fun commitDeltaEntries(owner: String, dataset: String, rows: List<VersionedRow<org.json.JSONObject>>, deletes: Set<String>) {
+        val prefix = "mobile-delta:v1:$dataset:row:"
+        db.runInTransaction(Runnable {
+            deletes.forEach { db.cache().deleteExact(owner, prefix + it) }
+            val now = System.currentTimeMillis()
+            db.cache().putAll(rows.map {
+                CacheEntryEntity(owner, prefix + it.id, org.json.JSONObject().put("id", it.id).put("version", it.version).put("row", it.value).toString(), now)
+            })
+        })
+    }
+
     fun invalidate(ownerUserId: String, prefix: String) {
         if (isValidScope(ownerUserId, prefix)) db.cache().invalidate(ownerUserId.trim(), prefix.trim())
     }
