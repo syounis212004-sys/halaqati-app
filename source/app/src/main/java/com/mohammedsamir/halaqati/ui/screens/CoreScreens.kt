@@ -4785,16 +4785,25 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
     var rows by remember(student.id) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember(student.id) { mutableStateOf(true) }
     var message by remember(student.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(student.id) {
+    var fresh by remember(student.id) { mutableStateOf(false) }
+    var verifiedAt by remember(student.id) { mutableStateOf<String?>(null) }
+    var revision by remember(student.id) { mutableIntStateOf(0) }
+    LaunchedEffect(student.id, revision) {
         loading = true
         try {
-            val arr = withContext(Dispatchers.IO) { AppGraph.repo.studentPlanMonthHistory(student.id) }
-            rows = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-            message = null
+            val result = withContext(Dispatchers.IO) { AppGraph.repo.studentPlanMonthHistoryResult(student.id) }
+            val arr = result.rows
+            rows = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            fresh = result.fresh
+            verifiedAt = result.verifiedAt
+            message = result.notice
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = e.message ?: "تعذر تحميل أرشيف الخطط"
+            rows = emptyList()
+            fresh = false
+            verifiedAt = null
+            message = "تعذر تحميل أرشيف الخطط"
         } finally { loading = false }
     }
     ModalBottomSheet(onDismissRequest = close) {
@@ -4807,9 +4816,11 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
                 IconButton(onClick = close, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق") }
             }
             Spacer(Modifier.height(8.dp))
-            message?.let { StateNotice(it, kind = "error") }
+            verifiedAt?.let { Text("آخر تحقق: ${it.take(16).replace('T', ' ')} (غزة)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            message?.let { StateNotice(it, kind = "warning") }
+            if (!loading && !fresh) TextButton(onClick = { revision++ }) { Text("إعادة المحاولة") }
             if (loading) LoadingSkeleton(rows = 3)
-            if (!loading && rows.isEmpty()) EmptyState("لا يوجد شهر مؤرشف بعد؛ سيظهر الأرشيف بعد إغلاق أول خطة شهرية.")
+            if (!loading && fresh && rows.isEmpty()) EmptyState("لا يوجد شهر مؤرشف بعد؛ سيظهر الأرشيف بعد إغلاق أول خطة شهرية.")
             LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),
                 modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
@@ -4823,7 +4834,9 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
                     val sardTarget = row.optDouble("sard_target_pages", 0.0)
                     val sardDone = row.optDouble("sard_done_pages", 0.0)
                     val planType = row.optString("plan_type")
-                    val percent = if (target > .001) (done * 100.0 / target).coerceIn(0.0, 100.0) else 0.0
+                    val percent = if (target > .001) done * 100.0 / target else null
+                    val sardPercent = if (sardTarget > .001) sardDone * 100.0 / sardTarget else null
+                    val complete = target > .001 && done + .001 >= target && (sardTarget <= .001 || sardDone + .001 >= sardTarget)
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4831,14 +4844,19 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
                                     Text(month.ifBlank { "شهر سابق" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                                     Text(row.optString("title", if (planType == "tathbit") "خطة التثبيت" else "الخطة الذكية"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                StatusPill(if (done + .001 >= target && (sardTarget <= .001 || sardDone + .001 >= sardTarget)) "مكتملة" else "منتهية", if (done + .001 >= target) "success" else "warning")
+                                StatusPill(if (target <= .001) "تحتاج مراجعة" else if (complete) "مكتملة" else "منتهية", if (complete) "success" else "warning")
                             }
-                            if (target > .001) {
-                                AnimatedLinearProgress(progress = (percent / 100.0).toFloat(), modifier = Modifier.fillMaxWidth().height(6.dp))
+                            if (percent != null) {
+                                AnimatedLinearProgress(progress = (percent / 100.0).coerceIn(0.0, 1.0).toFloat(), modifier = Modifier.fillMaxWidth().height(6.dp))
                                 Text("${if (planType == "tathbit") "التثبيت" else "الحفظ"}: ${plainNumber(done)} / ${plainNumber(target)} ص · ${plainNumber(percent)}٪", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text("هدف الخطة غير متاح أو يحتاج مراجعة", style = MaterialTheme.typography.bodyMedium)
                             }
-                            if (sardTarget > .001 || sardDone > .001) {
-                                Text("السرد: ${plainNumber(sardDone)} / ${plainNumber(sardTarget)} ص", style = MaterialTheme.typography.bodyMedium)
+                            if (sardPercent != null) {
+                                AnimatedLinearProgress(progress = (sardPercent / 100.0).coerceIn(0.0, 1.0).toFloat(), modifier = Modifier.fillMaxWidth().height(6.dp))
+                                Text("السرد: ${plainNumber(sardDone)} / ${plainNumber(sardTarget)} ص · ${plainNumber(sardPercent)}٪", style = MaterialTheme.typography.bodyMedium)
+                            } else if (sardDone > .001) {
+                                Text("السرد: ${plainNumber(sardDone)} ص · الهدف غير متاح", style = MaterialTheme.typography.bodyMedium)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PlanStatTile("الحضور", row.optInt("present",0).toString(), Modifier.weight(1f))
