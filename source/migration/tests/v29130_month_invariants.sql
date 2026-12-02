@@ -32,11 +32,11 @@ insert into public.smart_plans values('00000000-0000-0000-0000-000000000004','00
 do $$ begin
  if (select count(*) from public.smart_plans)<>2 then raise exception 'independent month identity missing'; end if;
 end $$;
-do $ begin
+do $$ begin
  begin
   insert into public.smart_plans values('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000003','student','hifz',false,'2026-12-01','2026-12-01','2026-12-31','active');
   raise exception 'duplicate monthly identity accepted';
  exception when unique_violation then null;
  end;
-end $;
+end $$;
 select 'v29130 month invariants fixture passed' as result;
