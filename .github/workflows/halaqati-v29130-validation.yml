@@ -612,6 +612,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U postgres -d month_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29130_month_invariants.sql
           docker exec "$PG_CONTAINER" createdb -U postgres range_fixture
           docker cp source/migration/proposals/v29130_range_anchor_parity.sql "$PG_CONTAINER:/tmp/month/proposals/"
+          docker cp source/migration/proposals/v29130_frozen_awards_integration.sql "$PG_CONTAINER:/tmp/month/proposals/"
           docker cp source/migration/tests/v29130_range_anchor_parity.sql "$PG_CONTAINER:/tmp/month/tests/"
           docker exec "$PG_CONTAINER" psql -U postgres -d range_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29130_range_anchor_parity.sql
 

@@ -43,3 +43,31 @@ do $$ begin
  if halaqati_awards_private.covered_lines('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001',null,'hifz',date '2026-11-01',date '2026-11-30') is not null then raise exception 'manual adjustment silently ignored'; end if;
 end $$;
 select 'v29130 range anchor parity fixture passed' as result;
+
+-- A verified archive must remain the source even when current phase rows are absent.
+alter table public.smart_plans add column student_id uuid, add column halaqa_id uuid, add column scope_type text,
+ add column plan_type text, add column legacy boolean, add column period_month date,
+ add column start_date date, add column end_date date, add column status text,
+ add column frozen_at timestamptz, add column frozen_summary jsonb, add column target_pages numeric;
+alter table public.smart_plan_phases add column plan_id uuid, add column phase_type text, add column status text,
+ add column start_date date, add column end_date date, add column target_pages numeric;
+create table public.smart_plan_phase_states(phase_id uuid,student_id uuid,status text,
+ frozen_target_pages numeric,target_pages_override numeric,frozen_completed_pages numeric,
+ start_date_override date,end_date_override date);
+create table public.smart_plan_month_archives(student_id uuid,source_plan_id uuid,halaqa_id uuid,period_month date,
+ plan_type text,target_pages numeric,done_pages numeric,sard_target_pages numeric,sard_done_pages numeric,snapshot jsonb);
+\ir ../proposals/v29130_month_invariants.sql
+\ir ../proposals/v29130_frozen_awards_integration.sql
+insert into public.smart_plan_month_archives values
+ ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','2026-11-01','hifz',50,60,25,20,'{"verification":"v29130_verified"}'),
+ ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000009','00000000-0000-0000-0000-000000000002','2026-10-01','tathbit',100,110,0,0,'{"verification":"v29130_verified"}');
+do $$ begin
+ if halaqati_awards_private.frozen_phase_percent('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','2026-11-01','hifz') is distinct from 120::numeric then raise exception 'archive hifz not used'; end if;
+ if halaqati_awards_private.frozen_phase_percent('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','2026-11-01','sard') is distinct from 80::numeric then raise exception 'archive sard not used'; end if;
+ if halaqati_awards_private.frozen_tathbit_percent('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','2026-10-01') is distinct from 110::numeric then raise exception 'archive tathbit not used'; end if;
+end $$;
+insert into public.smart_plan_month_archives select student_id,'00000000-0000-0000-0000-000000000008',halaqa_id,period_month,plan_type,target_pages,done_pages,sard_target_pages,sard_done_pages,snapshot from public.smart_plan_month_archives where plan_type='hifz';
+do $$ begin
+ if halaqati_awards_private.frozen_phase_percent('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','2026-11-01','hifz') is not null then raise exception 'ambiguous archive silently chosen'; end if;
+end $$;
+select 'v29130 frozen awards integration fixture passed' as result;
