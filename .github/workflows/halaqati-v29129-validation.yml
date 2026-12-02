@@ -1,7 +1,7 @@
 name: Halaqati 2.91.29 — Organization and awards foundation candidate
 on:
   push:
-    branches: [fix/android-org-awards-v29129-next]
+    branches: [fix/android-org-awards-v29129-operations]
     paths:
       - 'source/**'
       - 'docs/**'
@@ -572,7 +572,10 @@ jobs:
           docker cp source/migration/proposals/monthly_awards_v2_preview.sql "$PG_CONTAINER:/tmp/awards/proposals/"
           docker cp source/migration/tests/monthly_awards_v2_policy.sql "$PG_CONTAINER:/tmp/awards/tests/"
           docker cp source/migration/tests/monthly_awards_v2_preview.sql "$PG_CONTAINER:/tmp/awards/tests/"
-          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_preview.sql
+          docker cp source/migration/proposals/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/proposals/monthly_awards_v2_legacy_privacy.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/tests/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/tests/"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_operations.sql
 
   report:
     name: Unified evidence and acceptance gate (2.91.29)
@@ -715,7 +718,7 @@ jobs:
   knowledge-refresh:
     name: Commit portable knowledge index after successful verification
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-next'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-operations'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -733,7 +736,7 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify
           "$interpreter" -m unittest discover -s tools/knowledge/tests
-          target=refs/heads/fix/android-org-awards-v29129-next
+          target=refs/heads/fix/android-org-awards-v29129-operations
           actual_head="$(git ls-remote origin "$target" | cut -f1)"
           if [ "$actual_head" != "$GITHUB_SHA" ]; then
             echo "::error::Superseded source: branch is $actual_head, verified run is $GITHUB_SHA. Refusing to publish stale Graphify evidence."
@@ -750,7 +753,7 @@ jobs:
 
   signed:
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-next'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-operations'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50

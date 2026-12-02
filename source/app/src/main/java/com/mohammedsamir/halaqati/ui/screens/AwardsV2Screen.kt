@@ -228,6 +228,9 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                         }) { Text("اعتماد النطاق") }
                     }
                 }
+                if (tab == 0 && selected != null) item {
+                    AwardOperationsPanel(month, halaqa, track, admin, online, busy, onChanged = { revision++ })
+                }
                 if (loading && tab != 3) item { LoadingSkeleton(rows = 3) }
                 if (!loading && status == "unavailable" && tab != 3) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
                 if (tab == 3 && selected != null) item {
@@ -314,6 +317,9 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     Text("$label: ${awardNum(item.optDouble("value"))}٪ · ${awardNum(item.optDouble("points"))} / ${awardNum(item.optDouble("weight"))}")
                 } }
                 reasonText(grade).takeIf { it.isNotBlank() }?.let { Text(it) }
+                if (status == "approved" && row.optBoolean("winner") && access in setOf("guardian","donor")) {
+                    AwardContactPanel(access, row.optString("student_id"), halaqa, month, track, online)
+                }
             }
         }, confirmButton = {
             TextButton(onClick = { detail = null }) { Text("إغلاق") }

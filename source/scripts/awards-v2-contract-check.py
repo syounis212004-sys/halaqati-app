@@ -19,3 +19,16 @@ assert "NativeReportExport.exportXlsx" in screen and "AwardsV2Export.pdf" in scr
 assert "awards-v2-sql:" in wf and "manual-finish-sql, awards-v2-sql]" in wf
 assert "cancel-in-progress: false" in wf
 print("Awards v2 source wiring checked; SQL fixtures and Android execution are separate gates")
+
+ops=(root/"migration/proposals/monthly_awards_v2_operations.sql").read_text()
+legacy=(root/"migration/proposals/monthly_awards_v2_legacy_privacy.sql").read_text()
+opsui=(ui/"screens/AwardsV2Operations.kt").read_text()
+for endpoint in ("rc_awards_v2_month_review","rc_awards_v2_notifications","rc_awards_v2_inbox","rc_awards_v2_contact_options","rc_awards_v2_contact_consent","rc_awards_v2_contact_read","rc_awards_v2_global","rc_awards_v2_map_category","rc_awards_v2_category_maps"):
+    assert endpoint in repo and endpoint in ops
+assert "phone_snapshot" in ops and "p.phone=c.phone_snapshot" in ops
+assert "contact_allowed',false,'phone',null" in legacy
+assert "reviewed scopes changed; reload" in ops and "local policies differ from global policy" in ops
+assert "AwardOperationsPanel" in screen and "AwardContactPanel" in screen
+assert "awardV2Online(\"rc_awards_v2_contact_read\"" in repo
+assert "monthly_awards_v2_operations.sql" in wf
+print("Award operations and legacy privacy source wiring verified")

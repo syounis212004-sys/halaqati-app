@@ -3237,6 +3237,47 @@ class HalaqatiRepository(
         awardV2Write("rc_awards_v2_review", awardV2Scope(month, halaqa, track)
             .put("p_expected", expected).put("p_action", action).put("p_student", student ?: JSONObject.NULL).put("p_reason", reason))
 
+    // Contact details must never enter the offline awards cache.
+    private fun awardV2Online(name: String, args: JSONObject): String {
+        require(online()) { "يلزم اتصال بالإنترنت" }
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val raw = jsonRpc(name, args)
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        return raw
+    }
+
+    fun awardV2MonthReview(month: String, expected: List<Long>? = null, reason: String? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_month_review", JSONObject().put("p_month", month)
+            .put("p_expected", expected?.let { JSONArray(it) } ?: JSONObject.NULL).put("p_reason", reason ?: JSONObject.NULL)))
+
+    fun awardV2NotificationOptions(halaqa: String, guardians: Boolean? = null, teachers: Boolean? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_notifications", JSONObject().put("p_halaqa", halaqa)
+            .put("p_guardians", guardians ?: JSONObject.NULL).put("p_teachers", teachers ?: JSONObject.NULL)))
+
+    fun awardV2Inbox(month: String, halaqa: String, track: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_inbox", awardV2Scope(month, halaqa, track)))
+
+    fun awardV2ContactOptions(student: String, halaqa: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_contact_options", JSONObject().put("p_student", student).put("p_halaqa", halaqa)))
+
+    fun setAwardV2Contact(student: String, halaqa: String, donor: String, allowed: Boolean): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_contact_consent", JSONObject().put("p_student", student).put("p_halaqa", halaqa)
+            .put("p_donor", donor).put("p_allowed", allowed)))
+
+    fun awardV2ContactRead(student: String, halaqa: String, month: String, track: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_contact_read", awardV2Scope(month, halaqa, track).put("p_student", student)))
+
+    fun awardV2CategoryMaps(halaqa: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_category_maps", JSONObject().put("p_halaqa", halaqa)))
+
+    fun mapAwardV2Category(category: String, key: String): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_map_category", JSONObject().put("p_category", category).put("p_key", key)))
+
+    fun awardV2Global(month: String, track: String, expected: Long? = null, action: String = "read"): JSONObject {
+        val args = JSONObject().put("p_month", month).put("p_track", track).put("p_expected", expected ?: JSONObject.NULL).put("p_action", action)
+        return JSONObject(if (action == "read") awardV2Read("rc_awards_v2_global", args) else awardV2Write("rc_awards_v2_global", args))
+    }
+
     fun awardMonths(): List<JSONObject> {
         require(online()) { "يلزم اتصال بالإنترنت" }
         val arr = JSONArray(jsonRpc("rc46_award_months", JSONObject()))
