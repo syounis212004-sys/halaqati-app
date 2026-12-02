@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/v29129-supabase-staging.yml'
       - 'source/migration/manual/Halaqati_v2.91.29_SUPABASE_STAGING.sql'
+      - 'source/migration/manual/Halaqati_v2.91.29_SUPABASE_FINAL.sql'
       - 'source/migration/tests/v29129_catalog_*.sql'
   workflow_dispatch:
 permissions:
@@ -34,6 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/tests/v29129_catalog_fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/tests/v29129_catalog_triggers.sql
           # Match production internal rollover ACL.
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging -c 'REVOKE ALL ON FUNCTION public.rc152_roll_tathbit_months_core() FROM PUBLIC,anon,authenticated'
       - name: Execute exact rollback-only artifact and verify no residue
@@ -49,12 +51,5 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('source/migration/manual/Halaqati_v2.91.29_SUPABASE_STAGING.sql')
-          s=p.read_text()
-          assert s.rstrip().endswith('ROLLBACK;')
-          Path('/tmp/staging-commit.sql').write_text(s.rstrip().removesuffix('ROLLBACK;')+'COMMIT;\n')
-          PY
-          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < /tmp/staging-commit.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/manual/Halaqati_v2.91.29_SUPABASE_FINAL.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/tests/v29129_catalog_smoke.sql
