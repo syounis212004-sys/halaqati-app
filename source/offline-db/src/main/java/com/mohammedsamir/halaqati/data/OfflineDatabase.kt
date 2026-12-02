@@ -189,8 +189,19 @@ interface CacheDao {
     @Query("SELECT substr(jsonValue,:start,65536) FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key LIMIT 1")
     fun nextChunk(owner: String, key: String, start: Int): String?
 
-    @Transaction
+    @Query("SELECT savedAt FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key LIMIT 1")
+    fun savedAt(owner: String, key: String): Long?
+
+    // Small rows need one read, not Room's serialized transaction executor.
     fun get(owner: String, key: String): CacheEntryEntity? {
+        val first = firstChunk(owner, key) ?: return null
+        return if (Character.codePointCount(first.jsonValue, 0, first.jsonValue.length) < 65536) first
+        else getLarge(owner, key)
+    }
+
+    @Transaction
+    fun getLarge(owner: String, key: String): CacheEntryEntity? {
+        // Re-read under one snapshot so a concurrent writer cannot mix versions.
         val first = firstChunk(owner, key) ?: return null
         fun full(part: String) = Character.codePointCount(part, 0, part.length) == 65536
         if (!full(first.jsonValue)) return first

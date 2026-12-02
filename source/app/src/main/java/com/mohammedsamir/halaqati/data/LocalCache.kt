@@ -16,10 +16,16 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
 
     fun get(ownerUserId: String, key: String, maxAge: Duration? = null, now: Instant = Instant.now()): String? {
         if (!isValidScope(ownerUserId, key) || (maxAge?.isNegative == true)) return null
-        val row = db.cache().get(ownerUserId.trim(), key.trim()) ?: return null
+        val row = entry(ownerUserId, key) ?: return null
         if (!isUsable(Instant.ofEpochMilli(row.savedAt), maxAge, now)) return null
         return row.jsonValue
     }
+
+    internal fun entry(ownerUserId: String, key: String): CacheEntryEntity? =
+        if (isValidScope(ownerUserId, key)) db.cache().get(ownerUserId.trim(), key.trim()) else null
+
+    internal fun savedAt(ownerUserId: String, key: String): Long? =
+        if (isValidScope(ownerUserId, key)) db.cache().savedAt(ownerUserId.trim(), key.trim()) else null
 
     /** Atomic local read/modify/write; callers perform no network I/O inside transform. */
     internal fun update(ownerUserId: String, key: String, transform: (String?) -> String?) {

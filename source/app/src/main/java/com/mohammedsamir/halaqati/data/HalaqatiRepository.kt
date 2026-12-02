@@ -113,6 +113,7 @@ private const val CACHE_SESSIONS = "sessions"
 private const val CACHE_PLANS = "plans"
 private const val CACHE_DASHBOARD_RECITATIONS = "dashboard:recitations"
 private const val CACHE_PLAN_RECITATIONS = "plans:recitations"
+private const val CACHE_PLAN_EVIDENCE_REPAIRED = "plan-evidence:nov-dec-2026:v1"
 private const val CACHE_SESSION_RECITATIONS_PREFIX = "session:recitations:"
 private const val CACHE_SESSION_ATTENDANCE_PREFIX = "session:attendance:"
 private const val CACHE_SESSION_NOTES_PREFIX = "session:notes:"
@@ -191,6 +192,7 @@ class HalaqatiRepository(
         // RC18 privacy: never keep role-specific in-memory plan snapshots across an account switch.
         planSnapshotMemoryDate = null
         planSnapshotMemory = emptyList()
+        planEvidenceRefreshedOwner = null
         // Revoke the session on the server and drop this account's downloaded student data from the device.
         // Unsynced work (outbox rows and dirty students) is kept on purpose: it belongs to the same owner id
         // and is uploaded after that user signs in again.
@@ -2161,14 +2163,19 @@ class HalaqatiRepository(
         val ineligible = smartPlanIneligibleHalaqaIds()
         val owner = currentUserId()
         // A server-side repair can change historical associations without changing created_at.
-        val refreshEvidence = online() && owner != null && owner != planEvidenceRefreshedOwner
+        val refreshEvidence = online() && owner != null && owner != planEvidenceRefreshedOwner &&
+            cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
+        val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
+        if (!refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
         if (!forceRefresh && !refreshEvidence && planMemoryValid(today)) {
             if (online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
         }
         val rolled = rollTathbitMonthsOncePerDay(today)
         val students = students(forceRefresh = forceRefresh && !baseInputsFresh).filter { it.halaqaId !in ineligible }
-        val planRows = plans(forceRefresh = refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled).filter { it.halaqaId !in ineligible }
+        val planRows = PerfLog.time("plans: base rows") {
+            plans(forceRefresh = refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled)
+        }.filter { it.halaqaId !in ineligible }
             .map { row ->
                 // Older servers copied the previous month's range at a Quran boundary. Normalize the
                 // read model until the guarded database repair is deployed; never change stored recitations.
@@ -2185,8 +2192,8 @@ class HalaqatiRepository(
                 } else row
             }
         if (students.isEmpty() || planRows.isEmpty()) return emptyList()
-        val phaseRows = planPhases(forceRefresh = forceRefresh || refreshEvidence)
-        val phaseStates = planPhaseStates(forceRefresh = forceRefresh || refreshEvidence)
+        val phaseRows = PerfLog.time("plans: phases") { planPhases(forceRefresh = forceRefresh || refreshEvidence) }
+        val phaseStates = PerfLog.time("plans: states") { planPhaseStates(forceRefresh = forceRefresh || refreshEvidence) }
         val phasesByPlan = phaseRows.groupBy { it.planId }
         val phaseStatesByStudent = phaseStates.groupBy { it.studentId }
 
@@ -2197,7 +2204,9 @@ class HalaqatiRepository(
         // Pull a bounded six-month history, then strictly scope progress to the active plan/phase below.
         val start = enginePlansById.values.minOf { it.startDate }.minusMonths(6).toString()
         val end = maxOf(today, enginePlansById.values.maxOf { it.endDate }).toString()
-        val recitations = planRecitations(start, end, forceRefresh || refreshEvidence, markEvidenceRefresh = refreshEvidence)
+        val recitations = PerfLog.time("plans: recitation evidence") {
+            planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted)
+        }
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
         val recitationsByStudent = recitations.groupBy { it.studentId }
@@ -2470,7 +2479,7 @@ class HalaqatiRepository(
         return null
     }
 
-    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, markEvidenceRefresh: Boolean = false): List<SmartPlanEngine.Recitation> {
+    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, evidenceRefreshStarted: Long = 0L): List<SmartPlanEngine.Recitation> {
         val owner = currentUserId()
         var arr: JSONArray? = null
         if (!forceRefresh && owner != null) {
@@ -2509,7 +2518,15 @@ class HalaqatiRepository(
             }.getOrNull()
             if (arr != null && owner != null) {
                 cache.put(owner, CACHE_PLAN_RECITATIONS, arr.toString())
-                if (markEvidenceRefresh && currentUserId() == owner) planEvidenceRefreshedOwner = owner
+                planRecDeltaAt = System.currentTimeMillis()
+                // The one-time repair is complete only after all input caches were refreshed in this pass.
+                if (evidenceRefreshStarted > 0 && currentUserId() == owner &&
+                    listOf(CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES).all {
+                        (cache.savedAt(owner, it) ?: 0L) >= evidenceRefreshStarted
+                    }) {
+                    cache.put(owner, CACHE_PLAN_EVIDENCE_REPAIRED, "verified")
+                    planEvidenceRefreshedOwner = owner
+                }
             }
         }
         if (arr == null && owner != null) {
@@ -3010,16 +3027,14 @@ class HalaqatiRepository(
             }
         }
         val key = "table:$table:${query.hashCode()}"
-        val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
-        // RC27.18: tables derived from sessions go stale when someone else deletes or edits a session, so online reads of
-        // them are reused for at most 90 seconds; offline the last copy is still served.
-        val fresh = if (table in SESSION_DERIVED_TABLES && online()) {
-            cache.get(owner, key, java.time.Duration.ofSeconds(90))?.let { runCatching { JSONArray(it) }.getOrNull() }
-        } else if (online()) {
-            // RC84: stored copies used to live forever while online, so a deleted halaqa, a re-assigned teacher or a changed
-            // supervisor scope kept showing on that device. Online, a stored copy is now reused for at most 30 minutes.
-            cache.get(owner, key, java.time.Duration.ofMinutes(30))?.let { runCatching { JSONArray(it) }.getOrNull() }
-        } else cached
+        // Read and decode one coherent cache snapshot; use its timestamp for the same freshness policy.
+        val entry = PerfLog.time("table cache: $table") { cache.entry(owner, key) }
+        val cached = entry?.let { runCatching { JSONArray(it.jsonValue) }.getOrNull() }
+        val maxAge = if (online()) {
+            if (table in SESSION_DERIVED_TABLES) java.time.Duration.ofSeconds(90)
+            else java.time.Duration.ofMinutes(30)
+        } else null
+        val fresh = if (entry != null && LocalCache.isUsable(java.time.Instant.ofEpochMilli(entry.savedAt), maxAge)) cached else null
         if (!forceRefresh && fresh != null) {
             if (online()) scheduleSync()
             return fresh
