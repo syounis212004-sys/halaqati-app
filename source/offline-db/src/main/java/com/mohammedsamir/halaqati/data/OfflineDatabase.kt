@@ -183,7 +183,26 @@ data class SyncMetaEntity(
 @Dao
 interface CacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(row: CacheEntryEntity)
-    @Query("SELECT * FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key LIMIT 1") fun get(owner: String, key: String): CacheEntryEntity?
+    // A cached JSON document may exceed Android's CursorWindow; never select the full TEXT cell.
+    @Query("SELECT ownerUserId, cacheKey, substr(jsonValue,1,65536) AS jsonValue, savedAt FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key LIMIT 1")
+    fun firstChunk(owner: String, key: String): CacheEntryEntity?
+    @Query("SELECT substr(jsonValue,:start,65536) FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key LIMIT 1")
+    fun nextChunk(owner: String, key: String, start: Int): String?
+
+    @Transaction
+    fun get(owner: String, key: String): CacheEntryEntity? {
+        val first = firstChunk(owner, key) ?: return null
+        fun full(part: String) = Character.codePointCount(part, 0, part.length) == 65536
+        if (!full(first.jsonValue)) return first
+        val json = StringBuilder(first.jsonValue)
+        var offset = 65537 // SQLite substr offsets count Unicode code points, not UTF-16 units.
+        do {
+            val part = checkNotNull(nextChunk(owner, key, offset)) { "Cache row changed during read" }
+            json.append(part)
+            offset += 65536
+        } while (full(part))
+        return first.copy(jsonValue = json.toString())
+    }
     @Query("DELETE FROM cache_entries WHERE ownerUserId=:owner AND cacheKey LIKE :prefix || '%'") fun invalidate(owner: String, prefix: String)
     @Query("DELETE FROM cache_entries WHERE ownerUserId=:owner") fun clearOwner(owner: String)
 }

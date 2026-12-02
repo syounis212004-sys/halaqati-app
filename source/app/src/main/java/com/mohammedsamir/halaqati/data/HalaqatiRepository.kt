@@ -162,6 +162,7 @@ class HalaqatiRepository(
     @Volatile private var planSnapshotMemoryDate: LocalDate? = null
     @Volatile private var planSnapshotMemoryAt = 0L
     @Volatile private var planRecDeltaAt = 0L
+    @Volatile private var planEvidenceRefreshedOwner: String? = null
     @Volatile private var rankingTailAt = 0L
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
     private fun planMemoryValid(today: LocalDate) =
@@ -2158,13 +2159,16 @@ class HalaqatiRepository(
 
     private fun planSnapshotsImpl(today: LocalDate, forceRefresh: Boolean, baseInputsFresh: Boolean): List<PlanSnapshot> {
         val ineligible = smartPlanIneligibleHalaqaIds()
-        if (!forceRefresh && planMemoryValid(today)) {
+        val owner = currentUserId()
+        // A server-side repair can change historical associations without changing created_at.
+        val refreshEvidence = online() && owner != null && owner != planEvidenceRefreshedOwner
+        if (!forceRefresh && !refreshEvidence && planMemoryValid(today)) {
             if (online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
         }
         val rolled = rollTathbitMonthsOncePerDay(today)
         val students = students(forceRefresh = forceRefresh && !baseInputsFresh).filter { it.halaqaId !in ineligible }
-        val planRows = plans(forceRefresh = (forceRefresh && !baseInputsFresh) || rolled).filter { it.halaqaId !in ineligible }
+        val planRows = plans(forceRefresh = refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled).filter { it.halaqaId !in ineligible }
             .map { row ->
                 // Older servers copied the previous month's range at a Quran boundary. Normalize the
                 // read model until the guarded database repair is deployed; never change stored recitations.
@@ -2181,8 +2185,8 @@ class HalaqatiRepository(
                 } else row
             }
         if (students.isEmpty() || planRows.isEmpty()) return emptyList()
-        val phaseRows = planPhases(forceRefresh = forceRefresh)
-        val phaseStates = planPhaseStates(forceRefresh = forceRefresh)
+        val phaseRows = planPhases(forceRefresh = forceRefresh || refreshEvidence)
+        val phaseStates = planPhaseStates(forceRefresh = forceRefresh || refreshEvidence)
         val phasesByPlan = phaseRows.groupBy { it.planId }
         val phaseStatesByStudent = phaseStates.groupBy { it.studentId }
 
@@ -2193,7 +2197,7 @@ class HalaqatiRepository(
         // Pull a bounded six-month history, then strictly scope progress to the active plan/phase below.
         val start = enginePlansById.values.minOf { it.startDate }.minusMonths(6).toString()
         val end = maxOf(today, enginePlansById.values.maxOf { it.endDate }).toString()
-        val recitations = planRecitations(start, end, forceRefresh)
+        val recitations = planRecitations(start, end, forceRefresh || refreshEvidence, markEvidenceRefresh = refreshEvidence)
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
         val recitationsByStudent = recitations.groupBy { it.studentId }
@@ -2466,7 +2470,7 @@ class HalaqatiRepository(
         return null
     }
 
-    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false): List<SmartPlanEngine.Recitation> {
+    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, markEvidenceRefresh: Boolean = false): List<SmartPlanEngine.Recitation> {
         val owner = currentUserId()
         var arr: JSONArray? = null
         if (!forceRefresh && owner != null) {
@@ -2503,7 +2507,10 @@ class HalaqatiRepository(
                 val query = "$planRecCols&sessions.session_date=gte.$from&sessions.session_date=lte.$to&order=created_at.desc&limit=$PLAN_RECITATION_CEILING"
                 QueryWindowRules.oldestFirst(withAuthRetry { api.select("recitation_entries", query) })
             }.getOrNull()
-            if (arr != null && owner != null) cache.put(owner, CACHE_PLAN_RECITATIONS, arr.toString())
+            if (arr != null && owner != null) {
+                cache.put(owner, CACHE_PLAN_RECITATIONS, arr.toString())
+                if (markEvidenceRefresh && currentUserId() == owner) planEvidenceRefreshedOwner = owner
+            }
         }
         if (arr == null && owner != null) {
             arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
