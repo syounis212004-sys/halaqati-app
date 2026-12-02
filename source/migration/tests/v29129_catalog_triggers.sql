@@ -549,6 +549,19 @@ CREATE OR REPLACE FUNCTION public.touch_notification_updated_at()
  LANGUAGE plpgsql
  SET search_path TO 'public'
 AS $function$ begin new.updated_at=now(); return new; end; $function$;
+CREATE SCHEMA halaqati_repair_private;
+CREATE OR REPLACE FUNCTION halaqati_repair_private.guard_plan_program_scope()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+BEGIN
+ IF EXISTS (SELECT 1 FROM public.halaqas h WHERE h.id=NEW.halaqa_id AND coalesce(h.halaqa_type,'regular')<>'regular') THEN
+   RAISE EXCEPTION 'خطط الحفظ غير متاحة لهذا البرنامج في الإصدار الحالي' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $function$;
 CREATE TRIGGER trg_certificates_protect_issued BEFORE UPDATE ON public.certificates FOR EACH ROW EXECUTE FUNCTION rc121_protect_issued_certificate();
 CREATE TRIGGER trg_certificates_touch BEFORE UPDATE ON public.certificates FOR EACH ROW EXECUTE FUNCTION rc121_touch_updated_at();
 CREATE TRIGGER notifications_touch_updated_at BEFORE UPDATE ON public.notifications FOR EACH ROW EXECUTE FUNCTION touch_notification_updated_at();
