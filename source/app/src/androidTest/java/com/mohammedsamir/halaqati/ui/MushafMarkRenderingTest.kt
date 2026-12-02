@@ -2,6 +2,14 @@ package com.mohammedsamir.halaqati.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import androidx.annotation.RequiresApi
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -10,8 +18,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.onNodeWithText
@@ -39,6 +45,7 @@ import java.io.File
 import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
+@RequiresApi(26)
 class MushafMarkRenderingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -50,6 +57,7 @@ class MushafMarkRenderingTest {
     @Test fun marksFollowEditingAndPageLifecycle() =
         checkMarks(ThemeMode.LIGHT, MushafEngine.MarkType.Mistake, exerciseEditing = true)
 
+    @RequiresApi(26)
     private fun checkMarks(initialTheme: ThemeMode, type: MushafEngine.MarkType, exerciseEditing: Boolean = false) {
         val page = 300
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -83,7 +91,26 @@ class MushafMarkRenderingTest {
             .maxBy { it.value.width() }
         val center = Offset(box.centerX(), box.centerY())
         fun pixels(label: String? = null): PixelMap {
-            val bitmap = node.captureToImage().asAndroidBitmap()
+            // Copy the already-rendered window; do not trigger Compose layout/draw from the test thread.
+            compose.waitForIdle()
+            val semantics = node.fetchSemanticsNode()
+            val activity = compose.activity
+            val copied = CountDownLatch(1)
+            var result = PixelCopy.ERROR_UNKNOWN
+            val bitmap = compose.runOnIdle {
+                val bounds = semantics.boundsInWindow
+                val rect = Rect(bounds.left.roundToInt(), bounds.top.roundToInt(),
+                    bounds.right.roundToInt(), bounds.bottom.roundToInt())
+                check(rect.width() > 0 && rect.height() > 0) { "Mushaf page has no visible bounds" }
+                Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888).also { target ->
+                    PixelCopy.request(activity.window, rect, target, { code ->
+                        result = code
+                        copied.countDown()
+                    }, Handler(Looper.getMainLooper()))
+                }
+            }
+            assertTrue("Mushaf window capture timed out", copied.await(10, TimeUnit.SECONDS))
+            assertEquals("Mushaf window capture failed", PixelCopy.SUCCESS, result)
             if (label != null) {
                 val dir = File(app.cacheDir, "mushaf-mark-regression").apply { mkdirs() }
                 File(dir, "$initialTheme-$type-$label.png").outputStream().use {

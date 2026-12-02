@@ -722,6 +722,20 @@ jobs:
           SUPABASE_URL: https://staging.invalid
           SUPABASE_PUBLISHABLE_KEY: offline-fixture
         run: gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Provision and verify emulator system image
+        run: |
+          set -euo pipefail
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          for attempt in 1 2 3; do
+            if sdkmanager --install 'system-images;android-35;google_apis;x86_64' && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then
+              exit 0
+            fi
+            echo "::warning::System image installation attempt $attempt failed; removing incomplete runner-local image"
+            rm -rf "$image_dir"
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 10))"; fi
+          done
+          echo "::error::Unable to install a complete emulator system image"
+          exit 1
       - name: Run real renderer and navigation instrumentation
         uses: reactivecircus/android-emulator-runner@v2
         env:
