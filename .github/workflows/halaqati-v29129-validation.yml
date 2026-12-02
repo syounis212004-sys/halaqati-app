@@ -705,7 +705,9 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          # Only the repeatedly disconnected renderer suite changes backend.
+          # swangle is the supported SwiftShader/ANGLE mode on emulator 37.
+          emulator-options: -no-window -gpu ${{ matrix.suite == 'onboarding_mushaf' && 'swangle' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
           script: bash source/scripts/run-phase4-device-tests.sh ${{ matrix.suite }} '${{ matrix.classes }}'
       - name: Collect emulator host diagnostics
         if: always()

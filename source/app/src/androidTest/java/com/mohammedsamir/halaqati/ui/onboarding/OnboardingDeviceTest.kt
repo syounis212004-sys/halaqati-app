@@ -91,6 +91,7 @@ class OnboardingDeviceTest {
     }
 
     private fun openAndVerify(label: String, tilawah: Boolean) {
+        android.util.Log.i("MushafDeviceTest", "opening $label")
         compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         try {
             compose.waitUntil(30_000) {
@@ -100,6 +101,7 @@ class OnboardingDeviceTest {
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             throw AssertionError("Failed to render $label: " + compose.onAllNodes(isRoot()).fetchSemanticsNodes().joinToString("\n"), e)
         }
+        android.util.Log.i("MushafDeviceTest", "renderer ready $label")
         compose.onNodeWithContentDescription("صفحة ١").assertIsDisplayed()
         compose.onNodeWithText("تعذّر رسم الصفحة").assertDoesNotExist()
         compose.onNodeWithText("تعذّر عرض صفحة ١.").assertDoesNotExist()
@@ -140,8 +142,10 @@ class OnboardingDeviceTest {
             compose.onNodeWithText("إعادة").performClick()
             compose.onNodeWithText("كلمة · 0").assertIsDisplayed()
         } else compose.onNodeWithContentDescription("تلقين، العدد 0").assertIsDisplayed()
+        android.util.Log.i("MushafDeviceTest", "closing $label")
         compose.onNodeWithContentDescription("إغلاق المصحف").performClick()
         compose.onNodeWithText("التسميع والتلاوة والتجويد").assertExists()
         compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        android.util.Log.i("MushafDeviceTest", "returned from $label")
     }
 }
