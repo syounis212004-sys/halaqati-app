@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -79,14 +80,20 @@ class PhaseFiveMotionAccessibilityTest {
         val reduced = mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            remember { HalaqatiEnterClock.screenOpened() }
+            val opened = remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                HalaqatiEnterClock.screenOpened()
+                opened.value = true
+            }
             CompositionLocalProvider(LocalReducedMotion provides reduced.value) {
                 Box(Modifier.size(80.dp).background(Color.White).testTag("canvas")) {
-                    Box(Modifier.size(40.dp).halaqatiEnter().background(Color.Black))
+                    if (opened.value) {
+                        Box(Modifier.size(40.dp).halaqatiEnter().background(Color.Black))
+                    }
                 }
             }
         }
-        compose.mainClock.advanceTimeBy(32)
+        compose.mainClock.advanceTimeBy(64)
         compose.runOnUiThread { reduced.value = true }
         compose.mainClock.advanceTimeBy(32)
         compose.mainClock.autoAdvance = true

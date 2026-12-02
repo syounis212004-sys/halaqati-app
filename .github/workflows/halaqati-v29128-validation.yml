@@ -578,10 +578,24 @@ jobs:
           if-no-files-found: warn
 
   device:
-    name: Android emulator — real onboarding and Mushaf regression
+    name: Android emulator — real onboarding and Mushaf regression (${{ matrix.suite }})
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: core_device
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#roleSelectionAndAuthButtons,com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#replayAndAuthFromClosingPage,com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#guidedTeacherUsesOriginalSessionAndStudentCards'
+          - suite: onboarding_roles
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#allFiveRolesCanBeSelectedAndChanged'
+          - suite: onboarding_mushaf
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#realMushafOpensOfflineDemoWithoutBookmarks'
+          - suite: mushaf_marks
+            classes: 'com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest'
+          - suite: design_device
+            classes: 'com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest,com.mohammedsamir.halaqati.ui.PhaseFiveMotionAccessibilityTest'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -631,7 +645,6 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY: offline-fixture
         run: gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Run real renderer and navigation instrumentation
-        id: core_device
         uses: reactivecircus/android-emulator-runner@v2
         env:
           SUPABASE_URL: https://staging.invalid
@@ -642,21 +655,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
-          script: bash source/scripts/run-phase4-device-tests.sh core_device com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest
-      - name: Run Phase 4 design and report instrumentation on a fresh emulator
-        id: design_device
-        if: ${{ !cancelled() && (steps.core_device.outcome == 'success' || steps.core_device.outcome == 'failure') }}
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          SUPABASE_URL: https://staging.invalid
-          SUPABASE_PUBLISHABLE_KEY: offline-fixture
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
-          script: bash source/scripts/run-phase4-device-tests.sh design_device com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest,com.mohammedsamir.halaqati.ui.PhaseFiveMotionAccessibilityTest
+          script: bash source/scripts/run-phase4-device-tests.sh ${{ matrix.suite }} '${{ matrix.classes }}'
       - name: Collect emulator host diagnostics
         if: always()
         run: |
@@ -670,7 +669,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: onboarding-v29128-device
+          name: onboarding-v29128-device-${{ matrix.suite }}
           path: |
             ${{ runner.temp }}/phase4-device/
             source/app/build/outputs/androidTest-results/
