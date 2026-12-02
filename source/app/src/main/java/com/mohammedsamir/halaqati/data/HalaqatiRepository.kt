@@ -5644,17 +5644,52 @@ class HalaqatiRepository(
         return BackupSummary(tablesJson.length(), totalRows, failed, skipped)
     }
 
-    fun studentPlanMonthHistory(studentId: String): JSONArray {
+    data class PlanMonthHistoryResult(
+        val rows: JSONArray?,
+        val fresh: Boolean,
+        val verifiedAt: String? = null,
+        val notice: String? = null,
+    )
+
+    fun studentPlanMonthHistoryResult(studentId: String): PlanMonthHistoryResult {
         require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
-        val owner = currentUserId() ?: return JSONArray()
+        val owner = currentUserId() ?: return PlanMonthHistoryResult(null, false, notice = "يلزم تسجيل الدخول لعرض الأرشيف")
         val key = "guardian:plan-history:$studentId"
         val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
-        if (!online()) return cached ?: JSONArray()
-        return runCatching {
-            JSONArray(withAuthRetry { api.rpc("student_plan_month_history", JSONObject().put("p_student_id", studentId)) })
-        }.onSuccess { cache.put(owner, key, it.toString()) }
-            .getOrElse { cached ?: JSONArray() }
+        val verifiedAt = cache.get(owner, "$key:verified-at", null)
+        fun unavailable(notice: String, allowCache: Boolean): PlanMonthHistoryResult {
+            val rows = cached.takeIf { allowCache && currentUserId() == owner }
+            return PlanMonthHistoryResult(rows, false, verifiedAt.takeIf { rows != null }, notice)
+        }
+        if (!online()) return unavailable(
+            if (cached == null) "الأرشيف غير متاح دون اتصال" else "عرض نسخة محفوظة محليًا؛ لم يتم التحقق من الخادم",
+            true,
+        )
+        return try {
+            val rows = JSONArray(withAuthRetry { api.rpc("student_plan_month_history", JSONObject().put("p_student_id", studentId)) })
+            if (currentUserId() != owner) return PlanMonthHistoryResult(null, false, notice = "تغيّر الحساب النشط")
+            val now = ZonedDateTime.now(ZoneId.of("Asia/Gaza")).toString()
+            cache.put(owner, key, rows.toString())
+            cache.put(owner, "$key:verified-at", now)
+            PlanMonthHistoryResult(rows, true, now)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val temporary = when (e) {
+                is SupabaseException -> e.status in 500..599 || e.status == 408 || e.status == 429
+                is IOException -> true
+                else -> false
+            }
+            unavailable(
+                if (temporary && cached != null) "تعذرت المزامنة؛ تُعرض آخر نسخة محفوظة محليًا" else "تعذر التحقق من أرشيف الخطط. أعد المحاولة.",
+                temporary,
+            )
+        }
     }
+
+    // Preserve the existing caller contract; screens that display sync state use the typed result.
+    fun studentPlanMonthHistory(studentId: String): JSONArray =
+        studentPlanMonthHistoryResult(studentId).rows ?: JSONArray()
 
     /** RC18 evidence-backed badges. The RPC recomputes current eligibility idempotently. */
     fun studentAchievementBadges(studentId: String, month: LocalDate = LocalDate.now().withDayOfMonth(1)): JSONArray {
