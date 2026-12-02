@@ -61,4 +61,21 @@ class SmartPlanMonthIsolationTest {
         )
         assertEquals(0.0, p.completed, 0.0001)
     }
+
+    @Test fun sameParentPlanDoesNotMixHifzAndSard() {
+        val day = LocalDate.parse("2026-10-02")
+        val hifz = SmartPlanEngine.Recitation("h", "s", "new_hifz", day, pagesCount = 2.0, evaluation = "excellent", taggedPlanId = plan.id)
+        val sard = SmartPlanEngine.Recitation("r", "s", "sard", day, pagesCount = 3.0, evaluation = "excellent", taggedPlanId = plan.id)
+        assertEquals(2.0, SmartPlanEngine.calculateProgress(plan, "s", listOf(hifz,sard), today = day).completed, 0.001)
+        assertEquals(3.0, SmartPlanEngine.calculateProgress(plan.copy(planType = "sard"), "s", listOf(hifz,sard), today = day).completed, 0.001)
+    }
+
+    @Test fun monthlyEvidenceDatesDoNotChangePhaseSchedule() {
+        val monthEnd = LocalDate.parse("2026-10-31")
+        val p = plan.copy(evidenceStartDate = plan.startDate, evidenceEndDate = monthEnd)
+        val late = SmartPlanEngine.Recitation("late", "s", "new_hifz", monthEnd, pagesCount = 2.0, evaluation = "excellent", taggedPlanId = plan.id)
+        val old = late.copy(id = "old", date = plan.startDate.minusDays(1), pagesCount = 10.0)
+        assertEquals(2.0, SmartPlanEngine.recordedPages(p, "s", listOf(late, old)), 0.001)
+        assertEquals(plan.endDate, SmartPlanEngine.planDates(p).last())
+    }
 }
