@@ -56,3 +56,43 @@ begin
  if (select count(*) from public.certificates)<>1 or (select count(*) from public.certificate_revisions)<>1 then raise exception 'duplicate official record'; end if;
  if has_function_privilege('authenticated','public.rc152_roll_tathbit_months_core()','EXECUTE') then raise exception 'rollover ACL differs from production'; end if;
 end $verify$;
+
+-- Actual legacy wrappers against approved synthetic historical rows.
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000001',false);
+insert into public.profiles(id,role,approval_status) values
+('00000000-0000-4000-8000-000000000003','observer','approved'),
+('00000000-0000-4000-8000-000000000004','observer','approved');
+insert into public.donor_halaqas(donor_id,halaqa_id) values ('00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000011');
+update public.students set guardian_phone='synthetic-private',donor_contact_allowed=true where id='00000000-0000-4000-8000-000000000021';
+insert into public.monthly_award_months(month,status,approved_by,approved_at) values ((date_trunc('month',current_date)-interval '3 months')::date,'approved','00000000-0000-4000-8000-000000000001',now());
+insert into public.monthly_awards(month,scope,halaqa_id,student_id,track,rank,eligible,total_score)
+values ((date_trunc('month',current_date)-interval '3 months')::date,'halaqa','00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000021','general_hifz',1,true,98);
+set role authenticated;
+do $legacy_admin$
+declare m date:=(date_trunc('month',current_date)-interval '3 months')::date; payload jsonb;
+begin
+ payload:=public.rc46_admin_awards(m,'halaqa');
+ if payload#>>'{groups,0,winners,0,score}' is distinct from '98' then raise exception 'legacy approved row missing %',payload; end if;
+ if payload#>'{groups,0,winners,0,phone}' is distinct from 'null'::jsonb then raise exception 'legacy phone disclosure'; end if;
+ begin perform public.rc46_exclude_award(m,'00000000-0000-4000-8000-000000000021','fixture reason'); raise exception 'historical exclusion bypass'; exception when object_not_in_prerequisite_state then null; end;
+end $legacy_admin$;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000003',false);
+do $legacy_donor$
+declare m date:=(date_trunc('month',current_date)-interval '3 months')::date; payload jsonb;
+begin
+ payload:=public.rc46_donor_awards(m,'halaqa');
+ if payload#>>'{groups,0,winners,0,score}' is distinct from '98' or payload#>'{groups,0,winners,0,phone}' is distinct from 'null'::jsonb then raise exception 'legacy scoped donor failure %',payload; end if;
+end $legacy_donor$;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000004',false);
+do $legacy_unassigned$
+declare m date:=(date_trunc('month',current_date)-interval '3 months')::date;
+begin
+ if public.rc46_donor_awards(m,'halaqa')->'groups' is distinct from '[]'::jsonb then raise exception 'unassigned legacy donor access'; end if;
+end $legacy_unassigned$;
+reset role;
+do $immutable$
+begin
+ if (select total_score from public.monthly_awards limit 1)<>98 then raise exception 'historical result mutated'; end if;
+ begin update public.certificates set title='illegal revision' where status='issued'; raise exception 'issued certificate mutable' using errcode='XX000'; exception when raise_exception then null; end;
+ raise notice 'LEGACY_SCOPE_AND_IMMUTABILITY_PASS';
+end $immutable$;
