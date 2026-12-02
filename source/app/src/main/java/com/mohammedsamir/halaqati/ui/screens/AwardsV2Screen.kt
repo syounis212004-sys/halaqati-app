@@ -103,7 +103,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var track by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("track", "general_hifz").orEmpty()) }
     var category by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("category", "").orEmpty()) }
     var query by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("query", "").orEmpty()) }
-    var tab by rememberSaveable(profile.id) { mutableIntStateOf(prefs.getInt("tab", 0).coerceIn(0,3)) }
+    var tab by rememberSaveable(profile.id) { mutableIntStateOf(prefs.getInt("tab", 0).coerceIn(0,4)) }
     var revision by remember(profile.id) { mutableIntStateOf(0) }
     var scopes by remember(profile.id) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var contextLoading by remember(profile.id) { mutableStateOf(true) }
@@ -159,9 +159,12 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val categories = rows.associate { nullableText(it, "category_id") to nullableText(it, "category_name").ifBlank { "غير مصنف" } }
     LaunchedEffect(snapshot, category) { if (snapshot != null && category.isNotBlank() && category !in categories) category = "" }
     val filtered = rows.filter { (category.isBlank() || nullableText(it, "category_id") == category) && it.optString("name").contains(query.trim(), ignoreCase = true) }
+    val incompleteCount = rows.count { it.optJSONObject("grade")?.optString("state") == "incomplete" }
+    var eligibilityFilter by remember(profile.id, month, halaqa, track) { mutableStateOf("all") }
     val currentRun = nullableLong(snapshot, "run_id")
     val status = snapshot?.optString("status").orEmpty()
     val writable = online && !busy && !loading && !contextLoading && selected != null && snapshot != null
+    val approvalReady = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now() && rows.isNotEmpty() && incompleteCount == 0
     com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(dirty = false, saving = busy)
     val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
         val data = exportData
@@ -207,7 +210,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         }
     }
     fun perform(action: String, student: String? = null, explanation: String? = null) {
-        if (!writable) return
+        if (!writable || (action == "approve" && !approvalReady)) return
         val m = month; val h = halaqa; val t = track; val expected = currentRun
         busy = true
         scope.launch {
@@ -224,7 +227,6 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "التكريم الشهري", pending = pending, onRefresh = { if (!busy) changeSelection { revision++; onRefresh() } })
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { StateNotice("نتائج الشهر المحدد · النتائج التاريخية المعتمدة محفوظة", "info") }
             if (!online) item { StateNotice("آخر نسخة محلية مصرح بها سابقًا. التعديلات تحتاج الإنترنت.", "warning") }
             message?.let { item { StateNotice(it, "info") } }
             contextError?.let { item { StateNotice(it, "warning") } }
@@ -248,27 +250,29 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                         items(allowedTracks) { value -> ProFilterChip(track == value, { if (!busy) changeSelection { track = value; category = "" } }, trackLabel(value)) }
                     }
                 }
-                item { SegmentedTabs(listOf("الملخص","الترتيب","الأهلية","الإعدادات"), tab, { next -> changeSelection { tab = next } }) }
-                if (admin) item {
+                item {
+                    SegmentedTabs(listOf("الملخص","الترتيب","الأهلية","الإعدادات","الإدارة"), tab, { next -> changeSelection { tab = next } })
+                }
+                if (admin && tab == 0) item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = writable, onClick = {
                             if (status == "approved") { review = ReviewRequest("reopen"); reason = "" } else perform("compute")
                         }) { Text(if (status == "approved") "إعادة فتح" else "حساب النتائج") }
-                        Button(enabled = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now(), onClick = {
+                        Button(enabled = approvalReady, onClick = {
                             review = ReviewRequest("approve"); reason = ""
                         }) { Text("اعتماد النطاق") }
                     }
                 }
-                if (tab == 0 && selected != null) item {
+                if (tab == 4 && selected != null) item {
                     AwardOperationsPanel(month, halaqa, track, admin, online, busy, onChanged = { revision++ })
                 }
-                if (loading && tab != 3) item { LoadingSkeleton(rows = 3) }
-                if (!loading && status == "unavailable" && tab != 3) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
+                if (loading && tab in 0..2) item { LoadingSkeleton(rows = 3) }
+                if (!loading && status == "unavailable" && tab in 0..2) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
                 if (tab == 3 && selected != null) item {
                     if (admin) AwardPolicyEditor(profile, halaqa, track, revision, online, busy, onSaved = { message = "حُفظت نسخة المعايير. أعد الحساب لتطبيقها على المسودة."; revision++ })
                     else Text("لا تملك صلاحية تعديل المعايير.")
                 }
-                if (!loading && snapshot != null && status != "unavailable" && tab != 3) {
+                if (!loading && snapshot != null && status != "unavailable" && tab in 0..2) {
                     item { Text(if (status == "approved") "نتائج معتمدة" else "مسودة · نتائج أولية", fontWeight = FontWeight.Bold) }
                     if (tab == 0) {
                         item {
@@ -277,7 +281,11 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                     Text("الطلاب الظاهرون: ${rows.size}")
                                     Text("المؤهلون: ${rows.count { it.optJSONObject("grade")?.optString("state") == "eligible" }}")
                                     Text("المكرّمون: ${rows.count { it.optBoolean("winner") }}")
-                                    if (admin || staff) Text("البيانات الناقصة: ${rows.count { it.optJSONObject("grade")?.optString("state") == "incomplete" }}")
+                                    if (admin || staff) {
+                                        Text("البيانات الناقصة: $incompleteCount")
+                                        Text("المستبعدون: ${rows.count { it.optJSONObject("grade")?.optString("state") == "excluded" }}")
+                                        if (incompleteCount > 0 && status == "draft") StateNotice("راجع البيانات الناقصة في تبويب الأهلية قبل الاعتماد.", "warning")
+                                    }
                                 }
                             }
                         }
@@ -305,26 +313,33 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                 }
                             }
                         }
+                        if (tab == 2) item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf("all" to "الجميع", "eligible" to "مؤهل", "ineligible" to "غير مستوفٍ", "incomplete" to "بيانات ناقصة", "excluded" to "مستبعد")) { (key, label) ->
+                                    ProFilterChip(eligibilityFilter == key, { eligibilityFilter = key }, label)
+                                }
+                            }
+                        }
                         if (tab == 1) {
                             val groups = filtered.filter { it.optBoolean("winner") && it.optInt("rank") in 1..3 }.groupBy { nullableText(it, "category_id") }
                             items(groups.values.toList()) { group ->
                                 Card(Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(nullableText(group.first(), "category_name").ifBlank { "غير مصنف" }, fontWeight = FontWeight.Bold)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            group.sortedBy { it.optInt("rank") }.forEach { row ->
-                                                Column(Modifier.weight(1f).clickable { detail = row }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                                    Text(medalLabel(row.optInt("rank")), color = medalColor(row.optInt("rank")), style = MaterialTheme.typography.titleLarge)
-                                                    Text(row.optString("name"), style = MaterialTheme.typography.bodySmall)
-                                                    Text(awardNum(row.optJSONObject("grade")?.optDouble("score") ?: Double.NaN))
-                                                }
+                                        group.sortedBy { it.optInt("rank") }.forEach { row ->
+                                            Row(Modifier.fillMaxWidth().clickable { detail = row }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Text("المركز ${row.optInt("rank")}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                                                Text(row.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                                Text(awardNum(row.optJSONObject("grade")?.optDouble("score") ?: Double.NaN))
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        items(filtered) { row ->
+                        val visibleRows = if (tab == 2 && eligibilityFilter != "all") filtered.filter { it.optJSONObject("grade")?.optString("state") == eligibilityFilter } else filtered
+                        if (visibleRows.isEmpty()) item { Text("لا توجد نتائج مطابقة لهذا الاختيار.") }
+                        items(visibleRows) { row ->
                             val g = row.optJSONObject("grade") ?: JSONObject()
                             Card(Modifier.fillMaxWidth().clickable { detail = row }) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -368,10 +383,13 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         })
     }
     review?.let { req ->
-        HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text("تأكيد العملية") }, text = {
-            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("السبب") }, modifier = Modifier.fillMaxWidth())
+        HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text(if (req.action == "approve") "اعتماد نتائج الشهر" else "تأكيد العملية") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (req.action == "approve") Text("${awardMonthLabel(month)} · ${rows.size} طالبًا · ${rows.count { it.optBoolean("winner") }} مكرّمًا")
+                OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("السبب") }, modifier = Modifier.fillMaxWidth())
+            }
         }, confirmButton = {
-            TextButton(enabled = writable && reason.trim().length in 3..1000, onClick = {
+            TextButton(enabled = writable && (req.action != "approve" || approvalReady) && reason.trim().length in 3..1000, onClick = {
                 review = null; perform(req.action, req.student, reason.trim())
             }) { Text("تأكيد") }
         }, dismissButton = { TextButton(onClick = { review = null }) { Text("إلغاء") } })
