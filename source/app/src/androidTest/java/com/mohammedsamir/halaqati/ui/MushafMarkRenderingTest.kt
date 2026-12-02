@@ -6,7 +6,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
-import androidx.annotation.RequiresApi
+import androidx.test.filters.SdkSuppress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -45,7 +45,7 @@ import java.io.File
 import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
-@RequiresApi(26)
+@SdkSuppress(minSdkVersion = 26)
 class MushafMarkRenderingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -57,7 +57,6 @@ class MushafMarkRenderingTest {
     @Test fun marksFollowEditingAndPageLifecycle() =
         checkMarks(ThemeMode.LIGHT, MushafEngine.MarkType.Mistake, exerciseEditing = true)
 
-    @RequiresApi(26)
     private fun checkMarks(initialTheme: ThemeMode, type: MushafEngine.MarkType, exerciseEditing: Boolean = false) {
         val page = 300
         val app = ApplicationProvider.getApplicationContext<Application>()
