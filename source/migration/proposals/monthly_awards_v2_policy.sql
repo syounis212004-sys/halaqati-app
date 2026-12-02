@@ -86,18 +86,24 @@ begin
  'score',case when cardinality(missing)=0 then round(total,2) end,'missing',to_jsonb(missing),'unmet',to_jsonb(unmet),'breakdown',breakdown);
 end $$;
 
-create function halaqati_awards_private.policy_for(p_halaqa uuid,p_track text) returns jsonb
+create function halaqati_awards_private.policy_lookup(p_halaqa uuid,p_track text) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare local_row halaqati_awards_private.policies%rowtype; global_row halaqati_awards_private.policies%rowtype;
 begin
  if p_track not in ('general_hifz','tathbit','program','improvement','attendance','behavior') or p_track is null then raise exception 'invalid track' using errcode='22023'; end if;
- if not halaqati_awards_private.admin_scope(p_halaqa) then raise exception 'not allowed' using errcode='42501'; end if;
  select * into local_row from halaqati_awards_private.policies where halaqa_id is not distinct from p_halaqa and track=p_track order by version desc limit 1;
  if found then return jsonb_build_object('source',case when p_halaqa is null then 'global' else 'halaqa' end,'policy',local_row.policy,'version',local_row.version,'local_version',local_row.version); end if;
  select * into global_row from halaqati_awards_private.policies where halaqa_id is null and track=p_track order by version desc limit 1;
  if found then return jsonb_build_object('source','global','policy',global_row.policy,'version',global_row.version,'local_version',null); end if;
  return jsonb_build_object('source','default','version',null,'local_version',null,'policy',case when p_track='general_hifz' then
  '{"weights":{"hifz":40,"sard":30,"attendance":10,"behavior":10,"quality":10},"minimums":{"hifz":90,"sard":100},"max_absences":2,"winner_count":3,"certificate_count":1}'::jsonb end);
+end $$;
+
+create function halaqati_awards_private.policy_for(p_halaqa uuid,p_track text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if not halaqati_awards_private.admin_scope(p_halaqa) then raise exception 'not allowed' using errcode='42501'; end if;
+ return halaqati_awards_private.policy_lookup(p_halaqa,p_track);
 end $$;
 
 create function halaqati_awards_private.save_policy(p_halaqa uuid,p_track text,p_policy jsonb,p_expected bigint) returns jsonb

@@ -93,3 +93,64 @@ begin
  update public.recitation_entries set selection_data='{"qcf_line_keys":["bad"]}' where id='00000000-0000-4000-8000-000000000074';
  if halaqati_awards_private.frozen_phase_percent('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000011',date_trunc('month',current_date)::date,'sard') is not null then raise exception 'invalid evidence converted to a score'; end if;
 end $lines$;
+
+-- Final isolated fixture: comparable improvement, scheduler ACL/idempotency,
+-- and official certificate identity. RC24 fixture is a stub, not the real server.
+\ir ../proposals/monthly_awards_v2_scheduler.sql
+alter table public.halaqas add column center_id uuid;
+create table public.centers(id uuid primary key,name text);
+create table public.certificates(id uuid primary key default gen_random_uuid(), student_id uuid,halaqa_id uuid,certificate_type text,title text,issue_date date,status text,series_key text,snapshot jsonb,created_by uuid,certificate_number text,current_revision_id uuid);
+create table public.certificate_revisions(id uuid primary key default gen_random_uuid(),certificate_id uuid,revision_no int,render_snapshot jsonb,content_hash text);
+create function public.rc24_issue_certificate(p_certificate_id uuid,p_series_key text,p_issue_date date,p_render_snapshot jsonb) returns jsonb
+language plpgsql as $$
+declare v uuid;
+begin
+ insert into public.certificate_revisions(certificate_id,revision_no,render_snapshot,content_hash)
+ values(p_certificate_id,1,p_render_snapshot||jsonb_build_object('official_number','fixture-number'),'fixture-hash') returning id into v;
+ update public.certificates set status='issued',certificate_number='fixture-number',current_revision_id=v where id=p_certificate_id;
+ return jsonb_build_object('id',p_certificate_id);
+end $$;
+\ir ../proposals/monthly_awards_v2_certificates.sql
+-- Use an isolated current base result under exactly the previous policy.
+do $baseline$
+declare old_run halaqati_awards_private.runs%rowtype; n bigint;
+begin
+ select * into old_run from halaqati_awards_private.runs where month=(date_trunc('month',current_date)-interval '1 month')::date and track='general_hifz' and status='approved' order by id desc limit 1;
+ insert into halaqati_awards_private.runs(month,halaqa_id,track,policy_version,policy,computed_by)
+ values(date_trunc('month',current_date)::date,old_run.halaqa_id,old_run.track,old_run.policy_version,old_run.policy,old_run.computed_by) returning id into n;
+ insert into halaqati_awards_private.results(run_id,student_id,name,category_id,category_name,metrics,absences,grade)
+ select n,student_id,name,category_id,category_name,metrics,absences,grade||'{"score":100}' from halaqati_awards_private.results where run_id=old_run.id and student_id='00000000-0000-4000-8000-000000000021';
+ if (halaqati_awards_private.improvement_metrics('00000000-0000-4000-8000-000000000021',old_run.halaqa_id,date_trunc('month',current_date)::date)->>'improvement')::numeric is distinct from 4 then raise exception 'comparable improvement failed'; end if;
+ if halaqati_awards_private.improvement_metrics('00000000-0000-4000-8000-000000000022',old_run.halaqa_id,date_trunc('month',current_date)::date)->'improvement'<>'null'::jsonb then raise exception 'missing baseline invented'; end if;
+end $baseline$;
+set role authenticated;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000001',false);
+do $owner_final$
+declare h uuid:='00000000-0000-4000-8000-000000000011'; m date:=(date_trunc('month',current_date)-interval '1 month')::date;
+ r bigint; first jsonb; second jsonb; cfg jsonb;
+begin
+ r:=(public.rc_awards_v2_snapshot(m,h,'general_hifz')->>'run_id')::bigint;
+ first:=public.rc_awards_v2_issue_certificate(r,'00000000-0000-4000-8000-000000000021');
+ second:=public.rc_awards_v2_issue_certificate(r,'00000000-0000-4000-8000-000000000021');
+ if first->'record'->>'id' is distinct from second->'record'->>'id' or first->'record'->>'certificate_number'<>'fixture-number' then raise exception 'certificate duplicate'; end if;
+ begin perform public.rc_awards_v2_issue_certificate(r,'00000000-0000-4000-8000-000000000022'); raise exception 'ineligible certificate'; exception when insufficient_privilege then null; end;
+ cfg:='{"weights":{"attendance":100},"minimums":{},"max_absences":2,"winner_count":3,"certificate_count":0}';
+ perform public.rc_save_award_policy_v2(h,'attendance',cfg,null);
+ perform public.rc_awards_v2_scheduler(true,m);
+end $owner_final$;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000005',false);
+do $denied$
+begin
+ begin perform public.rc_awards_v2_scheduler(true,date_trunc('month',current_date)::date); raise exception 'guardian enabled scheduler'; exception when insufficient_privilege then null; end;
+ begin perform public.rc_awards_v2_issue_certificate(1,'00000000-0000-4000-8000-000000000021'); raise exception 'guardian issued certificate'; exception when insufficient_privilege then null; end;
+end $denied$;
+reset role;
+do $scheduled$
+declare p jsonb; q jsonb;
+begin
+ p:=halaqati_awards_private.compute_previous_month(current_date);
+ q:=halaqati_awards_private.compute_previous_month(current_date);
+ if (p->>'computed')::int<>1 or (q->>'computed')::int<>0 or jsonb_array_length(p->'errors')<>0 then raise exception 'scheduler not idempotent: % %',p,q; end if;
+ if (select count(*) from public.certificates)<>1 or (select count(*) from public.certificate_revisions)<>1 then raise exception 'duplicate official records'; end if;
+ if has_function_privilege('authenticated','halaqati_awards_private.compute_previous_month(date)','EXECUTE') or has_function_privilege('authenticated','halaqati_awards_private.compute_core(date,uuid,text,bigint,text,uuid)','EXECUTE') or has_function_privilege('authenticated','halaqati_awards_private.policy_lookup(uuid,text)','EXECUTE') or has_function_privilege('anon','public.rc_awards_v2_issue_certificate(bigint,uuid)','EXECUTE') then raise exception 'worker or certificate ACL'; end if;
+end $scheduled$;

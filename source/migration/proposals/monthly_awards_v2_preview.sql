@@ -6,7 +6,7 @@ create table halaqati_awards_private.runs(
  id bigint generated always as identity primary key,
  month date not null check(month=date_trunc('month',month)::date),
  halaqa_id uuid not null references public.halaqas(id) on delete restrict,
- track text not null check(track in ('general_hifz','tathbit','program','attendance','behavior')),
+ track text not null check(track in ('general_hifz','tathbit','program','improvement','attendance','behavior')),
  policy_version bigint references halaqati_awards_private.policies(version),
  policy jsonb not null,
  status text not null default 'draft' check(status in ('draft','approved')),
@@ -145,7 +145,7 @@ begin
  m:=halaqati_awards_private.month_key(p_month);
  actor_role:=halaqati_awards_private.scope_role(p_halaqa);
  if actor_role is null then raise exception 'not allowed' using errcode='42501'; end if;
- if p_track not in ('general_hifz','tathbit','program','attendance','behavior') or p_track is null then raise exception 'invalid track' using errcode='22023'; end if;
+ if p_track not in ('general_hifz','tathbit','program','improvement','attendance','behavior') or p_track is null then raise exception 'invalid track' using errcode='22023'; end if;
  select * into rr from halaqati_awards_private.runs where month=m and halaqa_id=p_halaqa and track=p_track
  and (actor_role in ('admin','staff') or status='approved') order by id desc limit 1;
  if not found then return jsonb_build_object('month',m,'halaqa_id',p_halaqa,'track',p_track,'status','unavailable','rows','[]'::jsonb); end if;
@@ -159,13 +159,32 @@ begin
   'policy',rr.policy,'policy_version',rr.policy_version,'computed_at',rr.computed_at,'rows',rows);
 end $$;
 
-create function halaqati_awards_private.compute_snapshot(p_month date,p_halaqa uuid,p_track text,p_expected bigint,p_reopen_reason text default null) returns jsonb
+-- Improvement is the positive score change in percentage points versus the
+-- preceding approved month, only with identical underlying policy and category.
+create function halaqati_awards_private.improvement_metrics(s uuid,h uuid,m date) returns jsonb
+language sql stable security definer set search_path='' as $$
+ with current_base as (
+ select distinct on (track) * from halaqati_awards_private.runs where month=m and halaqa_id=h and track in ('general_hifz','tathbit','program') order by track,id desc
+ ), previous_base as (
+ select distinct on (track) * from halaqati_awards_private.runs where month=(m-interval '1 month')::date and halaqa_id=h and status='approved' and track in ('general_hifz','tathbit','program') order by track,id desc
+ ), pairs as (
+ select (cr.grade->>'score')::numeric-(pr.grade->>'score')::numeric delta,cr.absences
+ from current_base c join previous_base p on p.track=c.track and p.policy=c.policy
+ join halaqati_awards_private.results cr on cr.run_id=c.id and cr.student_id=s
+ join halaqati_awards_private.results pr on pr.run_id=p.id and pr.student_id=s and pr.category_id is not distinct from cr.category_id
+ where cr.grade->>'state' in ('eligible','ineligible') and pr.grade->>'state' in ('eligible','ineligible')
+ and jsonb_typeof(cr.grade->'score')='number' and jsonb_typeof(pr.grade->'score')='number'
+ )
+ select jsonb_build_object('improvement',case when count(*)=1 then greatest(0,max(delta)) end,
+ 'change_points',case when count(*)=1 then max(delta) end,'absences',case when count(*)=1 then max(absences) end) from pairs
+$$;
+create function halaqati_awards_private.compute_core(p_month date,p_halaqa uuid,p_track text,p_expected bigint,p_reopen_reason text,p_actor uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare m date; latest halaqati_awards_private.runs%rowtype; cfg jsonb; v bigint; htype text; row_record record; obs jsonb; g jsonb; ex record;
 begin
  m:=halaqati_awards_private.month_key(p_month);
- if p_halaqa is null or not halaqati_awards_private.admin_scope(p_halaqa) then raise exception 'not allowed' using errcode='42501'; end if;
- if p_track not in ('general_hifz','tathbit','program','attendance','behavior') or p_track is null then raise exception 'unsupported track' using errcode='22023'; end if;
+ if p_halaqa is null or not exists(select 1 from public.profiles p join public.halaqas h on h.id=p_halaqa where p.id=p_actor and p.active and not p.frozen and p.approval_status='approved' and p.role::text='admin' and (p.is_platform_owner or p.association_id is not null and p.association_id=h.association_id)) then raise exception 'not allowed' using errcode='42501'; end if;
+ if p_track not in ('general_hifz','tathbit','program','improvement','attendance','behavior') or p_track is null then raise exception 'unsupported track' using errcode='22023'; end if;
  select coalesce(halaqa_type,'regular') into htype from public.halaqas where id=p_halaqa;
  if not found or (htype='regular' and p_track='program') or (htype<>'regular' and p_track in ('general_hifz','tathbit')) then raise exception 'track does not match halaqa' using errcode='22023'; end if;
  perform halaqati_awards_private.lock_scope(m,p_halaqa,p_track);
@@ -176,12 +195,12 @@ begin
  if latest.status='approved' then
   if p_reopen_reason is null or length(btrim(p_reopen_reason)) not between 3 and 1000 then raise exception 'approved scope requires explicit reopen reason' using errcode='55000'; end if;
  elsif p_reopen_reason is not null then raise exception 'scope is not approved' using errcode='55000'; end if;
- cfg:=halaqati_awards_private.policy_for(p_halaqa,p_track);
+ cfg:=halaqati_awards_private.policy_lookup(p_halaqa,p_track);
  if jsonb_typeof(cfg->'policy') is distinct from 'object' then raise exception 'configure policy first' using errcode='22023'; end if;
  insert into halaqati_awards_private.runs(month,halaqa_id,track,policy_version,policy,computed_by,reopen_reason)
- values(m,p_halaqa,p_track,(cfg->>'version')::bigint,cfg->'policy',auth.uid(),p_reopen_reason) returning id into v;
+ values(m,p_halaqa,p_track,(cfg->>'version')::bigint,cfg->'policy',p_actor,p_reopen_reason) returning id into v;
  if p_reopen_reason is not null then insert into halaqati_awards_private.review_log(month,halaqa_id,track,action,reason,actor,run_id)
- values(m,p_halaqa,p_track,'reopen',btrim(p_reopen_reason),auth.uid(),v); end if;
+ values(m,p_halaqa,p_track,'reopen',btrim(p_reopen_reason),p_actor,v); end if;
  for row_record in
  select s.id,s.full_name,c.id category_id,c.name category_name
  from public.students s left join public.student_categories c on c.id=s.category_id and c.halaqa_id=p_halaqa
@@ -192,8 +211,9 @@ begin
  select 1 from public.student_halaqa_memberships a where a.student_id=s.id and a.halaqa_id=p_halaqa and a.joined_at<(m+interval '1 month')::date and (a.status='active' or a.ended_at is not null) and (a.ended_at is null or a.ended_at>=m)))))
  and (p_track not in ('general_hifz','tathbit') or p_track=case when s.track_code='tathbit' then 'tathbit' else 'general_hifz' end)
  loop
-  obs:=halaqati_awards_private.observed_metrics(row_record.id,p_halaqa,m,p_track);
+  obs:=case when p_track='improvement' then halaqati_awards_private.improvement_metrics(row_record.id,p_halaqa,m) else halaqati_awards_private.observed_metrics(row_record.id,p_halaqa,m,p_track) end;
   g:=halaqati_awards_private.grade(cfg->'policy',obs,(obs->>'absences')::integer);
+  if p_track='improvement' and (obs->>'change_points')::numeric<=0 then g:=g||jsonb_build_object('state','ineligible','unmet',(g->'unmet')||jsonb_build_array('improvement')); end if;
   select action,reason into ex from halaqati_awards_private.review_log where month=m and halaqa_id=p_halaqa and track=p_track
    and student_id=row_record.id and action in ('exclude','restore') order by id desc limit 1;
   if found and ex.action='exclude' then g:=g||jsonb_build_object('state','excluded','exclusion_reason',ex.reason); end if;
@@ -209,8 +229,17 @@ begin
  winner=ranking.position<=(cfg->'policy'->>'winner_count')::int,
  certificate=ranking.position<=(cfg->'policy'->>'certificate_count')::int
  from ranking where r.run_id=v and r.student_id=ranking.student_id;
- return halaqati_awards_private.read_snapshot(m,p_halaqa,p_track);
+ return jsonb_build_object('run_id',v,'month',m,'halaqa_id',p_halaqa,'track',p_track);
 end $$;
+
+create function halaqati_awards_private.compute_snapshot(p_month date,p_halaqa uuid,p_track text,p_expected bigint,p_reopen_reason text default null) returns jsonb
+language plpgsql security definer set search_path='' as $$
+begin
+ if p_halaqa is null or not halaqati_awards_private.admin_scope(p_halaqa) then raise exception 'not allowed' using errcode='42501'; end if;
+ perform halaqati_awards_private.compute_core(p_month,p_halaqa,p_track,p_expected,p_reopen_reason,auth.uid());
+ return halaqati_awards_private.read_snapshot(p_month,p_halaqa,p_track);
+end $$;
+revoke all on function halaqati_awards_private.compute_core(date,uuid,text,bigint,text,uuid),halaqati_awards_private.improvement_metrics(uuid,uuid,date) from public,anon,authenticated;
 
 create function halaqati_awards_private.review_snapshot(p_month date,p_halaqa uuid,p_track text,p_expected bigint,p_action text,p_student uuid,p_reason text) returns jsonb
 language plpgsql security definer set search_path='' as $$

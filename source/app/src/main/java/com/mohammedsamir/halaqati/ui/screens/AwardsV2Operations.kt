@@ -46,6 +46,7 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
                     "notifications" -> repo.awardV2NotificationOptions(halaqa)
                     "inbox" -> JSONObject().put("rows",repo.awardV2Inbox("$month-01",halaqa,track))
                     "mapping" -> JSONObject().put("rows",repo.awardV2CategoryMaps(halaqa))
+                    "scheduler" -> repo.awardV2Scheduler()
                     else -> error("unknown panel")
                 }
             }
@@ -70,12 +71,15 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
             TextButton(enabled = online && !parentBusy && YearMonth.parse(month) < YearMonth.now(), onClick = { panel = "month" }) { Text("اعتماد جميع النطاقات المحسوبة للشهر") }
             TextButton(enabled = online && !parentBusy, onClick = { panel = "inbox" }) { Text("اقتراحات المحفظين والمشرفين") }
             TextButton(enabled = online && !parentBusy, onClick = { panel = "notifications" }) { Text("إعدادات إشعارات التكريم") }
-            if (PlatformOwnerState.isOwner) TextButton(enabled = online && !parentBusy, onClick = { panel = "mapping" }) { Text("ربط الفئات المشتركة") }
+            if (PlatformOwnerState.isOwner) {
+                TextButton(enabled = online && !parentBusy, onClick = { panel = "mapping" }) { Text("ربط الفئات المشتركة") }
+                TextButton(enabled = online && !parentBusy, onClick = { panel = "scheduler" }) { Text("الحساب الشهري التلقائي") }
+            }
         }
     }
     if (panel.isNotBlank()) HalaqatiAlertDialog(
         onDismissRequest = { if (!busy) panel = "" },
-        title = { Text(when(panel) { "global" -> "المنافسة العامة"; "month" -> "اعتماد الشهر"; "inbox" -> "اقتراحات التصحيح"; "mapping" -> "الفئات المشتركة"; else -> "إشعارات التكريم" }) },
+        title = { Text(when(panel) { "global" -> "المنافسة العامة"; "month" -> "اعتماد الشهر"; "inbox" -> "اقتراحات التصحيح"; "mapping" -> "الفئات المشتركة"; "scheduler" -> "الحساب الشهري التلقائي"; else -> "إشعارات التكريم" }) },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 message?.let { StateNotice(it,"warning") }
@@ -117,6 +121,20 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
                         Row(verticalAlignment=Alignment.CenterVertically) { Text("أولياء الأمور",Modifier.weight(1f)); Switch(guardians,{guardians=it},enabled=online&&!busy) }
                         Row(verticalAlignment=Alignment.CenterVertically) { Text("المحفظون",Modifier.weight(1f)); Switch(teachers,{teachers=it},enabled=online&&!busy) }
                         Button(enabled=online&&!busy,onClick={val g=guardians;val t=teachers;action({repo.awardV2NotificationOptions(halaqa,g,t)})}) { Text("حفظ إعدادات الإشعارات") }
+                    }
+                    "scheduler" -> data?.let { value ->
+                        var enabled by remember(value) { mutableStateOf(value.optBoolean("enabled")) }
+                        var first by remember(value) { mutableStateOf(value.optString("first_month").take(7)) }
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text("تفعيل الحساب التلقائي",Modifier.weight(1f))
+                            Switch(enabled,{enabled=it},enabled=online&&!busy)
+                        }
+                        OutlinedTextField(first,{first=it.take(7)},label={Text("أول شهر للحساب YYYY-MM")},singleLine=true)
+                        Text("الحساب ينشئ مسودات فقط. تفعيل جدولة الخادم شرط مستقل.",style=MaterialTheme.typography.bodySmall)
+                        Button(enabled=online&&!busy&&runCatching{YearMonth.parse(first)}.isSuccess,onClick={
+                            val e=enabled;val m=first
+                            action({repo.awardV2Scheduler(e,"$m-01")})
+                        }) { Text("حفظ إعداد الحساب") }
                     }
                     "mapping" -> if(data!=null) {
                         Text("أدخل المفتاح نفسه للفئات المتكافئة فقط. المفتاح الفارغ يزيل الربط.",style=MaterialTheme.typography.bodySmall)

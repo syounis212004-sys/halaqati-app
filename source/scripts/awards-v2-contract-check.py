@@ -40,4 +40,16 @@ assert len((root.parent/"docs/PROJECT_MEMORY.md").read_text().splitlines())<100,
 lines=(root/"migration/proposals/monthly_awards_v2_line_evidence.sql").read_text()
 assert "distinct on (x.key)" in lines and "qcf_line_keys" in lines and "exists(select 1 from invalid)" in lines
 assert "monthly_awards_v2_line_evidence.sql" in wf
-assert not re.search(r'(?<!\$)\$(?!\$)',lines)
+# Match body delimiters only; regex end anchors inside SQL string literals are legal.
+assert not re.search(r"\bas \$(?!\$)|\bend \$(?!\$);",lines,re.I)
+
+scheduler=(root/"migration/proposals/monthly_awards_v2_scheduler.sql").read_text()
+cert=(root/"migration/proposals/monthly_awards_v2_certificates.sql").read_text()
+assert "improvement_metrics" in runs and "p.policy=c.policy" in runs
+assert "compute_core" in runs and "compute_previous_month" in scheduler
+assert "rc_awards_v2_scheduler" in repo and "rc_awards_v2_scheduler" in scheduler
+assert "rc_awards_v2_issue_certificate" in repo and "rc_awards_v2_issue_certificate" in cert
+assert "primary key(month,halaqa_id,track,student_id)" in cert and "rc24_issue_certificate" in cert
+assert "NativeCertificate.draftFromRevision" in screen and "issueCertificates" in screen
+assert "monthly_awards_v2_scheduler.sql" in wf and "monthly_awards_v2_certificates.sql" in wf
+print("Improvement, scheduler and certificate source wiring verified")

@@ -37,7 +37,7 @@ import java.time.YearMonth
 
 internal val awardMetricLabels = linkedMapOf(
     "hifz" to "الحفظ", "sard" to "السرد", "tathbit" to "التثبيت", "attendance" to "الحضور",
-    "behavior" to "السلوك", "quality" to "جودة التسميع", "exam" to "الاختبارات", "education" to "التقييم التربوي",
+    "behavior" to "السلوك", "improvement" to "التحسن (نقاط مئوية)", "quality" to "جودة التسميع", "exam" to "الاختبارات", "education" to "التقييم التربوي",
 )
 internal fun awardV2State(state: String): String = when (state) {
     "eligible" -> "مؤهل"
@@ -52,6 +52,7 @@ private fun trackLabel(track: String): String = when (track) {
     "program" -> "البرنامج"
     "attendance" -> "الحضور المتميز"
     "behavior" -> "السلوك المتميز"
+    "improvement" -> "الأكثر تحسنًا"
     else -> track
 }
 private fun nullableLong(row: JSONObject?, key: String): Long? =
@@ -136,7 +137,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val admin = access == "admin"
     val staff = access == "staff"
     val allowedTracks = if (selected?.optString("type") == "regular")
-        listOf("general_hifz", "tathbit", "attendance", "behavior") else listOf("program", "attendance", "behavior")
+        listOf("general_hifz", "tathbit", "attendance", "behavior", "improvement") else listOf("program", "attendance", "behavior", "improvement")
     LaunchedEffect(halaqa, selected?.optString("type")) {
         if (selected != null && track !in allowedTracks) track = allowedTracks.first()
     }
@@ -174,6 +175,32 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 .onFailure { message = it.message ?: "تعذر حفظ التقرير" }
         }
         exportData = null
+    }
+    fun issueCertificates(chosen: List<JSONObject>) {
+        val run = currentRun ?: return
+        if (!writable || !admin || status != "approved" || chosen.isEmpty()) return
+        val ids = chosen.filter { it.optBoolean("certificate") && it.optBoolean("winner") }.map { it.optString("student_id") }.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return
+        busy = true
+        scope.launch {
+            var exported = 0
+            var failed = 0
+            try {
+                for (id in ids) {
+                    if (repo.currentUserId() != profile.id) break
+                    runCatchingCancellable {
+                        val result = withContext(Dispatchers.IO) { repo.issueAwardV2Certificate(run,id) }
+                        require(repo.currentUserId() == profile.id) { "تغيّر الحساب النشط" }
+                        val record = com.mohammedsamir.halaqati.model.CertificateRecord.from(result.getJSONObject("record"))
+                        val revisionRow = com.mohammedsamir.halaqati.model.CertificateRevisionRow.from(result.getJSONObject("revision"))
+                        val draft = NativeCertificate.draftFromRevision(record,revisionRow)
+                        NativeCertificate.archive(context,profile.id,listOf(draft))
+                        NativeCertificate.exportToDownloads(context,profile.id,draft)
+                    }.onSuccess { exported++ }.onFailure { failed++; message = it.message ?: "تعذر إصدار شهادة" }
+                }
+                message = "تم حفظ $exported شهادة PDF، وتعذر $failed. إعادة الطلب لا تخصص رقمًا جديدًا للشهادة نفسها."
+            } finally { busy = false }
+        }
     }
     fun perform(action: String, student: String? = null, explanation: String? = null) {
         if (!writable) return
@@ -250,6 +277,10 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                 }
                             }
                         }
+                        if (admin && status == "approved") item {
+                            val entitled = filtered.filter { it.optBoolean("certificate") && it.optBoolean("winner") }
+                            Button(enabled = writable && entitled.isNotEmpty(), onClick = { issueCertificates(entitled) }) { Text("إصدار ${entitled.size} شهادة للمستحقين الظاهرين") }
+                        }
                         if (admin || staff) item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(enabled = online && !busy && rows.isNotEmpty() && exportData == null, onClick = {
@@ -317,6 +348,9 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     Text("$label: ${awardNum(item.optDouble("value"))}٪ · ${awardNum(item.optDouble("points"))} / ${awardNum(item.optDouble("weight"))}")
                 } }
                 reasonText(grade).takeIf { it.isNotBlank() }?.let { Text(it) }
+                if (status == "approved" && admin && row.optBoolean("certificate") && row.optBoolean("winner")) {
+                    TextButton(enabled = writable, onClick = { detail = null; issueCertificates(listOf(row)) }) { Text("إصدار شهادة الطالب") }
+                }
                 if (status == "approved" && row.optBoolean("winner") && access in setOf("guardian","donor")) {
                     AwardContactPanel(access, row.optString("student_id"), halaqa, month, track, online)
                 }

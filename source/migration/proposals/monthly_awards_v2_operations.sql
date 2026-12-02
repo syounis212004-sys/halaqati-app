@@ -195,7 +195,7 @@ language plpgsql security definer set search_path='' as $$
 declare prev halaqati_awards_private.global_runs%rowtype; cfg jsonb; sources bigint[]; payload jsonb; out_id bigint; role_value text;
 begin
  m:=halaqati_awards_private.month_key(m);
- if t is null or t not in ('general_hifz','tathbit','program','attendance','behavior') then raise exception 'invalid track' using errcode='22023'; end if;
+ if t is null or t not in ('general_hifz','tathbit','program','improvement','attendance','behavior') then raise exception 'invalid track' using errcode='22023'; end if;
  select p.role::text into role_value from public.profiles p where p.id=auth.uid() and p.active and not p.frozen and p.approval_status='approved';
  if role_value is null then raise exception 'not allowed' using errcode='42501'; end if;
  if p_action='read' then

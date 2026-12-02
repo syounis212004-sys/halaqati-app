@@ -3278,6 +3278,13 @@ class HalaqatiRepository(
         return JSONObject(if (action == "read") awardV2Read("rc_awards_v2_global", args) else awardV2Write("rc_awards_v2_global", args))
     }
 
+    fun awardV2Scheduler(enabled: Boolean? = null, firstMonth: String? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_scheduler", JSONObject().put("p_enabled", enabled ?: JSONObject.NULL)
+            .put("p_first_month", firstMonth ?: JSONObject.NULL)))
+
+    fun issueAwardV2Certificate(run: Long, student: String): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_issue_certificate", JSONObject().put("p_run", run).put("p_student", student)))
+
     fun awardMonths(): List<JSONObject> {
         require(online()) { "يلزم اتصال بالإنترنت" }
         val arr = JSONArray(jsonRpc("rc46_award_months", JSONObject()))
