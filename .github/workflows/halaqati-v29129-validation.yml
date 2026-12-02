@@ -1,7 +1,7 @@
 name: Halaqati 2.91.29 — Organization and awards foundation candidate
 on:
   push:
-    branches: [fix/android-org-awards-v29129]
+    branches: [fix/android-org-awards-v29129-next]
     paths:
       - 'source/**'
       - 'docs/**'
@@ -246,7 +246,7 @@ jobs:
       - working-directory: source
         run: |
           failed=0
-          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29123-regression-check.py phase1-performance-contract-check.py phase2-workflow-contract-check.py phase4-design-contract-check.py phase5-motion-contract-check.py phase6-org-home-contract-check.py; do
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29123-regression-check.py phase1-performance-contract-check.py phase2-workflow-contract-check.py phase4-design-contract-check.py phase5-motion-contract-check.py phase6-org-home-contract-check.py awards-v2-contract-check.py; do
             echo "::group::$script"
             python3 "scripts/$script" || failed=1
             echo "::endgroup::"
@@ -467,7 +467,8 @@ jobs:
             "NourSectionTitle EntityHeader StateNotice SyncBanner EducationRatingSlider semantics" \
             "OrgSummaryCard OrgScreen HalaqatiRepository retirement localMutationEpoch" \
             "HalaqatiApp GoldenBottomBar RoleNavigationPolicy NavController Home" \
-            "AwardsScreen rc46_compute_awards certificate donor guardian scope"; do
+            "AwardsScreen rc46_compute_awards certificate donor guardian scope" \
+            "AwardsV2Screen awardV2Policy awardV2Snapshot frozen_phase_percent review_snapshot"; do
             printf '\n## %s\n' "$query" | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
             graphify query "$query" --budget 900 | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
           done
@@ -543,10 +544,40 @@ jobs:
           docker cp source/migration/tests/manual_session_finish_v13.sql "$PG_CONTAINER:/tmp/finish/tests/"
           docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d manual_finish_fixture -f /tmp/finish/tests/manual_session_finish_v13.sql
 
+  awards-v2-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: awards_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d awards_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run isolated monthly award policy and snapshot regression
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/awards/tests /tmp/awards/proposals
+          docker cp source/migration/proposals/monthly_awards_v2_policy.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/proposals/monthly_awards_v2_preview.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/tests/monthly_awards_v2_policy.sql "$PG_CONTAINER:/tmp/awards/tests/"
+          docker cp source/migration/tests/monthly_awards_v2_preview.sql "$PG_CONTAINER:/tmp/awards/tests/"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_preview.sql
+
   report:
     name: Unified evidence and acceptance gate (2.91.29)
     if: always()
-    needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql]
+    needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql, awards-v2-sql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -684,7 +715,7 @@ jobs:
   knowledge-refresh:
     name: Commit portable knowledge index after successful verification
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-next'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -702,7 +733,7 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify
           "$interpreter" -m unittest discover -s tools/knowledge/tests
-          target=refs/heads/fix/android-org-awards-v29129
+          target=refs/heads/fix/android-org-awards-v29129-next
           actual_head="$(git ls-remote origin "$target" | cut -f1)"
           if [ "$actual_head" != "$GITHUB_SHA" ]; then
             echo "::error::Superseded source: branch is $actual_head, verified run is $GITHUB_SHA. Refusing to publish stale Graphify evidence."
@@ -719,7 +750,7 @@ jobs:
 
   signed:
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-next'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50

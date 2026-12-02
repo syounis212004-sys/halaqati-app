@@ -3185,6 +3185,58 @@ class HalaqatiRepository(
     // ---- RC46: monthly honour awards (computed on the server, approved by the admin, shown to the donor). ----
     private fun jsonRpc(name: String, args: JSONObject): String = withAuthRetry { api.rpc(name, args) }
 
+    // v2 preview is opt-in; a missing endpoint must not silently switch to the rc46 engine.
+    private fun awardV2Read(name: String, args: JSONObject): String {
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val key = "award-v2:$name:" + args.toString()
+        if (!online()) {
+            val saved = cache.get(owner, key, null) ?: error("لا توجد نتيجة محفوظة لهذا النطاق")
+            require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+            return saved
+        }
+        val raw = try {
+            jsonRpc(name, args)
+        } catch (e: SupabaseException) {
+            if (e.status in setOf(401, 403, 404) || e.sqlState == "42501") cache.invalidate(owner, "award-v2:")
+            throw e
+        }
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        cache.put(owner, key, raw)
+        return raw
+    }
+
+    private fun awardV2Write(name: String, args: JSONObject): JSONObject {
+        require(online()) { "يلزم اتصال بالإنترنت" }
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val raw = jsonRpc(name, args)
+        cache.invalidate(owner, "award-v2:")
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        return JSONObject(raw)
+    }
+
+    fun awardV2Context(): JSONArray = JSONArray(awardV2Read("rc_awards_v2_context", JSONObject()))
+
+    private fun awardV2Scope(month: String, halaqa: String, track: String) =
+        JSONObject().put("p_month", month).put("p_halaqa", halaqa).put("p_track", track)
+
+    fun awardV2Snapshot(month: String, halaqa: String, track: String): JSONObject =
+        JSONObject(awardV2Read("rc_awards_v2_snapshot", awardV2Scope(month, halaqa, track)))
+
+    fun awardV2Policy(halaqa: String?, track: String): JSONObject =
+        JSONObject(awardV2Read("rc_award_policy_v2", JSONObject().put("p_halaqa", halaqa ?: JSONObject.NULL).put("p_track", track)))
+
+    fun saveAwardV2Policy(halaqa: String?, track: String, policy: JSONObject, expected: Long?): JSONObject =
+        awardV2Write("rc_save_award_policy_v2", JSONObject().put("p_halaqa", halaqa ?: JSONObject.NULL)
+            .put("p_track", track).put("p_policy", policy).put("p_expected", expected ?: JSONObject.NULL))
+
+    fun computeAwardV2(month: String, halaqa: String, track: String, expected: Long?, reason: String? = null): JSONObject =
+        awardV2Write("rc_awards_v2_compute", awardV2Scope(month, halaqa, track)
+            .put("p_expected", expected ?: JSONObject.NULL).put("p_reopen_reason", reason ?: JSONObject.NULL))
+
+    fun reviewAwardV2(month: String, halaqa: String, track: String, expected: Long, action: String, student: String?, reason: String): JSONObject =
+        awardV2Write("rc_awards_v2_review", awardV2Scope(month, halaqa, track)
+            .put("p_expected", expected).put("p_action", action).put("p_student", student ?: JSONObject.NULL).put("p_reason", reason))
+
     fun awardMonths(): List<JSONObject> {
         require(online()) { "يلزم اتصال بالإنترنت" }
         val arr = JSONArray(jsonRpc("rc46_award_months", JSONObject()))

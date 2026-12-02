@@ -574,8 +574,10 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "approvals"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) AccountsAndApprovalsScreen(profile,sync.pending,onSync) else ApprovalsScreen(profile)
         "mushaf"->com.mohammedsamir.halaqati.ui.screens.MushafHomeScreen()
         "quran"->QuranCalculatorScreen()
-        "awards"->com.mohammedsamir.halaqati.ui.screens.AwardsScreen(profile,sync.pending,onSync,navigate)
-        "donor_awards"->com.mohammedsamir.halaqati.ui.screens.DonorAwardsPage(profile,sync.pending,onSync)
+        "awards"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
+            AwardPortal(profile,sync.pending,onSync) { AwardsScreen(profile,sync.pending,onSync,navigate) }
+        } else AwardsV2Screen(profile,sync.pending,onSync)
+        "donor_awards"->AwardPortal(profile,sync.pending,onSync) { DonorAwardsPage(profile,sync.pending,onSync) }
         "donor_support"->com.mohammedsamir.halaqati.ui.screens.DonorSupportPage(profile,sync.pending,onSync)
         "donor_impact"->com.mohammedsamir.halaqati.ui.screens.DonorImpactPage(profile,sync.pending,onSync)
         "donor_stats"->com.mohammedsamir.halaqati.ui.screens.ObserverScreen(profile,sync.pending,onSync)

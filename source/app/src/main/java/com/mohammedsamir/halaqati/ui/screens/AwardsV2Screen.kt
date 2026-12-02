@@ -1,0 +1,400 @@
+package com.mohammedsamir.halaqati.ui.screens
+
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.documents.DocumentExportManager
+import com.mohammedsamir.halaqati.model.Profile
+import com.mohammedsamir.halaqati.ui.components.AppTopBar
+import com.mohammedsamir.halaqati.ui.components.PlatformOwnerState
+import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
+import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
+import com.mohammedsamir.halaqati.ui.components.ProFilterChip
+import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
+import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.components.items
+import com.mohammedsamir.halaqati.ui.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.YearMonth
+
+internal val awardMetricLabels = linkedMapOf(
+    "hifz" to "الحفظ", "sard" to "السرد", "tathbit" to "التثبيت", "attendance" to "الحضور",
+    "behavior" to "السلوك", "quality" to "جودة التسميع", "exam" to "الاختبارات", "education" to "التقييم التربوي",
+)
+internal fun awardV2State(state: String): String = when (state) {
+    "eligible" -> "مؤهل"
+    "ineligible" -> "غير مستوفٍ"
+    "incomplete" -> "بيانات ناقصة"
+    "excluded" -> "مستبعد"
+    else -> "غير معروف"
+}
+private fun trackLabel(track: String): String = when (track) {
+    "general_hifz" -> "الحفظ والسرد"
+    "tathbit" -> "التثبيت"
+    "program" -> "البرنامج"
+    "attendance" -> "الحضور المتميز"
+    "behavior" -> "السلوك المتميز"
+    else -> track
+}
+private fun nullableLong(row: JSONObject?, key: String): Long? =
+    row?.takeUnless { it.isNull(key) }?.optLong(key, -1L)?.takeIf { it > 0 }
+private fun nullableText(row: JSONObject, key: String): String =
+    if (row.isNull(key)) "" else row.optString(key)
+private fun reasonText(g: JSONObject): String {
+    val missing = g.optJSONArray("missing")
+    val unmet = g.optJSONArray("unmet")
+    fun labels(a: org.json.JSONArray?): String = (0 until (a?.length() ?: 0)).joinToString("، ") {
+        val key = a?.optString(it).orEmpty()
+        awardMetricLabels[key] ?: if (key == "absences") "الغياب" else key
+    }
+    return listOfNotNull(
+        labels(missing).takeIf { it.isNotBlank() }?.let { "ناقص: $it" },
+        labels(unmet).takeIf { it.isNotBlank() }?.let { "لم يتحقق: $it" },
+        nullableText(g, "exclusion_reason").takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+}
+
+@Composable
+fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable () -> Unit) {
+    var developed by rememberSaveable(profile.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = { developed = !developed }, modifier = Modifier.align(Alignment.End)) {
+            Text(if (developed) "الرجوع إلى التكريم السابق" else "تجربة محرك التكريم المطور")
+        }
+        Box(Modifier.weight(1f)) {
+            if (developed) AwardsV2Screen(profile, pending, onRefresh) else legacy()
+        }
+    }
+}
+
+private data class ReviewRequest(val action: String, val student: String? = null)
+
+@Composable
+fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(profile.id) { context.getSharedPreferences("awards_v2_" + profile.id, Context.MODE_PRIVATE) }
+    val repo = AppGraph.repo
+    val scope = rememberCoroutineScope()
+    val online by AppGraph.connectivity.online.collectAsState()
+    var month by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("month", null)?.let { runCatching { YearMonth.parse(it) }.getOrNull() }?.takeUnless { it.isAfter(YearMonth.now()) }?.toString() ?: YearMonth.now().minusMonths(1).toString()) }
+    var halaqa by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("halaqa", "").orEmpty()) }
+    var track by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("track", "general_hifz").orEmpty()) }
+    var category by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("category", "").orEmpty()) }
+    var query by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("query", "").orEmpty()) }
+    var tab by rememberSaveable(profile.id) { mutableIntStateOf(prefs.getInt("tab", 0).coerceIn(0,3)) }
+    var revision by remember(profile.id) { mutableIntStateOf(0) }
+    var scopes by remember(profile.id) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var contextLoading by remember(profile.id) { mutableStateOf(true) }
+    var contextError by remember(profile.id) { mutableStateOf<String?>(null) }
+    var snapshot by remember(profile.id, month, halaqa, track, revision, online) { mutableStateOf<JSONObject?>(null) }
+    var loading by remember(profile.id, month, halaqa, track, revision, online) { mutableStateOf(true) }
+    var message by remember(profile.id) { mutableStateOf<String?>(null) }
+    var busy by remember(profile.id) { mutableStateOf(false) }
+    var detail by remember(profile.id, month, halaqa, track, revision) { mutableStateOf<JSONObject?>(null) }
+    var review by remember(profile.id, month, halaqa, track, revision) { mutableStateOf<ReviewRequest?>(null) }
+    var reason by remember { mutableStateOf("") }
+    var exportData by remember(profile.id) { mutableStateOf<NativeReportExport.Table?>(null) }
+    var exportTitle by remember(profile.id) { mutableStateOf("") }
+    LaunchedEffect(profile.id, month, halaqa, track, category, query, tab) {
+        prefs.edit().putString("month", month).putString("halaqa", halaqa).putString("track", track)
+            .putString("category", category).putString("query", query).putInt("tab", tab).apply()
+    }
+    LaunchedEffect(profile.id, revision, online) {
+        contextLoading = true
+        scopes = emptyList()
+        contextError = null
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardV2Context().awardObjects() } }
+            .onSuccess { rows ->
+                scopes = rows
+                if (rows.none { it.optString("id") == halaqa }) halaqa = rows.firstOrNull()?.optString("id").orEmpty()
+            }.onFailure {
+                contextError = if (it is com.mohammedsamir.halaqati.data.SupabaseException && it.status == 404)
+                    "محرك التكريم المطور لم يُفعّل على الخادم بعد." else (it.message ?: "تعذر تحميل النطاقات")
+            }
+        contextLoading = false
+    }
+    val selected = scopes.firstOrNull { it.optString("id") == halaqa }
+    val access = selected?.optString("role").orEmpty()
+    val admin = access == "admin"
+    val staff = access == "staff"
+    val allowedTracks = if (selected?.optString("type") == "regular")
+        listOf("general_hifz", "tathbit", "attendance", "behavior") else listOf("program", "attendance", "behavior")
+    LaunchedEffect(halaqa, selected?.optString("type")) {
+        if (selected != null && track !in allowedTracks) track = allowedTracks.first()
+    }
+    LaunchedEffect(profile.id, month, halaqa, track, selected?.optString("id"), revision, online) {
+        snapshot = null
+        if (selected == null || track !in allowedTracks) { loading = false; return@LaunchedEffect }
+        loading = true
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardV2Snapshot("$month-01", halaqa, track) } }
+            .onSuccess { row ->
+                if (row.optString("month").take(7) == month && row.optString("halaqa_id") == halaqa && row.optString("track") == track) snapshot = row
+                else message = "استلم التطبيق نتيجة لنطاق مختلف"
+            }.onFailure { message = it.message ?: "تعذر تحميل النتيجة" }
+        loading = false
+    }
+    val rows = snapshot?.optJSONArray("rows")?.awardObjects().orEmpty()
+    val categories = rows.associate { nullableText(it, "category_id") to nullableText(it, "category_name").ifBlank { "غير مصنف" } }
+    LaunchedEffect(snapshot, category) { if (snapshot != null && category.isNotBlank() && category !in categories) category = "" }
+    val filtered = rows.filter { (category.isBlank() || nullableText(it, "category_id") == category) && it.optString("name").contains(query.trim(), ignoreCase = true) }
+    val currentRun = nullableLong(snapshot, "run_id")
+    val status = snapshot?.optString("status").orEmpty()
+    val writable = online && !busy && !loading && !contextLoading && selected != null && snapshot != null
+    val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
+        val data = exportData
+        if (uri != null && data != null && repo.currentUserId() == profile.id) DocumentExportManager.launch {
+            runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportXlsx(context, uri, data, "التكريم") } }
+                .onFailure { message = it.message ?: "تعذر حفظ التقرير" }
+        }
+        exportData = null
+    }
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val data = exportData
+        val title = exportTitle
+        if (uri != null && data != null && repo.currentUserId() == profile.id) DocumentExportManager.launch {
+            runCatchingCancellable { withContext(Dispatchers.IO) { AwardsV2Export.pdf(context, uri, data, title) } }
+                .onFailure { message = it.message ?: "تعذر حفظ التقرير" }
+        }
+        exportData = null
+    }
+    fun perform(action: String, student: String? = null, explanation: String? = null) {
+        if (!writable) return
+        val m = month; val h = halaqa; val t = track; val expected = currentRun
+        busy = true
+        scope.launch {
+            runCatchingCancellable {
+                withContext(Dispatchers.IO) {
+                    if (action == "compute" || action == "reopen") repo.computeAwardV2("$m-01", h, t, expected, explanation)
+                    else repo.reviewAwardV2("$m-01", h, t, requireNotNull(expected), action, student, requireNotNull(explanation))
+                }
+            }.onSuccess { message = "تم تأكيد العملية من الخادم"; revision++ }
+                .onFailure { message = it.message ?: "تعذر تنفيذ العملية" }
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(title = "التكريم المطور", pending = pending, onRefresh = { if (!busy) { revision++; onRefresh() } })
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { StateNotice("معاينة المحرك الجديد · لا تعيد تفسير نتائج التكريم السابق", "info") }
+            if (!online) item { StateNotice("آخر نسخة محلية مصرح بها سابقًا. التعديلات تحتاج الإنترنت.", "warning") }
+            message?.let { item { StateNotice(it, "info") } }
+            contextError?.let { item { StateNotice(it, "warning") } }
+            if (contextLoading) item { LoadingSkeleton(rows = 3) }
+            if (!contextLoading && contextError == null && scopes.isEmpty()) item { Text("لا توجد حلقات مصرح بها.") }
+            if (scopes.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(enabled = !busy && YearMonth.parse(month).year > 2000, onClick = { month = YearMonth.parse(month).minusMonths(1).toString() }) { Text("السابق") }
+                        Text(awardMonthLabel(month), fontWeight = FontWeight.Bold)
+                        TextButton(enabled = !busy && YearMonth.parse(month) < YearMonth.now(), onClick = { month = YearMonth.parse(month).plusMonths(1).toString() }) { Text("التالي") }
+                    }
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(scopes) { row -> ProFilterChip(row.optString("id") == halaqa, { if (!busy) { halaqa = row.optString("id"); category = "" } }, row.optString("name")) }
+                    }
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(allowedTracks) { value -> ProFilterChip(track == value, { if (!busy) { track = value; category = "" } }, trackLabel(value)) }
+                    }
+                }
+                item { SegmentedTabs(listOf("الملخص","الترتيب","الأهلية","الإعدادات"), tab, { tab = it }) }
+                if (admin) item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = writable, onClick = {
+                            if (status == "approved") { review = ReviewRequest("reopen"); reason = "" } else perform("compute")
+                        }) { Text(if (status == "approved") "إعادة فتح" else "حساب النتائج") }
+                        Button(enabled = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now(), onClick = {
+                            review = ReviewRequest("approve"); reason = ""
+                        }) { Text("اعتماد النطاق") }
+                    }
+                }
+                if (loading && tab != 3) item { LoadingSkeleton(rows = 3) }
+                if (!loading && status == "unavailable" && tab != 3) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
+                if (tab == 3 && selected != null) item {
+                    if (admin) AwardPolicyEditor(profile, halaqa, track, revision, online, busy, onSaved = { message = "حُفظت نسخة المعايير. أعد الحساب لتطبيقها على المسودة."; revision++ })
+                    else Text("لا تملك صلاحية تعديل المعايير.")
+                }
+                if (!loading && snapshot != null && status != "unavailable" && tab != 3) {
+                    item { Text(if (status == "approved") "نتائج معتمدة" else "مسودة · نتائج أولية", fontWeight = FontWeight.Bold) }
+                    if (tab == 0) {
+                        item {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("الطلاب الظاهرون: ${rows.size}")
+                                    Text("المؤهلون: ${rows.count { it.optJSONObject("grade")?.optString("state") == "eligible" }}")
+                                    Text("المكرّمون: ${rows.count { it.optBoolean("winner") }}")
+                                    if (admin || staff) Text("البيانات الناقصة: ${rows.count { it.optJSONObject("grade")?.optString("state") == "incomplete" }}")
+                                }
+                            }
+                        }
+                        if (admin || staff) item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled = online && !busy && rows.isNotEmpty() && exportData == null, onClick = {
+                                    exportData = AwardsV2Export.table(snapshot!!, filtered); xlsxLauncher.launch("Halaqati-awards-$month.xlsx")
+                                }) { Text("Excel") }
+                                OutlinedButton(enabled = online && !busy && rows.isNotEmpty() && exportData == null, onClick = {
+                                    exportData = AwardsV2Export.table(snapshot!!, filtered); exportTitle = "تكريم ${awardMonthLabel(month)} · ${selected?.optString("name").orEmpty()}"; pdfLauncher.launch("Halaqati-awards-$month.pdf")
+                                }) { Text("PDF") }
+                            }
+                        }
+                    } else {
+                        item { OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("البحث بالاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item { ProFilterChip(category.isBlank(), { category = "" }, "كل الفئات") }
+                                items(categories.entries.filter { it.key.isNotBlank() }.toList()) { entry ->
+                                    ProFilterChip(category == entry.key, { category = entry.key }, entry.value)
+                                }
+                            }
+                        }
+                        if (tab == 1) {
+                            val groups = filtered.filter { it.optBoolean("winner") && it.optInt("rank") in 1..3 }.groupBy { nullableText(it, "category_id") }
+                            items(groups.values.toList()) { group ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(nullableText(group.first(), "category_name").ifBlank { "غير مصنف" }, fontWeight = FontWeight.Bold)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            group.sortedBy { it.optInt("rank") }.forEach { row ->
+                                                Column(Modifier.weight(1f).clickable { detail = row }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(medalLabel(row.optInt("rank")), color = medalColor(row.optInt("rank")), style = MaterialTheme.typography.titleLarge)
+                                                    Text(row.optString("name"), style = MaterialTheme.typography.bodySmall)
+                                                    Text(awardNum(row.optJSONObject("grade")?.optDouble("score") ?: Double.NaN))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        items(filtered) { row ->
+                            val g = row.optJSONObject("grade") ?: JSONObject()
+                            Card(Modifier.fillMaxWidth().clickable { detail = row }) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(row.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                        Text(awardNum(g.optDouble("score")))
+                                    }
+                                    Text(awardV2State(g.optString("state")) + (if (row.isNull("rank")) "" else " · المركز ${row.optInt("rank")}"), style = MaterialTheme.typography.bodySmall)
+                                    reasonText(g).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    detail?.let { row ->
+        val grade = row.optJSONObject("grade") ?: JSONObject()
+        val breakdown = grade.optJSONObject("breakdown") ?: JSONObject()
+        HalaqatiAlertDialog(onDismissRequest = { detail = null }, title = { Text(row.optString("name")) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${awardV2State(grade.optString("state"))} · ${awardNum(grade.optDouble("score"))} / 100")
+                awardMetricLabels.forEach { (key, label) -> breakdown.optJSONObject(key)?.let { item ->
+                    Text("$label: ${awardNum(item.optDouble("value"))}٪ · ${awardNum(item.optDouble("points"))} / ${awardNum(item.optDouble("weight"))}")
+                } }
+                reasonText(grade).takeIf { it.isNotBlank() }?.let { Text(it) }
+            }
+        }, confirmButton = {
+            TextButton(onClick = { detail = null }) { Text("إغلاق") }
+        }, dismissButton = {
+            if (writable && currentRun != null && (staff || admin && status == "draft")) TextButton(onClick = {
+                review = ReviewRequest(if (staff) "suggest" else if (grade.optString("state") == "excluded") "restore" else "exclude", row.optString("student_id")); reason = ""; detail = null
+            }) { Text(if (staff) "اقتراح تصحيح" else if (grade.optString("state") == "excluded") "إلغاء الاستبعاد" else "استبعاد") }
+        })
+    }
+    review?.let { req ->
+        HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text("تأكيد العملية") }, text = {
+            OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("السبب") }, modifier = Modifier.fillMaxWidth())
+        }, confirmButton = {
+            TextButton(enabled = writable && reason.trim().length in 3..1000, onClick = {
+                review = null; perform(req.action, req.student, reason.trim())
+            }) { Text("تأكيد") }
+        }, dismissButton = { TextButton(onClick = { review = null }) { Text("إلغاء") } })
+    }
+}
+
+@Composable
+private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, revision: Int, online: Boolean, parentBusy: Boolean, onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val repo = AppGraph.repo
+    var global by remember(halaqa, track) { mutableStateOf(false) }
+    val target = if (global) null else halaqa
+    var payload by remember(profile.id, target, track, revision, online) { mutableStateOf<JSONObject?>(null) }
+    var error by remember(profile.id, target, track, revision) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val keys = when (track) {
+        "general_hifz" -> listOf("hifz","sard","attendance","behavior","quality","exam","education")
+        "tathbit" -> listOf("tathbit","attendance","behavior","quality","exam","education")
+        "program" -> listOf("attendance","behavior","quality","exam","education")
+        else -> listOf(track)
+    }
+    val required = when (track) { "general_hifz" -> setOf("hifz","sard"); "tathbit" -> setOf("tathbit"); else -> emptySet() }
+    var weights by remember(payload, track) { mutableStateOf(keys.associateWith { key -> payload?.optJSONObject("policy")?.optJSONObject("weights")?.optInt(key,0)?.toString() ?: "0" }) }
+    var thresholds by remember(payload, track) { mutableStateOf(keys.associateWith { key -> payload?.optJSONObject("policy")?.optJSONObject("minimums")?.let { nullableText(it,key) }.orEmpty() }) }
+    var absences by remember(payload) { mutableStateOf(payload?.optJSONObject("policy")?.let { nullableText(it,"max_absences") }.orEmpty()) }
+    var winners by remember(payload) { mutableStateOf(payload?.optJSONObject("policy")?.let { nullableText(it,"winner_count") }?.ifBlank { "3" } ?: "3") }
+    var certificates by remember(payload) { mutableStateOf(payload?.optJSONObject("policy")?.let { nullableText(it,"certificate_count") }.orEmpty()) }
+    LaunchedEffect(profile.id, target, track, revision, online) {
+        payload = null; error = null
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardV2Policy(target, track) } }
+            .onSuccess { payload = it }.onFailure { error = it.message ?: "تعذر تحميل المعايير" }
+    }
+    val total = weights.values.sumOf { it.toIntOrNull() ?: 0 }
+    val valid = weights.values.all { (it.toIntOrNull() ?: -1) in 0..100 } && total == 100 &&
+        thresholds.all { (k,v) -> if (v.isBlank()) k !in required else v.toDoubleOrNull()?.let { it.isFinite() && it in 0.0..100.0 } == true } &&
+        (absences.toIntOrNull() ?: -1) in 0..1000 && (winners.toIntOrNull() ?: -1) in 1..1000 &&
+        certificates.toIntOrNull()?.let { it in 0..(winners.toIntOrNull() ?: -1) } == true
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (PlatformOwnerState.isOwner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProFilterChip(!global, { if (!busy) global = false }, "الحلقة")
+            ProFilterChip(global, { if (!busy) global = true }, "عام")
+        }
+        error?.let { StateNotice(it,"warning") }
+        if (payload == null) { if (error == null) LoadingSkeleton(rows = 2); return@Column }
+        Text("مجموع الأوزان: $total / 100", fontWeight = FontWeight.Bold)
+        Text("الحد الفارغ يعني عدم اشتراطه، باستثناء الخطط المطلوبة للمسار. البيانات غير المرصودة لا تُقدّر تلقائيًا.", style = MaterialTheme.typography.bodySmall)
+        keys.forEach { key ->
+            Text(awardMetricLabels[key] ?: key, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = weights[key].orEmpty(), onValueChange = { weights = weights + (key to it.take(3)) }, label = { Text("الوزن") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
+                OutlinedTextField(value = thresholds[key].orEmpty(), onValueChange = { thresholds = thresholds + (key to it.take(6)) }, label = { Text("حد التأهل") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), enabled = online && !busy && !parentBusy)
+            }
+        }
+        OutlinedTextField(value = absences, onValueChange = { absences = it.take(4) }, label = { Text("أقصى غياب دون عذر") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
+        OutlinedTextField(value = winners, onValueChange = { winners = it.take(4) }, label = { Text("عدد المكرمين") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
+        OutlinedTextField(value = certificates, onValueChange = { certificates = it.take(4) }, label = { Text("عدد المستحقين للشهادات") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
+        Button(enabled = online && valid && !busy && !parentBusy, onClick = {
+            val p = JSONObject().put("weights", JSONObject().apply { weights.forEach { (k,v) -> put(k,v.toInt()) } })
+                .put("minimums", JSONObject().apply { thresholds.filterValues { it.isNotBlank() }.forEach { (k,v) -> put(k,v.toDouble()) } })
+                .put("max_absences", absences.toInt()).put("winner_count", winners.toInt()).put("certificate_count", certificates.toInt())
+            val expected = nullableLong(payload, "local_version")
+            busy = true
+            scope.launch {
+                runCatchingCancellable { withContext(Dispatchers.IO) { repo.saveAwardV2Policy(target, track, p, expected) } }
+                    .onSuccess { onSaved() }.onFailure { error = it.message ?: "تعذر حفظ المعايير" }
+                busy = false
+            }
+        }) { Text("حفظ المعايير") }
+    }
+}

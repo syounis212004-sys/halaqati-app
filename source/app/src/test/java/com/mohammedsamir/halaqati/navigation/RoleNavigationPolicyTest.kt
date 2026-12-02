@@ -151,6 +151,17 @@ class RoleNavigationPolicyTest {
         assertEquals(AppDestination.Contribute, AppDestination.fromRoute("contribute"))
     }
 
+    @Test fun scopedAwardsReachableWithoutOpeningAdminRoutesToDonors() {
+        for (role in listOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.GUARDIAN)) {
+            assertTrue(RoleNavigationPolicy.canOpen(role, AppDestination.Awards))
+            assertTrue(RoleNavigationPolicy.drawerItems(role).any { it.destination == AppDestination.Awards })
+        }
+        for (role in listOf(UserRole.OBSERVER, UserRole.STUDENT, UserRole.UNKNOWN)) {
+            assertFalse(RoleNavigationPolicy.canOpen(role, AppDestination.Awards))
+        }
+        assertTrue(RoleNavigationPolicy.canOpen(UserRole.OBSERVER, AppDestination.DonorAwards))
+    }
+
     @Test fun adminHasOneAccountMenuButOldApprovalRouteStillWorks() {
         val role = UserRole.ADMIN
         assertTrue(RoleNavigationPolicy.canOpen(role, AppDestination.Approvals))
