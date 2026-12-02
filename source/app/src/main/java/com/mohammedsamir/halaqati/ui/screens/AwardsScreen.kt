@@ -107,11 +107,11 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
         com.mohammedsamir.halaqati.ui.runCatchingCancellable {
             withContext(Dispatchers.IO) { AppGraph.repo.adminAwards("$selectedMonth-01", selectedScope) }
         }.onSuccess { payload ->
-            if (awardPayloadMatches(payload, selectedMonth, selectedScope)) {
+            if (awardPayloadMatches(payload, selectedMonth, selectedScope) && payload.optString("status") == "approved") {
                 data = payload
             } else {
                 data = null
-                message = "استلم التطبيق نتائج لنطاق مختلف"
+                message = "لا توجد نتيجة تاريخية معتمدة لهذا الاختيار"
                 isError = true
             }
         }.onFailure {
