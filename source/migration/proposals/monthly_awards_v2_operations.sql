@@ -28,6 +28,7 @@ create table halaqati_awards_private.global_runs(
  rows jsonb not null,
  status text not null default 'draft' check(status in ('draft','approved')),
  computed_by uuid not null,
+ reopen_reason text,
  computed_at timestamptz not null default clock_timestamp(),
  approved_by uuid,
  approved_at timestamptz,
@@ -190,7 +191,7 @@ create function public.rc_awards_v2_category_maps(p_halaqa uuid) returns jsonb l
 revoke all on function public.rc_awards_v2_category_maps(uuid) from public,anon,authenticated;
 grant execute on function public.rc_awards_v2_category_maps(uuid) to authenticated;
 
-create function halaqati_awards_private.global_board(m date,t text,p_expected bigint,p_action text) returns jsonb
+create function halaqati_awards_private.global_board(m date,t text,p_expected bigint,p_action text,p_reason text default null) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare prev halaqati_awards_private.global_runs%rowtype; cfg jsonb; sources bigint[]; payload jsonb; out_id bigint; role_value text;
 begin
@@ -219,6 +220,7 @@ begin
  return halaqati_awards_private.global_board(m,t,null,'read');
  end if;
  if prev.status='approved' and p_action<>'reopen' or p_action='reopen' and prev.status is distinct from 'approved' then raise exception 'explicit reopen required' using errcode='55000'; end if;
+ if p_action='reopen' and (p_reason is null or length(btrim(p_reason)) not between 3 and 1000) then raise exception 'reopen reason required' using errcode='22023'; end if;
  cfg:=halaqati_awards_private.policy_for(null,t)->'policy';
  if jsonb_typeof(cfg) is distinct from 'object' then raise exception 'global policy missing' using errcode='22023'; end if;
  select coalesce(array_agg(id order by id),'{}') into sources from (
@@ -226,6 +228,12 @@ begin
  ) a where exists(select 1 from halaqati_awards_private.results r join halaqati_awards_private.category_mapping cm on cm.category_id=r.category_id where r.run_id=a.id);
  if cardinality(sources)=0 then raise exception 'no approved explicitly mapped categories' using errcode='55000'; end if;
  if exists(select 1 from halaqati_awards_private.runs where id=any(sources) and policy is distinct from cfg) then raise exception 'local policies differ from global policy; cannot compare' using errcode='55000'; end if;
+ if t='improvement' and exists(
+  select 1 from halaqati_awards_private.results r join halaqati_awards_private.category_mapping cm on cm.category_id=r.category_id
+  where r.run_id=any(sources) and r.grade->>'state'='eligible'
+  group by cm.common_key having count(*) filter(where jsonb_typeof(r.metrics->'baseline_policy') is distinct from 'object' or r.metrics->>'baseline_track' is null)>0
+   or count(distinct jsonb_build_array(r.metrics->'baseline_track',r.metrics->'baseline_policy'))<>1
+ ) then raise exception 'improvement baselines differ across circles; cannot compare' using errcode='55000'; end if;
  if exists(select 1 from halaqati_awards_private.results r join halaqati_awards_private.category_mapping cm on cm.category_id=r.category_id where r.run_id=any(sources) and r.grade->>'state'='eligible' group by r.student_id,cm.common_key having count(*)>1) then raise exception 'duplicate participant in common category' using errcode='55000'; end if;
  with ranked as (
  select r.student_id,r.name,rr.halaqa_id,cm.common_key category,r.grade->'score' score,
@@ -236,18 +244,18 @@ begin
  join halaqati_awards_private.category_mapping cm on cm.category_id=r.category_id where r.run_id=any(sources) and r.grade->>'state'='eligible')
  select coalesce(jsonb_agg(jsonb_build_object('student_id',student_id,'name',name,'halaqa_id',halaqa_id,'category',category,'score',score,'rank',rank,'winner',rank<=(cfg->>'winner_count')::int) order by category,rank),'[]') into payload from ranked;
  if jsonb_array_length(payload)=0 then raise exception 'no eligible participants' using errcode='55000'; end if;
- insert into halaqati_awards_private.global_runs(month,track,policy,source_ids,rows,computed_by) values(m,t,cfg,sources,payload,auth.uid()) returning id into out_id;
+ insert into halaqati_awards_private.global_runs(month,track,policy,source_ids,rows,computed_by,reopen_reason) values(m,t,cfg,sources,payload,auth.uid(),case when p_action='reopen' then btrim(p_reason) end) returning id into out_id;
  return halaqati_awards_private.global_board(m,t,null,'read');
 end $$;
 
 revoke all on function halaqati_awards_private.notifications_config(uuid,boolean,boolean),halaqati_awards_private.notify_approval(),
  halaqati_awards_private.month_review(date,bigint[],text),halaqati_awards_private.review_inbox(date,uuid,text),halaqati_awards_private.contact_options(uuid,uuid),
  halaqati_awards_private.set_contact(uuid,uuid,uuid,boolean),halaqati_awards_private.contact_read(uuid,uuid,date,text),
- halaqati_awards_private.map_category(uuid,text),halaqati_awards_private.global_board(date,text,bigint,text) from public,anon,authenticated;
+ halaqati_awards_private.map_category(uuid,text),halaqati_awards_private.global_board(date,text,bigint,text,text) from public,anon,authenticated;
 grant execute on function halaqati_awards_private.notifications_config(uuid,boolean,boolean),halaqati_awards_private.month_review(date,bigint[],text),
  halaqati_awards_private.review_inbox(date,uuid,text),halaqati_awards_private.contact_options(uuid,uuid),
  halaqati_awards_private.set_contact(uuid,uuid,uuid,boolean),halaqati_awards_private.contact_read(uuid,uuid,date,text),
- halaqati_awards_private.map_category(uuid,text),halaqati_awards_private.global_board(date,text,bigint,text) to authenticated;
+ halaqati_awards_private.map_category(uuid,text),halaqati_awards_private.global_board(date,text,bigint,text,text) to authenticated;
 
 create function public.rc_awards_v2_notifications(p_halaqa uuid,p_guardians boolean,p_teachers boolean) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.notifications_config(p_halaqa,p_guardians,p_teachers)$$;
 create function public.rc_awards_v2_month_review(p_month date,p_expected bigint[],p_reason text) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.month_review(p_month,p_expected,p_reason)$$;
@@ -256,11 +264,11 @@ create function public.rc_awards_v2_contact_options(p_student uuid,p_halaqa uuid
 create function public.rc_awards_v2_contact_consent(p_student uuid,p_halaqa uuid,p_donor uuid,p_allowed boolean) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.set_contact(p_student,p_halaqa,p_donor,p_allowed)$$;
 create function public.rc_awards_v2_contact_read(p_student uuid,p_halaqa uuid,p_month date,p_track text) returns jsonb language sql stable security invoker set search_path='' as $$select halaqati_awards_private.contact_read(p_student,p_halaqa,p_month,p_track)$$;
 create function public.rc_awards_v2_map_category(p_category uuid,p_key text) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.map_category(p_category,p_key)$$;
-create function public.rc_awards_v2_global(p_month date,p_track text,p_expected bigint,p_action text) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.global_board(p_month,p_track,p_expected,p_action)$$;
+create function public.rc_awards_v2_global(p_month date,p_track text,p_expected bigint,p_action text,p_reason text default null) returns jsonb language sql security invoker set search_path='' as $$select halaqati_awards_private.global_board(p_month,p_track,p_expected,p_action,p_reason)$$;
 revoke all on function public.rc_awards_v2_notifications(uuid,boolean,boolean),public.rc_awards_v2_month_review(date,bigint[],text),public.rc_awards_v2_inbox(date,uuid,text),
  public.rc_awards_v2_contact_options(uuid,uuid),public.rc_awards_v2_contact_consent(uuid,uuid,uuid,boolean),public.rc_awards_v2_contact_read(uuid,uuid,date,text),
- public.rc_awards_v2_map_category(uuid,text),public.rc_awards_v2_global(date,text,bigint,text) from public,anon,authenticated;
+ public.rc_awards_v2_map_category(uuid,text),public.rc_awards_v2_global(date,text,bigint,text,text) from public,anon,authenticated;
 grant execute on function public.rc_awards_v2_notifications(uuid,boolean,boolean),public.rc_awards_v2_month_review(date,bigint[],text),public.rc_awards_v2_inbox(date,uuid,text),
  public.rc_awards_v2_contact_options(uuid,uuid),public.rc_awards_v2_contact_consent(uuid,uuid,uuid,boolean),public.rc_awards_v2_contact_read(uuid,uuid,date,text),
- public.rc_awards_v2_map_category(uuid,text),public.rc_awards_v2_global(date,text,bigint,text) to authenticated;
+ public.rc_awards_v2_map_category(uuid,text),public.rc_awards_v2_global(date,text,bigint,text,text) to authenticated;
 commit;

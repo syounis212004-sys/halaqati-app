@@ -3931,6 +3931,10 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
     val date = LocalDate.now(GazaTime.zone).toString()
     val entryKey = current?.let { quickEntryKey(it, date) }
     val busy = saving || undoing || loading || fullRecitation != null
+    com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(
+        dirty = mistakes != 0 || prompts != 0 || attendance != "present",
+        saving = saving || undoing,
+    )
     val snapshot = current?.snapshot
     val assignment = snapshot?.progress?.assignment
     val duty = when {

@@ -105,7 +105,11 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
                         Text("الفئات المرتبطة صراحة، والسياسات المتطابقة فقط.",style=MaterialTheme.typography.bodySmall)
                         rows.forEach { row -> Text("${row.optString("category")} · ${row.optInt("rank")} · ${row.optString("name")} · ${awardNum(row.optDouble("score"))}") }
                         if (admin && PlatformOwnerState.isOwner) {
-                            OutlinedButton(enabled=online&&!busy,onClick={action({ repo.awardV2Global("$month-01",track,id,if(status=="approved") "reopen" else "compute") })}) { Text(if(status=="approved") "فتح مراجعة جديدة" else "حساب المنافسة العامة") }
+                            if (status=="approved") OutlinedTextField(reason,{reason=it.take(1000)},label={Text("سبب إعادة فتح المنافسة")})
+                            OutlinedButton(enabled=online&&!busy&&(status!="approved"||reason.trim().length>=3),onClick={
+                                val why=reason.trim()
+                                action({ repo.awardV2Global("$month-01",track,id,if(status=="approved") "reopen" else "compute",if(status=="approved") why else null) })
+                            }) { Text(if(status=="approved") "فتح مراجعة جديدة" else "حساب المنافسة العامة") }
                             if(status=="draft") Button(enabled=online&&!busy&&YearMonth.parse(month)<YearMonth.now(),onClick={action({repo.awardV2Global("$month-01",track,id,"approve")})}) { Text("اعتماد المنافسة العامة") }
                         }
                     }

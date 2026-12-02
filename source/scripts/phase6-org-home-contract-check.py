@@ -19,3 +19,9 @@ assert 'SegmentedTabs(listOf("الملخص", "الترتيب", "الأهلية",
 assert 'optJSONArray("tathbit")' in awards
 assert 'setDonorContact(' not in awards
 print("Organization, home navigation and legacy awards source contract verified")
+
+guard=(ui/"navigation/DraftExitGuard.kt").read_text()
+assert "draftExit.request { navigateUnchecked(destination) }" in nav
+assert "DraftExitDialog(draftExit)" in nav and "draftExit.hasDraft" in nav
+assert "RegisterDraftExit" in (ui/"screens/CoreScreens.kt").read_text() and "RegisterDraftExit" in (ui/"screens/AwardsV2Screen.kt").read_text()
+assert "fun confirm()" in guard and "fun cancel()" in guard and "it.saving" in guard

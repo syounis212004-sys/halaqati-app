@@ -53,3 +53,9 @@ assert "primary key(month,halaqa_id,track,student_id)" in cert and "rc24_issue_c
 assert "NativeCertificate.draftFromRevision" in screen and "issueCertificates" in screen
 assert "monthly_awards_v2_scheduler.sql" in wf and "monthly_awards_v2_certificates.sql" in wf
 print("Improvement, scheduler and certificate source wiring verified")
+
+assert 'return if (action == "read") JSONObject(awardV2Read("rc_awards_v2_global", args)) else awardV2Write' in repo
+assert "baseline_policy" in runs and "improvement baselines differ across circles" in ops
+assert "reopen reason required" in ops and "reopen_reason" in ops
+assert "deferrable initially deferred" in cert and "rc121_certificate_scope_guard" in cert and "no matching program membership" in cert
+print("Certificate scope, global comparability and typed RPC source checks verified")

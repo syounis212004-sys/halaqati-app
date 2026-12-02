@@ -3273,9 +3273,9 @@ class HalaqatiRepository(
     fun mapAwardV2Category(category: String, key: String): JSONObject =
         JSONObject(awardV2Online("rc_awards_v2_map_category", JSONObject().put("p_category", category).put("p_key", key)))
 
-    fun awardV2Global(month: String, track: String, expected: Long? = null, action: String = "read"): JSONObject {
-        val args = JSONObject().put("p_month", month).put("p_track", track).put("p_expected", expected ?: JSONObject.NULL).put("p_action", action)
-        return JSONObject(if (action == "read") awardV2Read("rc_awards_v2_global", args) else awardV2Write("rc_awards_v2_global", args))
+    fun awardV2Global(month: String, track: String, expected: Long? = null, action: String = "read", reason: String? = null): JSONObject {
+        val args = JSONObject().put("p_month", month).put("p_track", track).put("p_expected", expected ?: JSONObject.NULL).put("p_action", action).put("p_reason", reason ?: JSONObject.NULL)
+        return if (action == "read") JSONObject(awardV2Read("rc_awards_v2_global", args)) else awardV2Write("rc_awards_v2_global", args)
     }
 
     fun awardV2Scheduler(enabled: Boolean? = null, firstMonth: String? = null): JSONObject =

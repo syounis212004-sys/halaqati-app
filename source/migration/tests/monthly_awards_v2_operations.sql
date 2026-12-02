@@ -100,6 +100,8 @@ end $lines$;
 alter table public.halaqas add column center_id uuid;
 create table public.centers(id uuid primary key,name text);
 create table public.certificates(id uuid primary key default gen_random_uuid(), student_id uuid,halaqa_id uuid,certificate_type text,title text,issue_date date,status text,series_key text,snapshot jsonb,created_by uuid,certificate_number text,current_revision_id uuid);
+alter table public.certificates add column source_plan_id uuid;
+alter table public.certificates add column source_phase_id uuid;
 create table public.certificate_revisions(id uuid primary key default gen_random_uuid(),certificate_id uuid,revision_no int,render_snapshot jsonb,content_hash text);
 create function public.rc24_issue_certificate(p_certificate_id uuid,p_series_key text,p_issue_date date,p_render_snapshot jsonb) returns jsonb
 language plpgsql as $$
@@ -111,6 +113,7 @@ begin
  return jsonb_build_object('id',p_certificate_id);
 end $$;
 \ir ../proposals/monthly_awards_v2_certificates.sql
+create trigger fixture_certificate_scope before insert or update on public.certificates for each row execute function public.rc121_certificate_scope_guard();
 -- Use an isolated current base result under exactly the previous policy.
 do $baseline$
 declare old_run halaqati_awards_private.runs%rowtype; n bigint;
@@ -154,3 +157,78 @@ begin
  if (select count(*) from public.certificates)<>1 or (select count(*) from public.certificate_revisions)<>1 then raise exception 'duplicate official records'; end if;
  if has_function_privilege('authenticated','halaqati_awards_private.compute_previous_month(date)','EXECUTE') or has_function_privilege('authenticated','halaqati_awards_private.compute_core(date,uuid,text,bigint,text,uuid)','EXECUTE') or has_function_privilege('authenticated','halaqati_awards_private.policy_lookup(uuid,text)','EXECUTE') or has_function_privilege('anon','public.rc_awards_v2_issue_certificate(bigint,uuid)','EXECUTE') then raise exception 'worker or certificate ACL'; end if;
 end $scheduled$;
+
+-- Secondary program certificate: legitimate historical membership and approved
+-- result allow issuance; a direct unrelated certificate remains forbidden.
+insert into public.student_halaqa_memberships(student_id,halaqa_id,status,joined_at,ended_at)
+values('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000012','active',current_date-100,null);
+do $secondary_setup$
+declare rid bigint;
+begin
+ insert into halaqati_awards_private.runs(month,halaqa_id,track,policy,status,computed_by,approved_by,approved_at)
+ values((date_trunc('month',current_date)-interval '1 month')::date,'00000000-0000-4000-8000-000000000012','program','{"weights":{"attendance":100},"minimums":{},"max_absences":2,"winner_count":3,"certificate_count":3}','approved','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001',now()) returning id into rid;
+ insert into halaqati_awards_private.results(run_id,student_id,name,metrics,absences,grade,rank,winner,certificate)
+ values(rid,'00000000-0000-4000-8000-000000000021','A','{}',0,'{"state":"eligible","score":100}',1,true,true),
+ (rid,'00000000-0000-4000-8000-000000000022','B','{}',0,'{"state":"eligible","score":99}',2,true,true);
+ begin
+ insert into public.certificates(student_id,halaqa_id,certificate_type,status,series_key) values('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000012','achievement','draft','monthly');
+ raise exception 'direct secondary certificate bypass';
+ exception when check_violation then null; end;
+ perform set_config('fixture.secondary_run',rid::text,false);
+end $secondary_setup$;
+set role authenticated;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000001',false);
+do $secondary$
+declare p jsonb; q jsonb; rid bigint:=current_setting('fixture.secondary_run')::bigint;
+begin
+ p:=public.rc_awards_v2_issue_certificate(rid,'00000000-0000-4000-8000-000000000021');
+ q:=public.rc_awards_v2_issue_certificate(rid,'00000000-0000-4000-8000-000000000021');
+ if p->'record'->>'halaqa_id'<>'00000000-0000-4000-8000-000000000012' or p->'record'->>'id' is distinct from q->'record'->>'id' then raise exception 'secondary certificate invalid'; end if;
+ begin perform public.rc_awards_v2_issue_certificate(rid,'00000000-0000-4000-8000-000000000022'); raise exception 'unlinked secondary award accepted'; exception when insufficient_privilege then null; end;
+end $secondary$;
+reset role;
+
+-- Reopen audit must be explicit; original approved global board is preserved.
+set role authenticated;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000001',false);
+do $global_reopen$
+declare m date:=(date_trunc('month',current_date)-interval '1 month')::date; p jsonb; old_id bigint;
+begin
+ p:=public.rc_awards_v2_global(m,'general_hifz',null,'read'); old_id:=(p->>'id')::bigint;
+ begin perform public.rc_awards_v2_global(m,'general_hifz',old_id,'reopen'); raise exception 'missing reopening reason accepted'; exception when invalid_parameter_value then null; end;
+ p:=public.rc_awards_v2_global(m,'general_hifz',old_id,'reopen','fixture correction');
+ if p->>'status'<>'draft' or (p->>'id')::bigint=old_id then raise exception 'global reopen failed'; end if;
+end $global_reopen$;
+reset role;
+do $reopen_audit$
+begin
+ if not exists(select 1 from halaqati_awards_private.global_runs where status='draft' and reopen_reason='fixture correction') or not exists(select 1 from halaqati_awards_private.global_runs where status='approved') then raise exception 'global review history lost'; end if;
+end $reopen_audit$;
+
+-- A common category and equal improvement weights are not sufficient if
+-- underlying base score policies/tracks differ across circles.
+insert into public.student_categories values ('00000000-0000-4000-8000-000000000062','الفئة','00000000-0000-4000-8000-000000000012');
+do $global_baseline$
+declare rid bigint; h uuid; c uuid; s uuid; pol jsonb:='{"weights":{"improvement":100},"minimums":{},"max_absences":2,"winner_count":3,"certificate_count":0}';
+begin
+ for h,c,s in select * from (values
+ ('00000000-0000-4000-8000-000000000011'::uuid,'00000000-0000-4000-8000-000000000061'::uuid,'00000000-0000-4000-8000-000000000021'::uuid),
+ ('00000000-0000-4000-8000-000000000012'::uuid,'00000000-0000-4000-8000-000000000062'::uuid,'00000000-0000-4000-8000-000000000022'::uuid)) t(h,c,s)
+ loop
+ insert into halaqati_awards_private.runs(month,halaqa_id,track,policy,status,computed_by,approved_by,approved_at)
+ values((date_trunc('month',current_date)-interval '1 month')::date,h,'improvement',pol,'approved','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001',now()) returning id into rid;
+ insert into halaqati_awards_private.results(run_id,student_id,name,category_id,metrics,absences,grade,rank,winner)
+ values(rid,s,'fixture',c,jsonb_build_object('baseline_track',case when h='00000000-0000-4000-8000-000000000011' then 'general_hifz' else 'program' end,'baseline_policy',pol),0,'{"state":"eligible","score":20}',1,true);
+ end loop;
+end $global_baseline$;
+set role authenticated;
+select set_config('fixture.actor','00000000-0000-4000-8000-000000000001',false);
+do $mixed$
+begin
+ perform public.rc_save_award_policy_v2(null,'improvement','{"weights":{"improvement":100},"minimums":{},"max_absences":2,"winner_count":3,"certificate_count":0}',null);
+ perform public.rc_awards_v2_map_category('00000000-0000-4000-8000-000000000062','common-A');
+ begin perform public.rc_awards_v2_global((date_trunc('month',current_date)-interval '1 month')::date,'improvement',null,'compute'); raise exception 'incomparable improvement accepted'; exception when object_not_in_prerequisite_state then
+ if sqlerrm not like 'improvement baselines differ%' then raise; end if;
+ end;
+end $mixed$;
+reset role;

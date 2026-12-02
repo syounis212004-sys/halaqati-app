@@ -189,6 +189,7 @@ private fun MainShell(
     // RC17 role isolation: the guardian graph never contains teacher/staff-only routes.
     val guardianMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN
     val nav = rememberNavController()
+    val draftExit = remember(profile.id) { com.mohammedsamir.halaqati.ui.navigation.DraftExitGuard() }
     val staffMode = RoleNavigationPolicy.isStaff(profile.role)
     val shellContext = androidx.compose.ui.platform.LocalContext.current
     val workModeState by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsStateWithLifecycle()
@@ -236,7 +237,7 @@ private fun MainShell(
         nav.navigate(route) { launchSingleTop = true }
     }
 
-    fun navigateTo(destination: AppDestination) {
+    fun navigateUnchecked(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
         if (destination.route in setOf("guardian_profile", "guardian_achievements", "guardian_competition")) guardianFocus = null
         if (destination.route == "halaqas") supervisorFocus = null
@@ -252,15 +253,23 @@ private fun MainShell(
         }
     }
 
+    fun navigateTo(destination: AppDestination) {
+        if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
+        if (nav.currentDestination?.route == destination.route) return
+        draftExit.request { navigateUnchecked(destination) }
+    }
+
     fun selectTab(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination) || destination.route !in bottomTabRoutes) return
         if (destination == AppDestination.Home) { navigateTo(destination); return }
         val actualRoute = nav.currentDestination?.route
         if (actualRoute == destination.route || (destination == AppDestination.Sessions && actualRoute == AppDestination.SessionToday.route)) return
-        if (destination == AppDestination.GuardianProfile || destination == AppDestination.GuardianAchievements) guardianFocus = null
-        if (destination == AppDestination.Halaqas) supervisorFocus = null
-        // Preserve RC27.38: do not restore a different detail screen as a tab root.
-        nav.navigate(destination.route) { launchSingleTop = true; popUpTo(AppDestination.Home.route) }
+        draftExit.request {
+            if (destination == AppDestination.GuardianProfile || destination == AppDestination.GuardianAchievements) guardianFocus = null
+            if (destination == AppDestination.Halaqas) supervisorFocus = null
+            // Preserve RC27.38: do not restore a different detail screen as a tab root.
+            nav.navigate(destination.route) { launchSingleTop = true; popUpTo(AppDestination.Home.route) }
+        }
     }
 
     fun runQuickAction(what: String) {
@@ -384,6 +393,7 @@ private fun MainShell(
     }
 
     CompositionLocalProvider(
+        com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard provides draftExit,
         LocalGoldenShellActions provides GoldenShellActions(
             roleLabel = roleTitle(profile.role),
             online = sync.online,
@@ -539,6 +549,10 @@ private fun MainShell(
                 }
             }
         }
+    }
+    com.mohammedsamir.halaqati.ui.navigation.DraftExitDialog(draftExit)
+    androidx.activity.compose.BackHandler(enabled = draftExit.hasDraft && !drawerState.isOpen) {
+        draftExit.request { nav.popBackStack() }
     }
     }
 }

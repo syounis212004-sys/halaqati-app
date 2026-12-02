@@ -168,7 +168,7 @@ language sql stable security definer set search_path='' as $$
  ), previous_base as (
  select distinct on (track) * from halaqati_awards_private.runs where month=(m-interval '1 month')::date and halaqa_id=h and status='approved' and track in ('general_hifz','tathbit','program') order by track,id desc
  ), pairs as (
- select (cr.grade->>'score')::numeric-(pr.grade->>'score')::numeric delta,cr.absences
+ select (cr.grade->>'score')::numeric-(pr.grade->>'score')::numeric delta,cr.absences,c.track,c.policy
  from current_base c join previous_base p on p.track=c.track and p.policy=c.policy
  join halaqati_awards_private.results cr on cr.run_id=c.id and cr.student_id=s
  join halaqati_awards_private.results pr on pr.run_id=p.id and pr.student_id=s and pr.category_id is not distinct from cr.category_id
@@ -176,7 +176,8 @@ language sql stable security definer set search_path='' as $$
  and jsonb_typeof(cr.grade->'score')='number' and jsonb_typeof(pr.grade->'score')='number'
  )
  select jsonb_build_object('improvement',case when count(*)=1 then greatest(0,max(delta)) end,
- 'change_points',case when count(*)=1 then max(delta) end,'absences',case when count(*)=1 then max(absences) end) from pairs
+ 'change_points',case when count(*)=1 then max(delta) end,'absences',case when count(*)=1 then max(absences) end,
+ 'baseline_track',case when count(*)=1 then max(track) end,'baseline_policy',case when count(*)=1 then jsonb_agg(policy)->0 end) from pairs
 $$;
 create function halaqati_awards_private.compute_core(p_month date,p_halaqa uuid,p_track text,p_expected bigint,p_reopen_reason text,p_actor uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$

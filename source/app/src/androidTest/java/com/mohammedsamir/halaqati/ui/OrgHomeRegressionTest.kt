@@ -52,6 +52,28 @@ class OrgHomeRegressionTest {
         assertEquals("—", awardNum(Double.NaN))
     }
 
+    @Test fun draftGuardCancelsOrConfirmsAndBlocksWhileSaving() {
+        val guard = com.mohammedsamir.halaqati.ui.navigation.DraftExitGuard()
+        val key = Any()
+        var moves = 0
+        guard.register(key,true,false)
+        guard.request { moves++ }
+        assertEquals(0,moves)
+        guard.cancel()
+        assertEquals(0,moves)
+        guard.request { moves++ }
+        guard.confirm()
+        assertEquals(1,moves)
+        guard.register(key,true,true)
+        guard.request { moves++ }
+        assertEquals(1,moves)
+        org.junit.Assert.assertTrue(guard.savingNotice)
+        guard.cancel()
+        guard.unregister(key)
+        guard.request { moves++ }
+        assertEquals(2,moves)
+    }
+
     @Test fun bottomHomeReturnsFromAwardsAndOrgWithoutDrawer() {
         compose.setContent {
             MaterialTheme {

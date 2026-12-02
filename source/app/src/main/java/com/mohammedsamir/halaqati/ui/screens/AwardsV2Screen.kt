@@ -76,8 +76,9 @@ private fun reasonText(g: JSONObject): String {
 @Composable
 fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable () -> Unit) {
     var developed by rememberSaveable(profile.id) { mutableStateOf(false) }
+    val draftExit = com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard.current
     Column(Modifier.fillMaxSize()) {
-        TextButton(onClick = { developed = !developed }, modifier = Modifier.align(Alignment.End)) {
+        TextButton(onClick = { if (draftExit != null) draftExit.request { developed = !developed } else developed = !developed }, modifier = Modifier.align(Alignment.End)) {
             Text(if (developed) "الرجوع إلى التكريم السابق" else "تجربة محرك التكريم المطور")
         }
         Box(Modifier.weight(1f)) {
@@ -94,6 +95,8 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val prefs = remember(profile.id) { context.getSharedPreferences("awards_v2_" + profile.id, Context.MODE_PRIVATE) }
     val repo = AppGraph.repo
     val scope = rememberCoroutineScope()
+    val draftExit = com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard.current
+    fun changeSelection(action: () -> Unit) { if (draftExit != null) draftExit.request(action) else action() }
     val online by AppGraph.connectivity.online.collectAsState()
     var month by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("month", null)?.let { runCatching { YearMonth.parse(it) }.getOrNull() }?.takeUnless { it.isAfter(YearMonth.now()) }?.toString() ?: YearMonth.now().minusMonths(1).toString()) }
     var halaqa by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("halaqa", "").orEmpty()) }
@@ -159,6 +162,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val currentRun = nullableLong(snapshot, "run_id")
     val status = snapshot?.optString("status").orEmpty()
     val writable = online && !busy && !loading && !contextLoading && selected != null && snapshot != null
+    com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(dirty = false, saving = busy)
     val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
         val data = exportData
         if (uri != null && data != null && repo.currentUserId() == profile.id) DocumentExportManager.launch {
@@ -218,7 +222,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "التكريم المطور", pending = pending, onRefresh = { if (!busy) { revision++; onRefresh() } })
+        AppTopBar(title = "التكريم المطور", pending = pending, onRefresh = { if (!busy) changeSelection { revision++; onRefresh() } })
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { StateNotice("معاينة المحرك الجديد · لا تعيد تفسير نتائج التكريم السابق", "info") }
             if (!online) item { StateNotice("آخر نسخة محلية مصرح بها سابقًا. التعديلات تحتاج الإنترنت.", "warning") }
@@ -229,22 +233,22 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             if (scopes.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = !busy && YearMonth.parse(month).year > 2000, onClick = { month = YearMonth.parse(month).minusMonths(1).toString() }) { Text("السابق") }
+                        TextButton(enabled = !busy && YearMonth.parse(month).year > 2000, onClick = { changeSelection { month = YearMonth.parse(month).minusMonths(1).toString() } }) { Text("السابق") }
                         Text(awardMonthLabel(month), fontWeight = FontWeight.Bold)
-                        TextButton(enabled = !busy && YearMonth.parse(month) < YearMonth.now(), onClick = { month = YearMonth.parse(month).plusMonths(1).toString() }) { Text("التالي") }
+                        TextButton(enabled = !busy && YearMonth.parse(month) < YearMonth.now(), onClick = { changeSelection { month = YearMonth.parse(month).plusMonths(1).toString() } }) { Text("التالي") }
                     }
                 }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(scopes) { row -> ProFilterChip(row.optString("id") == halaqa, { if (!busy) { halaqa = row.optString("id"); category = "" } }, row.optString("name")) }
+                        items(scopes) { row -> ProFilterChip(row.optString("id") == halaqa, { if (!busy) changeSelection { halaqa = row.optString("id"); category = "" } }, row.optString("name")) }
                     }
                 }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(allowedTracks) { value -> ProFilterChip(track == value, { if (!busy) { track = value; category = "" } }, trackLabel(value)) }
+                        items(allowedTracks) { value -> ProFilterChip(track == value, { if (!busy) changeSelection { track = value; category = "" } }, trackLabel(value)) }
                     }
                 }
-                item { SegmentedTabs(listOf("الملخص","الترتيب","الأهلية","الإعدادات"), tab, { tab = it }) }
+                item { SegmentedTabs(listOf("الملخص","الترتيب","الأهلية","الإعدادات"), tab, { next -> changeSelection { tab = next } }) }
                 if (admin) item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = writable, onClick = {
@@ -380,6 +384,7 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
     val repo = AppGraph.repo
     var global by remember(halaqa, track) { mutableStateOf(false) }
     val target = if (global) null else halaqa
+    val draftExit = com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard.current
     var payload by remember(profile.id, target, track, revision, online) { mutableStateOf<JSONObject?>(null) }
     var error by remember(profile.id, target, track, revision) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -400,6 +405,18 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
         runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardV2Policy(target, track) } }
             .onSuccess { payload = it }.onFailure { error = it.message ?: "تعذر تحميل المعايير" }
     }
+    val baseline = payload?.optJSONObject("policy")
+    val initialWeights = keys.associateWith { key -> baseline?.optJSONObject("weights")?.optInt(key,0)?.toString() ?: "0" }
+    val initialThresholds = keys.associateWith { key -> baseline?.optJSONObject("minimums")?.let { nullableText(it,key) }.orEmpty() }
+    val dirty = payload != null && (weights != initialWeights || thresholds != initialThresholds ||
+        absences != baseline?.let { nullableText(it,"max_absences") }.orEmpty() ||
+        winners != (baseline?.let { nullableText(it,"winner_count") }?.ifBlank { "3" } ?: "3") ||
+        certificates != baseline?.let { nullableText(it,"certificate_count") }.orEmpty())
+    com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(dirty, busy)
+    fun switchScope(next: Boolean) {
+        if (next == global || busy) return
+        if (draftExit != null) draftExit.request { global = next } else global = next
+    }
     val total = weights.values.sumOf { it.toIntOrNull() ?: 0 }
     val valid = weights.values.all { (it.toIntOrNull() ?: -1) in 0..100 } && total == 100 &&
         thresholds.all { (k,v) -> if (v.isBlank()) k !in required else v.toDoubleOrNull()?.let { it.isFinite() && it in 0.0..100.0 } == true } &&
@@ -407,8 +424,8 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
         certificates.toIntOrNull()?.let { it in 0..(winners.toIntOrNull() ?: -1) } == true
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (PlatformOwnerState.isOwner) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProFilterChip(!global, { if (!busy) global = false }, "الحلقة")
-            ProFilterChip(global, { if (!busy) global = true }, "عام")
+            ProFilterChip(!global, { switchScope(false) }, "الحلقة")
+            ProFilterChip(global, { switchScope(true) }, "عام")
         }
         error?.let { StateNotice(it,"warning") }
         if (payload == null) { if (error == null) LoadingSkeleton(rows = 2); return@Column }
