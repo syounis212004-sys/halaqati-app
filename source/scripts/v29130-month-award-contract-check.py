@@ -16,3 +16,9 @@ assert "fun studentPlanMonthHistoryResult(" in repo, "Archive must report fresh/
 assert "AppGraph.repo.studentPlanMonthHistoryResult(student.id)" in core
 assert "if (!loading && fresh && rows.isEmpty())" in core
 assert "val percent = if (target > .001) done * 100.0 / target else null" in core
+
+assert "val incompleteCount =" in v2
+assert '"الإدارة"' in v2 and "if (tab == 4" in v2
+assert "incompleteCount == 0" in v2
+assert "eligibilityFilter" in v2
+assert 'Text("المركز ${row.optInt("rank")}"' in v2
