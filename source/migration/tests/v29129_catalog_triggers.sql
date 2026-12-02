@@ -1,6 +1,7 @@
 -- Catalog-only extension; synthetic data only. Real trigger and legacy function bodies.
 SET search_path=public,extensions;
 SET check_function_bodies=off;
+CREATE SEQUENCE IF NOT EXISTS management_audit_log_id_seq;
 CREATE TABLE public."management_audit_log" (
 "id" bigint DEFAULT nextval('management_audit_log_id_seq'::regclass) NOT NULL,
 "actor_id" uuid DEFAULT auth.uid(),
