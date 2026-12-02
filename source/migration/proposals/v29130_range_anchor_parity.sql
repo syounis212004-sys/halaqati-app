@@ -1,3 +1,38 @@
+-- Canonicalize only structured forward input with verifiable Quran line evidence.
+create or replace function halaqati_awards_private.v29130_normalized_positions(
+ s1 int,a1 int,s2 int,a2 int,route text,input_method text,selection jsonb
+) returns int[] language plpgsql stable set search_path='' as $$
+declare sp int; ep int; max_a int; fkeys int[]; stored int[]; item text; pg int; ln int;
+ begin
+ if route not in ('forward_surahs_forward_ayahs','reverse_surahs_forward_ayahs')
+ or not exists(select 1 from halaqati_awards_private.qcf_ayah_layout where surah=s1 and ayah=a1)
+ or not exists(select 1 from halaqati_awards_private.qcf_ayah_layout where surah=s2 and ayah=a2) then return null; end if;
+ sp:=halaqati_awards_private.route_position(s1,a1,route);
+ ep:=halaqati_awards_private.route_position(s2,a2,route);
+ if ep>=sp then return array[sp,ep]; end if;
+ if route<>'reverse_surahs_forward_ayahs' or s1>=s2
+ or not coalesce((input_method='pages' and selection->>'quran_traversal_direction'='PAGE_ORDER_FORWARD')
+ or (input_method='juz' and selection->>'quran_traversal_direction'='EXPLICIT_SEGMENTS'
+ and selection->'quran_segments'=jsonb_build_array(format('%s:%s-%s:%s:ascending',s1,a1,s2,a2))),false)
+ or jsonb_typeof(selection->'qcf_line_keys') is distinct from 'array' then return null; end if;
+ stored:='{}';
+ for item in select value from jsonb_array_elements_text(selection->'qcf_line_keys') loop
+  if item !~ '^[0-9]{1,3}:[0-9]{1,2}$' then return null; end if;
+  pg:=split_part(item,':',1)::int; ln:=split_part(item,':',2)::int;
+  if pg not between 1 and 604 or ln not between 1 and 15 then return null; end if;
+  stored:=array_append(stored,(pg-1)*15+ln);
+ end loop;
+ fkeys:=halaqati_awards_private.range_keys(
+ halaqati_awards_private.route_position(s1,a1,'forward_surahs_forward_ayahs'),
+ halaqati_awards_private.route_position(s2,a2,'forward_surahs_forward_ayahs'),'forward_surahs_forward_ayahs');
+ if cardinality(fkeys)=0 or not (fkeys <@ stored)
+ or (input_method='juz' and not (stored <@ fkeys)) then return null; end if;
+ select max(ayah) into max_a from halaqati_awards_private.qcf_ayah_layout where surah=s1;
+ return array[halaqati_awards_private.route_position(s2,1,route),
+ halaqati_awards_private.route_position(s1,max_a,route)];
+end $$;
+revoke all on function halaqati_awards_private.v29130_normalized_positions(int,int,int,int,text,text,jsonb) from public,anon,authenticated;
+
 -- REVIEW ONLY. Preserve existing signature, authorization and quality rules.
 -- Use first accepted chronological anchor, not minimum later start.
 CREATE OR REPLACE FUNCTION halaqati_awards_private.covered_lines(s uuid, h uuid, p uuid, f uuid, k text, lo date, hi date)
@@ -8,7 +43,7 @@ CREATE OR REPLACE FUNCTION halaqati_awards_private.covered_lines(s uuid, h uuid,
 AS $function$
 declare plan_json jsonb; phase_json jsonb; route text; cycle boolean; r record; rows jsonb:='[]'; v jsonb;
  first_pos integer; terminal_pos integer; base_pos integer; frontier integer; sp integer; ep integer;
- covered integer[]:='{}'; fresh integer[]; evaluation text; density numeric; accepted boolean;
+ covered integer[]:='{}'; fresh integer[]; positions int[]; evaluation text; density numeric; accepted boolean;
 begin
  select to_jsonb(x) into plan_json from public.smart_plans x where x.id=p;
  if plan_json is null then return null; end if;
@@ -44,9 +79,9 @@ begin
   if not accepted then return null; end if;
   if not exists(select 1 from halaqati_awards_private.qcf_ayah_layout where surah=r.start_surah and ayah=r.start_ayah)
    or not exists(select 1 from halaqati_awards_private.qcf_ayah_layout where surah=r.end_surah and ayah=r.end_ayah) then return null; end if;
-  sp:=halaqati_awards_private.route_position(r.start_surah,r.start_ayah,route);
-  ep:=halaqati_awards_private.route_position(r.end_surah,r.end_ayah,route);
-  if ep<sp then return null; end if;
+  positions:=halaqati_awards_private.v29130_normalized_positions(r.start_surah,r.start_ayah,r.end_surah,r.end_ayah,route,r.input_method::text,r.selection_data);
+  if positions is null then return null; end if;
+  sp:=positions[1]; ep:=positions[2];
   if base_pos is null then base_pos:=sp; end if;
   rows:=rows||jsonb_build_array(jsonb_build_object('s',sp,'e',ep));
  end loop;

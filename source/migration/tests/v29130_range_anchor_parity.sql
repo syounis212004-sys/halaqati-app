@@ -1,13 +1,15 @@
 -- Exact SQL function under test; synthetic line geometry mirrors Kotlin fixture.
 \set ON_ERROR_STOP on
 create schema halaqati_awards_private;
+create role anon;
+create role authenticated;
 create table public.smart_plans(id uuid primary key, settings jsonb, quality_gate_enabled boolean);
 create table public.smart_plan_phases(id uuid primary key, settings jsonb);
 create table public.sessions(id uuid primary key, halaqa_id uuid, session_date date, status text);
 create table public.recitation_entries(id uuid primary key, session_id uuid, student_id uuid,
  activity_type text,start_surah integer,start_ayah integer,end_surah integer,end_ayah integer,
  pages_count numeric,evaluation text,mistakes integer,prompts integer,plan_id uuid,phase_id uuid,
- selection_data jsonb,created_at timestamptz);
+ selection_data jsonb,created_at timestamptz,input_method text default 'ayahs');
 create table public.smart_plan_events(student_id uuid,plan_id uuid,phase_id uuid,event_date date,event_type text);
 create table halaqati_awards_private.qcf_ayah_layout(surah int,ayah int,page int,first_line int,last_line int);
 create function halaqati_awards_private.route_position(s integer,a integer,route text)
@@ -71,3 +73,13 @@ do $$ begin
  if halaqati_awards_private.frozen_phase_percent('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000002','2026-11-01','hifz') is not null then raise exception 'ambiguous archive silently chosen'; end if;
 end $$;
 select 'v29130 frozen awards integration fixture passed' as result;
+
+-- Single forward Juz/Pages record must have verified keys before changing traversal.
+insert into halaqati_awards_private.qcf_ayah_layout values(3,1,2,1,1),(3,2,2,2,2),(3,3,2,3,3);
+do $$ declare pos int[]; begin
+ pos:=halaqati_awards_private.v29130_normalized_positions(2,14,3,2,'reverse_surahs_forward_ayahs','pages',
+ '{"quran_traversal_direction":"PAGE_ORDER_FORWARD","qcf_line_keys":["1:14","1:15","2:1","2:2"]}');
+ if pos is distinct from array[197001,198015] then raise exception 'structured range normalization failed: %',pos; end if;
+ if halaqati_awards_private.v29130_normalized_positions(2,14,3,2,'reverse_surahs_forward_ayahs','pages',
+ '{"quran_traversal_direction":"PAGE_ORDER_FORWARD","qcf_line_keys":["1:14","2:1"]}') is not null then raise exception 'incomplete evidence accepted'; end if;
+end $$;
