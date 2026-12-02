@@ -245,4 +245,30 @@ class SmartPlanEngineTest {
             SmartPlanEngine.spanLineCounter = previousCounter
         }
     }
+
+    @Test fun structuredForwardJuzUsesVerifiedReverseRouteSpan() {
+        val previousProvider = SmartPlanEngine.spanLineKeyProvider
+        val previousCounter = SmartPlanEngine.spanLineCounter
+        val stored = listOf("1:1", "1:2", "1:3", "1:4")
+        try {
+            SmartPlanEngine.spanLineKeyProvider = { start, end, route ->
+                when {
+                    route == "forward_surahs_forward_ayahs" && start.surah == 2 && start.ayah == 285 && end.surah == 3 && end.ayah == 2 -> stored
+                    route == "reverse_surahs_forward_ayahs" && start.surah == 3 && start.ayah == 1 && end.surah == 2 && end.ayah == 286 -> stored + listOf("1:5", "1:6")
+                    else -> null
+                }
+            }
+            SmartPlanEngine.spanLineCounter = null
+            val scoped = plan { it.copy(planType = "sard", settings = it.settings.copy(routeDirection = "reverse_surahs_forward_ayahs")) }
+            val range = rec(1, id = "structured").copy(
+                activityType = "sard", startSurah = 2, startAyah = 285, endSurah = 3, endAyah = 2,
+                qcfLineKeys = stored, inputMethod = "juz", traversal = "EXPLICIT_SEGMENTS",
+                quranSegments = listOf("2:285-3:2:ascending"),
+            )
+            assertEquals(0.4, SmartPlanEngine.recordedPages(scoped, "student-1", listOf(range, range.copy(id = "repeat"))), 0.001)
+        } finally {
+            SmartPlanEngine.spanLineKeyProvider = previousProvider
+            SmartPlanEngine.spanLineCounter = previousCounter
+        }
+    }
 }
