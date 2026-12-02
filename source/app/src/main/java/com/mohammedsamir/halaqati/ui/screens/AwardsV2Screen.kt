@@ -75,11 +75,11 @@ private fun reasonText(g: JSONObject): String {
 
 @Composable
 fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable () -> Unit) {
-    var developed by rememberSaveable(profile.id) { mutableStateOf(false) }
+    var developed by rememberSaveable(profile.id) { mutableStateOf(true) }
     val draftExit = com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard.current
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = { if (draftExit != null) draftExit.request { developed = !developed } else developed = !developed }, modifier = Modifier.align(Alignment.End)) {
-            Text(if (developed) "الرجوع إلى التكريم السابق" else "تجربة محرك التكريم المطور")
+            Text(if (developed) "أرشيف التكريم المعتمد سابقًا" else "العودة إلى التكريم الشهري")
         }
         Box(Modifier.weight(1f)) {
             if (developed) AwardsV2Screen(profile, pending, onRefresh) else legacy()
@@ -222,9 +222,9 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "التكريم المطور", pending = pending, onRefresh = { if (!busy) changeSelection { revision++; onRefresh() } })
+        AppTopBar(title = "التكريم الشهري", pending = pending, onRefresh = { if (!busy) changeSelection { revision++; onRefresh() } })
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { StateNotice("معاينة المحرك الجديد · لا تعيد تفسير نتائج التكريم السابق", "info") }
+            item { StateNotice("نتائج الشهر المحدد · النتائج التاريخية المعتمدة محفوظة", "info") }
             if (!online) item { StateNotice("آخر نسخة محلية مصرح بها سابقًا. التعديلات تحتاج الإنترنت.", "warning") }
             message?.let { item { StateNotice(it, "info") } }
             contextError?.let { item { StateNotice(it, "warning") } }
