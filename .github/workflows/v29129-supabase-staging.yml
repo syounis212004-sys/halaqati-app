@@ -1,0 +1,60 @@
+name: Supabase v2.91.29 consolidated staging validation
+on:
+  push:
+    branches: [docs/v29129-supabase-staging]
+    paths:
+      - '.github/workflows/v29129-supabase-staging.yml'
+      - 'source/migration/manual/Halaqati_v2.91.29_SUPABASE_STAGING.sql'
+      - 'source/migration/tests/v29129_catalog_*.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: awards_staging
+        options: >-
+          --health-cmd "pg_isready -U postgres -d awards_staging"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Restore catalog-only schema
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/tests/v29129_catalog_fixture.sql
+          # Match production internal rollover ACL.
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging -c 'REVOKE ALL ON FUNCTION public.rc152_roll_tathbit_months_core() FROM PUBLIC,anon,authenticated'
+      - name: Execute exact rollback-only artifact and verify no residue
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/manual/Halaqati_v2.91.29_SUPABASE_STAGING.sql
+          test "$(docker exec "$PG_CONTAINER" psql -X -At -U postgres -d awards_staging -c "select to_regnamespace('halaqati_awards_private') is null")" = t
+          echo 'ROLLBACK_NO_RESIDUE_PASS'
+      - name: Install in disposable database only and run runtime tests
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('source/migration/manual/Halaqati_v2.91.29_SUPABASE_STAGING.sql')
+          s=p.read_text()
+          assert s.rstrip().endswith('ROLLBACK;')
+          Path('/tmp/staging-commit.sql').write_text(s.rstrip().removesuffix('ROLLBACK;')+'COMMIT;\n')
+          PY
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < /tmp/staging-commit.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d awards_staging < source/migration/tests/v29129_catalog_smoke.sql
