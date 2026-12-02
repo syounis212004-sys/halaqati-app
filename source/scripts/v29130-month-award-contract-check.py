@@ -4,7 +4,13 @@ root=Path(__file__).resolve().parents[1]
 ui=root/"app/src/main/java/com/mohammedsamir/halaqati/ui/screens"
 v2=(ui/"AwardsV2Screen.kt").read_text()
 legacy=(ui/"AwardsScreen.kt").read_text()
-assert 'var developed by rememberSaveable(profile.id) { mutableStateOf(true) }' in v2, "V2 must open first"
+assert 'var archive by rememberSaveable(profile.id) { mutableStateOf(false) }' in v2, "V2 must open first"
+assert "أرشيف التكريم المعتمد سابقًا" not in v2
+assert 'if (tab == 4 && onOpenArchive != null)' in v2
+assert 'AwardSelection("الحلقة أو البرنامج"' in v2
+assert 'AwardSelection("نوع التكريم"' in v2
+assert 'AwardSelection("الفئة"' in v2
+assert '&& !staleDraft' in v2 and 'needs_recompute' in v2
 assert "تجربة محرك التكريم المطور" not in v2
 assert 'list.filter { it.optString("status") == "approved" }' in legacy, "Historical portal must not expose drafts"
 assert all(x not in legacy for x in ("computeAwards(", "approveAwards(", "excludeAward(")), "Historical portal must not mutate old results"
