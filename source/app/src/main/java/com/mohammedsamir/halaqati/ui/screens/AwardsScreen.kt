@@ -2,7 +2,6 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
-import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -28,7 +27,6 @@ import com.mohammedsamir.halaqati.ui.components.ProFilterChip
 import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,7 +65,6 @@ internal fun awardPayloadMatches(payload: JSONObject, month: String, scope: Stri
 
 @Composable
 fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit = {}) {
-    val scope = rememberCoroutineScope()
     var months by remember(profile.id) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var month by rememberSaveable(profile.id) { mutableStateOf<String?>(null) }
     var scopeKind by rememberSaveable(profile.id) { mutableStateOf("halaqa") }
@@ -77,12 +74,9 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
     var loadingMonths by remember(profile.id, revision) { mutableStateOf(true) }
     var loadingData by remember(profile.id, month, scopeKind, revision) { mutableStateOf(month != null) }
     val loading = loadingMonths || loadingData
-    var busy by remember(profile.id) { mutableStateOf(false) }
+    val busy = false
     var message by remember(profile.id) { mutableStateOf<String?>(null) }
     var isError by remember(profile.id) { mutableStateOf(false) }
-    var confirmApprove by remember(profile.id) { mutableStateOf(false) }
-    var excludeFor by remember(profile.id) { mutableStateOf<JSONObject?>(null) }
-    var excludeReason by remember(profile.id) { mutableStateOf("") }
 
     fun loadMonths(pick: String? = null) {
         if (pick != null) month = pick
@@ -97,9 +91,9 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
         com.mohammedsamir.halaqati.ui.runCatchingCancellable {
             withContext(Dispatchers.IO) { AppGraph.repo.awardMonths() }
         }.onSuccess { list ->
-            months = list
-            month = month?.takeIf { m -> list.any { it.optString("month").take(7) == m } }
-                ?: list.firstOrNull()?.optString("month")?.take(7)
+            months = list.filter { it.optString("status") == "approved" }
+            month = month?.takeIf { m -> months.any { it.optString("month").take(7) == m } }
+                ?: months.firstOrNull()?.optString("month")?.take(7)
         }.onFailure {
             message = it.message ?: "تعذر تحميل الأشهر"
             isError = true
@@ -131,23 +125,13 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
     val status = data?.optString("status").orEmpty().ifBlank {
         months.firstOrNull { it.optString("month").take(7) == month }?.optString("status").orEmpty()
     }
-    val isDraft = status == "draft"
+    val isDraft = false
     val groups = data?.optJSONArray("groups")?.awardObjects().orEmpty()
     val tathbit = data?.optJSONArray("tathbit")?.awardObjects().orEmpty()
 
-    fun compute() {
-        val target = month ?: java.time.YearMonth.now().minusMonths(1).toString()
-        scope.launch {
-            busy = true
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.computeAwards("$target-01") } }
-                .onSuccess { message = "تم حساب شهر ${awardMonthLabel(target)}"; isError = false; loadMonths(target) }
-                .onFailure { message = it.message ?: "تعذر الحساب"; isError = true }
-            busy = false
-        }
-    }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "التكريم الشهري", onRefresh = { loadMonths(); onRefresh() }, pending = pending)
+        AppTopBar(title = "أرشيف التكريم", onRefresh = { loadMonths(); onRefresh() }, pending = pending)
         LazyColumn(
             state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.weight(1f),
@@ -155,6 +139,7 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             message?.let { item { StateNotice(it, if (isError) "danger" else "success") } }
+            item { StateNotice("النتائج المعتمدة سابقًا للعرض فقط. الحساب الجديد من شاشة التكريم الشهري.", "info") }
             item {
                 SegmentedTabs(listOf("الملخص", "الترتيب", "الأهلية", "الإعدادات"), tab, { tab = it })
             }
@@ -175,16 +160,12 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (month == null || isDraft) {
-                        OutlinedButton(onClick = { compute() }, enabled = !busy && !loading) { Text(if (month == null) "حساب الشهر الماضي" else "إعادة الحساب") }
-                    }
-                    if (isDraft) Button(onClick = { confirmApprove = true }, enabled = !busy && !loading && data != null && groups.isNotEmpty()) { Text("اعتماد الشهر") }
                     if (status == "approved") Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.secondaryContainer) { Text("معتمد · ظاهر للمانح", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge) }
                 }
             }
             if (loading) item { LoadingSkeleton(rows = 3) }
             if (!loading && month == null) item {
-                EmptyState("لم يُحسب أي شهر بعد. يُحسب تلقائيًا فجر اليوم الأول من كل شهر، أو اضغط «حساب الشهر الماضي».")
+                EmptyState("لا يوجد تكريم سابق معتمد في الأرشيف.")
             }
             if (!loading && month != null && data == null) item {
                 StateNotice("لا تتوفر نتائج مؤكدة لهذا الاختيار. أعد التحميل عند توفر الاتصال.", "warning")
@@ -217,7 +198,7 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
                     val rankedGroups = groups.filter { (it.optJSONArray("winners")?.length() ?: 0) > 0 }
                     if (rankedGroups.isEmpty()) item { EmptyState("لا توجد مراكز مسجلة للحفظ والسرد في هذا النطاق.") }
                     items(rankedGroups) { g ->
-                        AwardGroupCard(g, isDraft, status == "approved", month, navigate, onExclude = { if (!busy) { excludeFor = it; excludeReason = "" } })
+                        AwardGroupCard(g, isDraft, status == "approved", month, navigate, onExclude = {})
                     }
                     if (tathbit.isNotEmpty()) {
                         item { Text("إنجاز مسار التثبيت", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
@@ -270,51 +251,6 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
         }
     }
 
-    if (confirmApprove) HalaqatiAlertDialog(
-        onDismissRequest = { confirmApprove = false },
-        title = { Text("اعتماد تكريم ${month?.let { awardMonthLabel(it) }.orEmpty()}") },
-        text = { Text("بعد الاعتماد يرى المانح الأسماء الكاملة وأفضل ٣ في كل فئة، ويصله إشعار. لا يمكن التراجع من التطبيق.") },
-        confirmButton = {
-            TextButton(onClick = {
-                confirmApprove = false
-                val m = month ?: return@TextButton
-                scope.launch {
-                    busy = true
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.approveAwards("$m-01") } }
-                        .onSuccess { ok -> message = if (ok) "تم اعتماد الشهر" else "الشهر معتمد مسبقًا"; isError = !ok; loadMonths(m) }
-                        .onFailure { message = it.message ?: "تعذر الاعتماد"; isError = true }
-                    busy = false
-                }
-            }) { Text("اعتماد") }
-        },
-        dismissButton = { TextButton(onClick = { confirmApprove = false }) { Text("إلغاء") } },
-    )
-
-    excludeFor?.let { w ->
-        HalaqatiAlertDialog(
-            onDismissRequest = { excludeFor = null },
-            title = { Text("استبعاد ${w.optString("name")}") },
-            text = {
-                OutlinedTextField(value = excludeReason, onValueChange = { excludeReason = it }, label = { Text("سبب الاستبعاد (٣ أحرف فأكثر)") }, modifier = Modifier.fillMaxWidth())
-            },
-            confirmButton = {
-                TextButton(enabled = excludeReason.trim().length >= 3, onClick = {
-                    val m = month ?: return@TextButton
-                    val sid = w.optString("student_id")
-                    val reason = excludeReason.trim()
-                    excludeFor = null
-                    scope.launch {
-                        busy = true
-                        com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.excludeAward("$m-01", sid, reason) } }
-                            .onSuccess { message = "تم الاستبعاد وإعادة الترتيب"; isError = false; loadMonth() }
-                            .onFailure { message = it.message ?: "تعذر الاستبعاد"; isError = true }
-                        busy = false
-                    }
-                }) { Text("استبعاد") }
-            },
-            dismissButton = { TextButton(onClick = { excludeFor = null }) { Text("إلغاء") } },
-        )
-    }
 }
 
 private fun awardGroupTitle(g: JSONObject): String =
