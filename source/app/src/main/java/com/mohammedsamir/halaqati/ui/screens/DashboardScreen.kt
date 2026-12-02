@@ -57,6 +57,7 @@ fun DashboardScreen(
     vm: DashboardViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var orgRefreshKey by remember(p.id) { mutableStateOf(0L) }
     val uiPrefs by com.mohammedsamir.halaqati.data.AppGraph.uiPreferences.state.collectAsStateWithLifecycle()
     val compactHome = uiPrefs.homeStyle == com.mohammedsamir.halaqati.data.HomeStyle.COMPACT
     // RC27.10: work mode - a program has no smart plans, so plan cards / plan follow-up are hidden there.
@@ -126,7 +127,7 @@ fun DashboardScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar(
             title = "أهلًا، $firstName",
-            onRefresh = { vm.refresh(force = true) },
+            onRefresh = { orgRefreshKey++; vm.refresh(force = true) },
             pending = sync.pending,
             kicker = if (state.today.isBlank()) "لوحة اليوم · متابعة الحلقة" else "${state.today} · ${hijriToday()}",
         )
@@ -162,7 +163,7 @@ fun DashboardScreen(
                     onStart = { navigate("session_today") },
                 )
             }
-            if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate) }
+            if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate, refreshKey = orgRefreshKey) }
             if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = showPlans, navigate = navigate, showAwards = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = p.role) }
             if (!state.loaded) {

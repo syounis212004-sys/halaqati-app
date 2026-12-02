@@ -59,6 +59,7 @@ import com.mohammedsamir.halaqati.ui.components.LocalGoldenShellActions
 import com.mohammedsamir.halaqati.ui.components.roleTitle
 import com.mohammedsamir.halaqati.ui.navigation.AppDestination
 import com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy
+import com.mohammedsamir.halaqati.ui.navigation.returnToHome
 import com.mohammedsamir.halaqati.ui.screens.*
 import kotlinx.coroutines.launch
 
@@ -184,8 +185,7 @@ private fun MainShell(
     deepLinkEventId: Long,
     onDeepLinkConsumed: (Long) -> Unit,
 ) {
-    val uiPrefs by com.mohammedsamir.halaqati.data.AppGraph.uiPreferences.state.collectAsStateWithLifecycle()
-    val reducedMotion = uiPrefs.motion == com.mohammedsamir.halaqati.data.MotionLevel.REDUCED
+    val reducedMotion = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
     // RC17 role isolation: the guardian graph never contains teacher/staff-only routes.
     val guardianMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN
     val nav = rememberNavController()
@@ -241,7 +241,12 @@ private fun MainShell(
         if (destination.route in setOf("guardian_profile", "guardian_achievements", "guardian_competition")) guardianFocus = null
         if (destination.route == "halaqas") supervisorFocus = null
         if (destination == AppDestination.Home) {
-            nav.navigate(destination.route) { launchSingleTop = true; popUpTo(AppDestination.Home.route) }
+            quickAddOpen = false
+            deepLinkedStudentId = null
+            guardianFocus = null
+            supervisorFocus = null
+            scope.launch { drawerState.close() }
+            nav.returnToHome()
         } else {
             nav.navigate(destination.route) { launchSingleTop = true }
         }
@@ -249,7 +254,9 @@ private fun MainShell(
 
     fun selectTab(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination) || destination.route !in bottomTabRoutes) return
-        if (current == destination.route || (destination == AppDestination.Sessions && current == AppDestination.SessionToday.route)) return
+        if (destination == AppDestination.Home) { navigateTo(destination); return }
+        val actualRoute = nav.currentDestination?.route
+        if (actualRoute == destination.route || (destination == AppDestination.Sessions && actualRoute == AppDestination.SessionToday.route)) return
         if (destination == AppDestination.GuardianProfile || destination == AppDestination.GuardianAchievements) guardianFocus = null
         if (destination == AppDestination.Halaqas) supervisorFocus = null
         // Preserve RC27.38: do not restore a different detail screen as a tab root.
@@ -283,7 +290,7 @@ private fun MainShell(
     }
 
     fun drawerNavigate(destination: AppDestination) {
-        scope.launch { drawerState.close() }
+        if (destination != AppDestination.Home) scope.launch { drawerState.close() }
         navigateTo(destination)
     }
 

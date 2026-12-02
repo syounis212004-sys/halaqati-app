@@ -62,10 +62,9 @@ private fun loadOrg(myId: String): OrgRoot {
     val fresh = repo.online()
     val owner = runCatching { repo.table("profiles", "select=id,is_platform_owner&id=eq.$myId&limit=1", forceRefresh = fresh).sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
     PlatformOwnerState.isOwner = owner
-    val assocResult = runCatching { repo.table("associations", "select=*&retired_at=is.null&order=created_at.asc&limit=100", forceRefresh = fresh).sRows() }
-    val assocRows = assocResult.getOrDefault(emptyList()).filter { it.supStr("retired_at").isBlank() }
-    val centersResult = runCatching { repo.table("centers", "select=*&order=name.asc&limit=300", forceRefresh = fresh).sRows() }
-    val halaqaRows = repo.table("halaqas", "select=*&order=name.asc&limit=400", forceRefresh = fresh).sRows().filter { it.optBoolean("active", true) }
+    val assocRows = repo.table("associations", OrgSummaryRules.ASSOCIATIONS, forceRefresh = fresh, requireKnownResult = true).sRows().filter(OrgSummaryRules::currentAssociation)
+    val centersResult = runCatching { repo.table("centers", OrgSummaryRules.CENTERS, forceRefresh = fresh, requireKnownResult = true).sRows() }
+    val halaqaRows = repo.table("halaqas", OrgSummaryRules.HALAQAT, forceRefresh = fresh, requireKnownResult = true).sRows().filter(OrgSummaryRules::active)
     val tLinks = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=2000", forceRefresh = fresh).sRows()
     val sLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&limit=2000", forceRefresh = fresh).sRows()
     val profileRows = repo.table("profiles", "select=id,full_name,role,association_id,avatar_path,is_platform_owner,active&order=full_name.asc&limit=800", forceRefresh = fresh).sRows()
@@ -91,7 +90,7 @@ private fun loadOrg(myId: String): OrgRoot {
         )
     }
     val centerRows = centersResult.getOrDefault(emptyList()).filter { it.optBoolean("active", true) }
-    val assocList = if (assocRows.isNotEmpty()) assocRows.map { Triple(it.optString("id"), it.supStr("name").ifBlank { "جمعية" }, it.supStr("logo_path").ifBlank { null }) } else if (assocResult.isFailure) listOf(Triple("", runCatching { repo.mySubscription()?.optString("name") }.getOrNull().orEmpty().ifBlank { "الجمعية" }, null as String?)) else emptyList()
+    val assocList = assocRows.map { Triple(it.optString("id"), it.supStr("name").ifBlank { "جمعية" }, it.supStr("logo_path").ifBlank { null }) }
     val associations = assocList.map { (aid, aname, alogo) ->
         val mine = halaqat.filter { (it.associationId ?: "") == aid || (aid.isEmpty()) }
         val centers = centerRows.filter { (it.supStr("association_id")) == aid || aid.isEmpty() }.map { c ->
@@ -785,35 +784,48 @@ internal fun countAr(n: Int, singular: String, one: String, two: String, plural:
 }
 
 @Composable
-fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modifier = Modifier) {
-    var name by remember { mutableStateOf("") }
-    var associations by remember { mutableIntStateOf(0) }
-    var halaqat by remember { mutableIntStateOf(0) }
-    var staff by remember { mutableIntStateOf(0) }
-    val owner = PlatformOwnerState.isOwner
-    LaunchedEffect(profile.id) {
-        withContext(Dispatchers.IO) {
-            val repo = AppGraph.repo
-            val isOwner = runCatching { repo.table("profiles", "select=id,is_platform_owner&id=eq.${profile.id}&limit=1").sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
-            PlatformOwnerState.isOwner = isOwner
-            name = runCatching { repo.mySubscription()?.optString("name") }.getOrNull().orEmpty()
-            associations = runCatching { repo.table("associations", "select=id&limit=200").sRows().size }.getOrDefault(0)
-            halaqat = runCatching { repo.table("halaqas", "select=id,active&limit=400").sRows().count { it.optBoolean("active", true) } }.getOrDefault(0)
-            staff = runCatching { staffProfiles().size }.getOrDefault(0)
+fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modifier = Modifier, refreshKey: Long = 0L) {
+    val repo = AppGraph.repo
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    val mutationEpoch by repo.localMutationEpoch.collectAsState()
+    var counts by remember(profile.id) { mutableStateOf<List<Int?>>(listOf(null, null, null)) }
+    var lastRefresh by remember(profile.id) { mutableStateOf<Pair<Long, Long>?>(null) }
+    LaunchedEffect(profile.id, syncEpoch, mutationEpoch, refreshKey) {
+        val refresh = syncEpoch to refreshKey
+        val force = lastRefresh != refresh
+        val result = withContext(Dispatchers.IO) {
+            if (repo.currentUserId() != profile.id) return@withContext listOf(null, null, null)
+            suspend fun known(table: String, query: String, count: (List<JSONObject>) -> Int?): Int? =
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    count(repo.table(table, query, forceRefresh = force && repo.online(), requireKnownResult = true).sRows())
+                }.getOrNull()
+            listOf(
+                known("associations", OrgSummaryRules.ASSOCIATIONS, OrgSummaryRules::associations),
+                known("centers", OrgSummaryRules.CENTERS, OrgSummaryRules::centers),
+                known("halaqas", OrgSummaryRules.HALAQAT, OrgSummaryRules::independentHalaqat),
+            )
+        }
+        if (repo.currentUserId() == profile.id) {
+            counts = result
+            lastRefresh = refresh
         }
     }
     NourCard(modifier, onClick = { navigate("org") }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NourIconBadge(if (owner) Icons.Default.Public else Icons.Default.AccountTree, tone = "warning", size = NourAvatarSize.Large)
-            Column(Modifier.weight(1f)) {
-                Text(if (owner) "إدارة الجمعيات" else name.ifBlank { "الهيكل الإداري" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    if (owner) "${countAr(associations, "جمعية", "جمعية واحدة", "جمعيتان", "جمعيات")} · ${countAr(halaqat, "حلقة", "حلقة واحدة", "حلقتان", "حلقات")}"
-                    else "${countAr(halaqat, "حلقة", "حلقة واحدة", "حلقتان", "حلقات")} · ${countAr(staff, "عضو", "عضو واحد", "عضوان", "أعضاء")}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NourIconBadge(Icons.Default.AccountTree, tone = "warning", size = NourAvatarSize.Large)
+                Text("الهيكل الإداري", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.ChevronLeft, null, modifier = Modifier.size(NourIcon.Action), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Default.ChevronLeft, null, modifier = Modifier.size(NourIcon.Action), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("الجمعيات", "المراكز والمساجد", "الحلقات المستقلة").forEachIndexed { index, label ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Text(counts[index]?.toString() ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (counts.any { it == null }) Text("بعض الأعداد غير متاحة بدقة بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

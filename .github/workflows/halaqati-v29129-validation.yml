@@ -1,0 +1,885 @@
+name: Halaqati 2.91.29 — Organization and awards foundation candidate
+on:
+  push:
+    branches: [fix/android-org-awards-v29129]
+    paths:
+      - 'source/**'
+      - 'docs/**'
+      - '.github/workflows/halaqati-v29129-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: halaqati-v29129-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Android / package — compile gate
+    needs: source-gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Compile and assemble the debug APK once before fan-out
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+          BUILD_STAGE: package
+          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          # Match the heap of successful run 46152193061; fix source complexity, not heap.
+          heap_mib=4096
+          free -h
+          echo "Gradle heap: ${heap_mib} MiB"
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -Xlog:gc*:file=$RUNNER_TEMP/gradle-gc.log:time,level,tags:filecount=2,filesize=8m -XX:ErrorFile=$RUNNER_TEMP/gradle-crash-%p.log"
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -n 50 "$RUNNER_TEMP/gradle-gc.log" 2>/dev/null || true; cat /sys/fs/cgroup/memory.events 2>/dev/null || true; fi' EXIT
+          # Exactly one entry task per runner. Gradle resolves its dependencies; no
+          # separate full app assemble before tests or lint. This mirrors RC114 fan-out.
+          case "$BUILD_STAGE" in
+            room) task=:offline-db:assembleDebug ;;
+            package) task=:app:assembleDebug ;;
+            tests) task=:app:testDebugUnitTest ;;
+            lint)
+              if [ "$RELEASE_VALIDATION" = true ]; then task=:app:lintRelease
+              else task=:app:lintDebug; fi ;;
+            *) exit 2 ;;
+          esac
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task"
+          git diff --exit-code -- app/schemas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halaqati-v12-package
+          path: |
+            source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/test-results/testDebugUnitTest/
+            source/app/build/onboarding-regression/
+            source/app/build/preview/onboarding/
+            source/build/reports/profile/
+            ${{ runner.temp }}/gradle-gc.log*
+            ${{ runner.temp }}/gradle-crash-*.log
+            ${{ runner.temp }}/gradle-threads-*.log
+            source/offline-db/build/reports/
+            source/app/build/reports/lint-results-*.xml
+            source/app/build/reports/lint-results-*.html
+
+  android:
+    name: Android / ${{ matrix.stage }}
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [room, tests, lint]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Restore pinned Robolectric API 35 fixture
+        if: matrix.stage == 'tests'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7
+          key: robolectric-api35-33c2d7cc4186
+      - name: Verify or fetch Robolectric API 35 fixture
+        if: matrix.stage == 'tests'
+        run: |
+          set -euo pipefail
+          version=15-robolectric-12650502-i7
+          relative="org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar"
+          jar="$HOME/.m2/repository/$relative"
+          digest=33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
+          if ! printf '%s  %s\n' "$digest" "$jar" | sha256sum --check --status; then
+            mkdir -p "$(dirname "$jar")"
+            curl -fsSL --retry 4 --max-time 160 "https://maven-central.storage-download.googleapis.com/maven2/$relative" -o "$jar.part"
+            printf '%s  %s\n' "$digest" "$jar.part" | sha256sum --check
+            mv "$jar.part" "$jar"
+          fi
+      - name: Run independent Gradle stage
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+          BUILD_STAGE: ${{ matrix.stage }}
+          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          # Match the heap of successful run 46152193061; fix source complexity, not heap.
+          heap_mib=4096
+          free -h
+          echo "Gradle heap: ${heap_mib} MiB"
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -Xlog:gc*:file=$RUNNER_TEMP/gradle-gc.log:time,level,tags:filecount=2,filesize=8m -XX:ErrorFile=$RUNNER_TEMP/gradle-crash-%p.log"
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -n 50 "$RUNNER_TEMP/gradle-gc.log" 2>/dev/null || true; cat /sys/fs/cgroup/memory.events 2>/dev/null || true; fi' EXIT
+          # Exactly one entry task per runner. Gradle resolves its dependencies; no
+          # separate full app assemble before tests or lint. This mirrors RC114 fan-out.
+          case "$BUILD_STAGE" in
+            room) task=:offline-db:assembleDebug ;;
+            package) task=:app:assembleDebug ;;
+            tests) task=:app:testDebugUnitTest ;;
+            lint)
+              if [ "$RELEASE_VALIDATION" = true ]; then task=:app:lintRelease
+              else task=:app:lintDebug; fi ;;
+            *) exit 2 ;;
+          esac
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task"
+          git diff --exit-code -- app/schemas
+      - name: Verify opt-in benchmark module config (no device performance claim)
+        if: matrix.stage == 'lint'
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: gradle --no-daemon --max-workers=1 --console=plain --init-script "$RUNNER_TEMP/central-mirror.gradle" -PincludeBenchmark=true :benchmark:tasks
+      - name: Preserve full regression results before visual pass
+        if: ${{ !cancelled() && matrix.stage == 'tests' }}
+        working-directory: source
+        run: |
+          mkdir -p app/build/onboarding-regression
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            cp -a app/build/test-results/testDebugUnitTest app/build/onboarding-regression/
+          fi
+      - name: Render onboarding visual evidence on the same test runner
+        if: ${{ success() && matrix.stage == 'tests' }}
+        working-directory: source
+        env:
+          HALAQATI_PREVIEW: '1'
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --max-workers=1 --console=plain --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:testDebugUnitTest --tests '*OnboardingVisualTest' --rerun --stacktrace
+          test "$(find app/build/preview/onboarding -name '*.png' -size +2k | wc -l)" -eq 78
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halaqati-v12-${{ matrix.stage }}
+          path: |
+            source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/test-results/testDebugUnitTest/
+            source/app/build/onboarding-regression/
+            source/app/build/preview/onboarding/
+            source/build/reports/profile/
+            ${{ runner.temp }}/gradle-gc.log*
+            ${{ runner.temp }}/gradle-crash-*.log
+            ${{ runner.temp }}/gradle-threads-*.log
+            source/offline-db/build/reports/
+            source/app/build/reports/lint-results-*.xml
+            source/app/build/reports/lint-results-*.html
+
+  source-gates:
+    name: Source gates / modular build contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - working-directory: source
+        run: |
+          failed=0
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29123-regression-check.py phase1-performance-contract-check.py phase2-workflow-contract-check.py phase4-design-contract-check.py phase5-motion-contract-check.py phase6-org-home-contract-check.py; do
+            echo "::group::$script"
+            python3 "scripts/$script" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: Verify onboarding route and release artifact contracts before expensive jobs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('source/app/src/main/java/com/mohammedsamir/halaqati/ui/onboarding')
+          demo=(root/'OnboardingMushafDemo.kt').read_text()
+          screen=(root/'OnboardingScreen.kt').read_text()
+          wf=Path('.github/workflows/halaqati-v29129-validation.yml').read_text()
+          assert '\n    MushafScreenContent(\n        session = session' in demo, 'Unexpected renderer call indentation'
+          assert 'tourState.SaveableStateProvider("tour")' in screen
+          guide=(root/'GuidedProductTour.kt').read_text()
+          assert 'AppGraph.' not in guide and 'MainShell(' not in guide, 'Guide may not access live repositories or authenticated navigation'
+          assert 'import com.mohammedsamir.halaqati.ui.components.*' not in guide, 'Avoid ambiguous app and Material Button imports'
+          assert 'import com.mohammedsamir.halaqati.ui.screens.*' not in guide, 'Use explicit production screen imports'
+          assert 'statusActive = true' in guide, 'Training card must match production HalaqaCardData contract'
+          assert 'GuardianAchievementsContent(' in guide and 'DonorImpactContent(' in guide and 'ProgramDailyContent(' in guide
+          assert sum(line.strip() == 'name: halaqati-v29129-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
+          print('Onboarding preflight passed')
+          PY
+
+  education-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: education_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d education_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test educational assessment SQL on disposable database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/education/tests
+          docker cp source/migration/20261128120700_educational_assessments_v12.sql "$PG_CONTAINER:/tmp/education/"
+          docker cp source/migration/tests/educational_assessments_v12.sql "$PG_CONTAINER:/tmp/education/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d education_fixture -v ON_ERROR_STOP=1 -f /tmp/education/tests/educational_assessments_v12.sql
+
+  lifecycle-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: lifecycle_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d lifecycle_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test phase-four lifecycle and payment protection
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/lifecycle/tests /tmp/lifecycle/proposals
+          docker cp source/migration/proposals/phase_four_lifecycle.sql "$PG_CONTAINER:/tmp/lifecycle/proposals/"
+          docker cp source/migration/tests/phase_four_lifecycle.sql "$PG_CONTAINER:/tmp/lifecycle/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d lifecycle_fixture -v ON_ERROR_STOP=1 -f /tmp/lifecycle/tests/phase_four_lifecycle.sql
+      - name: Test association retirement transaction and relationship preservation
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" createdb -U postgres retirement_fixture
+          docker cp source/migration/proposals/phase_four_association_retirement.sql "$PG_CONTAINER:/tmp/lifecycle/proposals/"
+          docker cp source/migration/tests/phase_four_association_retirement.sql "$PG_CONTAINER:/tmp/lifecycle/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d retirement_fixture -v ON_ERROR_STOP=1 -f /tmp/lifecycle/tests/phase_four_association_retirement.sql
+          docker cp source/migration/proposals/ux_phase4_association_retirement_api.sql "$PG_CONTAINER:/tmp/lifecycle/proposals/"
+          docker cp source/migration/tests/ux_phase4_association_retirement_api.sql "$PG_CONTAINER:/tmp/lifecycle/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d retirement_fixture -v ON_ERROR_STOP=1 -f /tmp/lifecycle/tests/ux_phase4_association_retirement_api.sql
+
+  guardian-activity-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: guardian_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d guardian_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test guardian activity and child isolation
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/guardian/tests
+          docker cp source/migration/20261128120800_guardian_activity_overview_v12.sql "$PG_CONTAINER:/tmp/guardian/"
+          docker cp source/migration/tests/guardian_activity_overview_v12.sql "$PG_CONTAINER:/tmp/guardian/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d guardian_fixture -v ON_ERROR_STOP=1 -f /tmp/guardian/tests/guardian_activity_overview_v12.sql
+
+  independent-scope-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: scope_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d scope_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify independent scope role isolation and idempotent session transition
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/scope/tests /tmp/scope/proposals
+          docker cp source/migration/proposals/phase_four_independent_scope.sql "$PG_CONTAINER:/tmp/scope/proposals/"
+          docker cp source/migration/tests/phase_four_independent_scope.sql "$PG_CONTAINER:/tmp/scope/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d scope_fixture -v ON_ERROR_STOP=1 -f /tmp/scope/tests/phase_four_independent_scope.sql
+
+  seven-points-contract-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: seven_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d seven_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test scoped staff, guardian summaries, same-day history, scoring and revision conflicts
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/seven/tests /tmp/seven/proposals
+          docker cp source/migration/20261128120800_guardian_activity_overview_v12.sql "$PG_CONTAINER:/tmp/seven/"
+          docker cp source/migration/tests/guardian_activity_overview_v12.sql "$PG_CONTAINER:/tmp/seven/tests/"
+          docker cp source/migration/tests/seven_points_contracts.sql "$PG_CONTAINER:/tmp/seven/tests/"
+          docker cp source/migration/proposals/seven_points_scoped_projections.sql "$PG_CONTAINER:/tmp/seven/proposals/"
+          docker cp source/migration/proposals/seven_points_tilawah_scoring.sql "$PG_CONTAINER:/tmp/seven/proposals/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d seven_fixture -v ON_ERROR_STOP=1 -f /tmp/seven/tests/seven_points_contracts.sql
+
+  graph:
+    name: Graphify — bounded architecture discovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore pinned Graphify
+        run: bash tools/knowledge/bootstrap.sh
+      - name: Query existing graph before source exploration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PWD/.venv-graphify/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/onboarding-graph"
+          for query in \
+            "MainActivity SplashScreen authentication session NavHost login signup logout" \
+            "UserRole ADMIN SUPERVISOR TEACHER GUARDIAN DONOR navigation permissions" \
+            "HalaqatiTheme Cairo logo brand dark light motion" \
+            "MushafScreenContent TilawahMushafTools TilawahMarks RecitationDialog" \
+            "SessionsScreen HalaqaScopeStore WorkModeHolder DashboardScreen transitionSession" \
+            "MushafEngine Session undo score" \
+            "HalaqatiRepository fullRefreshNow flushQueue refreshStudents refreshPlans refreshSessions" \
+            "ConnectivitySyncCoordinator AppViewModel syncNow refreshSync" \
+            "StudentsScreen SessionsScreen PlansScreen loadRosterLocal DashboardViewModel" \
+            "QuickMemorizationScreen saveQuickMemorization undoPendingQuickSave restoreQuickSave" \
+            "GuardianProfileNativeScreen guardianChildren GuardianCompetitionContent GuardianAchievementsContent" \
+            "RecitationDialog saveRecitationForSession SessionRosterScreen transitionSession" \
+            "SmartPlanActivityRules nextTathbitLocation HalaqatiRepository activityAssignmentFromAnchor" \
+            "RoleNavigationPolicy DeepLinkRules WorkModeHolder AddActionBus" \
+            "UnifiedCardsImpl Card NourDepth EntityColors ContrastTest" \
+            "SegmentedTabs LocalReducedMotion RubStar JourneyBenchmarks OrgScreen" \
+            "HalaqatiMotionKit HalaqatiMotion HalaqatiInsightKit HalaqatiTheme motion lifecycle reduced motion" \
+            "NourSectionTitle EntityHeader StateNotice SyncBanner EducationRatingSlider semantics" \
+            "OrgSummaryCard OrgScreen HalaqatiRepository retirement localMutationEpoch" \
+            "HalaqatiApp GoldenBottomBar RoleNavigationPolicy NavController Home" \
+            "AwardsScreen rc46_compute_awards certificate donor guardian scope"; do
+            printf '\n## %s\n' "$query" | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
+            graphify query "$query" --budget 900 | tee -a "$RUNNER_TEMP/onboarding-graph/queries.md"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-graph-evidence
+          path: ${{ runner.temp }}/onboarding-graph
+          if-no-files-found: warn
+          retention-days: 7
+
+  design:
+    name: UI/UX Pro Max — RTL and Compose design searches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify existing skill and run bounded searches
+        shell: bash
+        run: |
+          set -euo pipefail
+          skill=.claude/skills/ui-ux-pro-max
+          test -s "$skill/SKILL.md"
+          test -s "$skill/scripts/search.py"
+          out="$RUNNER_TEMP/onboarding-design"
+          mkdir -p "$out"
+          git rev-parse HEAD | tee "$out/skill-revision.txt"
+          sha256sum "$skill"/scripts/{search,core,design_system,reasoning_contract}.py | tee -a "$out/skill-revision.txt"
+          python3 "$skill/scripts/search.py" "Quran education monthly awards dashboard ranking compact cards typography contrast dark RTL" --design-system -p "Halaqati Org and Awards" --format markdown | tee "$out/design-system.md"
+          python3 "$skill/scripts/search.py" "educational" --domain product --rtl -n 3 | tee "$out/rtl-product.md"
+          python3 "$skill/scripts/search.py" "minimalism" --domain style --rtl -n 3 | tee "$out/rtl-style.md"
+          python3 "$skill/scripts/search.py" "Compose compact controls selected chips touch targets reduced motion" --stack jetpack-compose -n 5 | tee "$out/compose.md"
+          python3 "$skill/scripts/search.py" "reduced motion touch targets accessibility" --domain ux -n 5 | tee "$out/accessibility.md"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-design-evidence
+          path: ${{ runner.temp }}/onboarding-design
+          if-no-files-found: warn
+          retention-days: 7
+
+
+  manual-finish-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: manual_finish_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d manual_finish_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run isolated manual-close transaction regression
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/finish/tests /tmp/finish/proposals
+          docker cp source/migration/proposals/manual_session_finish_v13.sql "$PG_CONTAINER:/tmp/finish/proposals/"
+          docker cp source/migration/tests/manual_session_finish_v13.sql "$PG_CONTAINER:/tmp/finish/tests/"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d manual_finish_fixture -f /tmp/finish/tests/manual_session_finish_v13.sql
+
+  report:
+    name: Unified evidence and acceptance gate (2.91.29)
+    if: always()
+    needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: evidence
+      - name: Report exact results and artifact sizes
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          results=json.loads(os.environ['RESULTS'])
+          lines=['# Organization and awards foundation on Halaqati 2.91.29', '', 'Base: 5950d79c0b15034eb99f06f0f8641da1b96168cf']
+          lines += [f"- {name}: {value['result']}" for name,value in results.items()]
+          lines += [f"- Debug APK: {p.stat().st_size} bytes" for p in Path('evidence').rglob('*.apk')]
+          lines += [f"- Rendered PNGs: {len(list(Path('evidence').rglob('*.png')))}"]
+          lines += ['- Device tests are CI emulator tests. Physical phone review remains separate.']
+          text='\n'.join(lines)+'\n'
+          Path('evidence/summary.md').write_text(text)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(text)
+          assert all(v['result']=='success' for v in results.values()), 'One or more validation jobs did not pass'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-v29129-unified-report
+          path: evidence/summary.md
+          if-no-files-found: warn
+
+  device:
+    name: Android emulator — real onboarding and Mushaf regression (${{ matrix.suite }})
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: core_device
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#roleSelectionAndAuthButtons,com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#replayAndAuthFromClosingPage,com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#guidedTeacherUsesOriginalSessionAndStudentCards'
+          - suite: onboarding_roles
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#allFiveRolesCanBeSelectedAndChanged'
+          - suite: onboarding_mushaf
+            classes: 'com.mohammedsamir.halaqati.ui.onboarding.OnboardingDeviceTest#realMushafOpensOfflineDemoWithoutBookmarks'
+          - suite: mushaf_marks
+            classes: 'com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest'
+          - suite: design_device
+            classes: 'com.mohammedsamir.halaqati.ui.PhaseFourDesignComponentsTest,com.mohammedsamir.halaqati.ui.screens.ReportStudioScrollTest,com.mohammedsamir.halaqati.ui.PhaseFiveMotionAccessibilityTest'
+          - suite: org_home
+            classes: 'com.mohammedsamir.halaqati.ui.OrgHomeRegressionTest'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Configure the same Maven mirror as the successful package build
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+      - name: Enable KVM for emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compile instrumentation APKs before booting emulator
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Run real renderer and navigation instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-phase4-device-tests.sh ${{ matrix.suite }} '${{ matrix.classes }}'
+      - name: Collect emulator host diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/phase4-device/host"
+          adb devices -l > "$RUNNER_TEMP/phase4-device/host/adb.txt" 2>&1 || true
+          free -m > "$RUNNER_TEMP/phase4-device/host/memory.txt"
+          sudo dmesg -T | tail -200 > "$RUNNER_TEMP/phase4-device/host/kernel.txt" || true
+          if [ -d /tmp/android-runner ]; then
+            find /tmp/android-runner -maxdepth 2 -type f -printf '%f %s bytes\n' > "$RUNNER_TEMP/phase4-device/host/emulator-files.txt"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-v29129-device-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/phase4-device/
+            source/app/build/outputs/androidTest-results/
+            source/app/build/reports/androidTests/
+          if-no-files-found: warn
+
+  knowledge-refresh:
+    name: Commit portable knowledge index after successful verification
+    needs: report
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Refresh, verify and commit only graph files
+        run: |
+          set -euo pipefail
+          bash tools/knowledge/bootstrap.sh
+          interpreter="$(cat graphify-out/.graphify_python)"
+          "$interpreter" tools/knowledge/manage.py verify
+          "$interpreter" -m unittest discover -s tools/knowledge/tests
+          target=refs/heads/fix/android-org-awards-v29129
+          actual_head="$(git ls-remote origin "$target" | cut -f1)"
+          if [ "$actual_head" != "$GITHUB_SHA" ]; then
+            echo "::error::Superseded source: branch is $actual_head, verified run is $GITHUB_SHA. Refusing to publish stale Graphify evidence."
+            exit 1
+          fi
+          git add -- graphify-out/graph.json graphify-out/manifest.json graphify-out/coverage.json
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'chore: refresh verified organization awards candidate knowledge index'
+            test "$(git rev-parse HEAD:source)" = "$(git rev-parse "$GITHUB_SHA":source)"
+            git push origin "HEAD:$target"
+          fi
+
+  signed:
+    needs: report
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129'
+    # Sign only after all debug, lint, SQL and device checks succeed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify quick contracts before signed compilation
+        working-directory: source
+        run: |
+          failed=0
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py; do
+            echo "::group::$script"
+            python3 "scripts/$script" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare verified production assets
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+      - name: Restore existing signing identity and Firebase configuration
+        working-directory: source
+        env:
+          FIREBASE_JSON_B64: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_JSON: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.HALAQATI_KEYSTORE_BASE64 }}
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+          GOOGLE_WEB_CLIENT_ID_SECRET: ${{ secrets.HALAQATI_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          for key in ('KEYSTORE_B64','HALAQATI_STORE_PASSWORD','HALAQATI_KEY_ALIAS','HALAQATI_KEY_PASSWORD'):
+              if not os.environ.get(key): raise SystemExit('Missing existing signing input: '+key)
+          raw=base64.b64decode(os.environ['FIREBASE_JSON_B64']).decode() if os.environ.get('FIREBASE_JSON_B64') else os.environ.get('FIREBASE_JSON','')
+          data=json.loads(raw)
+          clients=[c for c in data.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='com.mohammedsamir.halaqati']
+          if not clients: raise SystemExit('Firebase package mismatch')
+          Path('app/google-services.json').write_text(raw)
+          ks=Path(os.environ['RUNNER_TEMP'])/'halaqati-release.jks'
+          ks.write_bytes(base64.b64decode(os.environ['KEYSTORE_B64'],validate=True))
+          web=next((o['client_id'] for c in clients for o in c.get('oauth_client',[]) if o.get('client_type')==3 and o.get('client_id')),os.environ.get('GOOGLE_WEB_CLIENT_ID_SECRET',''))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('HALAQATI_KEYSTORE_PATH='+str(ks)+'\nGOOGLE_WEB_CLIENT_ID='+web+'\n')
+          PY
+      - name: Build production release
+        working-directory: source
+        env:
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          heap_mib=4096
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          # Room processing is isolated from the large Compose/application compilation.
+          # Release lint is required here as well as the successful debug lint gate.
+          # assembleRelease already builds the Room library transitively.
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleRelease :app:lintRelease
+          git diff --exit-code -- app/schemas
+      - name: Verify identical signer to published APK, package identity and version
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified "$RUNNER_TEMP/previous-release"
+          gh release download v2.91.23 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.23-release.apk' --dir "$RUNNER_TEMP/previous-release"
+          APK=app/build/outputs/apk/release/app-release.apk
+          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.23-release.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$PREVIOUS" > "$RUNNER_TEMP/previous-certs.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" > verified/apksigner.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > verified/badging.txt
+          python3 - <<'PY'
+          import os,re,zipfile
+          from pathlib import Path
+          previous=(Path(os.environ['RUNNER_TEMP'])/'previous-certs.txt').read_text()
+          current=Path('verified/apksigner.txt').read_text()
+          fingerprints=lambda s: sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: (\S+)',s))
+          assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
+          b=Path('verified/badging.txt').read_text()
+          assert "name='com.mohammedsamir.halaqati'" in b
+          assert "versionName='2.91.29'" in b and "versionCode='29130'" in b
+          assert "application-debuggable" not in b
+          with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
+              names=set(z.namelist())
+              assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
+              assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
+          PY
+          cp "$APK" verified/Halaqati-v2.91.29-release.apk
+          HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
+          cp update-publish/version.json verified/version.json
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.29-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.29 29130
+          (cd verified && sha256sum Halaqati-v2.91.29-release.apk Halaqati-v2.91.29-publish-update.zip version.json > SHA256SUMS.txt)
+      - name: Remove restored private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: halaqati-v29129-signed
+          path: source/verified/
+          if-no-files-found: error
+          retention-days: 14
+
+
+  candidate:
+    name: Verify signed candidate — no public rollout
+    needs: [report, knowledge-refresh, signed]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: halaqati-v29129-signed
+          path: verified
+      - name: Verify final files and preserve current public update
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          root=Path('verified')
+          apk=(root/'Halaqati-v2.91.29-release.apk').read_bytes()
+          meta=json.loads((root/'version.json').read_text())
+          assert meta['versionName']=='2.91.29' and int(meta['versionCode'])==29130 and meta['mandatory'] is False
+          assert meta['sha256']==hashlib.sha256(apk).hexdigest()
+          with zipfile.ZipFile(root/'Halaqati-v2.91.29-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==apk
+              assert json.loads(z.read('version.json'))==meta
+          print(f'Verified candidate: {len(apk)} bytes')
+          PY
+          echo "Signed candidate ready for review. No release or updater mutation." >> "$GITHUB_STEP_SUMMARY"
+

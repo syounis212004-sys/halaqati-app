@@ -17,7 +17,7 @@ bench = (root / 'benchmark/src/main/java/com/mohammedsamir/halaqati/benchmark/Jo
 assert bench.count('if (fixtureRole() == "teacher") "طلابي" else "الطلاب"') == 2
 assert 'RoleNavigationPolicy.isStaff(profile.role)) DashboardScreen' in read('HalaqatiApp.kt')
 org = read('screens/OrgScreen.kt')
-assert 'retireAssociationConfirmed(a.id, profile.id)' in org and 'retired_at=is.null' in org
+assert 'retireAssociationConfirmed(a.id, profile.id)' in org and 'OrgSummaryRules.ASSOCIATIONS' in org and 'retired_at=is.null' in read('screens/OrgSummaryRules.kt')
 assert 'حذف الجمعية' in org and 'independentCenters' in org
 repo = (root / 'app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt').read_text()
 body = repo.split('fun retireAssociationConfirmed(', 1)[1].split('fun deleteConfirmed(', 1)[0]
