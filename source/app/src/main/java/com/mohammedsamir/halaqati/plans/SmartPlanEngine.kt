@@ -261,7 +261,7 @@ object SmartPlanEngine {
             .filter { it.studentId == studentId }
             .filter { activityMatches(plan, it) }
             .filter { it.date >= plan.startDate && it.date <= plan.endDate }
-            .sortedWith(compareBy<Recitation> { it.date }.thenBy { it.createdAt })
+            .sortedWith(compareBy<Recitation> { it.date }.thenBy { it.createdAt }.thenBy { it.id })
             .toList()
 
     /**
@@ -358,13 +358,15 @@ object SmartPlanEngine {
         ayahLevel: List<Recitation>,
     ): Pair<Double, Map<LocalDate, Double>>? {
         fun loc(s: Int?, a: Int?) = com.mohammedsamir.halaqati.quran.QuranLocation(s!!, a!!)
-        val base = ayahLevel.map { loc(it.startSurah, it.startAyah) }.minByOrNull { PlanRangeRebaseRules.position(it, route) } ?: return null
+        val first = ayahLevel.firstOrNull() ?: return null
+        val base = loc(first.startSurah, first.startAyah)
         val daily = linkedMapOf<LocalDate, Double>()
         val covered = HashSet<String>()
         var frontier: com.mohammedsamir.halaqati.quran.QuranLocation? = null
         for (rec in ayahLevel) {
             val end = loc(rec.endSurah, rec.endAyah)
             val current = frontier
+            if (PlanRangeRebaseRules.position(end, route) < PlanRangeRebaseRules.position(base, route)) continue
             if (current != null && PlanRangeRebaseRules.position(end, route) <= PlanRangeRebaseRules.position(current, route)) continue
             val keys = provider(current ?: base, end, route) ?: return null
             val before = covered.size
@@ -395,13 +397,15 @@ object SmartPlanEngine {
         }
         if (ayahLevel.isEmpty()) return null
         fun loc(s: Int?, a: Int?) = com.mohammedsamir.halaqati.quran.QuranLocation(s!!, a!!)
-        val base = ayahLevel.map { loc(it.startSurah, it.startAyah) }.minByOrNull { PlanRangeRebaseRules.position(it, route) } ?: return null
+        val first = ayahLevel.firstOrNull() ?: return null
+        val base = loc(first.startSurah, first.startAyah)
         val daily = linkedMapOf<LocalDate, Double>()
         var frontier: com.mohammedsamir.halaqati.quran.QuranLocation? = null
         var coveredLines = 0
         for (rec in ayahLevel) {
             val end = loc(rec.endSurah, rec.endAyah)
             val current = frontier
+            if (PlanRangeRebaseRules.position(end, route) < PlanRangeRebaseRules.position(base, route)) continue
             if (current != null && PlanRangeRebaseRules.position(end, route) <= PlanRangeRebaseRules.position(current, route)) continue
             val total = counter(base, end, route) ?: return null
             val delta = total - coveredLines
