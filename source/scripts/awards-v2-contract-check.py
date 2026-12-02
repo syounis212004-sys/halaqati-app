@@ -32,3 +32,12 @@ assert "AwardOperationsPanel" in screen and "AwardContactPanel" in screen
 assert "awardV2Online(\"rc_awards_v2_contact_read\"" in repo
 assert "monthly_awards_v2_operations.sql" in wf
 print("Award operations and legacy privacy source wiring verified")
+
+import re
+assert not re.search(r'(?<!\$)\$(?!\$)',ops), "broken SQL dollar quote"
+assert len((root.parent/"docs/PROJECT_MEMORY.md").read_text().splitlines())<100, "project memory line cap"
+
+lines=(root/"migration/proposals/monthly_awards_v2_line_evidence.sql").read_text()
+assert "distinct on (x.key)" in lines and "qcf_line_keys" in lines and "exists(select 1 from invalid)" in lines
+assert "monthly_awards_v2_line_evidence.sql" in wf
+assert not re.search(r'(?<!\$)\$(?!\$)',lines)

@@ -574,6 +574,7 @@ jobs:
           docker cp source/migration/tests/monthly_awards_v2_preview.sql "$PG_CONTAINER:/tmp/awards/tests/"
           docker cp source/migration/proposals/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/proposals/"
           docker cp source/migration/proposals/monthly_awards_v2_legacy_privacy.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/proposals/monthly_awards_v2_line_evidence.sql "$PG_CONTAINER:/tmp/awards/proposals/"
           docker cp source/migration/tests/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/tests/"
           docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_operations.sql
 

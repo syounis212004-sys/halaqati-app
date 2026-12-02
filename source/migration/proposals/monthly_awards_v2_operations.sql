@@ -84,11 +84,11 @@ create trigger award_v2_notify_approval after update of status on halaqati_award
 
 -- Serialize creation of new scope runs against month-wide approval.
 create or replace function halaqati_awards_private.lock_scope(m date,h uuid,t text) returns void
-language plpgsql volatile set search_path='' as $
+language plpgsql volatile set search_path='' as $$
 begin
  perform pg_advisory_xact_lock(hashtextextended('awards-month-review:'||m::text,0));
  perform pg_advisory_xact_lock(hashtextextended('awards-run-v2:'||m::text||':'||h::text||':'||t,0));
-end $;
+end $$;
 
 -- All currently computed, latest draft scopes under the caller's administration.
 -- A stale review is rejected; failure of any scope rolls back the entire approval.
@@ -178,15 +178,15 @@ begin
  return jsonb_build_object('category_id',c,'key',nullif(btrim(k),''));
 end $$;
 create function halaqati_awards_private.category_maps(h uuid) returns jsonb
-language plpgsql stable security definer set search_path='' as $
+language plpgsql stable security definer set search_path='' as $$
 begin
  if not halaqati_awards_private.admin_scope(null) then raise exception 'platform owner required' using errcode='42501'; end if;
  return coalesce((select jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'key',cm.common_key) order by c.name,c.id)
  from public.student_categories c left join halaqati_awards_private.category_mapping cm on cm.category_id=c.id where c.halaqa_id=h),'[]'::jsonb);
-end $;
+end $$;
 revoke all on function halaqati_awards_private.category_maps(uuid) from public,anon,authenticated;
 grant execute on function halaqati_awards_private.category_maps(uuid) to authenticated;
-create function public.rc_awards_v2_category_maps(p_halaqa uuid) returns jsonb language sql stable security invoker set search_path='' as $select halaqati_awards_private.category_maps(p_halaqa)$;
+create function public.rc_awards_v2_category_maps(p_halaqa uuid) returns jsonb language sql stable security invoker set search_path='' as $$select halaqati_awards_private.category_maps(p_halaqa)$$;
 revoke all on function public.rc_awards_v2_category_maps(uuid) from public,anon,authenticated;
 grant execute on function public.rc_awards_v2_category_maps(uuid) to authenticated;
 

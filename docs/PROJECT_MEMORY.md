@@ -1,7 +1,6 @@
 # Halaqati Android — project memory
 Keep this short; use Graphify for symbols/relationships and verify actual source.
 Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source/`.
-
 ## Decisions to preserve
 - Native Kotlin/Compose + Arabic RTL; preserve application identity and signing.
 - Room/account-scoped durable outbox is local-first; Supabase is cloud authority.
@@ -30,16 +29,13 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
   contributions and local WorkManager reminders. Contest writes need connectivity;
   cached lists can remain readable offline.
 - These are repository facts, not independent verification of production rollout.
-
 - Execution v1.2 candidate separates guardian account review from verified links,
   and scopes guardian summaries and program recitation independently of memorization.
   See [staging and rollback](EXECUTION_V12.md). Production ledger copies are historical.
 - Exiting the Android session editor leaves unobserved attendance unchanged.
   New session dialogs derive activity choices from the selected scope.
-
 - Phase-one Android follow-up: unified admin accounts/approval hub keeps old approval route for deep links; teachers and supervisors retain scoped inboxes. Guardian relationship list uses student_guardians, not primary or email. Legacy single-guardian writes removed from student editor; selective unlink requires acknowledged RPC and reason.
 - Production migrations 20261128111716 (legacy association backfill) and 20261128112140 (explicit equal guardian links) are already applied. Never replay them. Proposed program_stage migration 20261128120300 is separate and not applied by Android development. See [phase-one plan](superpowers/plans/2026-11-28-v12-phase-one-ui.md).
-
 - Phase two remains on the same development branch. Scope-specific student detail avoids cross-program statistics and personal edits from a secondary membership. New online enrollment uses proposed invoker RPC 20261128120400, atomic with additional program memberships; stage before release. Existing offline student creation still uses legacy outbox pending full reconciliation. See [phase two plan](superpowers/plans/2026-11-28-v12-phase-two-enrollment.md).
 - Graphify 0.9.121 on main matches main's source tree; never copy a graph generated against a different source tree.
 - Phase three: weekly session days (ISO Mon=1..Sun=7) and automatic/manual policy, distinct absent/excused, roster summary independent of search, confirmed close/reopen without creating attendance, read-only closed roster in new Android client. Proposed 20261128120500 migration; not applied. Existing direct cancellation shortcut removed from session list (server cancelled trigger is destructive). Old-client/server-wide immutability, atomic deletion and full restore remain pending. See [phase three plan](superpowers/plans/2026-11-28-v12-phase-three-sessions.md).
@@ -57,7 +53,6 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - All supported documentation has structural sections/links; seven selected
   architecture/decision documents have semantic enrichment. No full-text LLM
   rescan is needed for ordinary future tasks.
-
 ## Knowledge workflow
 - Mandatory: bootstrap/status → bounded Graphify query → targeted source read.
 - After substantive changes: `graphify update .`, refresh affected semantic
@@ -67,7 +62,6 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Never commit secrets, personal data, machine paths or raw extraction caches.
 - Record a confirmed fix or lasting decision here with a source reference;
   do not save whole conversations or duplicate the graph.
-
 ## Phase-four development checkpoint (2026-11-28)
 - On existing development PR #112, phase-four plan and checkpoint are in `docs/superpowers/plans/2026-11-28-v12-phase-four.md`. Compact UI, independent educational ratings and scoped views implemented in development; new SQL 120700/120800 not applied. Staff detach blocked rather than delete assignments. Association deletion and null-scope permissions, server closure, full integration tests remain open. No release or production change.
 - Follow-up: 120700 protects assessed sessions from halaqa/type changes at the database boundary and rechecks authorization after row locking. Disposable SQL regression fixture source/migration/tests/educational_assessments_v12.sql is wired into execution-v12-validation.yml (education-sql); not yet verified by CI. Read-only production catalog confirmed 120700/120800 are absent, association_payments.association_id is NOT NULL with ON DELETE CASCADE, and centers/halaqas/profiles/students have nullable association FKs with NO ACTION. No separate Supabase staging branch available. Keep deletion blocked until payment preservation, independent-scope access and staging tests are verified; no production changes.
@@ -91,11 +85,8 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Onboarding on verified 2.91.19 source (port 16d1fb3, run 46235099790: 13/13 gates, 38 scene PNGs). 2.91.20 adds role-specific local exercises, actual DigitalKhatt demo with isolated in-memory marks and no bookmark persistence, new full-screen screenshot and emulator gates. Signed optional publication is gated on all tests, verified signer, unchanged live base and portable graph; no SQL/schema changes. See docs/onboarding/PHASE_C_E_RELEASE.md.
 - Verified 2.91.20 (30c66cc, run 46238867466 17/17; signed APK 10,562,977 bytes; graph b641bd87 and public updater 29121). 2.91.21 premium onboarding keeps verified Mushaf and auth route; adds six general chapters, 5×3 scoped role chapters, original local Lottie, real EducationRatingSlider/MetricCard, responsive layout, lifecycle/reduced motion, route-policy and 78 screenshot tests. Candidate only, no rollout until review; see docs/onboarding/PREMIUM_29121.md.
 - Guided product tour on 2.91.21: same guardian achievements/competition, donor impact, program dashboard renderers with explicit local loaders; teacher uses actual dashboard/session/student cards then existing DK demo, supervisor/admin actual management/organization cards. No live repo or auth session in guide. Remaining full protected forms/plan/report extraction and new CI required; candidate only. See docs/onboarding/GUIDED_TOUR.md. Run 46244255447 failed only at shared Kotlin compile (ambiguous Button imports, missing statusActive). Fixed with explicit imports/named card fields; package compile gate before fan-out. AGENTS mandates Ponytail and Superpowers for each update. Verification pending.
-
 ## 2.91.27 Phase 4 candidate recovery
 - Phase 3 verified run 46665050995 + graph commit b3bb8929. Phase 4 run 46673721290 compiled and passed all non-device initial gates; emulator disconnected before completing instrumentation. Keep tests; compile before boot, split core/design device runs, collect diagnostics. Stale earlier graph publication rejected as intended. DS29 API remains staging-only until full scope review; never publish from fixture success alone. See phase-four checkpoint.
-
 ## 2.91.28 Phase 5 candidate
 - 2.91.27 run 46688066668 passed all 18 jobs; graph-only child 2e2b0065 is the base. Live read-only catalog confirms association retirement API and continuous tathbit rollover; staging behavior still release-gated. Phase 5 shared motion and accessibility fixes, test + inherited validation; see docs/superpowers/plans/2026-12-01-phase5-motion-accessibility.md. No public rollout or SQL mutation.
-
-- v2.91.29 organization/awards candidate: approved 38 decisions recorded in docs/superpowers/plans/2026-12-02-org-awards-v29129.md. Shared org counts and common home return staged; v2 policy/snapshot proposals and opt-in portal on follow-up branch. Operations/consent/global ranking/legacy privacy proposals and UI added; active plan parity, scheduled compute, improvement, batch certificates and rollout remain open. No publication or production SQL.
+- v2.91.29 organization/awards candidate: approved 38 decisions recorded in docs/superpowers/plans/2026-12-02-org-awards-v29129.md. Shared org counts and common home return staged; v2 policy/snapshot proposals and opt-in portal on follow-up branch. Operations/consent/global ranking/legacy privacy proposals and UI added; active linked line evidence added; full parity, scheduled compute, improvement, batch certificates and rollout remain open. No publication or production SQL.

@@ -64,3 +64,32 @@ do $acl$ begin
  if (select count(*) from public.notifications)<>1 or exists(select 1 from public.notifications where recipient_id<>'00000000-0000-4000-8000-000000000005') then raise exception 'notification preferences failed'; end if;
  if has_function_privilege('authenticated','public.rc46_set_donor_contact(uuid,boolean)','EXECUTE') or has_function_privilege('authenticated','public.rc46_cron_compute()','EXECUTE') or has_table_privilege('authenticated','halaqati_awards_private.contact_consents','SELECT') or has_function_privilege('anon','public.rc_awards_v2_contact_read(uuid,uuid,date,text)','EXECUTE') then raise exception 'contact ACL regression'; end if;
 end $acl$;
+
+-- Live line evidence fixture: two disjoint ranges on the same page; duplicate and
+-- failed repeat cannot fill the gap. Historical fixture assertions above remain.
+alter table public.recitation_entries add column created_at timestamptz;
+alter table public.recitation_entries add column selection_data jsonb;
+alter table public.recitation_entries add column phase_id uuid;
+alter table public.recitation_entries add column plan_id uuid;
+alter table public.smart_plans add column status text;
+alter table public.smart_plans add column start_date date;
+alter table public.smart_plans add column end_date date;
+alter table public.smart_plans add column target_pages numeric;
+create table public.smart_plan_events(student_id uuid,plan_id uuid,phase_id uuid,event_date date,event_type text);
+\ir ../proposals/monthly_awards_v2_line_evidence.sql
+insert into public.smart_plans(id,student_id,halaqa_id,scope_type,plan_type,legacy,updated_at,status,start_date,end_date,target_pages,period_month)
+values('00000000-0000-4000-8000-000000000071','00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000011','student','hifz',false,now(),'active',date_trunc('month',current_date)::date,(date_trunc('month',current_date)+interval '1 month - 1 day')::date,1,date_trunc('month',current_date)::date);
+insert into public.smart_plan_phases values ('00000000-0000-4000-8000-000000000072','00000000-0000-4000-8000-000000000071','sard',date_trunc('month',current_date)::date,(date_trunc('month',current_date)+interval '1 month - 1 day')::date,1,'active');
+insert into public.smart_plan_phase_states(phase_id,student_id,status) values('00000000-0000-4000-8000-000000000072','00000000-0000-4000-8000-000000000021','active');
+insert into public.sessions values ('00000000-0000-4000-8000-000000000073','00000000-0000-4000-8000-000000000011',current_date,'closed');
+insert into public.recitation_entries(id,session_id,student_id,activity_type,safety_percentage,evaluation,pages_count,created_at,selection_data,phase_id,plan_id)
+select ('00000000-0000-4000-8000-0000000000'||n)::uuid,'00000000-0000-4000-8000-000000000073','00000000-0000-4000-8000-000000000021','sard',100,ev,1,now()+n::integer*interval '1 second',jsonb_build_object('qcf_line_keys',keys),'00000000-0000-4000-8000-000000000072','00000000-0000-4000-8000-000000000071'
+from (values ('74','excellent','["1:1","1:2","1:3"]'::jsonb),('75','excellent','["1:9","1:10","1:11"]'::jsonb),('76','excellent','["1:1","1:2"]'::jsonb),('77','repeat','["1:3"]'::jsonb)) v(n,ev,keys);
+do $lines$
+declare pct numeric;
+begin
+ pct:=halaqati_awards_private.frozen_phase_percent('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000011',date_trunc('month',current_date)::date,'sard');
+ if round(pct,4) is distinct from 33.3333::numeric then raise exception 'exact line coverage failed: %',pct; end if;
+ update public.recitation_entries set selection_data='{"qcf_line_keys":["bad"]}' where id='00000000-0000-4000-8000-000000000074';
+ if halaqati_awards_private.frozen_phase_percent('00000000-0000-4000-8000-000000000021','00000000-0000-4000-8000-000000000011',date_trunc('month',current_date)::date,'sard') is not null then raise exception 'invalid evidence converted to a score'; end if;
+end $lines$;
