@@ -2251,13 +2251,11 @@ class HalaqatiRepository(
                             ),
                         )
                         val progressRecitations = studentRecitations.filter { rec ->
-                            val inEffectiveDates = rec.date >= phaseAwareEnginePlan.startDate && rec.date <= phaseAwareEnginePlan.endDate
-                            when {
-                                activePhase != null && rec.taggedPhaseId == activePhase.id -> inEffectiveDates // phase_id owns the record, but never bypasses this month's phase dates
-                                activePhase != null && rec.taggedPhaseId == null -> inEffectiveDates && recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
-                                activePhase != null -> false
-                                else -> inEffectiveDates && recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
-                            }
+                            val inEffectiveDates = rec.date >= (phaseAwareEnginePlan.evidenceStartDate ?: phaseAwareEnginePlan.startDate) &&
+                                rec.date <= (phaseAwareEnginePlan.evidenceEndDate ?: phaseAwareEnginePlan.endDate) && rec.date <= today
+                            val activityMatches = recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
+                            inEffectiveDates && activityMatches &&
+                                (activePhase == null || rec.taggedPhaseId == null || rec.taggedPhaseId == activePhase.id)
                         }.map { rec ->
                             // RC12.1: a matching phase_id is authoritative. Legacy/imported JSON may
                             // carry a null/stale smart_plan_id; do not let that shadow the real phase FK.
@@ -2349,15 +2347,14 @@ class HalaqatiRepository(
                             nextDuty = next,
                             activities = activities,
                             coreState = coreState,
-                            recordedPhasePages = candidatePhaseRows.associate { phase ->
+                            recordedPhasePages = candidatePhaseRows.filter { it.status != "archived" }.associate { phase ->
                                 val state = studentPhaseStates.firstOrNull { it.phaseId == phase.id }
-                                val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull()
-                                val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull()
-                                val pages = if (start == null || end == null) 0.0 else studentRecitations
-                                    .filter { it.taggedPhaseId == phase.id && it.date in start..end && it.date <= today &&
-                                        recitationMatchesPlanType(phase.phaseType, it.activityType) }
-                                    .sumOf { it.pagesCount.coerceAtLeast(0.0) }
-                                phase.id to pages
+                                val (_, evidencePlan) = phaseAwarePlan(row, enginePlan, phase, state, studentRecitations = studentRecitations)
+                                val records = studentRecitations.filter { it.date <= today &&
+                                    recitationMatchesPlanType(phase.phaseType, it.activityType) &&
+                                    (it.taggedPhaseId == phase.id || it.taggedPhaseId == null && (it.taggedPlanId == null || it.taggedPlanId == enginePlan.id))
+                                }.map { if (it.taggedPhaseId == phase.id) it.copy(taggedPlanId = enginePlan.id) else it }
+                                phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         ))
                     }
@@ -2475,7 +2472,7 @@ class HalaqatiRepository(
         if (!forceRefresh && owner != null) {
             arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
-        val planRecCols = "select=id,session_id,student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
+        val planRecCols = "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
             "selection_data,created_at,sessions!inner(session_date,status)"
         // RC27.39: the cached history never expired, so recitations saved by another teacher/device (or already pushed from
         // this phone) did not show on the Smart Plan until the next full refresh. Pull only the last 3 days and merge by id.
@@ -2547,6 +2544,9 @@ class HalaqatiRepository(
                     ?: selection.optNullableString("smart_plan_phase_id"),
                 qcfLineKeys = lines,
                 createdAt = row.optString("created_at"),
+                inputMethod = row.optString("input_method").ifBlank { selection.optString("input_method") },
+                traversal = selection.optNullableString("quran_traversal_direction"),
+                quranSegments = selection.optJSONArray("quran_segments")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
             )
         }
         val source = arr ?: JSONArray()
@@ -2927,7 +2927,13 @@ class HalaqatiRepository(
                 sardTargetPages = if (phase.type == "sard") effectiveTarget else baseRow.settings.sardTargetPages,
             ),
         )
+        // Monthly evidence includes accepted activity on every day of its month; pacing still uses phase dates.
+        val wholeMonth = basePlan.scopeType == "student" && basePlan.planType == "hifz" &&
+            basePlan.startDate.dayOfMonth == 1 && basePlan.endDate == basePlan.startDate.plusMonths(1).minusDays(1) &&
+            phase.type in setOf("hifz", "sard")
         val engine = basePlan.copy(
+            evidenceStartDate = basePlan.startDate.takeIf { wholeMonth },
+            evidenceEndDate = basePlan.endDate.takeIf { wholeMonth },
             planType = phase.type,
             targetPages = effectiveTarget,
             startDate = phase.startDate,

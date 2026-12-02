@@ -71,6 +71,8 @@ object SmartPlanEngine {
         val updatedAt: String = "",
         val createdAt: String = "",
         val settings: Settings = Settings(),
+        val evidenceStartDate: LocalDate? = null,
+        val evidenceEndDate: LocalDate? = null,
     )
 
     data class Student(
@@ -100,6 +102,9 @@ object SmartPlanEngine {
         val taggedPhaseId: String? = null,
         val qcfLineKeys: List<String> = emptyList(),
         val createdAt: String = "",
+        val inputMethod: String? = null,
+        val traversal: String? = null,
+        val quranSegments: List<String> = emptyList(),
     )
 
     data class Event(
@@ -251,7 +256,6 @@ object SmartPlanEngine {
     private fun activityMatches(plan: Plan, recitation: Recitation): Boolean {
         val tagged = SmartPlanTagRules.normalizeId(recitation.taggedPlanId)
         if (tagged != null && tagged != plan.id && plan.id != "__review_source__") return false
-        if (tagged == plan.id) return true
         return recitation.activityType.lowercase() in typeActivities[plan.planType].orEmpty()
     }
 
@@ -260,7 +264,7 @@ object SmartPlanEngine {
             .asSequence()
             .filter { it.studentId == studentId }
             .filter { activityMatches(plan, it) }
-            .filter { it.date >= plan.startDate && it.date <= plan.endDate }
+            .filter { it.date >= (plan.evidenceStartDate ?: plan.startDate) && it.date <= (plan.evidenceEndDate ?: plan.endDate) }
             .sortedWith(compareBy<Recitation> { it.date }.thenBy { it.createdAt }.thenBy { it.id })
             .toList()
 
@@ -352,19 +356,41 @@ object SmartPlanEngine {
      */
     @Volatile var spanLineKeyProvider: ((com.mohammedsamir.halaqati.quran.QuranLocation, com.mohammedsamir.halaqati.quran.QuranLocation, String) -> List<String>?)? = null
 
+    private fun normalizedSpanEndpoints(
+        rec: Recitation,
+        route: String,
+        provider: ((com.mohammedsamir.halaqati.quran.QuranLocation, com.mohammedsamir.halaqati.quran.QuranLocation, String) -> List<String>?)?,
+    ): Pair<com.mohammedsamir.halaqati.quran.QuranLocation, com.mohammedsamir.halaqati.quran.QuranLocation>? {
+        val s = rec.startSurah ?: return null
+        val a = rec.startAyah ?: return null
+        val e = rec.endSurah ?: return null
+        val b = rec.endAyah ?: return null
+        if (s !in 1..114 || e !in 1..114 || a !in 1..QuranMetadata.maxAyah(s) || b !in 1..QuranMetadata.maxAyah(e)) return null
+        val start = com.mohammedsamir.halaqati.quran.QuranLocation(s, a)
+        val end = com.mohammedsamir.halaqati.quran.QuranLocation(e, b)
+        if (PlanRangeRebaseRules.position(end, route) >= PlanRangeRebaseRules.position(start, route)) return start to end
+        if (route != "reverse_surahs_forward_ayahs" || s >= e || provider == null) return null
+        val structured = (rec.inputMethod == "pages" && rec.traversal == "PAGE_ORDER_FORWARD") ||
+            (rec.inputMethod == "juz" && rec.traversal == "EXPLICIT_SEGMENTS" && rec.quranSegments == listOf("$s:$a-$e:$b:ascending"))
+        if (!structured) return null
+        val forward = provider(start, end, "forward_surahs_forward_ayahs")?.toSet() ?: return null
+        val stored = rec.qcfLineKeys.map { normalizeLineKey(it) ?: return null }.toSet()
+        if (forward.isEmpty() || !stored.containsAll(forward) || (rec.inputMethod == "juz" && stored != forward)) return null
+        return com.mohammedsamir.halaqati.quran.QuranLocation(e, 1) to com.mohammedsamir.halaqati.quran.QuranLocation(s, QuranMetadata.maxAyah(s))
+    }
+
     private fun spanCompletionIncremental(
         provider: (com.mohammedsamir.halaqati.quran.QuranLocation, com.mohammedsamir.halaqati.quran.QuranLocation, String) -> List<String>?,
         route: String,
         ayahLevel: List<Recitation>,
     ): Pair<Double, Map<LocalDate, Double>>? {
-        fun loc(s: Int?, a: Int?) = com.mohammedsamir.halaqati.quran.QuranLocation(s!!, a!!)
-        val first = ayahLevel.firstOrNull() ?: return null
-        val base = loc(first.startSurah, first.startAyah)
+        val normalized = ayahLevel.map { rec -> rec to (normalizedSpanEndpoints(rec, route, provider) ?: return null) }
+        val base = normalized.firstOrNull()?.second?.first ?: return null
         val daily = linkedMapOf<LocalDate, Double>()
         val covered = HashSet<String>()
         var frontier: com.mohammedsamir.halaqati.quran.QuranLocation? = null
-        for (rec in ayahLevel) {
-            val end = loc(rec.endSurah, rec.endAyah)
+        for ((rec, endpoints) in normalized) {
+            val end = endpoints.second
             val current = frontier
             if (PlanRangeRebaseRules.position(end, route) < PlanRangeRebaseRules.position(base, route)) continue
             if (current != null && PlanRangeRebaseRules.position(end, route) <= PlanRangeRebaseRules.position(current, route)) continue
@@ -396,14 +422,13 @@ object SmartPlanEngine {
             isPassing(it, plan) && it.startSurah != null && it.startAyah != null && it.endSurah != null && it.endAyah != null
         }
         if (ayahLevel.isEmpty()) return null
-        fun loc(s: Int?, a: Int?) = com.mohammedsamir.halaqati.quran.QuranLocation(s!!, a!!)
-        val first = ayahLevel.firstOrNull() ?: return null
-        val base = loc(first.startSurah, first.startAyah)
+        val normalized = ayahLevel.map { rec -> rec to (normalizedSpanEndpoints(rec, route, spanLineKeyProvider) ?: return null) }
+        val base = normalized.firstOrNull()?.second?.first ?: return null
         val daily = linkedMapOf<LocalDate, Double>()
         var frontier: com.mohammedsamir.halaqati.quran.QuranLocation? = null
         var coveredLines = 0
-        for (rec in ayahLevel) {
-            val end = loc(rec.endSurah, rec.endAyah)
+        for ((rec, endpoints) in normalized) {
+            val end = endpoints.second
             val current = frontier
             if (PlanRangeRebaseRules.position(end, route) < PlanRangeRebaseRules.position(base, route)) continue
             if (current != null && PlanRangeRebaseRules.position(end, route) <= PlanRangeRebaseRules.position(current, route)) continue
@@ -431,6 +456,10 @@ object SmartPlanEngine {
             dailyAmounts = span.second,
         )
     }
+
+    // All monthly summary readers use the same evidence calculation as the active plan.
+    fun recordedPages(plan: Plan, studentId: String, recitations: List<Recitation>): Double =
+        round(buildCompletion(plan, studentId, recitations, emptyList()).amount)
 
     private fun buildCompletionBase(
         plan: Plan,
