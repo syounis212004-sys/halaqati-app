@@ -9,3 +9,10 @@ assert "تجربة محرك التكريم المطور" not in v2
 assert 'list.filter { it.optString("status") == "approved" }' in legacy, "Historical portal must not expose drafts"
 assert all(x not in legacy for x in ("computeAwards(", "approveAwards(", "excludeAward(")), "Historical portal must not mutate old results"
 print("2.91.30 award portal source contracts passed")
+
+repo=(ui.parent.parent/"data/HalaqatiRepository.kt").read_text()
+core=(ui/"CoreScreens.kt").read_text()
+assert "fun studentPlanMonthHistoryResult(" in repo, "Archive must report fresh/cache/unavailable"
+assert "AppGraph.repo.studentPlanMonthHistoryResult(student.id)" in core
+assert "if (!loading && fresh && rows.isEmpty())" in core
+assert "val percent = if (target > .001) done * 100.0 / target else null" in core
