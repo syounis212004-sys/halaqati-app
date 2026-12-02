@@ -63,6 +63,15 @@ fun main() {
     SmartPlanEngine.spanLineKeyProvider = { _, _, _ -> null }
     val viaNullKeys = SmartPlanEngine.calculateProgress(plan, "s", recs, emptyList(), today)
     check(viaNullKeys.completed == viaCounter.completed, "key provider null falls back to the counter")
+    val tathbit = plan.copy(planType = "tathbit", settings = SmartPlanEngine.Settings(routeDirection = "forward_surahs_forward_ayahs",tathbitContinuousCycle = true))
+    SmartPlanEngine.spanLineKeyProvider = { from,to,_ ->
+        if (from.surah == to.surah) (from.ayah..to.ayah).map { "${from.surah}:$it" }
+        else null
+    }
+    val rows = listOf(rec("2026-10-04",2,1,2,3),rec("2026-10-05",2,9,2,11),rec("2026-10-06",2,2,2,3),rec("2026-10-07",2,12,2,13,"repeat")).map { it.copy(activityType="tathbit") }
+    check(SmartPlanEngine.calculateProgress(tathbit,"s",rows,emptyList(),today).completed == SmartPlanEngine.round(11.0/15.0), "tathbit gap and repeat")
+    val wrap = listOf(rec("2026-10-04",114,4,114,6),rec("2026-10-05",1,1,1,3),rec("2026-10-06",1,1,1,2)).map { it.copy(activityType="tathbit") }
+    check(SmartPlanEngine.calculateProgress(tathbit,"s",wrap,emptyList(),today).completed == SmartPlanEngine.round(6.0/15.0), "tathbit terminal wrap")
     SmartPlanEngine.spanLineKeyProvider = null
     println("SpanCompletionSelfTest PASS")
 }

@@ -1,7 +1,7 @@
 name: Halaqati 2.91.29 — Organization and awards foundation candidate
 on:
   push:
-    branches: [fix/android-org-awards-v29129-completion]
+    branches: [fix/android-org-awards-v29129-range]
     paths:
       - 'source/**'
       - 'docs/**'
@@ -578,7 +578,16 @@ jobs:
           docker cp source/migration/proposals/monthly_awards_v2_scheduler.sql "$PG_CONTAINER:/tmp/awards/proposals/"
           docker cp source/migration/proposals/monthly_awards_v2_certificates.sql "$PG_CONTAINER:/tmp/awards/proposals/"
           docker cp source/migration/tests/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/tests/"
-          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_operations.sql
+          python3 source/scripts/generate-awards-qcf-sql.py /tmp/monthly_awards_v2_qcf_layout.generated.sql
+          docker cp /tmp/monthly_awards_v2_qcf_layout.generated.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/proposals/monthly_awards_v2_range.sql "$PG_CONTAINER:/tmp/awards/proposals/"
+          docker cp source/migration/tests/monthly_awards_v2_range.sql "$PG_CONTAINER:/tmp/awards/tests/"
+          docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_range.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awards-qcf-layout-v29129
+          path: /tmp/monthly_awards_v2_qcf_layout.generated.sql
+          if-no-files-found: error
 
   report:
     name: Unified evidence and acceptance gate (2.91.29)
@@ -721,7 +730,7 @@ jobs:
   knowledge-refresh:
     name: Commit portable knowledge index after successful verification
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-completion'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-range'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -739,7 +748,7 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify
           "$interpreter" -m unittest discover -s tools/knowledge/tests
-          target=refs/heads/fix/android-org-awards-v29129-completion
+          target=refs/heads/fix/android-org-awards-v29129-range
           actual_head="$(git ls-remote origin "$target" | cut -f1)"
           if [ "$actual_head" != "$GITHUB_SHA" ]; then
             echo "::error::Superseded source: branch is $actual_head, verified run is $GITHUB_SHA. Refusing to publish stale Graphify evidence."
@@ -756,7 +765,7 @@ jobs:
 
   signed:
     needs: report
-    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-completion'
+    if: github.ref == 'refs/heads/fix/android-org-awards-v29129-range'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50

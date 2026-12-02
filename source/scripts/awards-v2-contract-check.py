@@ -59,3 +59,12 @@ assert "baseline_policy" in runs and "improvement baselines differ across circle
 assert "reopen reason required" in ops and "reopen_reason" in ops
 assert "deferrable initially deferred" in cert and "rc121_certificate_scope_guard" in cert and "no matching program membership" in cert
 print("Certificate scope, global comparability and typed RPC source checks verified")
+
+range_sql=(root/"migration/proposals/monthly_awards_v2_range.sql").read_text()
+freeze=(root/"migration/proposals/monthly_awards_v2_tathbit_freeze_range.sql").read_text()
+engine=(ui.parent/"plans/SmartPlanEngine.kt").read_text()
+assert "tathbitSpanCompletion" in engine and "current == terminal" in engine
+assert "range_keys" in range_sql and "route_position" in range_sql and "frontier=terminal_pos" in range_sql
+assert "covered_lines" in freeze and "sum(e.pages_count)" not in freeze
+assert "generate-awards-qcf-sql.py" in wf and "monthly_awards_v2_range.sql" in wf
+print("User-approved range progress source wiring verified")

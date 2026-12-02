@@ -414,6 +414,54 @@ object SmartPlanEngine {
         return (coveredLines / 15.0) to daily
     }
 
+    private fun tathbitSpanCompletion(plan: Plan, relevant: List<Recitation>, base: Completion, events: List<Event>): Completion? {
+        val provider = spanLineKeyProvider ?: return null
+        val route = plan.settings.routeDirection ?: "forward_surahs_forward_ayahs"
+        val accepted = relevant.filter { isPassing(it, plan) }
+        if (accepted.isEmpty()) return base
+        // Missing historical endpoints must keep the compatibility path, not invent a range.
+        if (accepted.any { it.startSurah == null || it.startAyah == null || it.endSurah == null || it.endAyah == null }) return null
+        fun location(s: Int?, a: Int?) = com.mohammedsamir.halaqati.quran.QuranLocation(s!!, a!!)
+        fun pos(l: com.mohammedsamir.halaqati.quran.QuranLocation) = PlanRangeRebaseRules.position(l, route)
+        val reverse = route == "reverse_surahs_forward_ayahs"
+        val first = com.mohammedsamir.halaqati.quran.QuranLocation(if (reverse) 114 else 1, 1)
+        val terminal = com.mohammedsamir.halaqati.quran.QuranLocation(if (reverse) 1 else 114, if (reverse) 7 else 6)
+        val initial = if (plan.settings.tathbitContinuousCycle) location(accepted.first().startSurah, accepted.first().startAyah)
+            else accepted.map { location(it.startSurah,it.startAyah) }.minByOrNull(::pos) ?: return null
+        val covered = linkedSetOf<String>()
+        val daily = linkedMapOf<LocalDate,Double>()
+        var frontier: com.mohammedsamir.halaqati.quran.QuranLocation? = null
+        for (rec in accepted) {
+            val start = location(rec.startSurah,rec.startAyah)
+            val end = location(rec.endSurah,rec.endAyah)
+            val current = frontier
+            val before = covered.size
+            if (pos(end) < pos(start)) {
+                // A single recitation crossing the real Quran boundary requires explicit
+                // traversal evidence; keep legacy compatibility for ambiguous rows.
+                return null
+            }
+            if (current == terminal && plan.settings.tathbitContinuousCycle && start == first) {
+                covered.addAll(provider(first,end,route) ?: return null)
+                frontier = end
+            } else if (current == null || pos(end) > pos(current)) {
+                covered.addAll(provider(current ?: initial,end,route) ?: return null)
+                frontier = end
+            }
+            val delta = covered.size-before
+            if (delta>0) daily[rec.date]=(daily[rec.date] ?: 0.0)+delta/15.0
+        }
+        val ordered = planLineKeys(plan)
+        val next = ordered.firstOrNull { it !in covered }
+        return base.copy(
+            amount = (covered.size/15.0 + eventAdjustment(events)).coerceAtLeast(0.0),
+            dailyAmounts = daily,
+            completedLineKeys = covered.toList(),
+            completedPages = covered.mapNotNull { it.substringBefore(':').toIntOrNull()?.takeIf { p -> p in 1..604 } }.distinct().sorted(),
+            nextPage = if (ordered.isNotEmpty()) next?.substringBefore(':')?.toIntOrNull() else base.nextPage,
+        )
+    }
+
     private fun buildCompletion(
         plan: Plan,
         studentId: String,
@@ -421,7 +469,9 @@ object SmartPlanEngine {
         events: List<Event>,
     ): Completion {
         val base = buildCompletionBase(plan, studentId, recitations, events)
-        val span = spanCompletion(plan, relevantRecords(plan, studentId, recitations)) ?: return base
+        val relevant = relevantRecords(plan, studentId, recitations)
+        if (plan.planType == "tathbit") return tathbitSpanCompletion(plan, relevant, base, events) ?: base
+        val span = spanCompletion(plan, relevant) ?: return base
         return base.copy(
             amount = (span.first + eventAdjustment(events)).coerceAtLeast(0.0),
             dailyAmounts = span.second,
