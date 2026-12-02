@@ -1,0 +1,11 @@
+"""Source contract checks for 2.91.30; runtime tests remain separate."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+ui=root/"app/src/main/java/com/mohammedsamir/halaqati/ui/screens"
+v2=(ui/"AwardsV2Screen.kt").read_text()
+legacy=(ui/"AwardsScreen.kt").read_text()
+assert 'var developed by rememberSaveable(profile.id) { mutableStateOf(true) }' in v2, "V2 must open first"
+assert "تجربة محرك التكريم المطور" not in v2
+assert 'list.filter { it.optString("status") == "approved" }' in legacy, "Historical portal must not expose drafts"
+assert all(x not in legacy for x in ("computeAwards(", "approveAwards(", "excludeAward(")), "Historical portal must not mutate old results"
+print("2.91.30 award portal source contracts passed")
