@@ -582,10 +582,39 @@ jobs:
           docker cp source/migration/tests/monthly_awards_v2_operations.sql "$PG_CONTAINER:/tmp/awards/tests/"
           docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_operations.sql
 
+  month-invariants-sql:
+    name: Monthly plan identity and frozen archive SQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: month_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d month_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test monthly identity and archive invariants in disposable database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/month/tests /tmp/month/proposals
+          docker cp source/migration/proposals/v29130_month_invariants.sql "$PG_CONTAINER:/tmp/month/proposals/"
+          docker cp source/migration/tests/v29130_month_invariants.sql "$PG_CONTAINER:/tmp/month/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d month_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29130_month_invariants.sql
+
   report:
     name: Unified evidence and acceptance gate (2.91.30)
     if: always()
-    needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql, awards-v2-sql]
+    needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql, awards-v2-sql, month-invariants-sql]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
