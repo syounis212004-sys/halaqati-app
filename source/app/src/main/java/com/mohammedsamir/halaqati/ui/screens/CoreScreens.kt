@@ -4830,13 +4830,25 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
                 items(rows, key = { it.optString("id") }) { row ->
                     val month = row.optString("period_month").take(7).replace('-', '/')
                     val target = row.optDouble("target_pages", 0.0)
-                    val done = row.optDouble("done_pages", 0.0)
+                    val done = row.optDouble("done_pages").takeIf { it.isFinite() && it >= 0 }
                     val sardTarget = row.optDouble("sard_target_pages", 0.0)
-                    val sardDone = row.optDouble("sard_done_pages", 0.0)
+                    val sardDone = row.optDouble("sard_done_pages").takeIf { it.isFinite() && it >= 0 }
                     val planType = row.optString("plan_type")
-                    val percent = if (target > .001) done * 100.0 / target else null
-                    val sardPercent = if (sardTarget > .001) sardDone * 100.0 / sardTarget else null
-                    val complete = target > .001 && done + .001 >= target && (sardTarget <= .001 || sardDone + .001 >= sardTarget)
+                    val snapshot = row.optJSONObject("snapshot")
+                    val needsReview = snapshot?.optString("verification") == "requires_android_parity" || done == null || (sardTarget > .001 && sardDone == null)
+                    val percent = if (target > .001 && done != null) done * 100.0 / target else null
+                    val sardPercent = if (sardTarget > .001 && sardDone != null) sardDone * 100.0 / sardTarget else null
+                    val complete = !needsReview && target > .001 && done != null && done + .001 >= target && (sardTarget <= .001 || sardDone != null && sardDone + .001 >= sardTarget)
+                    var expanded by rememberSaveable(row.optString("id")) { mutableStateOf(false) }
+                    fun anchorLabel(anchor: JSONObject?): String? {
+                        val a = anchor ?: return null
+                        val first = a.optInt("start_surah")
+                        val firstAyah = a.optInt("start_ayah")
+                        val last = a.optInt("end_surah")
+                        val lastAyah = a.optInt("end_ayah")
+                        return if (first in 1..114 && firstAyah > 0 && last in 1..114 && lastAyah > 0)
+                            "${first}:${firstAyah} – ${last}:${lastAyah}" else null
+                    }
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4844,24 +4856,39 @@ private fun PlanMonthHistorySheet(student: Student, close: () -> Unit) {
                                     Text(month.ifBlank { "شهر سابق" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                                     Text(row.optString("title", if (planType == "tathbit") "خطة التثبيت" else "الخطة الذكية"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                StatusPill(if (target <= .001) "تحتاج مراجعة" else if (complete) "مكتملة" else "منتهية", if (complete) "success" else "warning")
+                                StatusPill(if (needsReview || target <= .001) "تحتاج مراجعة" else if (complete) "مكتملة" else "منتهية", if (complete) "success" else "warning")
                             }
-                            if (percent != null) {
+                            if (percent != null && done != null) {
                                 AnimatedLinearProgress(progress = (percent / 100.0).coerceIn(0.0, 1.0).toFloat(), modifier = Modifier.fillMaxWidth().height(6.dp))
                                 Text("${if (planType == "tathbit") "التثبيت" else "الحفظ"}: ${plainNumber(done)} / ${plainNumber(target)} ص · ${plainNumber(percent)}٪", style = MaterialTheme.typography.bodyMedium)
                             } else {
-                                Text("هدف الخطة غير متاح أو يحتاج مراجعة", style = MaterialTheme.typography.bodyMedium)
+                                Text(if (done == null && target > .001) "الإنجاز غير متحقق منه · الهدف ${plainNumber(target)} ص" else "هدف الخطة غير متاح أو يحتاج مراجعة", style = MaterialTheme.typography.bodyMedium)
                             }
-                            if (sardPercent != null) {
+                            if (sardPercent != null && sardDone != null) {
                                 AnimatedLinearProgress(progress = (sardPercent / 100.0).coerceIn(0.0, 1.0).toFloat(), modifier = Modifier.fillMaxWidth().height(6.dp))
                                 Text("السرد: ${plainNumber(sardDone)} / ${plainNumber(sardTarget)} ص · ${plainNumber(sardPercent)}٪", style = MaterialTheme.typography.bodyMedium)
-                            } else if (sardDone > .001) {
+                            } else if (sardTarget > .001) {
+                                Text("السرد: الإنجاز غير متحقق منه · الهدف ${plainNumber(sardTarget)} ص", style = MaterialTheme.typography.bodyMedium)
+                            } else if (sardDone != null && sardDone > .001) {
                                 Text("السرد: ${plainNumber(sardDone)} ص · الهدف غير متاح", style = MaterialTheme.typography.bodyMedium)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PlanStatTile("الحضور", row.optInt("present",0).toString(), Modifier.weight(1f))
-                                PlanStatTile("الغياب", row.optInt("absent",0).toString(), Modifier.weight(1f))
-                                PlanStatTile("الجودة", if (row.has("quality") && !row.isNull("quality")) "${plainNumber(row.optDouble("quality"))}%" else "—", Modifier.weight(1f))
+                            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (expanded) "إخفاء التفاصيل" else "عرض تفاصيل الشهر")
+                            }
+                            if (expanded) {
+                                HorizontalDivider()
+                                val from = snapshot?.optString("start_date").orEmpty()
+                                val to = snapshot?.optString("end_date").orEmpty()
+                                if (from.isNotBlank() && to.isNotBlank()) Text("مدة الخطة: $from – $to", style = MaterialTheme.typography.bodySmall)
+                                anchorLabel(row.optJSONObject("start_anchor"))?.let { Text("أول تسميع: $it", style = MaterialTheme.typography.bodySmall) }
+                                anchorLabel(row.optJSONObject("end_anchor"))?.let { Text("آخر تسميع: $it", style = MaterialTheme.typography.bodySmall) }
+                                if (done != null && target > .001 && done > target) Text("إنجاز إضافي: ${plainNumber(done - target)} ص", style = MaterialTheme.typography.bodySmall)
+                                if (sardDone != null && sardTarget > .001 && sardDone > sardTarget) Text("سرد إضافي: ${plainNumber(sardDone - sardTarget)} ص", style = MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PlanStatTile("الحضور", if (row.isNull("present")) "—" else row.optInt("present").toString(), Modifier.weight(1f))
+                                    PlanStatTile("الغياب", if (row.isNull("absent")) "—" else row.optInt("absent").toString(), Modifier.weight(1f))
+                                    PlanStatTile("الجودة", if (row.has("quality") && !row.isNull("quality")) "${plainNumber(row.optDouble("quality"))}%" else "—", Modifier.weight(1f))
+                                }
                             }
                         }
                     }

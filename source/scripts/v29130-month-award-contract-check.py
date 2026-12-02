@@ -15,7 +15,8 @@ core=(ui/"CoreScreens.kt").read_text()
 assert "fun studentPlanMonthHistoryResult(" in repo, "Archive must report fresh/cache/unavailable"
 assert "AppGraph.repo.studentPlanMonthHistoryResult(student.id)" in core
 assert "if (!loading && fresh && rows.isEmpty())" in core
-assert "val percent = if (target > .001) done * 100.0 / target else null" in core
+assert "val percent = if (target > .001 && done != null) done * 100.0 / target else null" in core
+assert "عرض تفاصيل الشهر" in core and "الإنجاز غير متحقق منه" in core
 
 assert "val incompleteCount =" in v2
 assert '"الإدارة"' in v2 and "if (tab == 4" in v2

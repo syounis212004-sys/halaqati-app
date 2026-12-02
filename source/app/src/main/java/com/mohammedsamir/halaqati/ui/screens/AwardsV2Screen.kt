@@ -67,7 +67,7 @@ private fun reasonText(g: JSONObject): String {
         awardMetricLabels[key] ?: if (key == "absences") "الغياب" else key
     }
     return listOfNotNull(
-        labels(missing).takeIf { it.isNotBlank() }?.let { "ناقص: $it" },
+        labels(missing).takeIf { it.isNotBlank() }?.let { "تعذر التحقق من بيانات: $it" },
         labels(unmet).takeIf { it.isNotBlank() }?.let { "لم يتحقق: $it" },
         nullableText(g, "exclusion_reason").takeIf { it.isNotBlank() },
     ).joinToString(" · ")
@@ -159,7 +159,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val categories = rows.associate { nullableText(it, "category_id") to nullableText(it, "category_name").ifBlank { "غير مصنف" } }
     LaunchedEffect(snapshot, category) { if (snapshot != null && category.isNotBlank() && category !in categories) category = "" }
     val filtered = rows.filter { (category.isBlank() || nullableText(it, "category_id") == category) && it.optString("name").contains(query.trim(), ignoreCase = true) }
-    val incompleteCount = rows.count { it.optJSONObject("grade")?.optString("state") == "incomplete" }
+    val incompleteCount = rows.count { it.optJSONObject("grade")?.optString("state") !in setOf("eligible", "ineligible", "excluded") }
     var eligibilityFilter by remember(profile.id, month, halaqa, track) { mutableStateOf("all") }
     val currentRun = nullableLong(snapshot, "run_id")
     val status = snapshot?.optString("status").orEmpty()
