@@ -16,6 +16,14 @@ begin
    if date_trunc('month',old.start_date)::date<>date_trunc('month',new.start_date)::date then
     raise exception 'new month requires new plan identity' using errcode='23514';
    end if;
+   if old.period_month is not null and old.period_month<>date_trunc('month',old.start_date)::date
+      and new.period_month is distinct from old.period_month
+      and not exists(select 1 from public.smart_plan_month_archives ar
+       where ar.student_id=old.student_id and ar.halaqa_id=old.halaqa_id
+       and ar.source_plan_id=old.id and ar.period_month=old.period_month
+       and ar.snapshot->>'verification'='v29130_verified') then
+    raise exception 'historical month must be verified before date repair' using errcode='23514';
+   end if;
   end if;
  end if;
  return new;
@@ -24,6 +32,13 @@ revoke all on function halaqati_awards_private.v29130_month_identity_guard() fro
 drop trigger if exists zz_v29130_month_identity on public.smart_plans;
 create trigger zz_v29130_month_identity before insert or update of period_month,start_date,end_date on public.smart_plans
 for each row execute function halaqati_awards_private.v29130_month_identity_guard();
+
+-- Serialize competing inserts at the database level, including older clients.
+-- Restrict to explicit monthly regular plans; ad-hoc and other tracks are unchanged.
+create unique index if not exists v29130_one_live_monthly_hifz_idx
+ on public.smart_plans(student_id,halaqa_id,period_month)
+ where scope_type='student' and plan_type='hifz' and not coalesce(legacy,false)
+ and period_month is not null and status in ('active','paused');
 
 -- Verified snapshots must not be overwritten by legacy ON CONFLICT updates.
 create or replace function halaqati_awards_private.v29130_frozen_archive_guard()
