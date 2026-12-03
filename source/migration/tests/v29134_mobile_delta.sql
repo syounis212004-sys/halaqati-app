@@ -1,10 +1,10 @@
 -- Run in a disposable database after loading the same migration and the fixture schema.
 -- See v29134 plan for actual-role verification; no user data belongs in CI.
 \set ON_ERROR_STOP on
-do $ begin
+do $fixture$ begin
  if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
-end $;
+end $fixture$;
 create schema auth;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
 create function public.rc_change_head() returns bigint language sql stable as $$ select case when auth.uid() is null then -1 else 1 end::bigint $$;
@@ -56,9 +56,9 @@ reset role;
 update recitation_entries set owner='00000000-0000-0000-0000-000000000001' where id='00000000-0000-0000-0000-000000000021';
 delete from recitation_entries where id='00000000-0000-0000-0000-000000000021';
 set role authenticated;
-do $ declare r jsonb; begin
+do $fixture$ declare r jsonb; begin
  r:=public.rc_mobile_delta_v1('plan_recitations',current_setting('test.manifest')::jsonb,'2026-12-01','2026-12-31');
  if (r->>'count')::int<>0 or jsonb_array_length(r->'deletes')<>1 then raise exception 'delete missed'; end if;
-end $;
+end $fixture$;
 reset role;
 select 'mobile delta fixture passed' result;
