@@ -2000,8 +2000,9 @@ class HalaqatiRepository(
                 ?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
         val staleKey = "mushaf:stale-session:$sessionId"
-        val staleMarker = owner?.let { cache.get(it, staleKey) }
-        val stale = owner != null && (staleMarker != null || cache.get(owner, cacheKey, maxAge = Duration.ofMinutes(5)) == null)
+        val staleMarker = owner?.takeIf { allowNetwork }?.let { cache.get(it, staleKey) }
+        val stale = allowNetwork && owner != null && (staleMarker != null ||
+            (cache.savedAt(owner, cacheKey)?.let { System.currentTimeMillis() - it >= 300_000L } ?: true))
         if ((source == null || stale) && allowNetwork && online()) {
             val token = owner?.let { cache.remoteToken(it, cacheKey, "recitation:$sessionId:") }
             val fresh = runCatching {
@@ -6900,8 +6901,11 @@ class HalaqatiRepository(
         }
     }
 
+    private val sessionMushafRefreshLock = Any()
     fun refreshMushafSession(sessionId: String) {
-        recitationsForSession(sessionId, allowNetwork = true)
+        synchronized(sessionMushafRefreshLock) {
+            recitationsForSession(sessionId, allowNetwork = true)
+        }
     }
 
     fun refreshSessionDetails(sessionId: String) {

@@ -243,6 +243,7 @@ internal fun MushafScreenContent(
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
     persistReaderPage: Boolean = false,
     followupDetails: Map<String, String> = emptyMap(),
+    followupCounts: Map<String, Int> = emptyMap(),
     followupHeader: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -370,7 +371,7 @@ internal fun MushafScreenContent(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onDismiss, enabled = !tilawahBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف") }
                         val marked = page in bookmarks
-                        if (!demoMode) IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
+                        if (!demoMode && followupHeader == null) IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                 contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية", tint = if (marked) pal.chromeAccent else pal.chromeInk,
@@ -511,14 +512,15 @@ internal fun MushafScreenContent(
             items(followupMarks.size) { index ->
                 val mark = followupMarks[index]
                 TextButton(onClick = { page = mark.page; followupIndex = index; showFollowupIndex = false; followupDetail = followupDetails[mark.id] }) {
-                    Text("ص ${mark.page} · ${mark.ayahKey} · ${if (mark.type == MarkType.Mistake) "خطأ" else "تلقين"}")
+                    Text("ص ${mark.page} · ${mark.ayahKey} · ${if (mark.type == MarkType.Mistake) "خطأ" else "تلقين"}" +
+                        (followupCounts[mark.id]?.takeIf { it > 1 }?.let { " · ×$it" } ?: ""))
                 }
             }
         } },
         confirmButton = { TextButton(onClick = { showFollowupIndex = false }) { Text("إغلاق") } })
     followupDetail?.let { detail ->
         AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
-            text = { Text(detail) }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(detail) } }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
     }
     tilawahSelection?.takeUnless { readOnly }?.let { (ids, pg) ->
         TilawahWordEditor(ids, tilawahMarks.orEmpty(), tilawahBusy, tilawahError,

@@ -14,6 +14,23 @@ import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class LargeCacheRegressionTest {
+    @Test fun staleMarkerCannotBeClearedByAnOlderRemoteRefresh() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HalaqatiOfflineDatabase::class.java).build()
+        try {
+            val cache = LocalCache(db)
+            val key = "mushaf:stale-session:test"
+            cache.put("a", key, "old")
+            cache.put("a", key, "new")
+            cache.put("b", key, "other")
+            cache.clearMarkerIfUnchanged("a", key, "old")
+            assertEquals("new", cache.get("a", key))
+            cache.clearMarkerIfUnchanged("a", key, "new")
+            assertNull(cache.get("a", key))
+            assertEquals("other", cache.get("b", key))
+        } finally { db.close() }
+    }
+
     @Test fun deltaCursorAndRowsCommitTogetherAndRollbackOnInvalidCount() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, HalaqatiOfflineDatabase::class.java).build()

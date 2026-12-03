@@ -2526,14 +2526,18 @@ private fun SessionRosterScreen(
     LaunchedEffect(session.id, rosterSyncEpoch) {
         if (rosterLastEpoch != rosterSyncEpoch) {
             rosterLastEpoch = rosterSyncEpoch
-            withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
+            }.onFailure { message = "تعذر تحديث التسميع؛ تحقق من الاتصال والصلاحية" }
             loadRosterLocal(includePlans = false)
         }
     }
     val markChanges by AppGraph.repo.mushafSessionChanges.collectAsState()
     LaunchedEffect(session.id, markChanges.first) {
         if (session.id in markChanges.second || "*" in markChanges.second) {
-            withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
+            }.onFailure { message = "تعذر تحديث التسميع؛ تحقق من الاتصال والصلاحية" }
             loadRosterLocal(includePlans = false)
         }
     }

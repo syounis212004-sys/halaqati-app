@@ -95,6 +95,10 @@ internal fun DkReadyPage(
     val first = p.wordIds.firstOrNull()?.let { MushafEngine.parseWordId(it) }
     val inside = remember(p, tick) { p.wordIds.count { id -> MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, page) } == true } }
     val juz = (1..30).firstOrNull { page in com.mohammedsamir.halaqati.quran.MushafOfflinePlan.juzPages(it) }
+    val missingMarks = remember(p, marksById) {
+        val words = p.wordIds.toHashSet()
+        marksById.values.count { it.page == page && it.id !in words }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -102,6 +106,7 @@ internal fun DkReadyPage(
             Text(if (p.wordIds.isEmpty() || inside == 0) "" else if (inside == p.wordIds.size) "ضمن المقرر" else "جزء من المقرر", color = pal.accent, fontSize = 12.sp)
             Text(juz?.let { "الجزء ${digits(it)}" } ?: "", color = pal.frame, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
+        if (missingMarks > 0) Text("تعذر مطابقة $missingMarks علامة مع نسخة المصحف الحالية", modifier = Modifier.padding(horizontal = 6.dp), color = pal.frame, fontSize = 11.sp)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // equal breathing room inside the page frame on every side (the printed text block never touches the border)
             val areaW = constraints.maxWidth * 0.965f; val areaH = constraints.maxHeight * 0.955f

@@ -124,7 +124,10 @@ internal fun RecitationDialog(
     var confirmDiscard by remember { mutableStateOf(false) }
     var mushafTick by remember { mutableIntStateOf(0) }
     var mushafStartPage by remember(recordKey) { mutableIntStateOf(1) }
-    val originalMushafPayload = existing?.mushafMarks
+    // Freeze the server revision at form open; a background refresh must not adopt a newer base for older edits.
+    val originalMushafPayload = remember(student.id, session.id, recordKey) { existing?.mushafMarks?.let { JSONObject(it.toString()) } }
+    val initialOverLimitPages = remember(student.id, session.id, recordKey) { existing?.overLimitPages.orEmpty() }
+    var showStudentFollowup by remember(student.id, session.id, recordKey) { mutableStateOf(false) }
     val decodedMushaf = remember(student.id, session.id, recordKey) { com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(originalMushafPayload) }
     val unsupportedMushaf = originalMushafPayload != null && decodedMushaf == null
     val initialMarks = decodedMushaf.orEmpty()
@@ -229,7 +232,7 @@ internal fun RecitationDialog(
     val overLimitPages = remember(mushafTick, mushafSession, recordKey, retainHistoricalOverLimit) {
         if (decodedMushaf != null || marksTouched || !mushafSession.isEmpty)
             mushafSession.overLimitPages().map { it.page }
-        else if (retainHistoricalOverLimit) existing?.overLimitPages.orEmpty() else emptyList()
+        else if (retainHistoricalOverLimit) initialOverLimitPages else emptyList()
     }
     val safety = SafetyScoring.calculate(pageValue, mistakeValue, promptValue, overLimitPage = overLimitPages.isNotEmpty())
     val evaluation = SafetyScoring.inferredEvaluation(safety, pageValue > 0.0)
@@ -412,7 +415,7 @@ internal fun RecitationDialog(
         lahnJali, lahnKhafi, makharijRating, tajweedRating, waqfRating, fluencyRating, tilawahIssues)
     val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
     val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks ||
-        (!isTilawah && overLimitPages != existing?.overLimitPages.orEmpty())
+        (!isTilawah && overLimitPages != initialOverLimitPages)
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
     val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
@@ -576,6 +579,8 @@ internal fun RecitationDialog(
                                 Spacer(Modifier.width(7.dp))
                                 Text("تعليم الأخطاء والتلقين على المصحف")
                             }
+                            TextButton(onClick = { showStudentFollowup = true }, enabled = !saving,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("مراجعة مواضع أخطاء الطالب السابقة") }
                         }
                     }
                 }
@@ -856,6 +861,7 @@ internal fun RecitationDialog(
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("متابعة الرصد") } },
         )
     }
+    if (showStudentFollowup) StudentMushafFollowup(student.id, session.halaqaId) { showStudentFollowup = false }
     if (showMushaf) {
         com.mohammedsamir.halaqati.ui.screens.MushafMarkingDialog(
             session = mushafSession,

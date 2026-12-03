@@ -24,10 +24,10 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
     var days by remember(studentId, halaqaId) { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var rows by remember(studentId, halaqaId, days, refresh) { mutableStateOf<JSONArray?>(null) }
-    var decoded by remember(studentId, halaqaId, days, refresh) { mutableStateOf<Triple<List<MushafEngine.Mark>, Map<String,String>, Int>?>(null) }
+    var decoded by remember(studentId, halaqaId, days, refresh) { mutableStateOf<MushafFollowupProjection?>(null) }
     var offlinePreview by remember { mutableStateOf(false) }
     var error by remember(studentId, halaqaId, days, refresh) { mutableStateOf<String?>(null) }
-    var verifiedAt by remember { mutableStateOf(0L) }
+    var verifiedAt by remember(studentId, halaqaId, days, refresh) { mutableStateOf(0L) }
     LaunchedEffect(studentId, halaqaId, days, refresh) {
         try {
             val (data, projection) = withContext(Dispatchers.IO) {
@@ -73,13 +73,15 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
         } else {
             val projection = decoded ?: return@Dialog
             val start = result.optJSONObject(0)?.optInt("start_page",1)?.coerceIn(1,604) ?: 1
-            val session = remember(result) { MushafEngine.Session(projection.first.minOfOrNull { it.page } ?: start).apply { restore(projection.first) } }
+            val session = remember(result) { MushafEngine.Session(projection.marks.minOfOrNull { it.page } ?: start).apply { restore(projection.marks) } }
             key(result) {
-                MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> true }, { _, _ -> }, close,
-                    readOnly = true, followupDetails = projection.second, followupHeader = {
+                MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, close,
+                    readOnly = true, followupDetails = projection.details, followupCounts = projection.counts, followupHeader = {
                         header()
-                        Text("مصحف المتابعة · ${projection.first.size} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
-                        if (projection.third > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        Text("مصحف المتابعة · ${projection.marks.size} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
+                        Text("خطأ: ${projection.mistakes} · تلقين: ${projection.prompts} (علامات مسجلة)", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        if (result.length() == 0) Text("لا توجد تسميعات في هذه الفترة.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        if (projection.unknown > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                     })
             }
@@ -87,7 +89,10 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
     }
 }
 
-private fun decodeHistory(result: JSONArray): Triple<List<MushafEngine.Mark>, Map<String,String>, Int> {
+internal data class MushafFollowupProjection(val marks: List<MushafEngine.Mark>, val details: Map<String,String>,
+    val unknown: Int, val counts: Map<String,Int>, val mistakes: Int, val prompts: Int)
+
+internal fun decodeHistory(result: JSONArray): MushafFollowupProjection {
     return PerfLog.time("mushafFollowup (decode)") {
                 val all = mutableListOf<Pair<MushafEngine.Mark,String>>()
                 var unknown = 0
@@ -102,9 +107,11 @@ private fun decodeHistory(result: JSONArray): Triple<List<MushafEngine.Mark>, Ma
                     decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"}" }
                 }
                 val grouped = all.groupBy { it.first.id }
-                Triple(grouped.values.map { it.first().first }, grouped.mapValues { (_,value) ->
+                MushafFollowupProjection(grouped.values.map { it.first().first }, grouped.mapValues { (_,value) ->
                     "عدد المواضع المسجلة: ×${value.size}\n" + value.map { it.second }.joinToString("\n")
-                }, unknown)
+                }, unknown, grouped.mapValues { it.value.size },
+                    all.count { it.first.type == MushafEngine.MarkType.Mistake },
+                    all.count { it.first.type == MushafEngine.MarkType.Prompt })
             }
 
 }
