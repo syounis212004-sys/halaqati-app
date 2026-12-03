@@ -110,6 +110,7 @@ private fun ScopedStudentProfile(
     onSelect: (String) -> Unit,
 ) {
     var profileTab by rememberSaveable(studentId) { mutableIntStateOf(0) }
+    var showStudentMushaf by remember(studentId, activity.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var student by remember(studentId) { mutableStateOf<Student?>(null) }
     var snapshots by remember(studentId) { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
@@ -319,6 +320,11 @@ private fun ScopedStudentProfile(
                     student?.let { st ->
                         item { StudentHero(st, insight, primarySnapshot, activity.program, activity.name) }
                         item {
+                            OutlinedButton(onClick = { showStudentMushaf = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text("مصحف الطالب · مواضع الأخطاء والتلقين")
+                            }
+                        }
+                        item {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("النشاط المعروض", style = MaterialTheme.typography.labelMedium)
                                 com.mohammedsamir.halaqati.ui.components.ResponsiveChipGrid(items = activities, minItemWidth = 140.dp, maxColumns = 2) { a, itemModifier ->
@@ -384,6 +390,8 @@ private fun ScopedStudentProfile(
             }
         }
     }
+
+    if (showStudentMushaf) StudentMushafFollowup(studentId, activity.id) { showStudentMushaf = false }
 
     if (editFollowUpNote && activity.primary) {
         FollowUpNoteDialog(

@@ -48,6 +48,7 @@ fun GuardianHomeScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.start() }
     val overview = state.overview
+    var showStudentMushaf by remember(state.selectedId, state.selectedActivity) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "اطمئن على رحلته", kicker = "ولي الأمر · متابعة الأبناء", onRefresh = vm::refresh)
@@ -98,6 +99,11 @@ fun GuardianHomeScreen(
                         }
                         state.message?.let { msg -> item(key = "msg", contentType = "notice") { StateNotice(msg, kind = "error") } }
                         item(key = "today-detail", contentType = "today-detail") { TodayDetailGrid(overview) }
+                        if (state.selectedId != null && state.selectedActivity != null) item(key = "student-mushaf") {
+                            OutlinedButton(onClick = { showStudentMushaf = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text("مصحف الابن · مواضع الأخطاء والتلقين")
+                            }
+                        }
                         if (overview.tilawahSummary.isNotEmpty()) item(key = "tilawah-summary", contentType = "tilawah-summary") {
                             ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,6 +184,12 @@ fun GuardianHomeScreen(
                 }
             }
         }
+    }
+    if (showStudentMushaf && overview != null) {
+        val child = state.selectedId
+        val activity = state.selectedActivity
+        if (child != null && activity != null)
+            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity) { showStudentMushaf = false }
     }
 }
 

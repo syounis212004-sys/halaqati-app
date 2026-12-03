@@ -1,0 +1,93 @@
+package com.mohammedsamir.halaqati.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.quran.MushafEngine
+import com.mohammedsamir.halaqati.quran.MushafMarkJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+
+/** Reuse the bundled mushaf reader. Follow-up marks never change the saved recitation. */
+@Composable
+internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: () -> Unit) {
+    val owner = remember(studentId, halaqaId) { AppGraph.repo.currentUserId() }
+    var days by remember(studentId, halaqaId) { mutableIntStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var rows by remember(studentId, halaqaId, days, refresh) { mutableStateOf<JSONArray?>(null) }
+    var error by remember(studentId, halaqaId, days, refresh) { mutableStateOf<String?>(null) }
+    var verifiedAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(studentId, halaqaId, days, refresh) {
+        try {
+            val data = withContext(Dispatchers.IO) { AppGraph.repo.studentMushafHistory(studentId,halaqaId,days) }
+            if (AppGraph.repo.currentUserId() != owner) { close(); return@LaunchedEffect }
+            rows = data
+            verifiedAt = System.currentTimeMillis()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { rows = null; error = e.message ?: "تعذر تحميل مصحف الطالب" }
+    }
+    LaunchedEffect(verifiedAt) {
+        if (verifiedAt > 0L) {
+            // Do not keep a sensitive offline snapshot open indefinitely.
+            kotlinx.coroutines.delay(15 * 60 * 1000L)
+            rows = null
+            error = "انتهت صلاحية العرض المحفوظ؛ حدّث البيانات"
+        }
+    }
+    val header: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf(0 to "آخر تسميع", 7 to "٧ أيام", 30 to "٣٠ يومًا").forEach { (value,label) ->
+                FilterChip(selected = days == value, onClick = { days = value }, label = { Text(label) })
+            }
+            TextButton(onClick = { refresh++ }) { Text("تحديث") }
+        }
+    }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val result = rows
+        if (result == null) Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.systemBarsPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                TextButton(onClick = close) { Text("إغلاق") }
+                header()
+                if (error == null) CircularProgressIndicator() else Text(error.orEmpty())
+            }
+        } else {
+            val projection = remember(result) {
+                val all = mutableListOf<Pair<MushafEngine.Mark,String>>()
+                var unknown = 0
+                for(i in 0 until result.length()) {
+                    val row = result.getJSONObject(i)
+                    val decoded = MushafMarkJson.decode(row.optJSONObject("mushaf_marks"))
+                    if (decoded == null) { unknown++; continue }
+                    val date = row.optJSONObject("sessions")?.optString("session_date").orEmpty()
+                    val activity = when(row.optString("activity_type")) {
+                        "new_hifz" -> "حفظ"; "sard" -> "سرد"; "tathbit","review_far" -> "تثبيت"; "review_near" -> "مراجعة"; else -> "تسميع"
+                    }
+                    decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"}" }
+                }
+                val grouped = all.groupBy { it.first.id }
+                Triple(grouped.values.map { it.first().first }, grouped.mapValues { (_,value) ->
+                    "عدد المواضع المسجلة: ×${value.size}\n" + value.map { it.second }.joinToString("\n")
+                }, unknown)
+            }
+            val start = result.optJSONObject(0)?.optInt("start_page",1)?.coerceIn(1,604) ?: 1
+            val session = remember(result) { MushafEngine.Session(projection.first.minOfOrNull { it.page } ?: start).apply { restore(projection.first) } }
+            key(result) {
+                MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> true }, { _, _ -> }, close,
+                    readOnly = true, followupDetails = projection.second, followupHeader = {
+                        header()
+                        Text("مصحف المتابعة · ${projection.first.size} موضعًا", Modifier.padding(horizontal = 12.dp))
+                        if (projection.third > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                    })
+            }
+        }
+    }
+}

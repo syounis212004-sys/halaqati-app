@@ -1,7 +1,9 @@
 \set ON_ERROR_STOP on
 -- Isolated fixture, no real student data.
-create role anon;
-create role authenticated;
+do $roles$ begin
+ if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
+ if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
+end $roles$;
 create table public.recitation_entries(
  id int primary key,student_id int,session_id int,activity_type text,input_method text,
  start_surah int,start_ayah int,end_surah int,end_ayah int,start_page numeric,end_page numeric,

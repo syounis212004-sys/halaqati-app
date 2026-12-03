@@ -243,6 +243,7 @@ internal fun MushafScreenContent(
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
     persistReaderPage: Boolean = false,
     followupDetails: Map<String, String> = emptyMap(),
+    followupHeader: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val pal = rememberMushafPalette()
@@ -256,6 +257,9 @@ internal fun MushafScreenContent(
     var tool by rememberSaveable(tilawah, readOnly) { mutableStateOf(Tool.Tap) }
     LaunchedEffect(readOnly) { if (readOnly) tool = Tool.Tap }
     var followupDetail by remember { mutableStateOf<String?>(null) }
+    var showFollowupIndex by remember { mutableStateOf(false) }
+    val followupMarks = remember(session) { session.marksSnapshot().sortedWith(compareBy<MushafEngine.Mark> { it.page }.thenBy { MushafEngine.parseWordId(it.id)?.first ?: 0 }.thenBy { MushafEngine.parseWordId(it.id)?.second ?: 0 }.thenBy { it.word }) }
+    var followupIndex by remember(session) { mutableIntStateOf(-1) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
@@ -388,6 +392,22 @@ internal fun MushafScreenContent(
                         } else Spacer(Modifier.width(48.dp))
                     }
                     if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
+                    followupHeader?.invoke()
+                    if (followupHeader != null && followupMarks.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                followupIndex = if (followupIndex <= 0) followupMarks.lastIndex else followupIndex - 1
+                                page = followupMarks[followupIndex].page
+                                followupDetail = followupDetails[followupMarks[followupIndex].id]
+                            }) { Text("السابقة") }
+                            TextButton(onClick = { showFollowupIndex = true }) { Text("فهرس العلامات (${followupMarks.size})") }
+                            TextButton(onClick = {
+                                followupIndex = (followupIndex + 1) % followupMarks.size
+                                page = followupMarks[followupIndex].page
+                                followupDetail = followupDetails[followupMarks[followupIndex].id]
+                            }) { Text("التالية") }
+                        }
+                    }
                     // ---- the official V7 estimate on one line (more only when a page is over its limit)
                     if (tilawah) {
                         val currentScore = score()
@@ -487,6 +507,17 @@ internal fun MushafScreenContent(
         }
     }
 
+    if (showFollowupIndex) AlertDialog(
+        onDismissRequest = { showFollowupIndex = false }, title = { Text("فهرس العلامات") },
+        text = { androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+            items(followupMarks.size) { index ->
+                val mark = followupMarks[index]
+                TextButton(onClick = { page = mark.page; followupIndex = index; showFollowupIndex = false; followupDetail = followupDetails[mark.id] }) {
+                    Text("ص ${mark.page} · ${mark.ayahKey} · ${if (mark.type == MarkType.Mistake) "خطأ" else "تلقين"}")
+                }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { showFollowupIndex = false }) { Text("إغلاق") } })
     followupDetail?.let { detail ->
         AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
             text = { Text(detail) }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
