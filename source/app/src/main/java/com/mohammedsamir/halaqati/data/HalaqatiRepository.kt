@@ -201,6 +201,8 @@ class HalaqatiRepository(
     /** RC27.10: the month summary is the heaviest read; computed once and shared by Students, profile and Reports for a minute. */
     private class SummaryMemo(val at: Long, val rows: JSONArray)
     private val reportSummaryMemo = java.util.concurrent.ConcurrentHashMap<String, SummaryMemo>()
+    private val reportSummaryLock = Any()
+    private val reportFetchPool = java.util.concurrent.Executors.newFixedThreadPool(3) { task -> Thread(task, "report-fetch").apply { isDaemon = true } }
 
     @Volatile private var lastScheduleSyncAt = 0L
 
@@ -4122,10 +4124,18 @@ class HalaqatiRepository(
         scopedHalaqaIds: Set<String>? = null,
     ): JSONArray {
         val memoKey = "${currentUserId()}|$from|$to|$track|$halaqaId|$sessionType|${com.mohammedsamir.halaqati.plans.ReportScopeRules.cachePart(scopedHalaqaIds)}"
-        val now = System.currentTimeMillis()
-        if (!forceRefresh) reportSummaryMemo[memoKey]?.takeIf { now - it.at < 60_000L }?.let { return it.rows }
-        return PerfLog.time("reportSummary (compute)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh, scopedHalaqaIds) }.also {
-            reportSummaryMemo[memoKey] = SummaryMemo(System.currentTimeMillis(), it)
+        return synchronized(reportSummaryLock) {
+            val now = System.currentTimeMillis()
+            if (!forceRefresh) reportSummaryMemo[memoKey]?.takeIf { now - it.at < 60_000L }?.let { return@synchronized it.rows }
+            val owner = currentUserId()
+            val epoch = localMutationEpoch.value
+            PerfLog.time("reportSummary (total)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh, scopedHalaqaIds) }.also {
+                check(currentUserId() == owner) { "Report account changed" }
+                if (localMutationEpoch.value == epoch) {
+                    if (reportSummaryMemo.size >= 32) reportSummaryMemo.clear()
+                    reportSummaryMemo[memoKey] = SummaryMemo(System.currentTimeMillis(), it)
+                }
+            }
         }
     }
 
@@ -4144,12 +4154,21 @@ class HalaqatiRepository(
         require(track in setOf("all", "general_hifz", "tathbit")) { "المسار غير صالح" }
         require(sessionType in setOf("all", "tasmee", "sard", "review", "test", "tajweed", "tilawah", "lesson", "other")) { "نوع اللقاء غير صالح" }
 
+        val inputs = PerfLog.time("reportSummary (fetch)") {
         val studentTrack = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("track_code", track)}"
         // RC27.19: a report of one halaqa / program also covers the students who participate in it from another halaqa.
+        val owner = currentUserId() ?: error("No active report account")
+        val coreStaff = cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
+        fun knownCore(key: String, ceiling: Int, dataset: String): JSONArray? {
+            if (forceRefresh || !coreStaff || cache.deltaCursor(owner, dataset, null, null) == null) return null
+            return cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                ?.takeIf { it.length() < ceiling }
+        }
+        val canonicalMemberships = knownCore("table:student_halaqa_memberships:${CORE_MEMBERSHIP_QUERY.hashCode()}", 2000, "memberships")
         val memberIds = if (halaqaId == "all") emptyList() else runCatching {
-            val m = studentHalaqaMemberships(halaqaId = halaqaId, forceRefresh = forceRefresh)
+            val m = canonicalMemberships ?: studentHalaqaMemberships(halaqaId = halaqaId, forceRefresh = forceRefresh)
             (0 until m.length()).mapNotNull { m.optJSONObject(it) }
-                .filter { it.optString("status", "active") == "active" }
+                .filter { it.optString("status", "active") == "active" && it.optString("halaqa_id") == halaqaId }
                 .mapNotNull { it.optString("student_id").takeIf(String::isNotBlank) }
                 .distinct()
         }.getOrDefault(emptyList())
@@ -4158,12 +4177,89 @@ class HalaqatiRepository(
             memberIds.isEmpty() -> "&halaqa_id=eq.$halaqaId"
             else -> "&or=(halaqa_id.eq.$halaqaId,id.in.(${memberIds.joinToString(",")}))"
         }
-        val students = table(
+        val knownStudents = knownCore(CACHE_STUDENTS, 20_000, "students")?.takeIf { rows ->
+            (0 until rows.length()).all { i -> rows.optJSONObject(i)?.let { it.has("id") && it.has("status") && it.has("track_code") && it.has("halaqa_id") } == true }
+        }
+        val students = knownStudents?.let { rows ->
+            JSONArray().apply {
+                val members = memberIds.toSet()
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                    .filter { row -> row.optString("status") == "active" &&
+                        (track == "all" || track == "general_hifz" && row.optString("track_code") in setOf("general_hifz", "sard") || track == "tathbit" && row.optString("track_code") == "tathbit") &&
+                        (halaqaId == "all" || row.optString("halaqa_id") == halaqaId || row.optString("id") in members) }
+                    .forEach { put(it) }
+            }
+        } ?: table(
             "students",
             "select=id,full_name,track_code,category_id,halaqa_id,status&status=eq.active$studentTrack$studentHalaqa&order=full_name.asc&limit=$REPORT_STUDENT_CEILING",
             forceRefresh = forceRefresh,
         )
-        val categories = table("student_categories", "select=id,name&limit=1000", forceRefresh = forceRefresh)
+        val categories = knownCore("table:student_categories:${CORE_CATEGORY_QUERY.hashCode()}", 500, "categories_summary")
+            ?: table("student_categories", "select=id,name&limit=1000", forceRefresh = forceRefresh)
+        val sessionHalaqa = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
+        val sessionTypeFilter = sessionTypeQuery(sessionType)
+        val sessionFilters = "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled$sessionHalaqa$sessionTypeFilter"
+        // Three independent sources, bounded across all report calls. No additional requests.
+        val tasks: List<() -> JSONArray> = listOf(
+            { table(
+            "recitation_entries",
+            "select=student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
+                "sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
+            forceRefresh = forceRefresh,
+        ) },
+            { table(
+            "attendance_records",
+            "select=student_id,status,sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
+            forceRefresh = forceRefresh,
+        ) },
+            { if (scopedHalaqaIds != null) JSONArray() else table(
+            "student_points",
+            "select=student_id,points&awarded_at=gte.$from&awarded_at=lte.$to&limit=10000",
+            forceRefresh = forceRefresh,
+        ) },
+        )
+        val fetched = reportFetchPool.invokeAll(tasks.map { task -> java.util.concurrent.Callable {
+            check(currentUserId() == owner) { "Report account changed" }
+            task().also { check(currentUserId() == owner) { "Report account changed" } }
+        } }).map { future ->
+            try { future.get() } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
+        }
+        val recitations = fetched[0]
+        val attendance = fetched[1]
+        val extraPoints = fetched[2]
+        val scopedMemberIds = scopedHalaqaIds?.let { ids ->
+            val memberships = canonicalMemberships ?: studentHalaqaMemberships(forceRefresh = forceRefresh)
+            (0 until memberships.length()).mapNotNull { memberships.optJSONObject(it) }
+                .filter { it.optString("status") == "active" && it.optString("halaqa_id") in ids }
+                .map { it.optString("student_id") }.toSet()
+        }
+
+        val reportPlans = plans(forceRefresh = forceRefresh).filter { plan ->
+            plan.status != "archived" && plan.startDate <= to && plan.endDate >= from &&
+                (halaqaId == "all" || plan.halaqaId == halaqaId) &&
+                (scopedHalaqaIds == null || plan.halaqaId in scopedHalaqaIds)
+        }
+        val reportPhases = planPhases(forceRefresh = forceRefresh).filter { phase ->
+            phase.status != "archived" && phase.startDate <= to && phase.endDate >= from
+        }
+        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh).associateBy { it.phaseId to it.studentId }
+
+            ReportInputs(students, categories, recitations, attendance, extraPoints, scopedMemberIds, reportPlans, reportPhases, reportPhaseStates)
+        }
+        return PerfLog.time("reportSummary (compute)") {
+            computeReportInputs(inputs, scopedHalaqaIds)
+        }
+    }
+
+    private data class ReportInputs(
+        val students: JSONArray, val categories: JSONArray, val recitations: JSONArray,
+        val attendance: JSONArray, val extraPoints: JSONArray, val scopedMemberIds: Set<String>?,
+        val reportPlans: List<PlanRow>, val reportPhases: List<SmartPlanPhaseRow>,
+        val reportPhaseStates: Map<Pair<String, String>, SmartPlanPhaseStateRow>,
+    )
+
+    private fun computeReportInputs(inputs: ReportInputs, scopedHalaqaIds: Set<String>?): JSONArray {
+        val (students, categories, recitations, attendance, extraPoints, scopedMemberIds, reportPlans, reportPhases, reportPhaseStates) = inputs
         val categoryNames = buildMap<String, String> {
             for (i in 0 until categories.length()) {
                 categories.optJSONObject(i)?.let { row ->
@@ -4172,33 +4268,14 @@ class HalaqatiRepository(
             }
         }
 
-        val sessionHalaqa = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
-        val sessionTypeFilter = sessionTypeQuery(sessionType)
-        val sessionFilters = "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled$sessionHalaqa$sessionTypeFilter"
-        val recitations = table(
-            "recitation_entries",
-            "select=student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
-                "sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
-            forceRefresh = forceRefresh,
-        )
-        val attendance = table(
-            "attendance_records",
-            "select=student_id,status,sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
-            forceRefresh = forceRefresh,
-        )
-        // Global bonus points have no activity ID: do not attribute them to a scoped report.
-        val extraPoints = if (scopedHalaqaIds != null) JSONArray() else table(
-            "student_points",
-            "select=student_id,points&awarded_at=gte.$from&awarded_at=lte.$to&limit=10000",
-            forceRefresh = forceRefresh,
-        )
-        val scopedMemberIds = scopedHalaqaIds?.let { ids ->
-            val memberships = studentHalaqaMemberships(forceRefresh = forceRefresh)
-            (0 until memberships.length()).mapNotNull { memberships.optJSONObject(it) }
-                .filter { it.optString("status") == "active" && it.optString("halaqa_id") in ids }
-                .map { it.optString("student_id") }.toSet()
-        }
 
+        val evidence = ReportEvidenceIndex(
+            (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) },
+            { it.optString("student_id") }, { it.optString("activity_type") },
+            { if (it.isNull("phase_id")) "" else it.optString("phase_id") },
+            { if (it.isNull("plan_id")) "" else it.optString("plan_id") },
+            { it.optJSONObject("sessions")?.optString("session_date") },
+        )
         data class Aggregate(
             val student: JSONObject,
             var hifz: Double = 0.0,
@@ -4282,22 +4359,14 @@ class HalaqatiRepository(
 
         // RC11: enrich monthly rows with separate Hifz/Sard phase targets. This keeps
         // Sard achievement out of the Hifz total while preserving the existing activity totals.
-        val reportPlans = plans(forceRefresh = forceRefresh).filter { plan ->
-            plan.status != "archived" && plan.startDate <= to && plan.endDate >= from &&
-                (halaqaId == "all" || plan.halaqaId == halaqaId) &&
-                (scopedHalaqaIds == null || plan.halaqaId in scopedHalaqaIds)
-        }
-        val reportPhases = planPhases(forceRefresh = forceRefresh).filter { phase ->
-            phase.status != "archived" && phase.startDate <= to && phase.endDate >= from
-        }
         val reportPhasesByPlan = reportPhases.groupBy { it.planId }
-        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh).associateBy { it.phaseId to it.studentId }
+        val reportPlansByHalaqa = reportPlans.groupBy { it.halaqaId }
         fun phasesForStudent(student: JSONObject): List<SmartPlanPhaseRow> {
             val sid = student.optString("id")
             val hid = student.optString("halaqa_id")
             val cid = student.optString("category_id")
             val tathbitStudent = TrackActivityPolicy.isTathbit(student.optString("track_code").ifBlank { student.optString("track") })
-            val matches = reportPlans.filter { plan ->
+            val matches = reportPlansByHalaqa[hid].orEmpty().filter { plan ->
                 // RC15.1: tathbit students are never measured against general hifz/sard phases.
                 (if (tathbitStudent) plan.type == "tathbit" else plan.type != "tathbit") &&
                 plan.halaqaId == hid && when (plan.scopeType) {
@@ -4338,26 +4407,13 @@ class HalaqatiRepository(
                     if (frozen != null && frozen > 0.0) return frozen
                     val pStart = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return frozen ?: fallback
                     val pEnd = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return frozen ?: fallback
-                    val tagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        val activity = row.optString("activity_type")
-                        val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-                        val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                        val planId = if (row.isNull("plan_id")) "" else row.optString("plan_id")
-                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id &&
-                            typeMatches && date != null && date in pStart..pEnd && (planId.isBlank() || planId == phase.planId)
-                    }
+                    val tagged = evidence.matching(studentId, phase.id, phase.planId, phase.phaseType == "sard", pStart, pEnd, tagged = true)
                     SmartPlanPhaseEngine.recoverFrozenZero(frozen, tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) })?.let { return it }
                     if (tagged.isNotEmpty()) {
                         return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(tagged.map(::hifzSpanEntryOf))
                         else tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                     }
-                    val untagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        if (row.optString("student_id") != studentId || (!row.isNull("phase_id") && row.optString("phase_id").isNotBlank())) return@filter false
-                        val activity = row.optString("activity_type")
-                        val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-                        val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                        typeMatches && date != null && date in pStart..pEnd
-                    }
+                    val untagged = evidence.matching(studentId, phase.id, phase.planId, phase.phaseType == "sard", pStart, pEnd, tagged = false)
                     return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(untagged.map(::hifzSpanEntryOf))
                     else untagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                 }
