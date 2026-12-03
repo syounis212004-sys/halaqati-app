@@ -1297,7 +1297,7 @@ class HalaqatiRepository(
         val arr = runCatching { mobileDeltaRows("sessions") { withAuthRetry { api.select("sessions", "select=*&status=neq.cancelled&order=session_date.desc&limit=300") } } }
             .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
         val merged = withPendingSessions(owner, arr)
-        if (cache.putCoreProjection(owner, CACHE_SESSIONS, merged.toString(), requireRemote)) invalidatePlanSnapshotMemory()
+        if (cache.putCoreProjection(owner, CACHE_SESSIONS, merged.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory()
         return sessionsFromJson(merged.toString(), includeArchived)
     }
 
@@ -1346,7 +1346,7 @@ class HalaqatiRepository(
         }
         val arr = runCatching { mobileDeltaRows("plans") { withAuthRetry { api.select("smart_plans", "select=*&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") } } }
             .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
-        if (cache.putCoreProjection(owner, CACHE_PLANS, arr.toString(), requireRemote)) invalidatePlanSnapshotMemory()
+        if (cache.putCoreProjection(owner, CACHE_PLANS, arr.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory()
         return plansFromJson(arr.toString())
     }
 
@@ -1640,7 +1640,7 @@ class HalaqatiRepository(
         } else if (!online()) cached else {
             runCatching {
                 val arr = mobileDeltaRows("phases") { withAuthRetry { api.select("smart_plan_phases", "select=*&order=plan_id.asc,phase_order.asc&limit=$PLAN_ROWS_CEILING") } }
-                if (cache.putCoreProjection(owner, CACHE_PLAN_PHASES, arr.toString(), requireRemote)) invalidatePlanSnapshotMemory()
+                if (cache.putCoreProjection(owner, CACHE_PLAN_PHASES, arr.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory()
                 phasesFromJson(arr.toString())
             }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
         }
@@ -1658,7 +1658,7 @@ class HalaqatiRepository(
         } else if (!online()) cached else {
             runCatching {
                 val arr = mobileDeltaRows("states") { withAuthRetry { api.select("smart_plan_phase_states", "select=*&order=updated_at.desc&limit=5000") } }
-                if (cache.putCoreProjection(owner, CACHE_PLAN_PHASE_STATES, arr.toString(), requireRemote)) invalidatePlanSnapshotMemory()
+                if (cache.putCoreProjection(owner, CACHE_PLAN_PHASE_STATES, arr.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory()
                 phaseStatesFromJson(arr.toString())
             }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
         }
@@ -1866,7 +1866,7 @@ class HalaqatiRepository(
         byId.values
             .sortedByDescending { it.optString("created_at") }
             .forEach(arr::put)
-        owner?.let { if (cache.putCoreProjection(it, CACHE_DASHBOARD_RECITATIONS, arr.toString(), requireRemote)) invalidatePlanSnapshotMemory() }
+        owner?.let { if (cache.putCoreProjection(it, CACHE_DASHBOARD_RECITATIONS, arr.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory() }
         return arr
     }
 
@@ -2400,6 +2400,8 @@ class HalaqatiRepository(
         val rowsById = planRows.associateBy { it.id }
         val previousMemo = planMemo
         val nextMemo = linkedMapOf<Pair<String, String>, PlanMemoValue>()
+        val diskMemoKeys = linkedSetOf<String>()
+        val diskMemoWrites = linkedMapOf<String, String>()
 
         val result = PerfLog.time("plans: engine only") { buildList {
             students.forEach { student ->
@@ -2425,10 +2427,23 @@ class HalaqatiRepository(
                         val memoKey = PlanMemoKey(owner.orEmpty(), today, student, row,
                             candidatePhaseRows.map { it.toString() }, studentPhaseStates.map { it.toString() },
                             studentRecitations, planEvents)
+                        val diskKey = PlanSnapshotCodec.key(student.id, enginePlan.id)
+                        diskMemoKeys.add(diskKey)
                         val existing = previousMemo[memoId]
                         if (existing != null && existing.key == memoKey) {
                             add(existing.snapshot)
                             nextMemo[memoId] = existing
+                            return@planLoop
+                        }
+                        val inputHash = owner?.let { account -> runCatching {
+                            PlanSnapshotCodec.inputHash(account, today, student, row, candidatePhaseRows, studentPhaseStates, studentRecitations, planEvents)
+                        }.getOrNull() }
+                        val disk = if (owner != null && inputHash != null) runCatching {
+                            PlanSnapshotCodec.read(cache.get(owner, diskKey), inputHash, today, student, enginePlan.id, candidatePhaseRows, studentPhaseStates)
+                        }.getOrNull() else null
+                        if (disk != null) {
+                            add(disk)
+                            nextMemo[memoId] = PlanMemoValue(memoKey, disk)
                             return@planLoop
                         }
                         val enginePhaseStates = studentPhaseStates.map { state ->
@@ -2570,6 +2585,8 @@ class HalaqatiRepository(
                         )
                         add(snapshot)
                         nextMemo[memoId] = PlanMemoValue(memoKey, snapshot)
+                        if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
+                            .onSuccess { diskMemoWrites[diskKey] = it }
                     }
             }
         }.sortedWith(
@@ -2585,6 +2602,9 @@ class HalaqatiRepository(
             planMemo = nextMemo
             planSnapshotMemory = result
             planSnapshotMemoryDate = today
+            if (owner != null && currentUserId() == owner) runCatching {
+                cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
+            }
         }
         return result
     }
@@ -2830,7 +2850,7 @@ class HalaqatiRepository(
                 } }
             }.onSuccess { remote ->
                 arr = remote
-                owner?.let { if (cache.putCoreProjection(it, CACHE_PLAN_EVENTS, remote.toString(), requireRemote)) invalidatePlanSnapshotMemory() }
+                owner?.let { if (cache.putCoreProjection(it, CACHE_PLAN_EVENTS, remote.toString(), requireRemote && coreDeltaRunning.get())) invalidatePlanSnapshotMemory() }
             }.onFailure { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it }
         }
 
@@ -3277,7 +3297,7 @@ class HalaqatiRepository(
             if (coreDataset == null) withAuthRetry { api.select(table, query) }
             else mobileDeltaRows(coreDataset) { withAuthRetry { api.select(table, query) } }
         }.onSuccess {
-            if (cache.putCoreProjection(owner, key, it.toString(), coreDataset != null && forceRefresh && requireKnownResult) && coreDataset != null) invalidatePlanSnapshotMemory()
+            if (cache.putCoreProjection(owner, key, it.toString(), coreDataset != null && forceRefresh && requireKnownResult && coreDeltaRunning.get()) && coreDataset != null) invalidatePlanSnapshotMemory()
         }
             .getOrElse { if (it is kotlinx.coroutines.CancellationException || forceRefresh && requireKnownResult) throw it; cached ?: if (requireKnownResult) throw it else JSONArray() }
     }
@@ -7633,13 +7653,21 @@ class HalaqatiRepository(
             check(currentUserId() == owner) { "Sync account changed" }
             val savedHead = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() }
             val localBefore = coreLocalStamp(owner)
-            if (MobileCoreHead.canSkip(head?.token, savedHead?.optString("head"), localBefore, savedHead?.optString("local")) &&
+            val scopeChanged = head != null && savedHead != null && head.scope != savedHead.optString("scope")
+            if (scopeChanged) {
+                MobileCoreHead.datasets.forEach { dataset ->
+                    synchronized(mobileDeltaLocks.getOrPut(dataset) { Any() }) { cache.clearDeltaCursor(owner, dataset) }
+                }
+                cache.invalidate(owner, PlanSnapshotCodec.PREFIX)
+                invalidatePlanSnapshotMemory()
+            }
+            if (!scopeChanged && MobileCoreHead.canSkip(head?.token, savedHead?.optString("head"), localBefore, savedHead?.optString("local")) &&
                 queueSnapshot(1).isEmpty()) {
                 cache.put(owner, "mobile-delta:core-verified-at", "verified")
                 return
             }
             val previousVersions = savedHead?.optJSONObject("versions")
-            val canReuse = head != null && previousVersions != null && localBefore != null &&
+            val canReuse = !scopeChanged && head != null && savedHead != null && previousVersions != null && localBefore != null &&
                 localBefore == savedHead.optString("local") && head.scope == savedHead.optString("scope") &&
                 head.day == savedHead.optString("day")
             fun needs(dataset: String) = !canReuse || previousVersions?.optString(dataset) != head?.versions?.get(dataset)
@@ -7670,7 +7698,13 @@ class HalaqatiRepository(
             if (needs("dashboard_recitations")) refreshDashboardRecitations(requireRemote = true)
             check(currentUserId() == owner) { "Sync account changed" }
             val localStamp = coreLocalStamp(owner)
-            if (head != null && localStamp != null && LocalDate.now() == today && queueSnapshot(1).isEmpty() &&
+            val evidenceBounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|')
+            val v2Complete = head != null && MobileCoreHead.datasets.all { dataset ->
+                if (dataset == "plan_recitations") evidenceBounds?.size == 2 &&
+                    cache.deltaCursor(owner, dataset, evidenceBounds[0], evidenceBounds[1]) != null
+                else cache.deltaCursor(owner, dataset, null, null) != null
+            }
+            if (head != null && v2Complete && localStamp != null && LocalDate.now() == today && queueSnapshot(1).isEmpty() &&
                 RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis())) {
                 cache.put(owner, CACHE_CORE_HEAD, JSONObject().put("head", head.token).put("local", localStamp)
                     .put("scope", head.scope).put("day", head.day).put("versions", JSONObject(head.versions)).toString())
