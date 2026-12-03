@@ -246,7 +246,7 @@ jobs:
       - working-directory: source
         run: |
           failed=0
-          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29123-regression-check.py phase1-performance-contract-check.py phase2-workflow-contract-check.py phase4-design-contract-check.py phase5-motion-contract-check.py phase6-org-home-contract-check.py awards-v2-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py; do
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29123-regression-check.py phase1-performance-contract-check.py phase2-workflow-contract-check.py phase4-design-contract-check.py phase5-motion-contract-check.py phase6-org-home-contract-check.py awards-v2-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py v29136-report-contract-check.py; do
             echo "::group::$script"
             python3 "scripts/$script" || failed=1
             echo "::endgroup::"
@@ -829,7 +829,7 @@ jobs:
         working-directory: source
         run: |
           failed=0
-          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py; do
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py v29136-report-contract-check.py; do
             echo "::group::$script"
             python3 "scripts/$script" || failed=1
             echo "::endgroup::"

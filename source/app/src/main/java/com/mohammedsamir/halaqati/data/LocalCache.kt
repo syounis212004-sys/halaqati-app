@@ -141,6 +141,17 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         })
     }
 
+    internal fun putBoundedReport(owner: String, prefix: String, key: String, json: String) {
+        require(key.startsWith(prefix))
+        if (json.length > 3_800_000) return
+        db.runInTransaction(Runnable {
+            put(owner, key, json)
+            db.cache().keysByPrefix(owner, prefix).filterNot { it == key }
+                .sortedByDescending { db.cache().savedAt(owner, it) ?: 0L }
+                .drop(15).forEach { db.cache().deleteExact(owner, it) }
+        })
+    }
+
     fun invalidate(ownerUserId: String, prefix: String) {
         if (isValidScope(ownerUserId, prefix)) db.cache().invalidate(ownerUserId.trim(), prefix.trim())
     }

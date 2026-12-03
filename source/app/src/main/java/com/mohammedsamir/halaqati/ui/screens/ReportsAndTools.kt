@@ -255,8 +255,13 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 detailRows = saved.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
                 message = "نسخة محفوظة للملخص والتسميع · يجري تحديث بقية البيانات · ${saved.savedAt}"
             }
+            val currentSummary = withContext(Dispatchers.IO) {
+                AppGraph.repo.reportSummary(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
+            }
+            if (request != reportRequest || AppGraph.repo.currentUserId() != profile.id) return
+            summaryRows = (0 until currentSummary.length()).mapNotNull { currentSummary.optJSONObject(it) }
+            message = "تم تجهيز الملخص · يجري تحديث التفاصيل"
             val bundle = withContext(Dispatchers.IO) {
-                val currentSummary = AppGraph.repo.reportSummary(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
                 val details = AppGraph.repo.reportRecitations(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
                 val notes = AppGraph.repo.reportNotes(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
                 val allStudents = if (selectedHalaqa == "all") AppGraph.repo.students().filter { it.status == "active" }
@@ -280,13 +285,17 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             absenceRows = scopedRows(bundle.absences)
             reportStudents = bundle.students.filter { com.mohammedsamir.halaqati.plans.ReportScopeRules.contains(it.halaqaId, bundle.memberHalaqas[it.id].orEmpty(), selectedIds) }
             monthComparison = if (selectedMode == "month") buildMonthComparison(bundle.summary, bundle.previousSummary) else null
-            NativeReportCache.save(context, cacheKey, summaryRows, detailRows)
+            val summaryForCache = summaryRows
+            val detailsForCache = detailRows
+            withContext(Dispatchers.IO) { NativeReportCache.save(context, cacheKey, summaryForCache, detailsForCache) }
+            if (request != reportRequest) return
             message = "تم تجهيز البيانات: ${summaryRows.size} طالب · ${detailRows.size} تسميع · ${notesRows.size} متابعة"
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             if (request != reportRequest) return
-            val cached = NativeReportCache.load(context, cacheKey)
+            val cached = withContext(Dispatchers.IO) { NativeReportCache.load(context, cacheKey) }
+            if (request != reportRequest) return
             if (cached != null) {
                 summaryRows = cached.summary
                 detailRows = cached.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
@@ -817,7 +826,7 @@ data class NativeReportCacheEntry(
 )
 
 object NativeReportCache {
-    private const val PREFS = "halaqati_native_report_cache"
+    // Keep the existing preview API; storage now uses account-scoped Room.
 
     fun key(userId: String, from: String, to: String, track: String, halaqaId: String, sessionType: String): String =
         listOf(userId, from, to, track, halaqaId, sessionType).joinToString("|")
@@ -829,11 +838,11 @@ object NativeReportCache {
             .put("summary", JSONArray().apply { summary.forEach { put(it) } })
             .put("details", JSONArray().apply { details.forEach { put(it) } })
         val raw = root.toString()
-        if (raw.length <= 3_800_000) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, raw).apply()
+        if (raw.length <= 3_800_000) AppGraph.repo.writeReportPreview(key, raw)
     }
 
     fun load(context: Context, key: String): NativeReportCacheEntry? {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null
+        val raw = AppGraph.repo.readReportPreview(key) ?: return null
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         if (root.optInt("version") != 1) return null
         val summaryArray = root.optJSONArray("summary") ?: return null

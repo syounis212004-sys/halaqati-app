@@ -4122,14 +4122,16 @@ class HalaqatiRepository(
         sessionType: String = "all",
         forceRefresh: Boolean = false,
         scopedHalaqaIds: Set<String>? = null,
+        reuseWarmedBase: Boolean = false,
     ): JSONArray {
-        val memoKey = "${currentUserId()}|$from|$to|$track|$halaqaId|$sessionType|${com.mohammedsamir.halaqati.plans.ReportScopeRules.cachePart(scopedHalaqaIds)}"
+        val owner = currentUserId() ?: return JSONArray()
+        val memoKey = "$owner|$from|$to|$track|$halaqaId|$sessionType|${com.mohammedsamir.halaqati.plans.ReportScopeRules.cachePart(scopedHalaqaIds)}"
         return synchronized(reportSummaryLock) {
+            check(currentUserId() == owner) { "Report account changed" }
             val now = System.currentTimeMillis()
             if (!forceRefresh) reportSummaryMemo[memoKey]?.takeIf { now - it.at < 60_000L }?.let { return@synchronized it.rows }
-            val owner = currentUserId()
             val epoch = localMutationEpoch.value
-            PerfLog.time("reportSummary (total)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh, scopedHalaqaIds) }.also {
+            PerfLog.time("reportSummary (total)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh, scopedHalaqaIds, owner, memoKey, epoch, reuseWarmedBase) }.also {
                 check(currentUserId() == owner) { "Report account changed" }
                 if (localMutationEpoch.value == epoch) {
                     if (reportSummaryMemo.size >= 32) reportSummaryMemo.clear()
@@ -4147,6 +4149,7 @@ class HalaqatiRepository(
         sessionType: String,
         forceRefresh: Boolean,
         scopedHalaqaIds: Set<String>?,
+        owner: String, memoKey: String, epoch: Long, reuseWarmedBase: Boolean,
     ): JSONArray {
         val start = runCatching { LocalDate.parse(from) }.getOrElse { error("تاريخ البداية غير صالح") }
         val end = runCatching { LocalDate.parse(to) }.getOrElse { error("تاريخ النهاية غير صالح") }
@@ -4157,10 +4160,14 @@ class HalaqatiRepository(
         val inputs = PerfLog.time("reportSummary (fetch)") {
         val studentTrack = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("track_code", track)}"
         // RC27.19: a report of one halaqa / program also covers the students who participate in it from another halaqa.
-        val owner = currentUserId() ?: error("No active report account")
+        check(currentUserId() == owner) { "Report account changed" }
         val coreStaff = cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
+        val verifiedHead = if ((!forceRefresh || reuseWarmedBase) && coreStaff && !coreDeltaRunning.get())
+            cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() } else null
+        val verifiedLocal = verifiedHead?.optString("local")?.takeIf { it.isNotBlank() }
+        val completeCore = verifiedLocal != null && verifiedLocal == coreLocalStamp(owner)
         fun knownCore(key: String, ceiling: Int, dataset: String): JSONArray? {
-            if (forceRefresh || !coreStaff || cache.deltaCursor(owner, dataset, null, null) == null) return null
+            if (!completeCore || cache.deltaCursor(owner, dataset, null, null) == null) return null
             return cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() }
                 ?.takeIf { it.length() < ceiling }
         }
@@ -4187,6 +4194,7 @@ class HalaqatiRepository(
                     .filter { row -> row.optString("status") == "active" &&
                         (track == "all" || track == "general_hifz" && row.optString("track_code") in setOf("general_hifz", "sard") || track == "tathbit" && row.optString("track_code") == "tathbit") &&
                         (halaqaId == "all" || row.optString("halaqa_id") == halaqaId || row.optString("id") in members) }
+                    .sortedBy { it.optString("full_name") }
                     .forEach { put(it) }
             }
         } ?: table(
@@ -4234,21 +4242,69 @@ class HalaqatiRepository(
                 .map { it.optString("student_id") }.toSet()
         }
 
-        val reportPlans = plans(forceRefresh = forceRefresh).filter { plan ->
+        val reportPlans = plans(forceRefresh = forceRefresh && !reuseWarmedBase).filter { plan ->
             plan.status != "archived" && plan.startDate <= to && plan.endDate >= from &&
                 (halaqaId == "all" || plan.halaqaId == halaqaId) &&
                 (scopedHalaqaIds == null || plan.halaqaId in scopedHalaqaIds)
         }
-        val reportPhases = planPhases(forceRefresh = forceRefresh).filter { phase ->
+        val reportPhases = planPhases(forceRefresh = forceRefresh && !reuseWarmedBase).filter { phase ->
             phase.status != "archived" && phase.startDate <= to && phase.endDate >= from
         }
-        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh).associateBy { it.phaseId to it.studentId }
+        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh && !reuseWarmedBase).associateBy { it.phaseId to it.studentId }
 
             ReportInputs(students, categories, recitations, attendance, extraPoints, scopedMemberIds, reportPlans, reportPhases, reportPhaseStates)
         }
-        return PerfLog.time("reportSummary (compute)") {
-            computeReportInputs(inputs, scopedHalaqaIds)
+        check(currentUserId() == owner) { "Report account changed" }
+        val diskKey = "reports:engine:v1:" + ReportInputFingerprint.digest(sequenceOf(memoKey))
+        val signature = PerfLog.time("reportSummary (fingerprint)") {
+            ReportInputFingerprint.digest(sequence {
+                yield(BuildConfig.VERSION_CODE.toString())
+                yield(inputs.students.toString()); yield(inputs.categories.toString())
+                yield(inputs.recitations.toString()); yield(inputs.attendance.toString()); yield(inputs.extraPoints.toString())
+                yield(inputs.scopedMemberIds?.sorted()?.joinToString(",") ?: "unscoped")
+                inputs.reportPlans.forEach { yield(it.toString()) }
+                inputs.reportPhases.forEach { yield(it.toString()) }
+                inputs.reportPhaseStates.values.forEach { yield(it.toString()) }
+            })
         }
+        val restored = PerfLog.time("reportSummary (Room)") {
+            cache.get(owner, diskKey)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { it.optString("input_hash") == signature }?.optJSONArray("rows")
+        }
+        if (restored != null && localMutationEpoch.value == epoch && currentUserId() == owner) return restored
+        val computed = PerfLog.time("reportSummary (compute)") { computeReportInputs(inputs, scopedHalaqaIds) }
+        if (currentUserId() == owner && localMutationEpoch.value == epoch) {
+            runCatching {
+                cache.putBoundedReport(owner, "reports:engine:v1:", diskKey,
+                    JSONObject().put("input_hash", signature).put("rows", computed).toString())
+            }
+        }
+        return computed
+    }
+
+    // Preview cache is account/scope bound, separate from verified computation reuse.
+    fun readReportPreview(key: String): String? {
+        val owner = currentUserId() ?: return null
+        if (!key.startsWith("$owner|")) return null
+        val scope = reportPreviewScope(owner)
+        val raw = cache.get(owner, "reports:preview:v2:" + ReportInputFingerprint.digest(sequenceOf(key))) ?: return null
+        val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (envelope.optString("scope") != scope || currentUserId() != owner) return null
+        return envelope.optString("payload").takeIf { it.isNotBlank() }
+    }
+
+    fun writeReportPreview(key: String, raw: String) {
+        val owner = currentUserId() ?: return
+        if (!key.startsWith("$owner|")) return
+        val scope = reportPreviewScope(owner)
+        val diskKey = "reports:preview:v2:" + ReportInputFingerprint.digest(sequenceOf(key))
+        if (currentUserId() == owner) cache.putBoundedReport(owner, "reports:preview:v2:", diskKey,
+            JSONObject().put("scope", scope).put("payload", raw).toString())
+    }
+
+    private fun reportPreviewScope(owner: String): String {
+        val head = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        return (cachedProfile()?.role?.name ?: "UNKNOWN") + ":" + (head?.optString("scope") ?: "")
     }
 
     private data class ReportInputs(
@@ -7735,6 +7791,9 @@ class HalaqatiRepository(
                     synchronized(mobileDeltaLocks.getOrPut(dataset) { Any() }) { cache.clearDeltaCursor(owner, dataset) }
                 }
                 cache.invalidate(owner, PlanSnapshotCodec.PREFIX)
+                cache.invalidate(owner, "reports:engine:v1:")
+                cache.invalidate(owner, "reports:preview:v2:")
+                reportSummaryMemo.clear()
                 invalidatePlanSnapshotMemory()
             }
             if (!scopeChanged && MobileCoreHead.canSkip(head?.token, savedHead?.optString("head"), localBefore, savedHead?.optString("local")) &&
@@ -7854,7 +7913,10 @@ class HalaqatiRepository(
             }
             step(FullRefreshPolicy.Step.REPORTS) {
                 reportRecitations(monthStart, today.toString(), "all", forceRefresh = true)
-                reportSummary(monthStart, today.toString(), "all", "all", "all", forceRefresh = true)
+                reportSummary(monthStart, today.toString(), "all", "all", "all", forceRefresh = true,
+                    reuseWarmedBase = results[FullRefreshPolicy.Step.PLANS] == true &&
+                        results[FullRefreshPolicy.Step.PLAN_SNAPSHOTS] == true &&
+                        cache.savedAt(owner, CACHE_PLAN_PHASES) != null && cache.savedAt(owner, CACHE_PLAN_PHASE_STATES) != null)
             }
             step(FullRefreshPolicy.Step.SUPERVISOR_VISITS) { table("supervisor_visits", "select=*&order=visit_date.desc&limit=300", forceRefresh = true) }
             step(FullRefreshPolicy.Step.GOALS) { table("student_goals", "select=*&period_start=lte.$today&period_end=gte.$today&limit=1000", forceRefresh = true) }
