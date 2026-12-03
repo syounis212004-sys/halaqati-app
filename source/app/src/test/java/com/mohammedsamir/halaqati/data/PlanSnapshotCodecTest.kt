@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.data
 
+import android.app.Application
 import com.mohammedsamir.halaqati.model.*
 import com.mohammedsamir.halaqati.plans.SmartPlanCoreStateEngine
 import com.mohammedsamir.halaqati.plans.SmartPlanEngine
@@ -13,7 +14,8 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+// The codec needs Android JSON, not production startup and AndroidKeyStore.
+@Config(sdk = [35], application = Application::class)
 class PlanSnapshotCodecTest {
     private val day = LocalDate.parse("2026-12-03")
     private val student = Student("student", "طالب", photoPath = "old")
