@@ -6,7 +6,7 @@ set local statement_timeout='60s';
 
 create or replace function public.aa_mushaf_marks_guard_v1()
 returns trigger language plpgsql set search_path='' as $guard$
-declare old_m jsonb; m jsonb; changed boolean:=false; k text; item jsonb; seen text[]:='{}';
+declare old_m jsonb; m jsonb; changed boolean:=false; k text;
 begin
  m:=new.selection_data->'mushaf_marks_v1';
  if tg_op='UPDATE' then
@@ -19,6 +19,13 @@ begin
    if coalesce(old.selection_data->k,'[]'::jsonb) is distinct from coalesce(new.selection_data->k,'[]'::jsonb) then changed:=true; end if;
   end loop;
   if old_m is not null and m is null then
+   -- A known, explicitly cleared record may leave the marks contract when its scope changes.
+   -- Keep the empty revision on note-only edits; never discard unknown formats or historical limit flags.
+   if changed and old_m->>'version'='1' and old_m->>'scheme'='qcf_v2_saw'
+      and old_m->'marks'='[]'::jsonb
+      and coalesce(old.selection_data->'over_limit_pages','[]'::jsonb)='[]'::jsonb then
+    return new;
+   end if;
    if changed then raise exception 'mushaf marks exist; update app before editing range or counts' using errcode='PT409'; end if;
    new.selection_data:=jsonb_set(new.selection_data,'{mushaf_marks_v1}',old_m,true);
    if old.selection_data ? 'over_limit_pages' then
@@ -61,7 +68,7 @@ begin
     or case when coalesce(x->>'page','') ~ '^[1-9][0-9]{0,2}$' then
         (x->>'page')::int not between 1 and 604 or
         (new.start_page is not null and new.end_page is not null and
-        (x->>'page')::int not between least(new.start_page,new.end_page) and greatest(new.start_page,new.end_page))
+        (x->>'page')::int not between floor(least(new.start_page,new.end_page)) and ceil(greatest(new.start_page,new.end_page)))
        else true end
     or case when coalesce(x->>'span','') ~ '^[0-9]{1,10}$' then (x->>'span')::bigint>1000000000 else true end
     or case when coalesce(x->>'id','') ~ '^[1-9][0-9]{0,2}:' then split_part(x->>'id',':',1)::int>114 else true end
