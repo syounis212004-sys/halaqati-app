@@ -98,4 +98,49 @@ do $test$ begin
  exception when sqlstate 'PT409' then null; end;
 end $test$;
 insert into recitation_entries(id,activity_type,pages_count,mistakes,prompts,selection_data) values(2,'tilawah',1,0,0,'{}');
+
+-- A fractional and reversed page range must include its integer boundary pages.
+insert into recitation_entries(id,activity_type,start_page,end_page,pages_count,mistakes,prompts,selection_data) values
+(3,'new_hifz',470.5,471,1,1,0,
+ '{"over_limit_pages":[],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000010","base_revision":null,"marks":[{"id":"40:1:1","type":"Mistake","kind":"Word","page":470,"span":1}]}}'),
+(4,'new_hifz',471.5,470.5,1,1,0,
+ '{"over_limit_pages":[],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000011","base_revision":null,"marks":[{"id":"40:1:1","type":"Mistake","kind":"Word","page":472,"span":1}]}}');
+do $test$ begin
+ begin
+  insert into recitation_entries(id,activity_type,start_page,end_page,pages_count,mistakes,prompts,selection_data) values
+  (5,'new_hifz',470.5,471,1,1,0,'{"over_limit_pages":[],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000012","base_revision":null,"marks":[{"id":"40:1:1","type":"Mistake","kind":"Word","page":469,"span":1}]}}');
+  raise exception 'out-of-range fractional mark accepted';
+ exception when sqlstate '22023' then null; end;
+ begin
+  update recitation_entries set activity_type='tilawah',selection_data='{}' where id=3;
+  raise exception 'nonempty marks lost on type conversion';
+ exception when sqlstate 'PT409' then null; end;
+ -- Empty revision survives a legacy note-only update, then permits a legitimate range change.
+ update recitation_entries set teacher_note='after clear',selection_data='{}' where id=1;
+ if (select selection_data->'mushaf_marks_v1'->>'revision' from recitation_entries where id=1) is distinct from '00000000-0000-0000-0000-000000000002' then
+  raise exception 'empty revision lost on note edit';
+ end if;
+ update recitation_entries set start_page=3,end_page=3,selection_data='{}' where id=1;
+ if (select selection_data ? 'mushaf_marks_v1' from recitation_entries where id=1) then raise exception 'empty contract not removed on range edit'; end if;
+ begin
+  update recitation_entries set selection_data='{"over_limit_pages":[],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000003","base_revision":"00000000-0000-0000-0000-000000000002","marks":[]}}' where id=1;
+  raise exception 'stale revision resurrected after leaving empty contract';
+ exception when sqlstate 'PT409' then null; end;
+end $test$;
+insert into recitation_entries(id,activity_type,start_page,end_page,pages_count,mistakes,prompts,selection_data) values
+(6,'new_hifz',470,471,1,0,0,'{"over_limit_pages":[],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000020","base_revision":null,"marks":[]}}'),
+(7,'new_hifz',470,471,1,0,0,'{"over_limit_pages":[470],"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000021","base_revision":null,"marks":[]}}');
+update recitation_entries set activity_type='tilawah',selection_data='{}' where id=6;
+do $test$ begin
+ if not exists(select 1 from recitation_entries where id=6 and activity_type='tilawah' and not (selection_data ? 'mushaf_marks_v1')) then raise exception 'empty contract blocked tilawah conversion'; end if;
+ begin
+  update recitation_entries set start_page=469,selection_data='{}' where id=7;
+  raise exception 'historical over-limit flags lost';
+ exception when sqlstate 'PT409' then null; end;
+ begin
+  insert into recitation_entries(id,activity_type,pages_count,mistakes,prompts,selection_data) values(8,'new_hifz',1,0,0,'{"mushaf_marks_v1":{"version":1,"scheme":"qcf_v2_saw","revision":"00000000-0000-0000-0000-000000000022","base_revision":null,"marks":[]}}');
+  raise exception 'missing over-limit array accepted';
+ exception when sqlstate 'PT409' then null; end;
+end $test$;
+
 select 'v29137 mushaf guard fixture passed';
