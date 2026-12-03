@@ -51,6 +51,18 @@ class MobileDeltaCursorTest {
         }
     }
 
+    @Test fun unchangedCursorIsAllowedOnlyForAnEmptyFinalDelta() {
+        val unchanged = MobileDeltaCursor.collect<Int>("old", { listOf(a) }) {
+            MobileDeltaCursor.Page("old", false, false, false, 1, emptyList(), emptySet())
+        }
+        assertEquals("old", unchanged?.cursor)
+        assertThrows(IllegalArgumentException::class.java) {
+            MobileDeltaCursor.collect<Int>("old", { listOf(a) }) {
+                MobileDeltaCursor.Page("old", false, false, false, 2, listOf(b), emptySet())
+            }
+        }
+    }
+
     @Test fun bootstrapReplacesPreviousWindowWithoutReadingIt() {
         val result = MobileDeltaCursor.collect<Int>(null, { error("Bootstrap must not read old rows") }) {
             MobileDeltaCursor.Page("new", true, false, false, 1, listOf(a), emptySet())

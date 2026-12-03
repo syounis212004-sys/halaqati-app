@@ -1120,6 +1120,18 @@ class HalaqatiRepository(
             val v2 = PerfLog.time("delta v2: $dataset") { readDeltaV2(owner, dataset, from, to, v2FirstPage) }
             val merged = if (v2 != null) {
                 check(currentUserId() == owner) { "Sync account changed" }
+                val ceiling = when (dataset) {
+                    "students" -> 20000
+                    "sessions" -> 300
+                    "halaqas_summary" -> 200
+                    "categories_summary" -> 500
+                    "memberships" -> 2000
+                    "plans", "phases" -> PLAN_ROWS_CEILING
+                    "states" -> 5000
+                    "dashboard_recitations" -> 1200
+                    else -> PLAN_RECITATION_CEILING
+                }
+                require(v2.rows.size <= ceiling) { "V2 dataset exceeds verified window" }
                 cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot)
                 v2.rows
             } else {
@@ -2327,7 +2339,8 @@ class HalaqatiRepository(
             .takeIf { currentUserId() == owner && planSnapshotGeneration.get() == generation }
     }
 
-    fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false): List<PlanSnapshot> {
+    fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false,
+        eventsFresh: Boolean = false): List<PlanSnapshot> {
         val owner = currentUserId() ?: return emptyList()
         if (!forceRefresh) cachedPlanSnapshots(today)?.let {
             if (online()) { scheduleSync(); scheduleMobileCoreRefresh() }
@@ -2338,12 +2351,13 @@ class HalaqatiRepository(
             PerfLog.record("plans: shared-load wait", (System.nanoTime() - requestedAt) / 1_000_000L)
             if (currentUserId() != owner) emptyList()
             else PerfLog.time(if (!refresh && planMemoryValid(today)) "planSnapshots (memory)" else "planSnapshots (compute)") {
-                planSnapshotsImpl(today, refresh, baseInputsFresh)
+                planSnapshotsImpl(today, refresh, baseInputsFresh, eventsFresh = eventsFresh)
             }
         }
     }
 
-    private fun planSnapshotsImpl(today: LocalDate, forceRefresh: Boolean, baseInputsFresh: Boolean, local: LocalPlanInputs? = null, localGeneration: Long? = null): List<PlanSnapshot> {
+    private fun planSnapshotsImpl(today: LocalDate, forceRefresh: Boolean, baseInputsFresh: Boolean, local: LocalPlanInputs? = null,
+        localGeneration: Long? = null, eventsFresh: Boolean = false): List<PlanSnapshot> {
         val ineligible = local?.ineligible ?: smartPlanIneligibleHalaqaIds()
         val owner = currentUserId()
         val mutationAtStart = localMutationEpoch.value
@@ -2396,8 +2410,9 @@ class HalaqatiRepository(
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
         val recitationsByStudent = recitations.groupBy { it.studentId }
-        val events = PerfLog.time("plans: events") { planEvents(forceRefresh, local?.events) }
+        val events = PerfLog.time("plans: events") { planEvents(forceRefresh && !eventsFresh, local?.events) }
         val rowsById = planRows.associateBy { it.id }
+        val generationAtCompute = planSnapshotGeneration.get()
         val previousMemo = planMemo
         val nextMemo = linkedMapOf<Pair<String, String>, PlanMemoValue>()
         val diskMemoKeys = linkedSetOf<String>()
@@ -2596,7 +2611,8 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (localMutationEpoch.value == mutationAtStart && (local == null || planSnapshotGeneration.get() == planGenerationAtStart)) {
+        if (localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+            (local == null || generationAtCompute == planGenerationAtStart)) {
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
             planMemo = nextMemo
@@ -7579,16 +7595,20 @@ class HalaqatiRepository(
             CACHE_PLAN_EVIDENCE_REPAIRED, "table:halaqas:${CORE_HALAQA_QUERY.hashCode()}",
             "table:student_categories:${CORE_CATEGORY_QUERY.hashCode()}",
             "table:student_halaqa_memberships:${CORE_MEMBERSHIP_QUERY.hashCode()}")
-        return keys.map { cache.savedAt(owner, it) ?: return null }.joinToString(":")
+        val projectionStamps = keys.map { (cache.savedAt(owner, it) ?: return null).toString() }
+        // A cleared or replaced raw cursor also invalidates the fast path, without reading any raw rows.
+        val cursors = MobileCoreHead.datasets.sorted().map { cache.deltaCursorMetadata(owner, it) ?: return null }
+        val stamps = projectionStamps + cursors
+        return stamps.joinToString("") { "${it.length}:$it" }
     }
 
-    private fun cacheHalaqaProjection(owner: String, query: String, rows: List<JSONObject>, fields: List<String>) {
+    private fun cacheTableProjection(owner: String, tableName: String, query: String, rows: List<JSONObject>, fields: List<String>) {
         check(currentUserId() == owner) { "Sync account changed" }
         val projected = JSONArray()
         rows.forEach { row ->
             projected.put(JSONObject().apply { fields.forEach { key -> if (row.has(key)) put(key, row.get(key)) } })
         }
-        cache.putIfChanged(owner, "table:halaqas:${query.hashCode()}", projected.toString())
+        cache.putIfChanged(owner, "table:$tableName:${query.hashCode()}", projected.toString())
     }
 
     private data class CoreTable(val dataset: String, val table: String, val query: String)
@@ -7677,7 +7697,7 @@ class HalaqatiRepository(
             check(currentUserId() == owner)
             if (needs("sessions")) refreshSessions(includeArchived = false, requireRemote = true)
             refreshSmallCoreTables(owner, setOf("halaqas_summary", "categories_summary", "memberships").filter { needs(it) }.toSet())
-            val rolled = rollTathbitMonthsOncePerDay(today, requireRemote = true)
+            val rolled = rollTathbitMonthsOncePerDay(today, requireRemote = head != null)
             val plans = if (rolled || needs("plans")) refreshPlans(requireRemote = true) else checkNotNull(cachedPlans(owner))
             if (rolled || needs("phases")) planPhases(forceRefresh = true, requireRemote = true)
             if (rolled || needs("states")) planPhaseStates(forceRefresh = true, requireRemote = true)
@@ -7700,7 +7720,7 @@ class HalaqatiRepository(
             val localStamp = coreLocalStamp(owner)
             val evidenceBounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|')
             val v2Complete = head != null && MobileCoreHead.datasets.all { dataset ->
-                if (dataset == "plan_recitations") evidenceBounds?.size == 2 &&
+                if (dataset == "plan_recitations") evidenceBounds != null && evidenceBounds.size == 2 &&
                     cache.deltaCursor(owner, dataset, evidenceBounds[0], evidenceBounds[1]) != null
                 else cache.deltaCursor(owner, dataset, null, null) != null
             }
@@ -7738,7 +7758,6 @@ class HalaqatiRepository(
         // Two callers (foreground sync and the worker) must not run the pull twice; the "done" stamp is written AFTER the pull.
         synchronized(fullRefreshLock) { if (fullRefreshRunning || coreDeltaRunning.get()) return; fullRefreshRunning = true }
         try {
-            invalidatePlanSnapshotMemory()
             val role = cachedProfile()?.role ?: UserRole.UNKNOWN
             val wanted = FullRefreshPolicy.stepsFor(role)
             val results = linkedMapOf<FullRefreshPolicy.Step, Boolean>()
@@ -7759,7 +7778,7 @@ class HalaqatiRepository(
                 val canonical = table("halaqas", CORE_HALAQA_QUERY, forceRefresh = true, requireKnownResult = true)
                 val rows = (0 until canonical.length()).map { canonical.getJSONObject(it) }
                 check(rows.all { it.has("id") && it.has("name") && it.has("active") })
-                cacheHalaqaProjection(owner, CORE_HALAQA_SHORT_QUERY, rows, listOf("id", "name", "active"))
+                cacheTableProjection(owner, "halaqas", CORE_HALAQA_SHORT_QUERY, rows, listOf("id", "name", "active"))
                 warmedHalaqas = rows
             }
             step(FullRefreshPolicy.Step.CATEGORIES) { table("student_categories", "select=id,halaqa_id,name,active&order=name.asc&limit=500", forceRefresh = true) }
@@ -7770,10 +7789,12 @@ class HalaqatiRepository(
                 cache.put(owner, CACHE_RANKING_SOURCE, rankingSource.toString())
                 cache.put(owner, CACHE_RANKING_SOURCE_FROM, windowStart)
             }
-            step(FullRefreshPolicy.Step.PLAN_EVENTS) { planEvents(forceRefresh = true) }
+            step(FullRefreshPolicy.Step.PLAN_EVENTS) { planEvents(forceRefresh = true, requireRemote = true) }
             // Warm the screens that must remain useful after connectivity/DNS disappears.
             step(FullRefreshPolicy.Step.PLAN_SNAPSHOTS) {
-                planSnapshots(today, forceRefresh = true, baseInputsFresh = results[FullRefreshPolicy.Step.STUDENTS] == true && results[FullRefreshPolicy.Step.PLANS] == true)
+                planSnapshots(today, forceRefresh = true,
+                    baseInputsFresh = results[FullRefreshPolicy.Step.STUDENTS] == true && results[FullRefreshPolicy.Step.PLANS] == true,
+                    eventsFresh = results[FullRefreshPolicy.Step.PLAN_EVENTS] == true)
             }
             step(FullRefreshPolicy.Step.REPORTS) {
                 reportRecitations(monthStart, today.toString(), "all", forceRefresh = true)
@@ -7784,15 +7805,21 @@ class HalaqatiRepository(
             // Supervision dashboard uses these exact projections; warm them so it can reopen fully offline.
             step(FullRefreshPolicy.Step.SUPERVISION) {
                 val supervisionSessions = table("sessions", "select=*&order=session_date.desc&limit=300", forceRefresh = true)
-                table(
-                    "smart_plans",
-                    "select=id,scope_type,halaqa_id,student_id,category_id,plan_type,start_date,end_date,status,settings&status=neq.archived&limit=1000",
-                    forceRefresh = true,
-                )
+                val supervisionPlanQuery = "select=id,scope_type,halaqa_id,student_id,category_id,plan_type,start_date,end_date,status,settings&status=neq.archived&limit=1000"
+                val allPlans = if (results[FullRefreshPolicy.Step.PLANS] == true) cache.get(owner, CACHE_PLANS)?.let(::JSONArray) else null
+                val activePlans = allPlans?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }
+                    .filter { !it.isNull("status") && it.optString("status") != "archived" } }
+                // The old unordered limit is safe to derive only when the complete source fits in it.
+                if (allPlans != null && allPlans.length() < PLAN_ROWS_CEILING && activePlans != null && activePlans.size <= 1000) {
+                    cacheTableProjection(owner, "smart_plans", supervisionPlanQuery, activePlans,
+                        listOf("id", "scope_type", "halaqa_id", "student_id", "category_id", "plan_type", "start_date", "end_date", "status", "settings"))
+                } else {
+                    table("smart_plans", supervisionPlanQuery, forceRefresh = true)
+                }
                 val allHalaqas = warmedHalaqas
                 val activeHalaqas = allHalaqas?.filter { it.optBoolean("active", false) }.orEmpty()
                 if (allHalaqas != null && MobileCoreHead.activePrefixCovered(allHalaqas.size, activeHalaqas.size)) {
-                    cacheHalaqaProjection(owner, CORE_HALAQA_ACTIVE_QUERY, activeHalaqas.take(100), listOf("id", "name"))
+                    cacheTableProjection(owner, "halaqas", CORE_HALAQA_ACTIVE_QUERY, activeHalaqas.take(100), listOf("id", "name"))
                 } else {
                     table("halaqas", CORE_HALAQA_ACTIVE_QUERY, forceRefresh = true)
                 }

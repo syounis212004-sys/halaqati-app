@@ -5,12 +5,60 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class LargeCacheRegressionTest {
+    @Test fun deltaCursorAndRowsCommitTogetherAndRollbackOnInvalidCount() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HalaqatiOfflineDatabase::class.java).build()
+        try {
+            val cache = LocalCache(db)
+            val dataset = "plan_recitations"
+            fun row(id: String) = VersionedRow(id, "a".repeat(32), JSONObject().put("id", id))
+            cache.commitDeltaEntries("a", dataset, listOf(row("one")), emptySet(), "c1", "2026-12-01", "2026-12-31", 1, true)
+            assertEquals("c1", cache.deltaCursor("a", dataset, "2026-12-01", "2026-12-31"))
+            assertNull(cache.deltaCursor("a", dataset, "2026-11-01", "2026-12-31"))
+            assertNull(cache.deltaCursor("b", dataset, "2026-12-01", "2026-12-31"))
+            assertThrows(IllegalStateException::class.java) {
+                cache.commitDeltaEntries("a", dataset, listOf(row("two")), setOf("one"), "bad", "2026-12-01", "2026-12-31", 2)
+            }
+            assertEquals("c1", cache.deltaCursor("a", dataset, "2026-12-01", "2026-12-31"))
+            assertEquals(listOf("one"), cache.deltaEntries("a", dataset).map { JSONObject(it.jsonValue).getString("id") })
+            cache.commitDeltaEntries("a", dataset, listOf(row("two")), setOf("one"), "c2", "2026-12-01", "2026-12-31", 1)
+            assertEquals("c2", cache.deltaCursor("a", dataset, "2026-12-01", "2026-12-31"))
+            cache.commitDeltaEntries("a", dataset, emptyList(), emptySet())
+            assertNull(cache.deltaCursor("a", dataset, "2026-12-01", "2026-12-31"))
+            assertEquals(listOf("two"), cache.deltaEntries("a", dataset).map { JSONObject(it.jsonValue).getString("id") })
+        } finally { db.close() }
+    }
+
+    @Test fun planMemoPruningIsAccountScopedAndClearedOnSignOut() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HalaqatiOfflineDatabase::class.java).build()
+        try {
+            val cache = LocalCache(db)
+            val prefix = PlanSnapshotCodec.PREFIX
+            val first = PlanSnapshotCodec.key("student-1", "plan")
+            val second = PlanSnapshotCodec.key("student-2", "plan")
+            cache.commitPlanMemos("a", prefix, setOf(first, second), mapOf(first to "one", second to "two"))
+            cache.commitPlanMemos("b", prefix, setOf(first), mapOf(first to "other"))
+            cache.commitPlanMemos("a", prefix, setOf(second), emptyMap())
+            assertNull(cache.get("a", first))
+            assertEquals("two", cache.get("a", second))
+            assertEquals("other", cache.get("b", first))
+            cache.clearOwner("a")
+            assertNull(cache.get("a", second))
+            assertEquals("other", cache.get("b", first))
+            assertTrue(cache.get("a", first) == null)
+        } finally { db.close() }
+    }
+
     @Test fun readsExistingOversizedRowsWithoutLosingUnicodeOrAccountScope() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, HalaqatiOfflineDatabase::class.java).build()

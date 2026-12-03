@@ -103,6 +103,8 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             meta.optString("cursor").takeIf { it.isNotBlank() && it.length <= 4096 }
         })
 
+    internal fun deltaCursorMetadata(owner: String, dataset: String): String? = get(owner, cursorKey(dataset))
+
     internal fun clearDeltaCursor(owner: String, dataset: String) = db.cache().deleteExact(owner, cursorKey(dataset))
 
     internal fun commitDeltaEntries(owner: String, dataset: String, rows: List<VersionedRow<org.json.JSONObject>>, deletes: Set<String>,

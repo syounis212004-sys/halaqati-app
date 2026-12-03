@@ -20,7 +20,9 @@ internal object MobileDeltaCursor {
             if (page.fallback) return null
             require(page.snapshot == snapshot)
             val next = requireNotNull(page.cursor).also { require(it.isNotBlank() && it.length <= 4096) }
-            require(!page.more || seen.add(next)) { "Non-progressing delta cursor" }
+            require(seen.add(next) || !page.more && it == 0 && page.upserts.isEmpty() && page.deletes.isEmpty()) {
+                "Non-progressing delta cursor"
+            }
             require(!snapshot || page.deletes.isEmpty())
             require(page.upserts.all { ids.add(it.id) } && page.deletes.all { ids.add(it) }) { "Duplicate delta row" }
             upserts.addAll(page.upserts)
