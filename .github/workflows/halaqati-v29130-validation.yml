@@ -626,6 +626,10 @@ jobs:
           docker cp source/migration/tests/v29135_concurrent.sh "$PG_CONTAINER:/tmp/month/tests/"
           docker exec "$PG_CONTAINER" psql -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29135_scoped_delta.sql
           docker exec "$PG_CONTAINER" bash /tmp/month/tests/v29135_concurrent.sh scoped_delta_fixture
+          docker exec "$PG_CONTAINER" createdb -U postgres mushaf_marks_fixture
+          docker cp source/migration/manual/v29137_mushaf_marks_guard.sql "$PG_CONTAINER:/tmp/month/manual/"
+          docker cp source/migration/tests/v29137_mushaf_marks_guard.sql "$PG_CONTAINER:/tmp/month/tests/"
+          docker exec "$PG_CONTAINER" psql -U postgres -d mushaf_marks_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29137_mushaf_marks_guard.sql
 
   report:
     name: Unified evidence and acceptance gate (2.91.37)
