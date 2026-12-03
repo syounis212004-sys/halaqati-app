@@ -153,6 +153,13 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         })
     }
 
+    internal fun clearMarkerIfUnchanged(owner: String, key: String, value: String?) {
+        if (value == null) return
+        db.runInTransaction(Runnable {
+            if (get(owner,key) == value) db.cache().deleteExact(owner,key)
+        })
+    }
+
     fun invalidate(ownerUserId: String, prefix: String) {
         if (isValidScope(ownerUserId, prefix)) db.cache().invalidate(ownerUserId.trim(), prefix.trim())
     }

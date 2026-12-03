@@ -197,8 +197,9 @@ class HalaqatiRepository(
 
     private fun markSessionRecitationsStale(owner: String, ids: Set<String>) {
         if (ids.isEmpty() || currentUserId() != owner) return
-        ids.forEach { id -> cache.put(owner, "mushaf:stale-session:$id", "1") }
-        _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to ids
+        val cachedIds = ids.filter { id -> cache.savedAt(owner, CACHE_SESSION_RECITATIONS_PREFIX + id) != null }.toSet()
+        cachedIds.forEach { id -> cache.put(owner, "mushaf:stale-session:$id", UUID.randomUUID().toString()) }
+        if (cachedIds.isNotEmpty()) _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to cachedIds
     }
 
     private fun signalLocalMutation() {
@@ -897,8 +898,12 @@ class HalaqatiRepository(
                     api.select("students", "select=*&id=in.(${ids.joinToString(",")})&status=eq.active&order=full_name.asc&limit=100")
                 }
             }
+            val freshChildren = studentsFromJson(arr.toString())
+            check(currentUserId() == owner)
+            val allowedIds = freshChildren.filter { it.status == "active" }.map { it.id }.toSet()
+            cached.orEmpty().filter { it.id !in allowedIds }.forEach { cache.invalidate(owner, "mushaf:followup:${it.id}:") }
             cache.put(owner, CACHE_GUARDIAN_CHILDREN, arr.toString())
-            studentsFromJson(arr.toString())
+            freshChildren
         }.getOrElse { error ->
             if (requireFresh) throw error
             cached.orEmpty()
@@ -1143,12 +1148,14 @@ class HalaqatiRepository(
                 }
                 require(v2.rows.size <= ceiling) { "V2 dataset exceeds verified window" }
                 val affectedSessions = if (dataset == "plan_recitations" && (v2.snapshot || v2.deletes.isNotEmpty() || v2.upserts.isNotEmpty())) {
-                    val previous = rawDeltaRows(owner, dataset)
-                    val oldById = previous.associateBy { it.id }
-                    val changed = v2.upserts.filter { oldById[it.id]?.version != it.version }
-                    val removed = if (v2.snapshot) oldById.keys - v2.rows.map { it.id }.toSet() else v2.deletes
-                    (changed.map { it.value } + changed.mapNotNull { oldById[it.id]?.value } +
-                        removed.mapNotNull { oldById[it]?.value }).mapNotNull { it.optString("session_id").takeIf(String::isNotBlank) }.toSet()
+                    if (!v2.snapshot && v2.deletes.isEmpty()) v2.upserts.mapNotNull { it.value.optString("session_id").takeIf(String::isNotBlank) }.toSet()
+                    else {
+                        val oldById = rawDeltaRows(owner, dataset).associateBy { it.id }
+                        val changed = v2.upserts.filter { oldById[it.id]?.version != it.version }
+                        val removed = if (v2.snapshot) oldById.keys - v2.rows.map { it.id }.toSet() else v2.deletes
+                        (changed.map { it.value } + changed.mapNotNull { oldById[it.id]?.value } +
+                            removed.mapNotNull { oldById[it]?.value }).mapNotNull { it.optString("session_id").takeIf(String::isNotBlank) }.toSet()
+                    }
                 } else emptySet()
                 cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot)
                 markSessionRecitationsStale(owner, affectedSessions)
@@ -1992,8 +1999,9 @@ class HalaqatiRepository(
             source = cache.get(owner, cacheKey, maxAge = null)
                 ?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
-        val stale = owner != null && (cache.get(owner, "mushaf:stale-session:$sessionId") != null ||
-            cache.get(owner, cacheKey, maxAge = Duration.ofMinutes(5)) == null)
+        val staleKey = "mushaf:stale-session:$sessionId"
+        val staleMarker = owner?.let { cache.get(it, staleKey) }
+        val stale = owner != null && (staleMarker != null || cache.get(owner, cacheKey, maxAge = Duration.ofMinutes(5)) == null)
         if ((source == null || stale) && allowNetwork && online()) {
             val token = owner?.let { cache.remoteToken(it, cacheKey, "recitation:$sessionId:") }
             val fresh = runCatching {
@@ -2004,10 +2012,18 @@ class HalaqatiRepository(
                             "&session_id=eq.$sessionId&order=created_at.asc&limit=2000",
                     )
                 }
-            }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; null }
-            if (fresh != null && owner != null && currentUserId() == owner && cache.putRemoteIfUnchanged(token, fresh.toString())) {
+            }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if (it is SupabaseException && it.status in setOf(401,403)) {
+                    if (owner != null) cache.invalidate(owner, cacheKey)
+                    throw it
+                }
+                null
+            }
+            check(currentUserId() == owner) { "Sync account changed" }
+            if (fresh != null && owner != null && cache.putRemoteIfUnchanged(token, fresh.toString())) {
                 source = fresh
-                cache.invalidate(owner, "mushaf:stale-session:$sessionId")
+                cache.clearMarkerIfUnchanged(owner, staleKey, staleMarker)
             } else if (owner != null) source = cache.get(owner, cacheKey)?.let { JSONArray(it) } ?: source
         }
         if (source == null && owner != null) {
@@ -5735,7 +5751,8 @@ class HalaqatiRepository(
     /** Single learner and activity, minimal projection, never teacher_note or all-student roster.
      * Offline authorization lease is deliberately short; online failures never silently fall back.
      */
-    fun studentMushafHistory(studentId: String, halaqaId: String, days: Int): JSONArray {
+    data class MushafHistory(val rows: JSONArray, val expiresAt: Long, val cached: Boolean)
+    fun studentMushafHistory(studentId: String, halaqaId: String, days: Int): MushafHistory {
         require(java.util.UUID.fromString(studentId).toString().equals(studentId, true))
         require(java.util.UUID.fromString(halaqaId).toString().equals(halaqaId, true))
         require(days in setOf(0, 7, 30))
@@ -5749,8 +5766,11 @@ class HalaqatiRepository(
             require(profile.role in setOf(UserRole.GUARDIAN, UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) { "لا توجد صلاحية متابعة المصحف" }
             if (!online()) {
                 if (profile.role == UserRole.GUARDIAN) require(guardianOwnsCachedChild(studentId)) { "الطالب غير مرتبط بهذا الحساب" }
-                return cache.get(owner, key, Duration.ofMinutes(15))?.let { JSONArray(it) }
-                    ?: error("اتصل بالإنترنت للتحقق من صلاحية عرض مصحف الطالب")
+                val entry = cache.entry(owner, key) ?: error("اتصل بالإنترنت للتحقق من صلاحية عرض مصحف الطالب")
+                val now = System.currentTimeMillis()
+                require(entry.savedAt <= now && now - entry.savedAt < 900_000L) { "انتهت صلاحية العرض المحفوظ؛ اتصل بالإنترنت" }
+                check(currentUserId() == owner)
+                return MushafHistory(JSONArray(entry.jsonValue), entry.savedAt + 900_000L, true)
             }
             if (profile.role == UserRole.GUARDIAN) {
                 require(guardianChildren(forceRefresh = true, requireFresh = true).any { it.id == studentId }) { "الطالب غير مرتبط بهذا الحساب" }
@@ -5771,7 +5791,7 @@ class HalaqatiRepository(
                 rows.getJSONObject(it).optJSONObject("sessions")?.optString("halaqa_id") == halaqaId }) { "نطاق المتابعة غير مطابق" }
             if (rows.length() == 0) cache.invalidate(owner, prefix)
             cache.putBoundedReport(owner, prefix, key, rows.toString(), maxEntries = 10)
-            return rows
+            return MushafHistory(rows, System.currentTimeMillis() + 900_000L, false)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
             if (currentUserId() == owner) cache.invalidate(owner, prefix)

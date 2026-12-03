@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
+import com.mohammedsamir.halaqati.data.PerfLog
 
 /** Reuse the bundled mushaf reader. Follow-up marks never change the saved recitation. */
 @Composable
@@ -23,22 +24,33 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
     var days by remember(studentId, halaqaId) { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var rows by remember(studentId, halaqaId, days, refresh) { mutableStateOf<JSONArray?>(null) }
+    var decoded by remember(studentId, halaqaId, days, refresh) { mutableStateOf<Triple<List<MushafEngine.Mark>, Map<String,String>, Int>?>(null) }
+    var offlinePreview by remember { mutableStateOf(false) }
     var error by remember(studentId, halaqaId, days, refresh) { mutableStateOf<String?>(null) }
     var verifiedAt by remember { mutableStateOf(0L) }
     LaunchedEffect(studentId, halaqaId, days, refresh) {
         try {
-            val data = withContext(Dispatchers.IO) { AppGraph.repo.studentMushafHistory(studentId,halaqaId,days) }
+            val (data, projection) = withContext(Dispatchers.IO) {
+                val history = AppGraph.repo.studentMushafHistory(studentId,halaqaId,days)
+                history to decodeHistory(history.rows)
+            }
             if (AppGraph.repo.currentUserId() != owner) { close(); return@LaunchedEffect }
-            rows = data
-            verifiedAt = System.currentTimeMillis()
+            decoded = projection
+            rows = data.rows
+            offlinePreview = data.cached
+            verifiedAt = data.expiresAt
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { rows = null; error = e.message ?: "تعذر تحميل مصحف الطالب" }
     }
     LaunchedEffect(verifiedAt) {
         if (verifiedAt > 0L) {
             // Do not keep a sensitive offline snapshot open indefinitely.
-            kotlinx.coroutines.delay(15 * 60 * 1000L)
+            while (System.currentTimeMillis() < verifiedAt) {
+                kotlinx.coroutines.delay(minOf(1000L,(verifiedAt-System.currentTimeMillis()).coerceAtLeast(1L)))
+                if (AppGraph.repo.currentUserId() != owner) { rows = null; close(); return@LaunchedEffect }
+            }
             rows = null
+            decoded = null
             error = "انتهت صلاحية العرض المحفوظ؛ حدّث البيانات"
         }
     }
@@ -59,7 +71,24 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
                 if (error == null) CircularProgressIndicator() else Text(error.orEmpty())
             }
         } else {
-            val projection = remember(result) {
+            val projection = decoded ?: return@Dialog
+            val start = result.optJSONObject(0)?.optInt("start_page",1)?.coerceIn(1,604) ?: 1
+            val session = remember(result) { MushafEngine.Session(projection.first.minOfOrNull { it.page } ?: start).apply { restore(projection.first) } }
+            key(result) {
+                MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> true }, { _, _ -> }, close,
+                    readOnly = true, followupDetails = projection.second, followupHeader = {
+                        header()
+                        Text("مصحف المتابعة · ${projection.first.size} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
+                        if (projection.third > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                    })
+            }
+        }
+    }
+}
+
+private fun decodeHistory(result: JSONArray): Triple<List<MushafEngine.Mark>, Map<String,String>, Int> {
+    return PerfLog.time("mushafFollowup (decode)") {
                 val all = mutableListOf<Pair<MushafEngine.Mark,String>>()
                 var unknown = 0
                 for(i in 0 until result.length()) {
@@ -77,17 +106,5 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
                     "عدد المواضع المسجلة: ×${value.size}\n" + value.map { it.second }.joinToString("\n")
                 }, unknown)
             }
-            val start = result.optJSONObject(0)?.optInt("start_page",1)?.coerceIn(1,604) ?: 1
-            val session = remember(result) { MushafEngine.Session(projection.first.minOfOrNull { it.page } ?: start).apply { restore(projection.first) } }
-            key(result) {
-                MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> true }, { _, _ -> }, close,
-                    readOnly = true, followupDetails = projection.second, followupHeader = {
-                        header()
-                        Text("مصحف المتابعة · ${projection.first.size} موضعًا", Modifier.padding(horizontal = 12.dp))
-                        if (projection.third > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
-                        if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
-                    })
-            }
-        }
-    }
+
 }

@@ -398,13 +398,11 @@ internal fun MushafScreenContent(
                             TextButton(onClick = {
                                 followupIndex = if (followupIndex <= 0) followupMarks.lastIndex else followupIndex - 1
                                 page = followupMarks[followupIndex].page
-                                followupDetail = followupDetails[followupMarks[followupIndex].id]
                             }) { Text("السابقة") }
-                            TextButton(onClick = { showFollowupIndex = true }) { Text("فهرس العلامات (${followupMarks.size})") }
+                            TextButton(onClick = { showFollowupIndex = true }) { Text("الفهرس ${(followupIndex+1).coerceAtLeast(1)}/${followupMarks.size}") }
                             TextButton(onClick = {
                                 followupIndex = (followupIndex + 1) % followupMarks.size
                                 page = followupMarks[followupIndex].page
-                                followupDetail = followupDetails[followupMarks[followupIndex].id]
                             }) { Text("التالية") }
                         }
                     }

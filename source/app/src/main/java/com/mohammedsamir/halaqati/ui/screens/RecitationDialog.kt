@@ -411,7 +411,8 @@ internal fun RecitationDialog(
         resolvedActivityType, effectiveQcfLineKeys, selectedQuranRange, tilawahRiwayah,
         lahnJali, lahnKhafi, makharijRating, tajweedRating, waqfRating, fluencyRating, tilawahIssues)
     val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
-    val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks
+    val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks ||
+        (!isTilawah && overLimitPages != existing?.overLimitPages.orEmpty())
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
     val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
@@ -565,8 +566,10 @@ internal fun RecitationDialog(
                                 Text("تعليم أخطاء التلاوة والتصحيحات")
                             }
                         } else if (!isTilawah && pageValue > 0.0001) {
+                            if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error)
                             OutlinedButton(
                                 onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
+                                enabled = !unsupportedMushaf,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null)
@@ -671,6 +674,10 @@ internal fun RecitationDialog(
                         scope.launch {
                             try {
                                 require(!unsupportedMushaf) { "حدّث التطبيق لقراءة صيغة علامات المصحف الجديدة" }
+                                if (!isTilawah) {
+                                    val tally = mushafSession.totals()
+                                    require(mistakeValue >= tally.mistakes && promptValue >= tally.prompts) { "العدادات أقل من العلامات المحفوظة" }
+                                }
                                 if (existing == null && SessionWorkflowRules.usesRecitationTools(session.type))
                                     require(SessionWorkflowRules.matchesStudentRecitation(session.type, resolvedActivityType, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))) { "نوع التسميع لا يطابق نوع الجلسة" }
                                 val startPage = start.toIntOrNull()

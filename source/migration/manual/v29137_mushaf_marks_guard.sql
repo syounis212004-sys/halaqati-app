@@ -58,7 +58,11 @@ begin
     or coalesce(x->>'kind','') not in ('Word','Harakah','AyahStart')
     or coalesce(x->>'page','') !~ '^[1-9][0-9]{0,2}$'
     or coalesce(x->>'span','') !~ '^[0-9]{1,10}$'
-    or case when coalesce(x->>'page','') ~ '^[1-9][0-9]{0,2}$' then (x->>'page')::int not between 1 and 604 else true end
+    or case when coalesce(x->>'page','') ~ '^[1-9][0-9]{0,2}$' then
+        (x->>'page')::int not between 1 and 604 or
+        (new.start_page is not null and new.end_page is not null and
+        (x->>'page')::int not between least(new.start_page,new.end_page) and greatest(new.start_page,new.end_page))
+       else true end
     or case when coalesce(x->>'span','') ~ '^[0-9]{1,10}$' then (x->>'span')::bigint>1000000000 else true end
     or case when coalesce(x->>'id','') ~ '^[1-9][0-9]{0,2}:' then split_part(x->>'id',':',1)::int>114 else true end
  ) or exists(select 1 from jsonb_array_elements(m->'marks') x group by x->>'id' having count(*)>1) then
