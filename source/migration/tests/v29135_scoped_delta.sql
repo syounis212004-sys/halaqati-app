@@ -31,6 +31,7 @@ create trigger rc_log_change_trg after insert or update or delete on public.hala
 create trigger rc_log_change_trg after insert or update or delete on public.halaqa_supervisors for each row execute function rc_internal.log_change('halaqa_id','supervisor_id');
 create trigger rc_log_change_trg after insert or update or delete on public.student_guardians for each row execute function rc_internal.log_change('student_id','guardian_id');
 grant select on public.halaqas,public.student_categories,public.student_halaqa_memberships,public.smart_plans,public.smart_plan_phases,public.smart_plan_phase_states,public.smart_plan_events to authenticated;
+alter table public.recitation_entries add constraint fixture_recitation_session_fk foreign key(session_id) references public.sessions(id) on delete cascade;
 \ir ../manual/v29135_scoped_delta.sql
 -- Apply twice to prove idempotence.
 \ir ../manual/v29135_scoped_delta.sql
@@ -56,6 +57,20 @@ do $test$ declare r jsonb; h jsonb; begin
  if (select count(*) from jsonb_object_keys(r->'datasets'))<>3 then raise exception 'batch contract'; end if;
 end $test$;
 reset role;
+-- An empty new session changes sessions, but neither recitation head nor historical cursor.
+insert into public.sessions values ('00000000-0000-0000-0000-000000000013','2026-12-02','open','00000000-0000-0000-0000-000000000001');
+set role authenticated;
+do $session_insert$ declare h jsonb; prior jsonb:=current_setting('test.head')::jsonb; r jsonb; begin
+ h:=public.rc_sync_head_v1();
+ if h->'versions'->>'sessions' is not distinct from prior->'versions'->>'sessions' then raise exception 'session INSERT missed'; end if;
+ if h->'versions'->>'plan_recitations' is distinct from prior->'versions'->>'plan_recitations'
+ or h->'versions'->>'dashboard_recitations' is distinct from prior->'versions'->>'dashboard_recitations' then raise exception 'empty session invalidated recitation heads'; end if;
+ r:=public.rc_mobile_delta_v2('plan_recitations',current_setting('test.cursor'),'2026-12-01','2026-12-31');
+ if r->>'fallback_required'<>'false' or r->>'snapshot'<>'false' or r->>'count'<>'1'
+ or jsonb_array_length(r->'upserts')<>0 or r->>'cursor'<>current_setting('test.cursor') then raise exception 'empty session forced history reload: %',r; end if;
+ perform set_config('test.head',h::text,false);
+end $session_insert$;
+reset role;
 update recitation_entries set pages_count=7 where id='00000000-0000-0000-0000-000000000021';
 set role authenticated;
 do $test$ declare r jsonb; begin
@@ -66,7 +81,7 @@ do $test$ declare r jsonb; begin
 end $test$;
 reset role;
 insert into recitation_entries(id,session_id,student_id,pages_count,created_at,owner) values
- ('00000000-0000-0000-0000-000000000023','00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000031',2,now(),'00000000-0000-0000-0000-000000000001'),
+ ('00000000-0000-0000-0000-000000000023','00000000-0000-0000-0000-000000000013','00000000-0000-0000-0000-000000000031',2,now(),'00000000-0000-0000-0000-000000000001'),
  ('00000000-0000-0000-0000-000000000024','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000032',2,now(),'00000000-0000-0000-0000-000000000002');
 set role authenticated;
 do $test$ declare r jsonb; begin
@@ -93,6 +108,19 @@ set role authenticated;
 do $test$ begin
  if public.rc_mobile_delta_v2('plan_recitations',current_setting('test.cursor'),'2026-12-01','2026-12-31')->>'fallback_required'<>'true' then raise exception 'joined session change'; end if;
 end $test$;
+reset role;
+-- Deleting even an empty session remains a conservative invalidation.
+set role authenticated;
+do $session_before_delete$ begin
+ perform set_config('test.head',public.rc_sync_head_v1()::text,false);
+end $session_before_delete$;
+reset role;
+delete from public.sessions where id='00000000-0000-0000-0000-000000000013';
+set role authenticated;
+do $session_delete$ declare h jsonb:=public.rc_sync_head_v1(); prior jsonb:=current_setting('test.head')::jsonb; begin
+ if h->'versions'->>'plan_recitations' is not distinct from prior->'versions'->>'plan_recitations'
+ or h->'versions'->>'dashboard_recitations' is not distinct from prior->'versions'->>'dashboard_recitations' then raise exception 'session DELETE invalidation missed'; end if;
+end $session_delete$;
 reset role;
 -- Cross-page bootstrap; an intervening mutation must discard the first page.
 insert into recitation_entries(id,session_id,student_id,pages_count,created_at,owner)

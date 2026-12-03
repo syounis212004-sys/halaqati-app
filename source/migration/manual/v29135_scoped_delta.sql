@@ -72,10 +72,25 @@ end $fn$;
 revoke all on function public.rc_mobile_delta_v1(text,jsonb,date,date) from public,anon;
 grant execute on function public.rc_mobile_delta_v1(text,jsonb,date,date) to authenticated;
 
+-- The session-INSERT optimization requires a validated, immediate FK on session_id.
+do $session_fk$
+begin
+ if not exists (
+  select 1 from pg_constraint c
+  join pg_attribute child on child.attrelid=c.conrelid and child.attname='session_id'
+  join pg_attribute parent on parent.attrelid=c.confrelid and parent.attname='id'
+  where c.contype='f' and c.conrelid='public.recitation_entries'::regclass
+    and c.confrelid='public.sessions'::regclass and c.convalidated and not c.condeferrable
+    and c.conkey=array[child.attnum] and c.confkey=array[parent.attnum]
+ ) then raise exception 'validated immediate recitation/session FK required'; end if;
+end $session_fk$;
+
 -- Reuse the existing private log; legacy seq/op/API are unchanged.
 alter table rc_internal.change_log add column if not exists mobile_xid xid8;
 alter table rc_internal.change_log add column if not exists mobile_op text;
 create index if not exists rc_mobile_log_xid_idx on rc_internal.change_log(tbl,mobile_xid) where mobile_xid is not null;
+create index if not exists rc_mobile_log_meta_idx
+ on rc_internal.change_log(tbl,mobile_op,seq desc) where mobile_xid is not null;
 insert into rc_internal.change_meta(key,val) values ('mobile_prune_generation',0) on conflict(key) do nothing;
 
 create table if not exists rc_internal.mobile_sync_config(
@@ -179,21 +194,31 @@ end $prune$;
 -- Count AND max distinguish a late commit with lower seq; prune revision distinguishes removed history.
 create or replace function rc_internal.mobile_meta() returns jsonb
 language plpgsql stable security definer set search_path='' as $meta$
-declare k text; ep uuid; gen bigint; sig jsonb; reset_sig jsonb; scope text; dep text; versions jsonb:='{}'; item record; raw jsonb;
+declare k text; ep uuid; gen bigint; sig jsonb; disruptive jsonb; reset_sig jsonb; scope text; dep text; versions jsonb:='{}'; item record; raw jsonb;
 begin
  if not rc_internal.mobile_allowed() then return jsonb_build_object('fallback_required',true); end if;
  select secret,epoch into strict k,ep from rc_internal.mobile_sync_config where singleton;
  select val into strict gen from rc_internal.change_meta where key='mobile_prune_generation';
- select coalesce(jsonb_object_agg(tbl,jsonb_build_array(n,hi)),'{}'::jsonb) into sig
- from (select tbl,count(*) n,max(seq) hi from rc_internal.change_log where mobile_xid is not null group by tbl) q;
- select jsonb_build_array(count(*),coalesce(max(seq),0)) into reset_sig from rc_internal.change_log
- where tbl='recitation_entries' and mobile_op in ('D','R');
+ -- Collect normal and disruptive versions in one pass over the tracked log.
+ select coalesce(jsonb_object_agg(tbl,jsonb_build_array(n,hi)),'{}'::jsonb),
+        coalesce(jsonb_object_agg(tbl,jsonb_build_array(reset_n,coalesce(reset_hi,0)))
+          filter(where tbl in ('sessions','recitation_entries')),'{}'::jsonb)
+ into sig,disruptive
+ from (
+  select tbl,count(*) n,max(seq) hi,
+   count(*) filter(where (tbl='sessions' and mobile_op in ('U','D','R')) or (tbl='recitation_entries' and mobile_op in ('D','R'))) reset_n,
+   max(seq) filter(where (tbl='sessions' and mobile_op in ('U','D','R')) or (tbl='recitation_entries' and mobile_op in ('D','R'))) reset_hi
+  from rc_internal.change_log where mobile_xid is not null group by tbl
+ ) q;
+ reset_sig:=coalesce(disruptive->'recitation_entries','[0,0]'::jsonb);
+ -- Validated, immediate session FK: a new session cannot alter an existing recitation.
+ sig:=sig||jsonb_build_object('sessions_recitation_deps',coalesce(disruptive->'sessions','[0,0]'::jsonb));
  raw:=jsonb_build_array(auth.uid(),ep,gen,sig->'profiles',sig->'associations',sig->'halaqa_teachers',
   sig->'halaqa_supervisors',sig->'student_guardians',sig->'__mobile_reset__');
  scope:=encode(extensions.hmac(raw::text,k,'sha256'),'hex');
  -- All RLS and joined-session dependencies for the recitation projection.
  raw:=jsonb_build_array(scope,sig->'students',sig->'halaqas',sig->'student_halaqa_memberships',
-  sig->'sessions',sig->'smart_plans',sig->'smart_plan_phases',reset_sig);
+  sig->'sessions_recitation_deps',sig->'smart_plans',sig->'smart_plan_phases',reset_sig);
  dep:=encode(extensions.hmac(raw::text,k,'sha256'),'hex');
  for item in select * from (values
   ('students',array['students','halaqas','student_halaqa_memberships']),
@@ -205,8 +230,8 @@ begin
   ('phases',array['smart_plan_phases','smart_plans','students','halaqas','student_halaqa_memberships']),
   ('states',array['smart_plan_phase_states','smart_plan_phases','smart_plans','students','halaqas','student_halaqa_memberships']),
   ('events',array['smart_plan_events','smart_plans','students','halaqas','student_halaqa_memberships']),
-  ('plan_recitations',array['recitation_entries','sessions','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases']),
-  ('dashboard_recitations',array['recitation_entries','sessions','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases'])
+  ('plan_recitations',array['recitation_entries','sessions_recitation_deps','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases']),
+  ('dashboard_recitations',array['recitation_entries','sessions_recitation_deps','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases'])
  ) as d(dataset,deps) loop
   select jsonb_build_array(scope,coalesce(jsonb_object_agg(d.dep_name,sig->d.dep_name),'{}'::jsonb)) into raw from unnest(item.deps) as d(dep_name);
   versions:=versions||jsonb_build_object(item.dataset,encode(extensions.hmac(raw::text,k,'sha256'),'hex'));
