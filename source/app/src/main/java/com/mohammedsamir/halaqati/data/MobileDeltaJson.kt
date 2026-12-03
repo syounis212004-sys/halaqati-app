@@ -4,12 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object MobileDeltaJson {
-    fun rows(array: JSONArray): List<VersionedRow<JSONObject>> = (0 until array.length()).map { i ->
-        val item = array.getJSONObject(i)
+    fun rows(array: JSONArray): List<VersionedRow<JSONObject>> = (0 until array.length()).map { i -> row(array.getJSONObject(i)) }
+
+    fun row(item: JSONObject): VersionedRow<JSONObject> {
         val id = item.getString("id")
         val row = item.getJSONObject("row")
         require(id == row.getString("id"))
-        VersionedRow(id, item.getString("version"), row)
+        return VersionedRow(id, item.getString("version"), row)
     }
 
     fun manifest(rows: List<VersionedRow<JSONObject>>) = JSONObject().apply {
