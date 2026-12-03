@@ -1,9 +1,0 @@
-# Halaqati Android 2.91.23 — five-item correction candidate
-Base: verified 2.91.22 native source, 2380390d1e626a253ba1577a87994167172a63de.
-- Compact manual counters: three equal weighted columns, manual decrement cannot remove Quran marks; single-line save draft.
-- Administrator's session filter is local; home remains general. Dedicated program work for other roles unchanged.
-- Course-only direct word/range marking, colors by category, long-press optional editor, erase/undo/redo; ordinary MushafEngine and MushafDock unchanged. Reuse existing local draft ledger, previous mark references, and haptic feedback. No new dependencies.
-- Manual close via additive invoker RPC wraps existing scoped transition and roster writes in one transaction; no scheduled closure change; no write on temporary exit. Existing records and educational scores preserved. Requires verified migration deployment before public release.
-- Existing parallel CI cloned into a separate version-specific workflow, with graph query, design search, new disposable SQL fixture, compile, lint, device/unit tests and same-signer check. Public publish removed from candidate workflow pending production RPC rollout. No increase in Gradle memory.
-- Skill files read: Graphify, Ponytail, Ponytail Review, UI/UX Pro Max, mobile-android-design, halaqati-motion-guidance, wnb-compose-animation; previous successful Graphify run 46265398281 job 141354126106 consulted. Live local execution unavailable; CI runs query and design search. Superpowers skill files were unavailable at guessed project paths; use test fixture and review, not an invocation claim.
-- Release acceptance: all CI jobs green; inspect actual Android appearance at narrow/wide widths, compare memorization viewer, verify production RPC and RLS before promotion. No automatic public update from this candidate.
