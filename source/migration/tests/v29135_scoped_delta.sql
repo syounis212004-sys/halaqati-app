@@ -121,6 +121,31 @@ do $test$ begin
 end $test$;
 reset role;
 update profiles set frozen=false where id='00000000-0000-0000-0000-000000000001';
+-- Expired cursor must reconcile even if its version still matches.
+set role authenticated;
+do $test$ declare r jsonb; expired text; begin
+ r:=public.rc_mobile_delta_v2('plan_recitations',null,'2026-12-01','2026-12-31');
+ r:=public.rc_mobile_delta_v2('plan_recitations',r->>'cursor','2026-12-01','2026-12-31');
+ expired:=rc_internal.mobile_seal(rc_internal.mobile_open(r->>'cursor')||jsonb_build_object('issued',extract(epoch from now())::bigint-2592001));
+ if public.rc_mobile_delta_v2('plan_recitations',expired,'2026-12-01','2026-12-31')->>'fallback_required'<>'true' then raise exception 'expired cursor accepted'; end if;
+ perform set_config('test.head',public.rc_sync_head_v1()::text,false);
+end $test$;
+reset role;
+begin;
+update recitation_entries set pages_count=99 where id='00000000-0000-0000-0000-000000000021';
+rollback;
+set role authenticated;
+do $test$ begin
+ if public.rc_sync_head_v1()<>current_setting('test.head')::jsonb then raise exception 'rollback changed head'; end if;
+end $test$;
+reset role;
+-- Retention increments the reset revision, but never removes business rows.
+update rc_internal.change_log set at=now()-interval '31 days' where mobile_xid is not null;
+select rc_internal.prune_change_log(interval '30 days');
+do $test$ begin
+ if (select val from rc_internal.change_meta where key='mobile_prune_generation')<>1 then raise exception 'prune generation'; end if;
+ if (select count(*) from public.recitation_entries where owner='00000000-0000-0000-0000-000000000001')<>506 then raise exception 'prune deleted business data'; end if;
+end $test$;
 -- Privileges and safe retention.
 do $test$ begin
  if has_function_privilege('anon','public.rc_mobile_delta_v2(text,text,date,date)','execute') then raise exception 'anon V2 execution'; end if;

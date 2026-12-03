@@ -140,12 +140,19 @@ begin
  end loop;
 end $triggers$;
 
+-- Restrict new protocol to the three Android core-worker roles; other approved roles use V1.
+create or replace function rc_internal.mobile_allowed() returns boolean
+language sql stable security definer set search_path='' as $allowed$
+ select auth.uid() is not null and rc_internal.sync_allowed() and exists(
+  select 1 from public.profiles p where p.id=auth.uid() and p.role::text in ('admin','supervisor','teacher'))
+$allowed$;
+
 -- New role-limited access exposes only live, RLS-visible recitation events, never deletes or seq.
 -- rc_internal is NOT an exposed PostgREST schema. Do not expose it.
 alter table rc_internal.change_log enable row level security;
 drop policy if exists rc_mobile_visible_recitation_events on rc_internal.change_log;
 create policy rc_mobile_visible_recitation_events on rc_internal.change_log for select to authenticated
- using (tbl='recitation_entries' and mobile_op in ('I','U') and mobile_xid is not null
+ using (rc_internal.mobile_allowed() and tbl='recitation_entries' and mobile_op in ('I','U') and mobile_xid is not null
    and exists(select 1 from public.recitation_entries r
      where r.id=case when row_id ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then row_id::uuid else null end));
 grant usage on schema rc_internal to authenticated;
@@ -167,13 +174,6 @@ begin
  end if;
  return cut;
 end $prune$;
-
--- Restrict new protocol to the three Android core-worker roles; other approved roles use V1.
-create or replace function rc_internal.mobile_allowed() returns boolean
-language sql stable security definer set search_path='' as $allowed$
- select auth.uid() is not null and rc_internal.sync_allowed() and exists(
-  select 1 from public.profiles p where p.id=auth.uid() and p.role::text in ('admin','supervisor','teacher'))
-$allowed$;
 
 -- Account-bound opaque fingerprints. Coarse dependency invalidation is deliberate: never guess RLS visibility.
 -- Count AND max distinguish a late commit with lower seq; prune revision distinguishes removed history.
@@ -208,7 +208,7 @@ begin
   ('plan_recitations',array['recitation_entries','sessions','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases']),
   ('dashboard_recitations',array['recitation_entries','sessions','students','halaqas','student_halaqa_memberships','smart_plans','smart_plan_phases'])
  ) as d(dataset,deps) loop
-  select jsonb_build_array(scope,coalesce(jsonb_object_agg(x,sig->x),'{}'::jsonb)) into raw from unnest(item.deps) x;
+  select jsonb_build_array(scope,coalesce(jsonb_object_agg(d.dep_name,sig->d.dep_name),'{}'::jsonb)) into raw from unnest(item.deps) as d(dep_name);
   versions:=versions||jsonb_build_object(item.dataset,encode(extensions.hmac(raw::text,k,'sha256'),'hex'));
  end loop;
  return jsonb_build_object('protocol',2,'scope_hash',scope,'versions',versions,'recitation_deps',dep,'fallback_required',false);
@@ -220,7 +220,7 @@ create or replace function rc_internal.mobile_seal(p jsonb) returns text
 language plpgsql stable security definer set search_path='' as $seal$
 declare k text; result text;
 begin
- if not rc_internal.mobile_allowed() or p->>'owner' is distinct from auth.uid()::text then raise exception 'sync authorization required' using errcode='42501'; end if;
+ if not rc_internal.mobile_allowed() or p->>'owner' is distinct from auth.uid()::text or octet_length(p::text)>3000 then raise exception 'sync authorization required' using errcode='42501'; end if;
  select secret into strict k from rc_internal.mobile_sync_config where singleton;
  result:=replace(encode(extensions.pgp_sym_encrypt(p::text,k,'cipher-algo=aes256,compress-algo=0'),'base64'),E'\n','');
  if length(result)>4096 then return null; end if;
@@ -388,6 +388,9 @@ revoke all on function rc_internal.mobile_allowed(),rc_internal.mobile_meta(),rc
 grant execute on function rc_internal.mobile_allowed(),rc_internal.mobile_meta(),rc_internal.mobile_open(text),rc_internal.mobile_seal(jsonb) to authenticated;
 revoke all on function public.rc_sync_head_v1(),public.rc_mobile_delta_v2(text,text,date,date),public.rc_mobile_delta_batch_v2(jsonb) from public,anon,authenticated;
 grant execute on function public.rc_sync_head_v1(),public.rc_mobile_delta_v2(text,text,date,date),public.rc_mobile_delta_batch_v2(jsonb) to authenticated;
+
+-- Pruning remains service/admin only, including on fresh installations.
+revoke all on function rc_internal.prune_change_log(interval) from public,anon,authenticated;
 
 -- Existing database has pg_cron but no prune job. Schedule only if the extension is present and no matching job exists.
 do $cron$
