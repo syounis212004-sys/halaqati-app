@@ -72,8 +72,9 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             }
         })
 
-    internal fun storeEvidenceWindow(owner: String, key: String, json: String, rangeKey: String, range: String): Boolean =
+    internal fun storeEvidenceWindow(owner: String, key: String, json: String, rangeKey: String, range: String, requireClean: Boolean = false): Boolean =
         db.runInTransaction(java.util.concurrent.Callable {
+            if (requireClean) check(db.outbox().snapshot(owner, 1).isEmpty()) { "Local edits arrived during core refresh" }
             val changed = putIfChanged(owner, key, json)
             val rangeChanged = putIfChanged(owner, rangeKey, range)
             changed || rangeChanged
@@ -89,14 +90,52 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             }
         })
 
-    internal fun commitDeltaEntries(owner: String, dataset: String, rows: List<VersionedRow<org.json.JSONObject>>, deletes: Set<String>) {
+    private fun cursorKey(dataset: String) = "mobile-delta:v2:$dataset:cursor"
+
+    internal fun deltaCursor(owner: String, dataset: String, from: String?, to: String?): String? =
+        db.runInTransaction(java.util.concurrent.Callable {
+            val meta = get(owner, cursorKey(dataset))?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                ?: return@Callable null
+            if (!meta.has("from") || !meta.has("to") ||
+                (if (meta.isNull("from")) null else meta.optString("from")) != from ||
+                (if (meta.isNull("to")) null else meta.optString("to")) != to ||
+                meta.optInt("count", -1) != db.cache().countPrefix(owner, "mobile-delta:v1:$dataset:row:")) return@Callable null
+            meta.optString("cursor").takeIf { it.isNotBlank() && it.length <= 4096 }
+        })
+
+    internal fun clearDeltaCursor(owner: String, dataset: String) = db.cache().deleteExact(owner, cursorKey(dataset))
+
+    internal fun commitDeltaEntries(owner: String, dataset: String, rows: List<VersionedRow<org.json.JSONObject>>, deletes: Set<String>,
+        cursor: String? = null, from: String? = null, to: String? = null, count: Int? = null, replaceAll: Boolean = false) {
         val prefix = "mobile-delta:v1:$dataset:row:"
         db.runInTransaction(Runnable {
+            if (replaceAll) db.cache().deletePrefixExact(owner, prefix)
             deletes.forEach { db.cache().deleteExact(owner, prefix + it) }
             val now = System.currentTimeMillis()
             db.cache().putAll(rows.map {
                 CacheEntryEntity(owner, prefix + it.id, org.json.JSONObject().put("id", it.id).put("version", it.version).put("row", it.value).toString(), now)
             })
+            if (cursor == null) clearDeltaCursor(owner, dataset)
+            else {
+                check(count == db.cache().countPrefix(owner, prefix)) { "Incomplete cursor transaction" }
+                put(owner, cursorKey(dataset), org.json.JSONObject().put("cursor", cursor)
+                    .put("from", from ?: org.json.JSONObject.NULL).put("to", to ?: org.json.JSONObject.NULL)
+                    .put("count", count).toString())
+            }
+        })
+    }
+
+    internal fun putCoreProjection(owner: String, key: String, json: String, requireClean: Boolean): Boolean =
+        db.runInTransaction(java.util.concurrent.Callable {
+            if (requireClean) check(db.outbox().snapshot(owner, 1).isEmpty()) { "Local edits arrived during core refresh" }
+            putIfChanged(owner, key, json)
+        })
+
+    internal fun commitPlanMemos(owner: String, prefix: String, keep: Set<String>, writes: Map<String, String>) {
+        db.runInTransaction(Runnable {
+            db.cache().keysByPrefix(owner, prefix).filterNot { it in keep }.forEach { db.cache().deleteExact(owner, it) }
+            val now = System.currentTimeMillis()
+            db.cache().putAll(writes.map { (key, json) -> CacheEntryEntity(owner, key, json, now) })
         })
     }
 

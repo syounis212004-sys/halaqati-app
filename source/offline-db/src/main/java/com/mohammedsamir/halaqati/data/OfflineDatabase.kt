@@ -216,6 +216,12 @@ interface CacheDao {
     }
     @Query("SELECT ownerUserId, cacheKey, substr(jsonValue,1,65536) AS jsonValue, savedAt FROM cache_entries WHERE ownerUserId=:owner AND substr(cacheKey,1,length(:prefix))=:prefix ORDER BY cacheKey")
     fun firstChunks(owner: String, prefix: String): List<CacheEntryEntity>
+    @Query("SELECT count(*) FROM cache_entries WHERE ownerUserId=:owner AND substr(cacheKey,1,length(:prefix))=:prefix")
+    fun countPrefix(owner: String, prefix: String): Int
+    @Query("DELETE FROM cache_entries WHERE ownerUserId=:owner AND substr(cacheKey,1,length(:prefix))=:prefix")
+    fun deletePrefixExact(owner: String, prefix: String)
+    @Query("SELECT cacheKey FROM cache_entries WHERE ownerUserId=:owner AND substr(cacheKey,1,length(:prefix))=:prefix")
+    fun keysByPrefix(owner: String, prefix: String): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun putAll(rows: List<CacheEntryEntity>)
     @Query("DELETE FROM cache_entries WHERE ownerUserId=:owner AND cacheKey=:key")
     fun deleteExact(owner: String, key: String)
