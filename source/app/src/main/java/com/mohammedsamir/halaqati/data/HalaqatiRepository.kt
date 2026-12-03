@@ -7079,7 +7079,11 @@ class HalaqatiRepository(
         draft.traversalDirection?.takeIf { it.isNotBlank() }?.let { selectionData.put("quran_traversal_direction", it) }
         if (draft.quranSegments.isNotEmpty()) selectionData.put("quran_segments", JSONArray(draft.quranSegments))
         // pages that went over the per-page limit on the mushaf: kept so the server (V7) grades the same way and an edit does not lose them
-        if (draft.overLimitPages.isNotEmpty()) selectionData.put("over_limit_pages", JSONArray(draft.overLimitPages.distinct().sorted()))
+        if (draft.overLimitPages.isNotEmpty() || draft.mushafMarks != null) selectionData.put("over_limit_pages", JSONArray(draft.overLimitPages.distinct().sorted()))
+        draft.mushafMarks?.let {
+            require(draft.activityType != "tilawah" && com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(it) != null) { "علامات المصحف غير صالحة" }
+            selectionData.put("mushaf_marks_v1", JSONObject(it.toString()))
+        }
         if (draft.selectedSurahs.isNotEmpty()) selectionData.put("selected_surahs", JSONArray(draft.selectedSurahs))
         if (draft.selectedJuz.isNotEmpty()) selectionData.put("selected_juz", JSONArray(draft.selectedJuz))
         draft.tilawahAssessment?.takeIf { draft.activityType == "tilawah" }?.let {
@@ -7131,6 +7135,16 @@ class HalaqatiRepository(
                 val prior = pending.body?.let { JSONObject(it) }?.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
                 if (prior != null && prior.optString("revision") == assessment.optString("base_revision"))
                     assessment.put("base_revision", prior.opt("base_revision") ?: JSONObject.NULL)
+            }
+        }
+        val mushaf = selectionData.optJSONObject("mushaf_marks_v1")
+        if (mushaf != null) {
+            val pending = queueSnapshot(2000).firstOrNull { it.dedupe == recitationDedupe }
+            if (pending != null) {
+                require(!pending.conflict && !pending.blocked) { "يوجد تعديل متعارض محفوظ؛ راجع مركز المزامنة أولًا" }
+                val prior = pending.body?.let { JSONObject(it) }?.optJSONObject("selection_data")?.optJSONObject("mushaf_marks_v1")
+                if (prior != null && prior.optString("revision") == mushaf.optString("base_revision"))
+                    mushaf.put("base_revision", prior.opt("base_revision") ?: JSONObject.NULL)
             }
         }
         queued("POST", "/rest/v1/recitation_entries?on_conflict=id", obj, recitationDedupe,

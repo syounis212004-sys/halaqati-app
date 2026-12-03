@@ -160,6 +160,7 @@ data class RecitationDraft(
     /** Pages where the mushaf marks went over the circle's per-page limit; the server grades the entry "repeat" (V7). */
     val overLimitPages: List<Int> = emptyList(),
     val createdAt: String? = null,
+    val mushafMarks: JSONObject? = null,
 )
 
 data class RecitationRow(
@@ -194,6 +195,7 @@ data class RecitationRow(
     val tilawahAssessment: JSONObject? = null,
     val overLimitPages: List<Int> = emptyList(),
     val createdAt: String = "",
+    val mushafMarks: JSONObject? = null,
 ) {
     companion object {
         private fun jsonStrings(array: org.json.JSONArray?): List<String> = if (array == null) emptyList() else
@@ -236,6 +238,7 @@ data class RecitationRow(
                 smartPlanDate = selection.optNullableString("smart_plan_date"),
                 tilawahAssessment = selection.optJSONObject("tilawah_assessment"),
                 overLimitPages = jsonInts(selection.optJSONArray("over_limit_pages")),
+                mushafMarks = selection.optJSONObject("mushaf_marks_v1") ?: if (selection.has("mushaf_marks_v1")) JSONObject() else null,
                 createdAt = j.optString("created_at"),
             )
         }

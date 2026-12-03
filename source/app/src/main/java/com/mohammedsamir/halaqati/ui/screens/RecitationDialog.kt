@@ -124,7 +124,16 @@ internal fun RecitationDialog(
     var confirmDiscard by remember { mutableStateOf(false) }
     var mushafTick by remember { mutableIntStateOf(0) }
     var mushafStartPage by remember(recordKey) { mutableIntStateOf(1) }
-    val mushafSession = remember(student.id, session.id, recordKey, mushafEpoch) { com.mohammedsamir.halaqati.quran.MushafEngine.Session(mushafStartPage) }
+    val originalMushafPayload = existing?.mushafMarks
+    val decodedMushaf = remember(student.id, session.id, recordKey) { com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(originalMushafPayload) }
+    val unsupportedMushaf = originalMushafPayload != null && decodedMushaf == null
+    val initialMarks = decodedMushaf.orEmpty()
+    var marksTouched by remember(student.id, session.id, recordKey) { mutableStateOf(false) }
+    val mushafSession = remember(student.id, session.id, recordKey, mushafEpoch) {
+        com.mohammedsamir.halaqati.quran.MushafEngine.Session(mushafStartPage).apply {
+            if (mushafEpoch == 0) restore(initialMarks)
+        }
+    }
     var selectedQuranRange by remember(student.id, session.id, recordKey) {
         mutableStateOf(initialRecitationRange(existing, student))
     }
@@ -218,7 +227,9 @@ internal fun RecitationDialog(
     val promptValue = prompts.toIntOrNull()?.coerceAtLeast(0) ?: 0
     // a page the marks put over the per-page limit makes the whole recitation "repeat"; without a mushaf session an old entry keeps its own flag
     val overLimitPages = remember(mushafTick, mushafSession, recordKey, retainHistoricalOverLimit) {
-        if (!mushafSession.isEmpty) mushafSession.overLimitPages().map { it.page } else if (retainHistoricalOverLimit) existing?.overLimitPages.orEmpty() else emptyList()
+        if (decodedMushaf != null || marksTouched || !mushafSession.isEmpty)
+            mushafSession.overLimitPages().map { it.page }
+        else if (retainHistoricalOverLimit) existing?.overLimitPages.orEmpty() else emptyList()
     }
     val safety = SafetyScoring.calculate(pageValue, mistakeValue, promptValue, overLimitPage = overLimitPages.isNotEmpty())
     val evaluation = SafetyScoring.inferredEvaluation(safety, pageValue > 0.0)
@@ -400,7 +411,7 @@ internal fun RecitationDialog(
         resolvedActivityType, effectiveQcfLineKeys, selectedQuranRange, tilawahRiwayah,
         lahnJali, lahnKhafi, makharijRating, tajweedRating, waqfRating, fluencyRating, tilawahIssues)
     val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
-    val formDirty = initialForm != formSignature() || !mushafSession.isEmpty
+    val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
     val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
@@ -409,6 +420,7 @@ internal fun RecitationDialog(
         mistakes = (if (clearManual) 0 else (mistakeValue - tally.mistakes).coerceAtLeast(0)).toString()
         prompts = (if (clearManual) 0 else (promptValue - tally.prompts).coerceAtLeast(0)).toString()
         retainHistoricalOverLimit = false
+        marksTouched = true
         mushafEpoch++
         mushafTick++
     }
@@ -554,7 +566,7 @@ internal fun RecitationDialog(
                             }
                         } else if (!isTilawah && pageValue > 0.0001) {
                             OutlinedButton(
-                                onClick = { mushafStartPage = mushafRangeStartPage ?: 1; if (mushafSession.isEmpty) mushafEpoch++; showMushaf = true },
+                                onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                             ) {
                                 Icon(Icons.Default.Edit, contentDescription = null)
@@ -651,13 +663,14 @@ internal fun RecitationDialog(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
                 Button(
-                    enabled = !saving && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
+                    enabled = !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
                     modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
                     onClick = {
                         saving = true
                         error = null
                         scope.launch {
                             try {
+                                require(!unsupportedMushaf) { "حدّث التطبيق لقراءة صيغة علامات المصحف الجديدة" }
                                 if (existing == null && SessionWorkflowRules.usesRecitationTools(session.type))
                                     require(SessionWorkflowRules.matchesStudentRecitation(session.type, resolvedActivityType, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))) { "نوع التسميع لا يطابق نوع الجلسة" }
                                 val startPage = start.toIntOrNull()
@@ -754,6 +767,9 @@ internal fun RecitationDialog(
                                             else null,
                                             overLimitPages = if (isTilawah) emptyList() else overLimitPages,
                                             createdAt = existing?.createdAt,
+                                            mushafMarks = if (!isTilawah && (originalMushafPayload != null || marksTouched || !mushafSession.isEmpty))
+                                                com.mohammedsamir.halaqati.quran.MushafMarkJson.encode(mushafSession.marksSnapshot(), originalMushafPayload)
+                                            else null,
                                         ),
                                         session = session,
                                         isNew = existing == null,
@@ -859,7 +875,10 @@ internal fun RecitationDialog(
                 prompts = ((prompts.toIntOrNull() ?: 0) + dp).coerceAtLeast(0).toString()
                 mushafTick++
             },
-            onDismiss = { showMushaf = false; mushafTick++ },
+            onDismiss = {
+                if (!isTilawah && mushafSession.marksSnapshot() != initialMarks) marksTouched = true
+                showMushaf = false; mushafTick++
+            },
             tilawahMarks = tilawahMarks.takeIf { isTilawah && !legacyTilawah },
             previousTilawahRefs = previousRefs,
             onTilawahMarksChange = { next ->

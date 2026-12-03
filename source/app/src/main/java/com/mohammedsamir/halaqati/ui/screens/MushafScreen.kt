@@ -222,7 +222,7 @@ object MushafBookmarks {
 fun MushafReaderDialog(startPage: Int, onDismiss: () -> Unit) {
     val session = remember { MushafEngine.Session(startPage) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, onDismiss, readOnly = true)
+        MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, onDismiss, readOnly = true, persistReaderPage = true)
     }
 }
 
@@ -241,6 +241,8 @@ internal fun MushafScreenContent(
     previousTilawahRefs: Map<String, String> = emptyMap(),
     demoMode: Boolean = false,
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
+    persistReaderPage: Boolean = false,
+    followupDetails: Map<String, String> = emptyMap(),
 ) {
     val context = LocalContext.current
     val pal = rememberMushafPalette()
@@ -251,7 +253,9 @@ internal fun MushafScreenContent(
     var zoomed by remember { mutableStateOf(false) }
     var bookmarks by remember(demoMode) { mutableStateOf(if (demoMode) emptyList() else MushafBookmarks.all(context)) }
     val tilawah = tilawahMarks != null
-    var tool by rememberSaveable(tilawah) { mutableStateOf(Tool.Tap) }
+    var tool by rememberSaveable(tilawah, readOnly) { mutableStateOf(Tool.Tap) }
+    LaunchedEffect(readOnly) { if (readOnly) tool = Tool.Tap }
+    var followupDetail by remember { mutableStateOf<String?>(null) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
@@ -316,7 +320,7 @@ internal fun MushafScreenContent(
     val reducedMotion = LocalReducedMotion.current
     LaunchedEffect(page) {
         session.setPage(page)
-        if (readOnly && !demoMode) MushafReaderPrefs.save(context, page)
+        if (persistReaderPage && !demoMode) MushafReaderPrefs.save(context, page)
         kindMenu = null; zoomed = false
         // buttons and jumps move the pager: a neighbour animates (the book direction), a far jump swaps at once
         if (pagerState.settledPage != page - 1) {
@@ -335,7 +339,7 @@ internal fun MushafScreenContent(
         }
     }
     fun actOnWord(id: String, pg: Int) {
-        if (readOnly) return
+        if (readOnly) { followupDetail = followupDetails[id]; return }
         if (tilawah) {
             applyTilawah(listOf(id), pg)
             return
@@ -348,6 +352,7 @@ internal fun MushafScreenContent(
         }
     }
     fun undoRedo(undo: Boolean) {
+        if (readOnly) return
         val r = (if (undo) session.undo() else session.redo()) ?: return
         report(r, if (undo) "تراجع" else "إعادة")
         r.page?.takeIf { it != page }?.let { page = it }
@@ -378,7 +383,7 @@ internal fun MushafScreenContent(
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة التالية", tint = if (page < MushafEngine.TOTAL_PAGES) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
                         }
                         Spacer(Modifier.weight(1f))
-                        if (!readOnly && rangeStartPage != null && rangeStartPage != page) {
+                        if (rangeStartPage != null && rangeStartPage != page) {
                             TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         } else Spacer(Modifier.width(48.dp))
                     }
@@ -421,11 +426,12 @@ internal fun MushafScreenContent(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         MushafPageSlot(
-                                            p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = tool,
+                                            p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = if (readOnly) Tool.Tap else tool,
                                             marksById = marksById, preview = preview, inRange = inRange,
                                             onTapWord = { id, pg -> actOnWord(id, pg) },
                                             onLongWord = { id, at ->
-                                                if (tilawah && !tilawahBusy) {
+                                                if (readOnly) followupDetail = followupDetails[id]
+                                                else if (tilawah && !tilawahBusy) {
                                                     val allowed = selectTilawah(listOf(id), idx + 1)
                                                     if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
                                                 } else if (!tilawah && !readOnly) kindMenu = id to at
@@ -433,15 +439,15 @@ internal fun MushafScreenContent(
                                             onPreview = { preview = it },
                                             onSpan = { ids, pg ->
                                                 preview = emptySet()
-                                                if (tilawah) {
+                                                if (!readOnly && tilawah) {
                                                     applyTilawah(ids, pg)
-                                                } else if (ids.isNotEmpty()) {
+                                                } else if (!readOnly && ids.isNotEmpty()) {
                                                     if (tool == Tool.Erase) report(session.eraseWords(ids), "مُسحت العلامات")
                                                     else report(session.markSpan(ids, type, pageNo = pg), "تم تظليل ${ids.size} كلمة")
                                                 }
                                             },
                                             kindMenuFor = kindMenu,
-                                            onKind = { id, kind, pg -> kindMenu = null; report(session.markWord(id, type, kind, pg), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
+                                            onKind = { id, kind, pg -> kindMenu = null; if (!readOnly) report(session.markWord(id, type, kind, pg), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
                                             onDismissKind = { kindMenu = null },
                                             onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
                                             tilawahById = tilawahById,
@@ -481,7 +487,11 @@ internal fun MushafScreenContent(
         }
     }
 
-    tilawahSelection?.let { (ids, pg) ->
+    followupDetail?.let { detail ->
+        AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
+            text = { Text(detail) }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
+    }
+    tilawahSelection?.takeUnless { readOnly }?.let { (ids, pg) ->
         TilawahWordEditor(ids, tilawahMarks.orEmpty(), tilawahBusy, tilawahError,
             onAdd = { category, note, subtype ->
                 try { changeTilawah(TilawahMarks.add(tilawahMarks.orEmpty(), ids, pg, category, note, subtype, previousTilawahRefs)) }
@@ -493,7 +503,7 @@ internal fun MushafScreenContent(
             onDismiss = { if (!tilawahBusy) tilawahSelection = null })
     }
     if (jumpDialog) MushafJumpDialog(
-        bookmarks = bookmarks, page = page, rangeStart = if (readOnly) null else rangeStartPage, rangeEnd = rangeEndPage,
+        bookmarks = bookmarks, page = page, rangeStart = rangeStartPage, rangeEnd = rangeEndPage,
         onGo = { page = MushafEngine.clampPage(it); jumpDialog = false }, onDismiss = { jumpDialog = false },
     )
 }
