@@ -131,9 +131,9 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
     internal fun restorePlanEvidence(owner: String, projectionKey: String, rangeKey: String,
         headKey: String, from: String, to: String): org.json.JSONArray? =
         db.runInTransaction(java.util.concurrent.Callable {
-            get(owner, projectionKey)?.let { return@Callable runCatching { org.json.JSONArray(it) }.getOrNull() }
             val range = get(owner, rangeKey)?.split('|') ?: return@Callable null
             if (range.size != 2 || range[0] > from || range[1] < to) return@Callable null
+            get(owner, projectionKey)?.let { raw -> runCatching { org.json.JSONArray(raw) }.getOrNull()?.let { return@Callable it } }
             val metadata = deltaCursorMetadata(owner, "plan_recitations") ?: return@Callable null
             if (deltaCursor(owner, "plan_recitations", range[0], range[1]) == null) return@Callable null
             val head = get(owner, headKey)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
@@ -181,9 +181,16 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         })
     }
 
-    internal fun putCoreProjection(owner: String, key: String, json: String, requireClean: Boolean): Boolean =
+    /** Unknown mutations are conservative; unrelated attendance/notes must not starve core reads. */
+    internal fun hasBlockingCoreWrites(owner: String, dataset: String): Boolean {
+        val pending = db.outbox().snapshot(owner, 2001)
+        return pending.size >= 2001 || pending.any { CoreWriteScopeRules.blocks(dataset, it.entityTable, it.path) }
+    }
+
+    internal fun putCoreProjection(owner: String, key: String, json: String, requireClean: Boolean, dataset: String? = null): Boolean =
         db.runInTransaction(java.util.concurrent.Callable {
-            if (requireClean) check(db.outbox().snapshot(owner, 1).isEmpty()) { "Local edits arrived during core refresh" }
+            if (requireClean) check(if (dataset == null) db.outbox().snapshot(owner, 1).isEmpty()
+                else !hasBlockingCoreWrites(owner, dataset)) { "Local edits arrived during core refresh" }
             putIfChanged(owner, key, json)
         })
 
