@@ -2451,7 +2451,7 @@ class HalaqatiRepository(
         val start = enginePlansById.values.minOf { it.startDate }.minusMonths(6).toString()
         val end = maxOf(today, enginePlansById.values.maxOf { it.endDate }).toString()
         val recitations = PerfLog.time("plans: recitation evidence") {
-            planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted, cachedOnlyRows = local?.recitations)
+            planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted, cachedOnlyRows = local?.recitations, requireCompleteEvidence = true)
         }
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
@@ -2767,7 +2767,7 @@ class HalaqatiRepository(
         return null
     }
 
-    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, evidenceRefreshStarted: Long = 0L, cachedOnlyRows: JSONArray? = null): List<SmartPlanEngine.Recitation> {
+    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, evidenceRefreshStarted: Long = 0L, cachedOnlyRows: JSONArray? = null, requireCompleteEvidence: Boolean = false): List<SmartPlanEngine.Recitation> {
         val owner = currentUserId()
         var arr: JSONArray? = cachedOnlyRows
         if (cachedOnlyRows == null && !forceRefresh && owner != null && evidenceCovers(owner, from, to)) {
@@ -2823,8 +2823,13 @@ class HalaqatiRepository(
                 }
             }
         }
-        if (arr == null && owner != null) {
+        if (arr == null && owner != null && (!requireCompleteEvidence || evidenceCovers(owner, from, to))) {
             arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+        }
+        // Never compute/persist a zero-progress plan from unavailable evidence.
+        // Other historical callers retain their existing best-effort behavior.
+        if (requireCompleteEvidence && arr == null) {
+            error("بيانات التسميع المحلية غير مكتملة؛ لا يمكن تحديد الإنجاز حتى تستعاد الأدلة")
         }
         return PerfLog.time("recitations: decode and local overlay") {
         val sessionsById = owner?.let { cachedSessions(it, maxAge = null) }.orEmpty().associateBy { it.id }
@@ -3317,7 +3322,9 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: if (requireKnownResult) error("لا يوجد حساب نشط") else return JSONArray()
         if (sessionCachesDirty && online()) {
             sessionCachesDirty = false
-            invalidateSessionDerivedCaches()
+            val dropEvidence = planEvidenceInvalidationPending
+            planEvidenceInvalidationPending = false
+            invalidateSessionDerivedCaches(dropPlanRecitations = dropEvidence)
         }
         if (table == "students") {
             Regex("(?:^|&)id=eq\\.([^&]+)").find(query)?.groupValues?.getOrNull(1)?.let { id ->
@@ -3390,6 +3397,7 @@ class HalaqatiRepository(
      * a deleted session's attendance, grades and points from a cached copy that never expired.
      */
     @Volatile private var sessionCachesDirty = false
+    @Volatile private var planEvidenceInvalidationPending = false
 
     private fun invalidateSessionDerivedCaches(dropPlanRecitations: Boolean = true) {
         // RC27.23: offline, the cached copy is the ONLY copy. Dropping it (RC27.18 did, on every queued write) left the
@@ -3397,6 +3405,7 @@ class HalaqatiRepository(
         // remember to drop it once we are online again.
         if (!online()) {
             sessionCachesDirty = true
+            if (dropPlanRecitations) planEvidenceInvalidationPending = true
             invalidatePlanSnapshotMemory()
             signalLocalMutation()
             return
@@ -3405,7 +3414,15 @@ class HalaqatiRepository(
             SESSION_DERIVED_TABLES.forEach { cache.invalidate(owner, "table:$it:") }
             // RC27.23: the plan recitation cache also holds rows saved on this phone that the server has not received yet;
             // it is only dropped when a session was deleted/cancelled/archived/restored/edited, never on an ordinary save.
-            if (dropPlanRecitations) cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+            if (dropPlanRecitations) {
+                // A missing projection must never retain a certificate of complete coverage.
+                offlineDb.runInTransaction(Runnable {
+                    cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+                    cache.invalidate(owner, CACHE_PLAN_RECITATIONS_RANGE)
+                    cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
+                    cache.clearDeltaCursor(owner, "plan_recitations")
+                })
+            }
             cache.invalidate(owner, "guardian:plan-history:")
             cache.invalidate(owner, "guardian:badges:")
             cache.invalidate(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX)
@@ -6226,7 +6243,9 @@ class HalaqatiRepository(
             cache.invalidate(owner, CACHE_PLANS)
             cache.invalidate(owner, CACHE_PLAN_PHASES)
             cache.invalidate(owner, CACHE_PLAN_PHASE_STATES)
-            cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+            // A rollover changes the plan definitions, not previously recorded Quran evidence.
+            // Coverage is checked again against the new plan window.
+            cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
             cache.invalidate(owner, "guardian:plan-history:")
             cache.invalidate(owner, "guardian:badges:")
             cache.invalidate(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX)
@@ -6748,7 +6767,9 @@ class HalaqatiRepository(
         } ?: error("تعذر قراءة الجلسة المعدلة")
         val updated = SessionRow.from(obj)
         cacheSession(updated)
-        invalidateSessionDerivedCaches()
+        // A description-only edit must not discard the evidence window.
+        invalidateSessionDerivedCaches(dropPlanRecitations = updated.date != session.date || updated.halaqaId != session.halaqaId || updated.type != session.type)
+        scheduleMobileCoreRefresh()
         return updated
     }
 
@@ -6823,7 +6844,10 @@ class HalaqatiRepository(
             val updated = SessionRow.from(row)
             check(updated.id == session.id && updated.status == to) { "حالة الجلسة غير متطابقة" }
             cacheSession(updated)
-            invalidateSessionDerivedCaches()
+            // Open/close changes attendance and status, not the historical Quran evidence.
+            // Keep the durable projection; a later delta may update it without an offline gap.
+            invalidateSessionDerivedCaches(dropPlanRecitations = false)
+            scheduleMobileCoreRefresh()
             updated
         }
     }
