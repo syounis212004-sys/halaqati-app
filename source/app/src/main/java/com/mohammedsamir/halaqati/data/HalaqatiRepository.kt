@@ -114,6 +114,7 @@ private const val CORE_HALAQA_ACTIVE_QUERY = "select=id,name&active=eq.true&orde
 private const val CORE_CATEGORY_QUERY = "select=id,halaqa_id,name,active&order=name.asc&limit=500"
 private const val CORE_MEMBERSHIP_QUERY = "select=*&order=created_at.asc&limit=2000"
 private const val CACHE_CORE_HEAD = "mobile-delta:head:v1"
+private const val PHOTO_STATE_KEY = "student-photos:state:v1"
 private const val CACHE_STUDENTS = "students"
 private const val CACHE_SESSIONS = "sessions"
 private const val CACHE_PLANS = "plans"
@@ -226,6 +227,7 @@ class HalaqatiRepository(
         planSnapshotMemoryOwner = null
         planMemo = emptyMap()
         lastCoreDeltaScheduledAt = 0L
+        lastPhotoBackfillScheduledAt = 0L
         mobileDeltaMissingAt = 0L
         mobileDeltaV2MissingAt = 0L
         mobileBatchMissingAt = 0L
@@ -854,7 +856,7 @@ class HalaqatiRepository(
         val local = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
         if (forceRefresh && online()) return refreshStudents()
         if (local.isNotEmpty()) {
-            if (online()) { scheduleSync(); scheduleMobileCoreRefresh() }
+            if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
             return local
         }
         cachedStudents(owner, null)?.let { cached ->
@@ -1224,57 +1226,50 @@ class HalaqatiRepository(
             if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it
             return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() }
         }
-        val dirtyIds = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
-        val localPhotos = offlineDb.students().all(owner).associate { it.id to it.photoPath }
-        val photoStamps = studentPhotoStamps()
-        val needPhoto = mutableListOf<String>()
-        for (index in 0 until arr.length()) {
-            val row = arr.optJSONObject(index) ?: continue
-            val id = row.optString("id")
-            if (id in dirtyIds) continue
-            if (photoStamps.optString(id) != row.optString("updated_at") || id !in localPhotos) needPhoto += id
-        }
-        val fetchedPhotos = hashMapOf<String, String?>()
-        // RC95: photos are data URLs (tens of KB each). A chunk of 40 could exceed the 20 s read timeout on a slow line,
-        // and one failed chunk left all of its students without a photo on every refresh. Smaller chunks, and a failed
-        // chunk is retried in threes (stopping at the first failed retry).
-        fun takePhotos(photos: org.json.JSONArray) {
-            for (i in 0 until photos.length()) photos.optJSONObject(i)?.let {
-                fetchedPhotos[it.optString("id")] = it.optString("photo_path").takeUnless { p -> p.isBlank() || p == "null" }
-            }
-        }
-        var lineDown = false
-        for (ids in needPhoto.chunked(12)) {
-            if (lineDown) break
-            runCatching {
-                withAuthRetry { api.select("students", "select=id,photo_path&id=in.(${ids.joinToString(",")})") }
-            }.onSuccess(::takePhotos).onFailure {
-                // Retry in threes; if that fails too the connection is the problem, so stop instead of waiting on every student.
-                for (few in ids.chunked(3)) {
-                    val ok = runCatching { withAuthRetry { api.select("students", "select=id,photo_path&id=in.(${few.joinToString(",")})") } }
-                        .onSuccess(::takePhotos).isSuccess
-                    if (!ok) { lineDown = true; break }
-                }
-            }
-        }
-        // The replacement is ONE transaction: a process death between "delete the clean rows" and "insert the new ones" can no longer leave the table empty.
-        val fresh = ArrayList<StudentLocalEntity>(arr.length())
-        for (index in 0 until arr.length()) {
-            val row = arr.optJSONObject(index) ?: continue
-            val id = row.optString("id")
-            if (id in dirtyIds || id.isBlank()) continue
-            val photo = if (fetchedPhotos.containsKey(id)) fetchedPhotos[id] else localPhotos[id]
-            row.put("photo_path", photo ?: JSONObject.NULL)
-            fresh += StudentLocalEntity.fromJson(owner, row, dirty = false)
-            if (fetchedPhotos.containsKey(id)) photoStamps.put(id, row.optString("updated_at"))
-        }
+        // The metadata snapshot and photo state are committed together. Never wait for
+        // image payloads on the core/foreground refresh path.
         check(currentUserId() == owner) { "Sync account changed" }
         offlineDb.runInTransaction(Runnable {
-            val nowDirty = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
-            offlineDb.students().replaceClean(owner, fresh.filterNot { it.id in nowDirty })
+            check(currentUserId() == owner) { "Sync account changed" }
+            val oldStudents = offlineDb.students().all(owner).associateBy { it.id }
+            val dirtyIds = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
+            val previous = photoStates(owner)
+            val next = JSONObject()
+            val fresh = ArrayList<StudentLocalEntity>(arr.length())
+            for (index in 0 until arr.length()) {
+                val row = JSONObject(arr.getJSONObject(index).toString())
+                val id = row.optString("id")
+                if (id.isBlank()) continue
+                if (id in dirtyIds) {
+                    previous.optJSONObject(id)?.let { next.put(id, it) }
+                    continue
+                }
+                val hashMode = row.has("photo_hash")
+                val expected = if (hashMode) row.optString("photo_hash").takeUnless { row.isNull("photo_hash") || it.isBlank() }
+                    else row.optString("updated_at").takeIf { it.isNotBlank() }
+                var photo = oldStudents[id]?.photoPath
+                val oldState = previous.optJSONObject(id)
+                val same = oldState != null && oldState.optBoolean("hash") == hashMode &&
+                    oldState.optString("expected", "") == expected.orEmpty()
+                val kind = when {
+                    hashMode && expected == null -> { photo = null; "CONFIRMED_ABSENT" }
+                    photo != null && hashMode && (same && oldState?.optString("kind") == "PRESENT" ||
+                        photoDigest(photo) == expected) -> "PRESENT"
+                    same && photo != null && oldState?.optString("kind") == "PRESENT" -> "PRESENT"
+                    same && photo == null && oldState?.optString("kind") == "CONFIRMED_ABSENT" -> "CONFIRMED_ABSENT"
+                    else -> "MISSING_RETRY"
+                }
+                next.put(id, JSONObject().put("kind", kind).put("hash", hashMode).put("expected", expected.orEmpty()))
+                // Derived sync metadata is NOT a students table column. Never send it in a mutation.
+                row.remove("photo_hash")
+                row.put("photo_path", photo ?: JSONObject.NULL)
+                fresh += StudentLocalEntity.fromJson(owner, row, dirty = false)
+            }
+            offlineDb.students().replaceClean(owner, fresh)
+            cache.put(owner, PHOTO_STATE_KEY, next.toString())
+            if (cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())) invalidatePlanSnapshotMemory()
         })
-        saveStudentPhotoStamps(photoStamps)
-        if (cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())) invalidatePlanSnapshotMemory()
+        scheduleStudentPhotoBackfill()
         return localFallback()
     }
 
@@ -1283,14 +1278,89 @@ class HalaqatiRepository(
         return offlineDb.students().byId(owner, studentId)?.takeUnless { it.deleted }?.asJson()
     }
 
-    private fun studentPhotoStamps(): JSONObject = runCatching {
-        val owner = currentUserId() ?: "anon"
-        JSONObject(context.applicationContext.getSharedPreferences("halaqati_photo_stamps", Context.MODE_PRIVATE).getString("students:$owner", "{}") ?: "{}")
-    }.getOrDefault(JSONObject())
+    private fun photoStates(owner: String): JSONObject =
+        cache.get(owner, PHOTO_STATE_KEY)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-    private fun saveStudentPhotoStamps(stamps: JSONObject) {
-        val owner = currentUserId() ?: "anon"
-        context.applicationContext.getSharedPreferences("halaqati_photo_stamps", Context.MODE_PRIVATE).edit().putString("students:$owner", stamps.toString()).apply()
+    private fun photoDigest(value: String): String = java.security.MessageDigest.getInstance("MD5")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private val photoBackfillRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastPhotoBackfillScheduledAt = 0L
+
+    private fun scheduleStudentPhotoBackfill() {
+        if (!online()) return
+        val now = System.currentTimeMillis()
+        if (now - lastPhotoBackfillScheduledAt < 30_000L) return
+        lastPhotoBackfillScheduledAt = now
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "halaqati-student-photo-backfill", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<StudentPhotoBackfillWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        )
+    }
+
+    /** Retry the missing image payloads independently of the core head/cursor fast path. */
+    fun backfillStudentPhotos(): Boolean {
+        val owner = currentUserId() ?: return true
+        if (!online()) return false
+        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return true
+        if (!photoBackfillRunning.compareAndSet(false, true)) return true
+        try {
+            val state = photoStates(owner)
+            val pending = offlineDb.students().all(owner).filter { student ->
+                val entry = state.optJSONObject(student.id)
+                !student.dirty && !student.deleted && (entry?.optString("kind") == "MISSING_RETRY" ||
+                    entry?.optString("kind") == "PRESENT" && student.photoPath.isNullOrBlank())
+            }
+            var retry = false
+            var changed = false
+            for (batch in pending.chunked(12)) {
+                check(currentUserId() == owner) { "Sync account changed" }
+                val ids = batch.map { it.id }
+                val response = try {
+                    withAuthRetry { api.select("students", "select=id,photo_path,updated_at&id=in.(${ids.joinToString(",")})") }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    retry = true
+                    continue
+                }
+                val returned = (0 until response.length()).map { response.getJSONObject(it) }.associateBy { it.optString("id") }
+                offlineDb.runInTransaction(Runnable {
+                    check(currentUserId() == owner) { "Sync account changed" }
+                    val latest = photoStates(owner)
+                    for (student in batch) {
+                        val wanted = state.optJSONObject(student.id) ?: continue
+                        val active = latest.optJSONObject(student.id)
+                        val current = offlineDb.students().byId(owner, student.id)
+                        val row = returned[student.id]
+                        if (current == null || current.dirty || current.deleted ||
+                            current.remoteUpdatedAt != student.remoteUpdatedAt || active?.toString() != wanted.toString()) continue
+                        if (row == null || !row.has("photo_path")) { retry = true; continue }
+                        val photo = row.optString("photo_path").takeUnless { row.isNull("photo_path") || it.isBlank() }
+                        val actual = if (wanted.optBoolean("hash")) photo?.let(::photoDigest).orEmpty()
+                            else row.optString("updated_at")
+                        if (actual != wanted.optString("expected")) { retry = true; continue }
+                        val json = current.asJson().put("photo_path", photo ?: JSONObject.NULL)
+                        offlineDb.students().upsert(StudentLocalEntity.fromJson(owner, json, dirty = false))
+                        latest.put(student.id, JSONObject(wanted.toString()).put("kind", if (photo == null) "CONFIRMED_ABSENT" else "PRESENT"))
+                        changed = true
+                    }
+                    cache.putIfChanged(owner, PHOTO_STATE_KEY, latest.toString())
+                    if (changed) cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
+                })
+            }
+            if (changed && currentUserId() == owner) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+                _remoteCoreEpoch.value += 1L
+            }
+            return !retry
+        } finally {
+            photoBackfillRunning.set(false)
+        }
     }
 
     private fun upsertStudentLocal(owner: String, row: JSONObject, dirty: Boolean) {
@@ -7765,6 +7835,7 @@ class HalaqatiRepository(
         if (!online()) return
         val owner = currentUserId() ?: return
         val pushed = synchronized(pushLock) { flushQueue() }
+        scheduleStudentPhotoBackfill()
         // Foreground/manual sync is an Outbox flush. A full account reconciliation is opportunistic
         // and throttled, never part of the user's spinner path.
         // RC27.34: pushes keep local caches up to date themselves; a full pull is scheduled at most every 30 minutes.
