@@ -80,6 +80,14 @@ object AppGraph {
                 ExistingPeriodicWorkPolicy.KEEP,
                 guardWork,
             )
+            val photoWork = PeriodicWorkRequestBuilder<StudentPhotoBackfillWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                "halaqati-student-photo-guard",
+                ExistingPeriodicWorkPolicy.KEEP,
+                photoWork,
+            )
             val alertWork = PeriodicWorkRequestBuilder<SmartPlanAlertsWorker>(6, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
@@ -127,6 +135,17 @@ class SmartPlanAlertsWorker(context: Context, params: WorkerParameters) : Corout
     override suspend fun doWork(): Result = try {
         AppGraph.repo.runSmartPlanAlerts()
         Result.success()
+    } catch (_: Exception) {
+        Result.retry()
+    }
+}
+
+/** Images never hold up the core dataset or a screen's local read. */
+class StudentPhotoBackfillWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        if (AppGraph.repo.backfillStudentPhotos()) Result.success() else Result.retry()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (_: Exception) {
         Result.retry()
     }
