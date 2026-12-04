@@ -127,6 +127,60 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
         })
     }
 
+    /** Exact raw cursor/window from a previously certified core head. No network or guessed scope. */
+    internal fun restorePlanEvidence(owner: String, projectionKey: String, rangeKey: String,
+        headKey: String, from: String, to: String): org.json.JSONArray? =
+        db.runInTransaction(java.util.concurrent.Callable {
+            get(owner, projectionKey)?.let { return@Callable runCatching { org.json.JSONArray(it) }.getOrNull() }
+            val range = get(owner, rangeKey)?.split('|') ?: return@Callable null
+            if (range.size != 2 || range[0] > from || range[1] < to) return@Callable null
+            val metadata = deltaCursorMetadata(owner, "plan_recitations") ?: return@Callable null
+            if (deltaCursor(owner, "plan_recitations", range[0], range[1]) == null) return@Callable null
+            val head = get(owner, headKey)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                ?: return@Callable null
+            if (head.optString("scope").isBlank() ||
+                !stampContains(head.optString("local"), metadata)) return@Callable null
+            val rows = runCatching { deltaEntries(owner, "plan_recitations").map { MobileDeltaJson.row(org.json.JSONObject(it.jsonValue)) } }
+                .getOrNull() ?: return@Callable null
+            val count = org.json.JSONObject(metadata).optInt("count", -1)
+            if (rows.size != count || rows.map { it.id }.toSet().size != count) return@Callable null
+            val result = org.json.JSONArray().apply { rows.sortedBy { it.value.optString("created_at") }.forEach { put(it.value) } }
+            put(owner, projectionKey, result.toString())
+            result
+        })
+
+    private fun stampContains(stamp: String, value: String): Boolean {
+        var offset = 0
+        var found = false
+        while (offset < stamp.length) {
+            val colon = stamp.indexOf(':', offset)
+            if (colon < 0) return false
+            val length = stamp.substring(offset, colon).toIntOrNull() ?: return false
+            val start = colon + 1
+            if (length < 0 || length > stamp.length - start) return false
+            if (length == value.length && stamp.regionMatches(start, value, 0, length)) found = true
+            offset = start + length
+        }
+        return found
+    }
+
+    internal fun planAckEntries(owner: String): List<CacheEntryEntity> =
+        db.runInTransaction(java.util.concurrent.Callable {
+            db.cache().keysByPrefix(owner, PLAN_ACK_PREFIX).mapNotNull { db.cache().get(owner, it) }
+        })
+
+    internal fun storePlanAck(owner: String, id: String, value: org.json.JSONObject) {
+        require(id.isNotBlank())
+        put(owner, PLAN_ACK_PREFIX + id, value.toString())
+    }
+
+    /** Retire only the same receipt that existed before a verified remote read started. */
+    internal fun retirePlanAck(entry: CacheEntryEntity) {
+        db.runInTransaction(Runnable {
+            if (db.cache().get(entry.ownerUserId, entry.cacheKey) == entry) db.cache().deleteExact(entry.ownerUserId, entry.cacheKey)
+        })
+    }
+
     internal fun putCoreProjection(owner: String, key: String, json: String, requireClean: Boolean): Boolean =
         db.runInTransaction(java.util.concurrent.Callable {
             if (requireClean) check(db.outbox().snapshot(owner, 1).isEmpty()) { "Local edits arrived during core refresh" }
@@ -169,6 +223,7 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
     private fun requireScope(ownerUserId: String, key: String) = require(isValidScope(ownerUserId, key)) { "cache owner and key are required" }
 
     companion object {
+        internal const val PLAN_ACK_PREFIX = "plan-evidence:ack:v1:"
         fun isValidScope(ownerUserId: String, key: String) = ownerUserId.isNotBlank() && key.isNotBlank()
         fun isUsable(savedAt: Instant, maxAge: Duration?, now: Instant = Instant.now()): Boolean {
             if (maxAge == null) return true
