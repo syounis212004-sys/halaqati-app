@@ -69,6 +69,17 @@ data class PlanActivitySnapshot(
     val extraAssignment: SmartPlanEngine.Assignment? = null,
 )
 
+enum class PlanEvidenceState { Complete, StaleComplete, Incomplete, Unavailable }
+
+/** Only a monthly observation, never a daily assignment or a source of new scoring. */
+data class PlanMonthlyLastKnown(
+    val studentId: String, val studentName: String, val studentTrack: String,
+    val planId: String, val planTitle: String, val halaqaId: String,
+    val completed: Double, val target: Double, val observedOn: String,
+)
+
+private class IncompletePlanEvidenceException : IllegalStateException("بيانات التسميع المحلية غير مكتملة؛ تعذر تحديد المقرر والإنجاز الحالي")
+
 data class PlanSnapshot(
     val plan: PlanRow,
     val student: Student,
@@ -82,6 +93,7 @@ data class PlanSnapshot(
     val activities: List<PlanActivitySnapshot> = emptyList(),
     val coreState: SmartPlanCoreStateEngine.State,
     val recordedPhasePages: Map<String, Double> = emptyMap(),
+    val evidenceState: PlanEvidenceState = PlanEvidenceState.Complete,
 )
 
 data class PhaseTransitionRequest(
@@ -115,6 +127,7 @@ private const val CORE_CATEGORY_QUERY = "select=id,halaqa_id,name,active&order=n
 private const val CORE_MEMBERSHIP_QUERY = "select=*&order=created_at.asc&limit=2000"
 private const val CACHE_CORE_HEAD = "mobile-delta:head:v1"
 private const val PHOTO_STATE_KEY = "student-photos:state:v1"
+private const val LAST_GOOD_PLAN_MONTH = "plans:last-good-month:v1"
 private const val CACHE_STUDENTS = "students"
 private const val CACHE_SESSIONS = "sessions"
 private const val CACHE_PLANS = "plans"
@@ -2482,6 +2495,59 @@ class HalaqatiRepository(
         return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible)
     }
 
+    /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
+    fun lastKnownPlanProgress(today: LocalDate = LocalDate.now()): List<PlanMonthlyLastKnown> {
+        val owner = currentUserId() ?: return emptyList()
+        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return emptyList()
+        return offlineDb.runInTransaction(java.util.concurrent.Callable {
+            val scope = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it).optString("scope") }.getOrNull() }
+                ?.takeIf { it.isNotBlank() } ?: return@Callable emptyList()
+            val saved = cache.get(owner, LAST_GOOD_PLAN_MONTH)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: return@Callable emptyList()
+            if (saved.optString("scope") != scope || saved.optString("month") != today.withDayOfMonth(1).toString()) return@Callable emptyList()
+            val plans = cachedPlans(owner)?.associateBy { it.id } ?: return@Callable emptyList()
+            val students = offlineDb.students().all(owner).associateBy { it.id }
+            val items = saved.optJSONArray("items") ?: return@Callable emptyList()
+            val result = (0 until items.length()).mapNotNull { index ->
+                val row = items.optJSONObject(index) ?: return@mapNotNull null
+                val plan = plans[row.optString("plan")] ?: return@mapNotNull null
+                val student = students[row.optString("student")] ?: return@mapNotNull null
+                if (plan.status !in setOf("active", "paused") || plan.updatedAt != row.optString("plan_revision") ||
+                    plan.startDate != row.optString("start") || plan.endDate != row.optString("end") ||
+                    plan.halaqaId != row.optString("halaqa") || (plan.studentId != null && plan.studentId != student.id) ||
+                    student.halaqaId.orEmpty() != row.optString("student_halaqa") ||
+                    student.categoryId.orEmpty() != row.optString("category") ||
+                    student.track != row.optString("track")) return@mapNotNull null
+                val done = row.optDouble("completed")
+                val target = row.optDouble("target")
+                if (!done.isFinite() || !target.isFinite() || done < 0.0 || target < 0.0) return@mapNotNull null
+                PlanMonthlyLastKnown(student.id, student.fullName, student.track, plan.id, plan.title,
+                    plan.halaqaId, done, target, saved.optString("day"))
+            }
+            if (currentUserId() == owner) result else emptyList()
+        })
+    }
+
+    private fun saveLastKnownPlanProgress(owner: String, today: LocalDate, snapshots: List<PlanSnapshot>) {
+        val scope = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it).optString("scope") }.getOrNull() }
+            ?.takeIf { it.isNotBlank() } ?: return
+        if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return
+        val items = JSONArray()
+        for (snapshot in snapshots) {
+            val plan = snapshot.plan
+            if (today.toString() !in plan.startDate..plan.endDate) continue
+            val phase = snapshot.phaseProgress?.takeIf { snapshot.phase?.phaseType == "sard" }
+            items.put(JSONObject().put("student", snapshot.student.id).put("plan", plan.id)
+                .put("plan_revision", plan.updatedAt).put("start", plan.startDate).put("end", plan.endDate)
+                .put("halaqa", plan.halaqaId).put("student_halaqa", snapshot.student.halaqaId.orEmpty())
+                .put("category", snapshot.student.categoryId.orEmpty()).put("track", snapshot.student.track)
+                .put("completed", phase?.completedPages ?: snapshot.progress.completed)
+                .put("target", phase?.targetPages ?: plan.target))
+        }
+        cache.put(owner, LAST_GOOD_PLAN_MONTH, JSONObject().put("scope", scope)
+            .put("month", today.withDayOfMonth(1).toString()).put("day", today.toString()).put("items", items).toString())
+    }
+
     /** No network and no rollover RPC. A null result means the local evidence is incomplete. */
     fun cachedPlanSnapshots(today: LocalDate = LocalDate.now()): List<PlanSnapshot>? = synchronized(localPlanCalculationLock) {
         val owner = currentUserId() ?: return@synchronized null
@@ -2752,8 +2818,9 @@ class HalaqatiRepository(
                                 phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         )
-                        add(snapshot)
-                        nextMemo[memoId] = PlanMemoValue(memoKey, snapshot)
+                        val qualified = snapshot.copy(evidenceState = if (online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete)
+                        add(qualified)
+                        nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                         if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
                             .onSuccess { diskMemoWrites[diskKey] = it }
                     }
@@ -2774,6 +2841,11 @@ class HalaqatiRepository(
             planSnapshotMemoryDate = today
             if (owner != null && currentUserId() == owner) runCatching {
                 cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
+                // Independent of the day/hash-bound PlanSnapshotCodec. Never save a daily duty here.
+                if (local != null || listOf(CACHE_STUDENTS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
+                        CACHE_PLAN_EVENTS, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE).all { cache.savedAt(owner, it) != null }) {
+                    saveLastKnownPlanProgress(owner, today, result)
+                }
             }
         }
         return result
@@ -2938,7 +3010,7 @@ class HalaqatiRepository(
         // Never compute/persist a zero-progress plan from unavailable evidence.
         // Other historical callers retain their existing best-effort behavior.
         if (requireCompleteEvidence && arr == null) {
-            error("بيانات التسميع المحلية غير مكتملة؛ لا يمكن تحديد الإنجاز حتى تستعاد الأدلة")
+            throw IncompletePlanEvidenceException()
         }
         return PerfLog.time("recitations: decode and local overlay") {
         val sessionsById = owner?.let { cachedSessions(it, maxAge = null) }.orEmpty().associateBy { it.id }
@@ -8100,6 +8172,7 @@ class HalaqatiRepository(
                     synchronized(mobileDeltaLocks.getOrPut(dataset) { Any() }) { cache.clearDeltaCursor(owner, dataset) }
                 }
                 cache.invalidate(owner, PlanSnapshotCodec.PREFIX)
+                cache.invalidate(owner, LAST_GOOD_PLAN_MONTH)
                 cache.invalidate(owner, LocalCache.PLAN_ACK_PREFIX)
                 cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
                 cache.invalidate(owner, CACHE_PLAN_RECITATIONS_RANGE)
