@@ -1134,6 +1134,7 @@ class HalaqatiRepository(
         val lock = mobileDeltaLocks.getOrPut(dataset) { Any() }
         return synchronized(lock) {
             check(currentUserId() == owner) { "Sync account changed" }
+            val receipts = if (dataset == "plan_recitations") cache.planAckEntries(owner) else emptyList()
             val v2 = PerfLog.time("delta v2: $dataset") { readDeltaV2(owner, dataset, from, to, v2FirstPage) }
             val merged = if (v2 != null) {
                 check(currentUserId() == owner) { "Sync account changed" }
@@ -1159,7 +1160,13 @@ class HalaqatiRepository(
                             removed.mapNotNull { oldById[it]?.value }).mapNotNull { it.optString("session_id").takeIf(String::isNotBlank) }.toSet()
                     }
                 } else emptySet()
-                cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot)
+                offlineDb.runInTransaction(Runnable {
+                    cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot)
+                    if (dataset == "plan_recitations" && from != null && to != null) {
+                        publishAcknowledgedEvidence(owner, from, to, v2.rows, receipts, v2.snapshot,
+                            v2.upserts.map { it.id }.toSet() + v2.deletes)
+                    }
+                })
                 markSessionRecitationsStale(owner, affectedSessions)
                 v2.rows
             } else {
@@ -1186,7 +1193,13 @@ class HalaqatiRepository(
                 val deleted = response.getJSONArray("deletes")
                 val removed = (0 until deleted.length()).map { deleted.getString(it) }.toSet()
                 if (changed.isNotEmpty() || removed.isNotEmpty()) {
-                    cache.commitDeltaEntries(owner, dataset, changed, removed)
+                    offlineDb.runInTransaction(Runnable {
+                        cache.commitDeltaEntries(owner, dataset, changed, removed)
+                        if (dataset == "plan_recitations" && from != null && to != null) {
+                            publishAcknowledgedEvidence(owner, from, to, rows, receipts, false,
+                                changed.map { it.id }.toSet() + removed)
+                        }
+                    })
                     if (dataset == "plan_recitations") {
                         val affectedIds = changed.map { it.id }.toSet() + removed
                         markSessionRecitationsStale(owner, (changed + base.filter { it.id in affectedIds })
@@ -1206,6 +1219,27 @@ class HalaqatiRepository(
                 else -> merged.sortedByDescending { it.value.optString("created_at") }
             }
             JSONArray().apply { sorted.forEach { put(it.value) } }
+        }
+    }
+
+    /**
+     * The raw rows, verified range and receipt retirement share the same transaction.
+     * A receipt read before the request is never removed by an older/in-flight response.
+     */
+    private fun publishAcknowledgedEvidence(owner: String, from: String, to: String,
+        rows: List<VersionedRow<JSONObject>>, receipts: List<CacheEntryEntity>, snapshot: Boolean, changedIds: Set<String>) {
+        check(currentUserId() == owner) { "Sync account changed" }
+        val projection = JSONArray().apply { rows.sortedBy { it.value.optString("created_at") }.forEach { put(it.value) } }
+        if (cache.storeEvidenceWindow(owner, CACHE_PLAN_RECITATIONS, projection.toString(), CACHE_PLAN_RECITATIONS_RANGE, "$from|$to")) invalidatePlanSnapshotMemory()
+        val byId = rows.associateBy { it.id }
+        for (entry in receipts) {
+            val ack = JSONObject(entry.jsonValue)
+            val id = ack.optString("id")
+            val date = ack.optString("date")
+            if (date.isBlank() || date !in from..to) continue
+            // A post-ack snapshot or changed row is authoritative. An unchanged cursor
+            // may still predate a successful local write, so do not discard that receipt.
+            if (snapshot || id in changedIds || (ack.optBoolean("deleted") && id !in byId)) cache.retirePlanAck(entry)
         }
     }
 
@@ -2433,7 +2467,11 @@ class HalaqatiRepository(
         }
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
         val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
-        val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let(::JSONArray) ?: return null
+        val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: enginePlans.takeIf { it.isNotEmpty() }?.let { plans ->
+                cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
+                    plans.minOf { it.startDate }.minusMonths(6).toString(), maxOf(today, plans.maxOf { it.endDate }).toString())
+            } ?: return null
         val events = cachedPlanEvents(owner) ?: return null
         val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
         val halaqas = cache.get(owner, "table:halaqas:${query.hashCode()}")?.let(::JSONArray) ?: return null
@@ -2843,6 +2881,7 @@ class HalaqatiRepository(
         if (cachedOnlyRows == null && !forceRefresh && owner != null && evidenceCovers(owner, from, to)) {
             arr = PerfLog.time("recitations: disk and JSON") {
                 cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD, from, to)
             }
         }
         val planRecCols = "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
@@ -2949,8 +2988,23 @@ class HalaqatiRepository(
             val rec = toEngine(row) ?: continue
             if (rec.id.isNotBlank() && rec.date.toString() >= from && rec.date.toString() <= to) byId[rec.id] = rec
         }
-        // Overlay local outbox mutations so Smart Plans rebuild from the same history the
-        // teacher currently sees, even before the server round-trip succeeds.
+        // A confirmed upload remains a durable local receipt until a later verified
+        // delta acknowledges that exact row (or replaces it with newer server evidence).
+        owner?.let { account ->
+            cache.planAckEntries(account).forEach { entry ->
+                val ack = JSONObject(entry.jsonValue)
+                val id = ack.optString("id")
+                if (ack.optBoolean("deleted")) byId.remove(id)
+                else {
+                    val row = ack.optJSONObject("row") ?: return@forEach
+                    val rec = toEngine(row, ack.optString("date").takeIf { it.isNotBlank() })
+                        ?: return@forEach
+                    if (rec.date.toString() in from..to) byId[rec.id] = rec
+                    else byId.remove(id)
+                }
+            }
+        }
+        // Pending/conflicting local edits take precedence over the acknowledged base.
         queueSnapshot(1500).forEach { item ->
             val dedupe = item.dedupe.orEmpty()
             if (dedupe.startsWith("recitation-delete:")) {
@@ -4876,7 +4930,7 @@ class HalaqatiRepository(
         // only in the outbox), until a manual refresh.
         if (method.equals("DELETE", ignoreCase = true) && entityTable != "sessions" &&
             path.substringAfter("/rest/v1/").substringBefore('?') in SESSION_DERIVED_TABLES
-        ) invalidateSessionDerivedCaches()
+        ) invalidateSessionDerivedCaches(dropPlanRecitations = false)
         signalLocalMutation()
         // WorkManager is the durable fallback. While the app is open and Android has already
         // validated the network, also kick the lightweight Outbox flusher immediately instead of
@@ -6729,32 +6783,36 @@ class HalaqatiRepository(
                 enriched.put("sessions", JSONObject().put("session_date", date))
             }
         }
-        val current = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-        val merged = JSONArray()
-        var replaced = false
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") == id) {
-                merged.put(enriched)
-                replaced = true
-            } else merged.put(existing)
+        cache.update(owner, CACHE_PLAN_RECITATIONS) { raw ->
+            // The outbox holds new evidence even when there is no complete local window.
+            // Never create a partial projection that inherits an old coverage marker.
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val merged = JSONArray()
+            var replaced = false
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") == id) {
+                    merged.put(enriched)
+                    replaced = true
+                } else merged.put(existing)
+            }
+            if (!replaced) merged.put(enriched)
+            merged.toString()
         }
-        if (!replaced) merged.put(enriched)
-        cache.put(owner, CACHE_PLAN_RECITATIONS, merged.toString())
     }
 
     private fun removePlanRecitationCacheRow(recitationId: String) {
         val owner = currentUserId() ?: return
         if (recitationId.isBlank()) return
-        val current = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return
-        val remaining = JSONArray()
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") != recitationId) remaining.put(existing)
+        cache.update(owner, CACHE_PLAN_RECITATIONS) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val remaining = JSONArray()
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") != recitationId) remaining.put(existing)
+            }
+            remaining.toString()
         }
-        cache.put(owner, CACHE_PLAN_RECITATIONS, remaining.toString())
     }
 
     private fun invalidatePlanSnapshotMemory() {
@@ -6860,7 +6918,8 @@ class HalaqatiRepository(
             } ?: error("تعذر قراءة حالة الجلسة")
             val updated = SessionRow.from(obj)
             cacheSession(updated)
-            invalidateSessionDerivedCaches()
+            invalidateSessionDerivedCaches(dropPlanRecitations = false)
+            scheduleMobileCoreRefresh()
             return updated
         }
         val activity = runCatching { JSONObject(session.activityDataJson) }.getOrElse { JSONObject() }
@@ -6880,7 +6939,7 @@ class HalaqatiRepository(
             JSONObject().put("status", status).put("activity_data", activity),
             dedupe = "session-archive:${session.id}",
         )
-        invalidateSessionDerivedCaches()
+        invalidateSessionDerivedCaches(dropPlanRecitations = false)
         return session.copy(status = status, archived = archived, activityDataJson = activity.toString()).also(::cacheSession)
     }
 
@@ -7712,6 +7771,7 @@ class HalaqatiRepository(
                 SyncErrorRules.sanitizeSmartPlan(parsed) { studentTrackOf(it) }.toString()
             } else item.body
             try {
+                var recitationAck: JSONObject? = null
                 // RC24.4: a queued session DELETE must never wipe recitation/attendance that another
                 // device already uploaded. Daily session ids are deterministic, so two phones share one id.
                 val sessionDeleteId = if (item.method == "DELETE" && item.entityTable == "sessions")
@@ -7764,10 +7824,29 @@ class HalaqatiRepository(
                         .put("id", "$student:$metric").put("session_id", sid).put("student_id", student)
                         .put("metric", metric).put("score", actual))
                 } else {
-                    val expectedId = MutationAcknowledgementRules.expectedPatchId(item.method,item.path)
-                    val response = withAuthRetry { api.raw(item.method, item.path, body, confirmRow = expectedId != null) }
+                    val isRecitation = item.entityTable == "recitation_entries" &&
+                        item.path.substringBefore('?') == "/rest/v1/recitation_entries"
+                    val recitationId = if (isRecitation) parsed?.optString("id")?.takeIf { it.isNotBlank() }
+                        ?: Regex("(?:[?&])id=eq\\.([^&]+)").find(item.path)?.groupValues?.getOrNull(1) else null
+                    val expectedId = recitationId ?: MutationAcknowledgementRules.expectedPatchId(item.method,item.path)
+                    // Return only one authoritative recitation, never a full history pull.
+                    val writePath = if (recitationId != null && item.method != "DELETE") item.path +
+                        (if ('?' in item.path) "&" else "?") + "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,selection_data,created_at"
+                        else item.path
+                    val response = withAuthRetry { api.raw(item.method, writePath, body, confirmRow = expectedId != null) }
                     if (expectedId != null && !MutationAcknowledgementRules.confirmed(expectedId,response)) {
                         throw SupabaseException("لم يؤكد الخادم تعديل السجل؛ بقيت العملية محفوظة للمراجعة", status = 403, sqlState = "42501")
+                    }
+                    if (recitationId != null) {
+                        val row = JSONArray(response).getJSONObject(0)
+                        val prior = cache.get(owner, "mobile-delta:v1:plan_recitations:row:$recitationId")
+                            ?.let { runCatching { MobileDeltaJson.row(JSONObject(it)).value }.getOrNull() }
+                        val sid = row.optString("session_id").takeIf { it.isNotBlank() } ?: prior?.optString("session_id")
+                            ?: parsed?.optString("session_id").orEmpty()
+                        val date = cachedSessions(owner, maxAge = null, includeArchived = true).orEmpty().firstOrNull { it.id == sid }?.date
+                            ?: prior?.optJSONObject("sessions")?.optString("session_date").orEmpty()
+                        recitationAck = JSONObject().put("id", recitationId).put("deleted", item.method == "DELETE")
+                            .put("date", date).put("session_id", sid).put("row", row)
                     }
                 }
                 if (item.entityTable == "students" && !item.entityId.isNullOrBlank()) {
@@ -7776,7 +7855,13 @@ class HalaqatiRepository(
                     else if (item.method == "DELETE") offlineDb.students().deleteClean(owner, item.entityId)
                     cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
                 }
-                queue.done(item.id, owner)
+                // Commit the acknowledgement and outbox retirement in a single Room transaction.
+                offlineDb.runInTransaction(Runnable {
+                    check(currentUserId() == owner) { "Sync account changed" }
+                    recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
+                    queue.done(item.id, owner)
+                })
+                if (recitationAck != null) invalidatePlanSnapshotMemory()
                 signalLocalMutation()
                 pushed += 1
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -8002,6 +8087,10 @@ class HalaqatiRepository(
                     synchronized(mobileDeltaLocks.getOrPut(dataset) { Any() }) { cache.clearDeltaCursor(owner, dataset) }
                 }
                 cache.invalidate(owner, PlanSnapshotCodec.PREFIX)
+                cache.invalidate(owner, LocalCache.PLAN_ACK_PREFIX)
+                cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+                cache.invalidate(owner, CACHE_PLAN_RECITATIONS_RANGE)
+                cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
                 cache.invalidate(owner, "mushaf:followup:")
                 cache.invalidate(owner, CACHE_SESSION_RECITATIONS_PREFIX)
                 _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to setOf("*")
