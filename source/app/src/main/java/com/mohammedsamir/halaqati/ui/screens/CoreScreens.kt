@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.PlanSnapshot
+import com.mohammedsamir.halaqati.data.PlanMonthlyLastKnown
 import com.mohammedsamir.halaqati.data.SafetyScoring
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
 import com.mohammedsamir.halaqati.data.StudentEnrollmentRules
@@ -2314,7 +2315,8 @@ private fun SessionRosterScreen(
     var bulkEducationScore by remember(session.id) { mutableStateOf<Int?>(null) }
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
-    var planSnapshotsByStudent by remember { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
+    var planSnapshotsByStudent by remember(session.id) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
+    var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var blockedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var track by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("all") }
@@ -2518,7 +2520,8 @@ private fun SessionRosterScreen(
                         AppGraph.repo.planSnapshots(sessionDay, forceRefresh = false)
                             .filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
                     }
-                }.onSuccess { planSnapshotsByStudent = it }
+                }.onSuccess { planSnapshotsByStudent = it; planEvidenceUnavailable = false }
+                    .onFailure { planSnapshotsByStudent = emptyMap(); planEvidenceUnavailable = true }
             }
         }
         launch { refreshRosterInBackground() }
@@ -2924,6 +2927,7 @@ private fun SessionRosterScreen(
                                     }
                                 }
 
+                                if (!isProgramSession && planEvidenceUnavailable) StateNotice("المقرر الحالي غير متاح: أدلة التسميع غير مكتملة", "info")
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
@@ -4156,7 +4160,8 @@ private fun QuickCounter(label: String, value: Int, minus: () -> Unit, plus: () 
 fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val scope = rememberCoroutineScope()
     val canManage = profile.role !in setOf(UserRole.GUARDIAN, UserRole.STUDENT)
-    var rows by remember { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
+    var rows by remember(profile.id) { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
+    var lastGood by remember(profile.id) { mutableStateOf<List<PlanMonthlyLastKnown>>(emptyList()) }
     var allPlans by remember { mutableStateOf<List<PlanRow>>(emptyList()) }
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
     var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -4204,6 +4209,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 val allowed = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = force).map { it.id }.toSet() }
                 loadedSnapshots.filter { it.student.id in allowed }
             } else loadedSnapshots
+            lastGood = emptyList()
             if (canManage) {
                 // planSnapshots already attempted the base refresh above. Reuse its stored inputs, including a valid empty plan list.
                 allPlans = withContext(Dispatchers.IO) { AppGraph.repo.cachedPlans(profile.id) ?: AppGraph.repo.plans() }
@@ -4244,7 +4250,11 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = e.message ?: "تعذر تحميل تقدم الخطط"
+            rows = emptyList()
+            details = null
+            planRecitation = null
+            lastGood = if (canManage) com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.lastKnownPlanProgress() } }.getOrDefault(emptyList()) else emptyList()
+            message = "بيانات الخطط غير مكتملة؛ المقرر الحالي غير مؤكد. حدّث عند توفر الاتصال."
             messageKind = "error"
         } finally {
             loading = false
@@ -4396,7 +4406,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
 
         message?.let { StateNotice(it, kind = messageKind, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         if (loading && rows.isEmpty()) LoadingSkeleton(rows = 3, modifier = Modifier.padding(12.dp))
-        if (!loading && filtered.isEmpty()) EmptyState("لا توجد خطط فعالة مطابقة")
+        if (!loading && filtered.isEmpty() && lastGood.isEmpty() && messageKind != "error") EmptyState("لا توجد خطط فعالة مطابقة")
 
         PullToRefreshBox(
             isRefreshing = refreshingPlans,
@@ -4409,6 +4419,18 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            items(lastGood.filter { p -> (planScope.selectedId == null || p.halaqaId == planScope.selectedId) &&
+                (query.isBlank() || SessionWorkflowRules.matchesSearch(p.studentName, query) || SessionWorkflowRules.matchesSearch(p.planTitle, query)) },
+                key = { "last-good:${it.studentId}:${it.planId}" }) { p ->
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(p.studentName, fontWeight = FontWeight.Bold)
+                        Text(p.planTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text("آخر إنجاز شهري محفوظ: ${plainNumber(p.completed)} / ${plainNumber(p.target)} ص")
+                        Text("بتاريخ ${p.observedOn} · المقرر الحالي غير متاح", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
             val planGroupsByHalaqa: List<Pair<String?, List<PlanSnapshot>>> = if (canManage && planScope.selectedId == null && planHalaqaChoices.size > 1) {
                 val halaqaNames = planHalaqaChoices.toMap()
                 filtered.groupBy { it.student.halaqaId ?: it.plan.halaqaId }.entries
