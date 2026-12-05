@@ -53,6 +53,15 @@ create table competition_v2_private.participants(
  primary key(contest_id,student_key)
 );
 create index on competition_v2_private.participants(student_id);
+
+create table competition_v2_private.participant_scope_snapshots(
+ contest_id uuid not null,student_key uuid not null,halaqa_key uuid not null,halaqa_name text not null,center_name text not null,primary_at_join boolean not null,
+ primary key(contest_id,student_key,halaqa_key),
+ foreign key(contest_id,student_key) references competition_v2_private.participants(contest_id,student_key) on delete cascade,
+ foreign key(contest_id,halaqa_key) references competition_v2_private.scopes(contest_id,halaqa_key) on delete cascade
+);
+alter table competition_v2_private.participant_scope_snapshots enable row level security;
+
 create table competition_v2_private.receipts(
  actor_key uuid not null, op_id uuid not null, payload jsonb not null, response jsonb not null,
  primary key(actor_key,op_id)
@@ -97,6 +106,29 @@ language sql stable security definer set search_path='' as $$
  select s.id from public.students s where s.status='active' and s.withdrawn_at is null
  and (s.halaqa_id=any(p_scopes) or exists(select 1 from public.student_halaqa_memberships m where m.student_id=s.id and m.halaqa_id=any(p_scopes) and m.status='active' and m.ended_at is null))
 $$;
+
+create function competition_v2_private.capture_participant_scopes(p_contest uuid,p_student uuid default null) returns void
+language sql set search_path='' as $$
+ insert into competition_v2_private.participant_scope_snapshots
+ select p.contest_id,p.student_key,sc.halaqa_key,sc.name_snapshot,coalesce(ce.name,sc.name_snapshot),coalesce(st.halaqa_id=h.id,false)
+ from competition_v2_private.participants p join public.students st on st.id=p.student_id
+ join competition_v2_private.scopes sc on sc.contest_id=p.contest_id
+ join public.halaqas h on h.id=sc.halaqa_id left join public.centers ce on ce.id=h.center_id
+ where p.contest_id=p_contest and (p_student is null or p.student_key=p_student)
+ and st.status='active' and st.withdrawn_at is null
+ and (st.halaqa_id=h.id or exists(select 1 from public.student_halaqa_memberships m where m.student_id=st.id and m.halaqa_id=h.id and m.status='active' and m.ended_at is null))
+ on conflict do nothing
+$$;
+create function competition_v2_private.capture_participant_scope_insert() returns trigger
+language plpgsql set search_path='' as $$
+begin
+ perform competition_v2_private.capture_participant_scopes(new.contest_id,new.student_key);
+ return new;
+end $$;
+create trigger capture_participant_scope_insert after insert on competition_v2_private.participants
+ for each row execute function competition_v2_private.capture_participant_scope_insert();
+revoke all on function competition_v2_private.capture_participant_scopes(uuid,uuid),competition_v2_private.capture_participant_scope_insert() from public,anon,authenticated;
+
 create function competition_v2_private.replay(p_op uuid,p_payload jsonb) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare saved competition_v2_private.receipts%rowtype;
@@ -225,6 +257,8 @@ begin
    if exists(select 1 from competition_v2_private.participants s where s.contest_id=c.id and (s.student_id is null or not(s.student_id=any(live_students)))) then
      raise exception using errcode='42501',message='Participant eligibility changed';
    end if;
+   delete from competition_v2_private.participant_scope_snapshots where contest_id=c.id;
+   perform competition_v2_private.capture_participant_scopes(c.id,null);
    update competition_v2_private.rules set frozen_at=now() where contest_id=c.id and version=1;
    update competition_v2_private.contests set approval_status='approved',run_status=case when today=rules.starts_on then 'active' else 'upcoming' end,
    decided_by=auth.uid(),decided_at=now() where id=c.id returning * into c;
