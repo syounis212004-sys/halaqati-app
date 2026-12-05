@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/halaqati-v29139-sync-safety.yml'
       - 'source/migration/tests/v29139_delta_concurrency.sql'
+      - 'source/scripts/kotlin-selftest/competition-v2/**'
       - 'source/migration/tests/v29135_scoped_delta.sql'
       - 'source/migration/tests/v29134_mobile_delta.sql'
       - 'source/migration/manual/v29135_scoped_delta.sql'
@@ -41,3 +42,20 @@ jobs:
           docker cp "$RUNNER_TEMP/delta-fixture" "$name:/fixture"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29135_scoped_delta.sql
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_delta_concurrency.sql
+
+  competition-score-candidate:
+    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and run standalone competition scoring fixtures
+        shell: bash
+        working-directory: source/scripts/kotlin-selftest/competition-v2
+        run: |
+          set -euo pipefail
+          kotlinc -version
+          kotlinc PrayerCompetitionRules.kt PrayerCompetitionRulesSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-score.jar"
+          java -jar "$RUNNER_TEMP/prayer-score.jar" prayer_scores.tsv

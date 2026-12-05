@@ -1,7 +1,7 @@
 name: Refresh development Graphify index
 on:
   push:
-    branches: [fix/v12-phase-one-ui]
+    branches: [fix/v12-phase-one-ui, feature/competitions-engine-v29139]
     paths:
       - 'source/**'
       - 'docs/**'
@@ -13,12 +13,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: graphify-refresh-development
+  group: graphify-refresh-development-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   refresh:
-    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/fix/v12-phase-one-ui'
+    if: github.repository == 'syounis212004-sys/halaqati-app' && (github.ref == 'refs/heads/fix/v12-phase-one-ui' || github.ref == 'refs/heads/feature/competitions-engine-v29139')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -46,7 +46,11 @@ jobs:
       - name: Commit only reviewed portable index files
         run: |
           set -euo pipefail
-          target=refs/heads/fix/v12-phase-one-ui
+          target="$GITHUB_REF"
+          case "$target" in
+            refs/heads/fix/v12-phase-one-ui|refs/heads/feature/competitions-engine-v29139) ;;
+            *) echo "Ref is not an allowed development branch"; exit 1 ;;
+          esac
           remote_sha="$(git ls-remote origin "$target" | cut -f1)"
           if [ "$remote_sha" != "$GITHUB_SHA" ]; then
             echo "Branch advanced; newer run owns the refresh."
