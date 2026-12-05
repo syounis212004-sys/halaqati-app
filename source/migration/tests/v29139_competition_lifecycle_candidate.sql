@@ -107,19 +107,21 @@ grant execute on function public.contest_v2_participation(uuid,uuid,uuid[],text,
 
 
 -- Private delta journal candidate; initial sync must still read a permission-scoped snapshot.
--- The journal carries keys, never prayer payloads. No public RPC is provided at this layer.
+-- Only keys and transaction visibility are recorded. No public RPC is provided at this layer.
 create table competition_v2_private.change_journal(
  id bigint generated always as identity primary key,
  txid xid8 not null default pg_current_xact_id(),
- change_kind text not null check(change_kind in ('fact','override','suspension')),
+ change_kind text not null check(change_kind in ('fact','override','suspension','scope_reset')),
  contest_id uuid,
  student_key uuid,
- day date not null,
- prayer text not null check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
+ day date,
+ prayer text check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
  operation text not null check(operation in ('INSERT','UPDATE','DELETE')),
- check((change_kind='fact' and contest_id is null and student_key is not null)
+ check((change_kind='scope_reset' and contest_id is not null and student_key is null and day is null and prayer is null)
+ or (day is not null and prayer is not null and (
+ (change_kind='fact' and contest_id is null and student_key is not null)
  or (change_kind='override' and contest_id is not null and student_key is not null)
- or (change_kind='suspension' and contest_id is not null and student_key is null))
+ or (change_kind='suspension' and contest_id is not null and student_key is null))))
 );
 create index on competition_v2_private.change_journal(txid,id);
 alter table competition_v2_private.change_journal enable row level security;
@@ -128,28 +130,65 @@ revoke all on sequence competition_v2_private.change_journal_id_seq from public,
 
 create function competition_v2_private.log_prayer_change() returns trigger
 language plpgsql set search_path='' as $$
+declare k text; before_key jsonb; after_key jsonb;
 begin
- if tg_op='UPDATE' then
-  if new is not distinct from old then return null; end if;
-  if (old.student_key,old.day,old.prayer) is distinct from (new.student_key,new.day,new.prayer) then
-   insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
-   values('fact',old.student_key,old.day,old.prayer,'DELETE');
-  end if;
+ k:=case tg_table_name when 'prayer_facts' then 'fact' when 'prayer_overrides' then 'override' when 'suspended_prayers' then 'suspension' end;
+ if k is null then raise exception 'Unexpected competition journal source'; end if;
+ if tg_op<>'INSERT' then
+  before_key:=jsonb_build_array(to_jsonb(old)->>'contest_id',to_jsonb(old)->>'student_key',old.day,old.prayer);
  end if;
- if tg_op='DELETE' then
-  insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
-  values('fact',old.student_key,old.day,old.prayer,'DELETE');
- else
-  insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
-  values('fact',new.student_key,new.day,new.prayer,tg_op);
+ if tg_op<>'DELETE' then
+  after_key:=jsonb_build_array(to_jsonb(new)->>'contest_id',to_jsonb(new)->>'student_key',new.day,new.prayer);
+ end if;
+ if tg_op='UPDATE' and new is not distinct from old then return null; end if;
+ if tg_op='DELETE' or (tg_op='UPDATE' and before_key is distinct from after_key) then
+  insert into competition_v2_private.change_journal(change_kind,contest_id,student_key,day,prayer,operation)
+  values(k,(before_key->>0)::uuid,(before_key->>1)::uuid,(before_key->>2)::date,before_key->>3,'DELETE');
+ end if;
+ if tg_op<>'DELETE' then
+  insert into competition_v2_private.change_journal(change_kind,contest_id,student_key,day,prayer,operation)
+  values(k,(after_key->>0)::uuid,(after_key->>1)::uuid,(after_key->>2)::date,after_key->>3,
+   case when tg_op='UPDATE' and before_key is distinct from after_key then 'INSERT' else tg_op end);
  end if;
  return null;
 end $$;
 create trigger competition_v2_fact_journal after insert or update or delete on competition_v2_private.prayer_facts
 for each row execute function competition_v2_private.log_prayer_change();
+create trigger competition_v2_override_journal after insert or update or delete on competition_v2_private.prayer_overrides
+for each row execute function competition_v2_private.log_prayer_change();
+create trigger competition_v2_suspension_journal after insert or update or delete on competition_v2_private.suspended_prayers
+for each row execute function competition_v2_private.log_prayer_change();
+
+-- A scope change invalidates that contest's cached window, not other product datasets.
+-- Current permissions in external tables must still be revalidated by the eventual RPC.
+create function competition_v2_private.log_scope_change() returns trigger
+language plpgsql set search_path='' as $$
+declare old_c uuid; new_c uuid; old_row jsonb; new_row jsonb; id_field text;
+begin
+ id_field:=case when tg_table_name='contests' then 'id' else 'contest_id' end;
+ if tg_op<>'INSERT' then old_row:=to_jsonb(old);old_c:=(old_row->>id_field)::uuid; end if;
+ if tg_op<>'DELETE' then new_row:=to_jsonb(new);new_c:=(new_row->>id_field)::uuid; end if;
+ if tg_op='UPDATE' then
+  if old_row is not distinct from new_row then return null; end if;
+  if tg_table_name='contests' and old_c is not distinct from new_c
+  and (old_row->'approval_status',old_row->'run_status',old_row->'result_version') is not distinct from
+      (new_row->'approval_status',new_row->'run_status',new_row->'result_version') then return null; end if;
+ end if;
+ if old_c is not null and old_c is distinct from new_c then
+  insert into competition_v2_private.change_journal(change_kind,contest_id,operation) values('scope_reset',old_c,'DELETE');
+ end if;
+ if new_c is not null then
+  insert into competition_v2_private.change_journal(change_kind,contest_id,operation) values('scope_reset',new_c,tg_op);
+ end if;
+ return null;
+end $$;
+do $$ declare t text; begin
+ foreach t in array array['contests','rules','scopes','participants','recorders'] loop
+  execute format('create trigger competition_v2_scope_journal after insert or update or delete on competition_v2_private.%I for each row execute function competition_v2_private.log_scope_change()',t);
+ end loop;
+end $$;
 
 -- XID visibility, not allocation order, determines the next window.
--- An earlier allocated transaction can commit after a later one.
 create function competition_v2_private.changes_between(p_old pg_snapshot,p_new pg_snapshot)
 returns table(change_kind text,contest_id uuid,student_key uuid,day date,prayer text,operation text)
 language sql stable set search_path='' as $$
@@ -159,5 +198,5 @@ language sql stable set search_path='' as $$
  and not pg_visible_in_snapshot(j.txid,p_old) and pg_visible_in_snapshot(j.txid,p_new)
  order by j.id
 $$;
-revoke all on function competition_v2_private.log_prayer_change(),competition_v2_private.changes_between(pg_snapshot,pg_snapshot)
-from public,anon,authenticated;
+revoke all on function competition_v2_private.log_prayer_change(),competition_v2_private.log_scope_change(),
+competition_v2_private.changes_between(pg_snapshot,pg_snapshot) from public,anon,authenticated;
