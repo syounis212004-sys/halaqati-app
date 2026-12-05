@@ -894,7 +894,7 @@ jobs:
 
   signed:
     needs: [report, room-delta, exact-installer]
-    if: github.ref == 'refs/heads/feature/competitions-engine-v29140'
+    if: github.ref == 'refs/heads/feature/competitions-engine-v29139'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
