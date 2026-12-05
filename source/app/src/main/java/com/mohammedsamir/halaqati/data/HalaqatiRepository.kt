@@ -4189,41 +4189,87 @@ class HalaqatiRepository(
         return op
     }
 
-    private fun flushContestV2Record(owner: String, item: OfflineQueue.Item): Boolean {
-        val body = JSONObject(requireNotNull(item.body))
-        val dataset = PrayerCompetitionSync.dataset(body.getString("p_contest"), body.getString("p_day"))
-        val ack = try {
-            rpcObject(withAuthRetry { api.rpc("contest_v2_record", body) })
-        } catch (e: SupabaseException) {
-            if (e.status == 403 || e.sqlState == "42501") {
-                synchronized(competitionSyncLock) {
-                    requireContestOwner(owner)
-                    offlineDb.runInTransaction(Runnable { purgeContestV2Day(owner, dataset) })
+    private fun flushContestV2Records(owner: String, items: List<OfflineQueue.Item>): Int {
+        require(items.size in 1..100)
+        val bodies = items.map { JSONObject(requireNotNull(it.body)) }
+        val contest = bodies.first().getString("p_contest")
+        check(bodies.all { it.getString("p_contest") == contest })
+        val results = if (items.size == 1) {
+            try {
+                listOf(rpcObject(withAuthRetry { api.rpc("contest_v2_record", bodies.single()) }))
+            } catch (e: SupabaseException) {
+                if (e.status == 403 || e.sqlState == "42501") {
+                    synchronized(competitionSyncLock) {
+                        requireContestOwner(owner)
+                        offlineDb.runInTransaction(Runnable {
+                            purgeContestV2Day(owner, PrayerCompetitionSync.dataset(contest, bodies.single().getString("p_day")))
+                        })
+                    }
                 }
+                throw e
             }
-            throw e
+        } else {
+            val payload = JSONArray()
+            bodies.forEach { body ->
+                payload.put(JSONObject().put("op_id", body.getString("p_op"))
+                    .put("student_id", body.getString("p_student")).put("day", body.getString("p_day"))
+                    .put("prayer", body.getString("p_prayer")).put("kind", body.getString("p_kind"))
+                    .put("status", body.getString("p_status")).put("mosque", body.get("p_mosque"))
+                    .put("expected_revision", body.getInt("p_expected")))
+            }
+            val response = try {
+                JSONArray(withAuthRetry { api.rpc("contest_v2_record_batch", JSONObject()
+                    .put("p_contest", contest).put("p_items", payload)) })
+            } catch (e: SupabaseException) {
+                if (e.status == 403 || e.sqlState == "42501") synchronized(competitionSyncLock) {
+                    requireContestOwner(owner)
+                    offlineDb.runInTransaction(Runnable {
+                        bodies.map { PrayerCompetitionSync.dataset(contest, it.getString("p_day")) }.distinct()
+                            .forEach { purgeContestV2Day(owner, it) }
+                    })
+                }
+                throw e
+            }
+            check(response.length() == items.size) { "لم يؤكد الخادم جميع عناصر الدفعة" }
+            (0 until response.length()).map { response.getJSONObject(it) }
         }
         requireContestOwner(owner)
-        val revision = ack.opt("revision")?.let { it as? Number }?.toInt()
-        val correctionId = ack.optString("correction_id").takeUnless { it.isBlank() || it == "null" }
-        val outcome = PrayerCompetitionSync.ack(ack.optString("status"), revision, correctionId, body.getInt("p_expected"))
+        var saved = 0
         synchronized(competitionSyncLock) {
             offlineDb.runInTransaction(Runnable {
                 requireContestOwner(owner)
-                when (outcome) {
-                    PrayerCompetitionSync.Ack.SAVED -> {
-                        val cell = body.getString("p_student") + ":" + body.getString("p_prayer")
-                        cache.put(owner, "contest-v2-ack:$dataset:$cell", ack.toString())
-                        queue.done(item.id, owner)
+                results.forEachIndexed { index, ack ->
+                    val item = items[index]
+                    val body = bodies[index]
+                    val dataset = PrayerCompetitionSync.dataset(contest, body.getString("p_day"))
+                    val revision = (ack.opt("revision") as? Number)?.toInt()
+                    val correctionId = ack.optString("correction_id").takeUnless { it.isBlank() || it == "null" }
+                    val outcome = PrayerCompetitionSync.ack(ack.optString("status"), revision, correctionId, body.getInt("p_expected"))
+                    when (outcome) {
+                        PrayerCompetitionSync.Ack.SAVED -> {
+                            val cell = body.getString("p_student") + ":" + body.getString("p_prayer")
+                            cache.put(owner, "contest-v2-ack:$dataset:$cell", ack.toString())
+                            queue.done(item.id, owner)
+                            saved++
+                        }
+                        PrayerCompetitionSync.Ack.REVIEW -> queue.markConflict(item.id, owner,
+                            "أرسل طلب التصحيح للخادم؛ ينتظر المراجعة", ack.toString())
+                        PrayerCompetitionSync.Ack.RETRY -> {
+                            val code = ack.optString("code")
+                            if (ack.optString("status") == "error" && code in setOf("42501", "22023", "22P02", "22007", "22008", "22003")) {
+                                if (code == "42501") purgeContestV2Day(owner, dataset)
+                                queue.markBlocked(item.id, owner, "رفض الخادم عنصر الرصد [$code]؛ بقي محفوظًا للمراجعة")
+                            } else {
+                                queue.fail(item.id, owner, "لم يؤكد الخادم حفظ عنصر الرصد")
+                                if (item.attempts >= 6) queue.markBlocked(item.id, owner, "تكرر رد غير مكتمل من الخادم")
+                            }
+                        }
                     }
-                    PrayerCompetitionSync.Ack.REVIEW -> queue.markConflict(item.id, owner,
-                        "أرسل طلب التصحيح للخادم؛ ينتظر المراجعة", ack.toString())
-                    PrayerCompetitionSync.Ack.RETRY -> error("لم يؤكد الخادم حفظ الرصد")
                 }
             })
         }
         competitionMutationEpoch.value += 1
-        return outcome == PrayerCompetitionSync.Ack.SAVED
+        return saved
     }
 
     fun contestsMine(force: Boolean = false): List<Contest> = storedRpcList("contest_my", force).map(Contest::fromJson)
@@ -8135,7 +8181,10 @@ class HalaqatiRepository(
         val blockedSnapshot = queue.snapshot(owner, 2000).filter { it.blocked }
         val failedPlanIds = blockedSnapshot.filter { it.entityTable == "smart_plans" }.mapNotNull { it.entityId }.toMutableSet()
         val failedPhaseIds = blockedSnapshot.filter { it.entityTable == "smart_plan_phases" }.mapNotNull { it.entityId }.toMutableSet()
-        for (item in queue.all(owner)) {
+        val queuePage = queue.all(owner)
+        val processedCompetition = hashSetOf<Long>()
+        for (item in queuePage) {
+            if (item.id in processedCompetition) continue
             if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
             val conflicted = try {
                 detectConflict(owner, item)
@@ -8163,7 +8212,13 @@ class HalaqatiRepository(
             } else item.body
             try {
                 if (item.path == PrayerCompetitionSync.RECORD_PATH) {
-                    if (flushContestV2Record(owner, item)) pushed += 1
+                    val contest = requireNotNull(parsed).getString("p_contest")
+                    val batch = queuePage.filter { candidate ->
+                        candidate.id !in processedCompetition && candidate.path == PrayerCompetitionSync.RECORD_PATH &&
+                            candidate.body?.let { runCatching { JSONObject(it).optString("p_contest") }.getOrNull() } == contest
+                    }.take(100)
+                    processedCompetition.addAll(batch.map { it.id })
+                    pushed += flushContestV2Records(owner, batch)
                     continue
                 }
                 var recitationAck: JSONObject? = null
