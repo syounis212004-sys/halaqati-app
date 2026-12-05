@@ -8,6 +8,7 @@ on:
       - 'source/migration/tests/v29139_prayer_score_*.sql'
       - 'source/migration/tests/v29139_competition_foundation_*.sql'
       - 'source/migration/tests/v29139_competition_recording_*.sql'
+      - 'source/migration/tests/v29139_competition_results_*.sql'
       - 'source/scripts/kotlin-selftest/competition-v2/**'
       - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetition*.kt'
       - 'source/scripts/kotlin-selftest/AccountRequestScopeSelfTest.kt'
@@ -50,6 +51,7 @@ jobs:
           cp source/scripts/kotlin-selftest/competition-v2/prayer_scores.tsv "$RUNNER_TEMP/delta-fixture/tests/"
           cp source/migration/tests/v29139_competition_foundation_*.sql "$RUNNER_TEMP/delta-fixture/tests/"
           cp source/migration/tests/v29139_competition_recording_*.sql "$RUNNER_TEMP/delta-fixture/tests/"
+          cp source/migration/tests/v29139_competition_results_*.sql "$RUNNER_TEMP/delta-fixture/tests/"
           cp source/migration/manual/{v29134_mobile_delta,v29135_scoped_delta}.sql "$RUNNER_TEMP/delta-fixture/manual/"
           docker cp "$RUNNER_TEMP/delta-fixture" "$name:/fixture"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29135_scoped_delta.sql
@@ -61,7 +63,7 @@ jobs:
           grep -F 'Prayer score mismatch: E01' "$RUNNER_TEMP/prayer-score-red.log"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_candidate.sql -f /fixture/tests/v29139_prayer_score_tests.sql
           docker exec "$name" createdb -U postgres competition_fixture
-          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_competition_foundation_fixture.sql -f /fixture/tests/v29139_competition_foundation_candidate.sql -f /fixture/tests/v29139_competition_foundation_tests.sql -f /fixture/tests/v29139_competition_recording_candidate.sql -f /fixture/tests/v29139_competition_recording_tests.sql
+          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_competition_foundation_fixture.sql -f /fixture/tests/v29139_competition_foundation_candidate.sql -f /fixture/tests/v29139_competition_foundation_tests.sql -f /fixture/tests/v29139_competition_recording_candidate.sql -f /fixture/tests/v29139_competition_recording_tests.sql -f /fixture/tests/v29139_competition_results_tests.sql
 
   competition-score-candidate:
     if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
