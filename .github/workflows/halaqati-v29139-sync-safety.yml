@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/halaqati-v29139-sync-safety.yml'
       - 'source/migration/tests/v29139_delta_concurrency.sql'
+      - 'source/migration/tests/v29139_prayer_score_*.sql'
       - 'source/scripts/kotlin-selftest/competition-v2/**'
       - 'source/scripts/kotlin-selftest/AccountRequestScopeSelfTest.kt'
       - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/AccountRequestScope.kt'
@@ -42,11 +43,17 @@ jobs:
           done
           docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d scoped_delta_fixture
           mkdir -p "$RUNNER_TEMP/delta-fixture/tests" "$RUNNER_TEMP/delta-fixture/manual"
-          cp source/migration/tests/{v29134_mobile_delta,v29135_scoped_delta,v29139_delta_concurrency}.sql "$RUNNER_TEMP/delta-fixture/tests/"
+          cp source/migration/tests/{v29134_mobile_delta,v29135_scoped_delta,v29139_delta_concurrency,v29139_prayer_score_candidate,v29139_prayer_score_tests,v29139_prayer_score_red}.sql "$RUNNER_TEMP/delta-fixture/tests/"
+          cp source/scripts/kotlin-selftest/competition-v2/prayer_scores.tsv "$RUNNER_TEMP/delta-fixture/tests/"
           cp source/migration/manual/{v29134_mobile_delta,v29135_scoped_delta}.sql "$RUNNER_TEMP/delta-fixture/manual/"
           docker cp "$RUNNER_TEMP/delta-fixture" "$name:/fixture"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29135_scoped_delta.sql
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_delta_concurrency.sql
+          if docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_red.sql -f /fixture/tests/v29139_prayer_score_tests.sql > "$RUNNER_TEMP/prayer-score-red.log" 2>&1; then
+            echo "RED fixture unexpectedly passed"; exit 1
+          fi
+          grep -F 'Prayer score mismatch: F01' "$RUNNER_TEMP/prayer-score-red.log"
+          docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_candidate.sql -f /fixture/tests/v29139_prayer_score_tests.sql
 
   competition-score-candidate:
     if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
