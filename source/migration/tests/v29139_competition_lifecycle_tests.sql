@@ -445,7 +445,7 @@ insert into public.student_guardians values ('40000000-0000-0000-0000-0000000000
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
 set role authenticated;
 do $$ declare c uuid:=current_setting('test.result_c')::uuid; s uuid:='40000000-0000-0000-0000-000000000002'; begin
- if public.contest_v2_certificate(c,s)->>'available' is distinct from 'true' then raise exception 'Own guardian cannot read issued certificate'; end if;
+ if public.contest_v2_certificate(c,s)->>'reason' is distinct from 'rank_hidden' then raise exception 'Rank opt-out leaked via certificate'; end if;
  begin
   perform public.contest_v2_issue_certificate(c,s,2);
   raise exception 'Guardian issued certificate';
@@ -458,6 +458,16 @@ do $$ begin
  if public.contest_v2_certificate(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'available' is distinct from 'false' then raise exception 'Foreign guardian saw certificate'; end if;
 end $$;
 reset role;
+
+-- Fixture-only policy variation to verify a guardian explicitly permitted to see the child's rank.
+update competition_v2_private.rules set show_rank_to_guardian=true where contest_id=current_setting('test.result_c')::uuid;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_certificate(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'available' is distinct from 'true' then raise exception 'Authorized guardian cannot read issued certificate'; end if;
+end $$;
+reset role;
+
 select 'competition certificate reuse, repeat issue, version guard and privacy passed' as result;
 
 -- Notification delivery candidates use the existing recipient/source-key constraint and generic copy.
