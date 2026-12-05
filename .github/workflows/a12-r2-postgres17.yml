@@ -1,0 +1,77 @@
+name: Halaqati A12 R2 | disposable PostgreSQL 17
+
+on:
+  push:
+    branches: [test/a12-r2-postgres17]
+    paths:
+      - 'source/migration/proposals/a12_r2_verification/**'
+      - '.github/workflows/a12-r2-postgres17.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a12-r2-isolated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-sql:
+    if: github.ref == 'refs/heads/test/a12-r2-postgres17'
+    name: PostgreSQL 17 / ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [security-and-delta, performance-rollback, definition-drift, dormant-b]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            source/migration/proposals/a12_r2_verification
+      - name: Isolated disposable database verification
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="a12-r2-fixture"
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=a12_fixture postgres:17.6
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d a12_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d a12_fixture
+          docker cp source/migration/proposals/a12_r2_verification "$name:/fixture"
+          sql() { docker exec "$name" psql -X -U postgres -d a12_fixture -v ON_ERROR_STOP=1 "$@"; }
+          sql -c 'SELECT version(), current_database();'
+          setup=(-f /fixture/00_schema_fixture.sql -f /fixture/01_seed_and_baseline.sql)
+          candidate=/fixture/Halaqati_Supabase_A12_R2_Reviewed_CANDIDATE.sql
+          if [[ "$SCENARIO" == definition-drift ]]; then
+            sql "${setup[@]}"
+            sql -c "ALTER FUNCTION public.can_view_profile(uuid) SET search_path = public, pg_catalog;"
+            if sql -f "$candidate" > drift.log 2>&1; then
+              echo "FAIL: altered baseline unexpectedly accepted" >&2; cat drift.log; exit 1
+            fi
+            cat drift.log
+            grep -F 'Definition drift: can_view_profile' drift.log
+            sql -c "DO \$test\$ BEGIN IF EXISTS(SELECT 1 FROM pg_constraint WHERE conname='a12_platform_owner_not_frozen') OR to_regprocedure('rc_internal.a12_mobile_dispatch_v2(jsonb)') IS NOT NULL THEN RAISE EXCEPTION 'Failed preflight left installed changes'; END IF; END \$test\$;"
+            echo 'PASS: definition drift blocked with no A12 schema changes'
+            exit 0
+          fi
+          args=("${setup[@]}" -f "$candidate" -f /fixture/02_test_a12.sql)
+          if [[ "$SCENARIO" == performance-rollback ]]; then
+            args+=(-f /fixture/03_performance_rollback.sql -f /fixture/04_test_rollback.sql)
+          fi
+          if [[ "$SCENARIO" == dormant-b ]]; then
+            args+=(-f /fixture/Halaqati_Supabase_B1_Scoped_Sync_Shadow_CANDIDATE.sql)
+            args+=(-f /fixture/Halaqati_02_B2_Completeness_DORMANT_CANDIDATE.sql -f /fixture/05_test_b2.sql -f /fixture/04_test_b1.sql)
+          fi
+          sql "${args[@]}"
+          if [[ "$SCENARIO" == dormant-b ]]; then
+            bash source/migration/proposals/a12_r2_verification/04b_test_b1_concurrency.sh "$name"
+          fi
+          echo "PASS: isolated scenario $SCENARIO"
