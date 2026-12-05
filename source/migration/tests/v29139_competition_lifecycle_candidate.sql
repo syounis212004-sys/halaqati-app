@@ -316,7 +316,7 @@ begin
  page_ids:=ids[1:p_limit];
  select coalesce(jsonb_agg(jsonb_build_object('id',q.student_key,'version',md5(q.payload::text),'row',q.payload) order by q.student_key),'[]'::jsonb)
  into rows_json
- from (select p.student_key,jsonb_build_object('student_id',p.student_key,'rows',jsonb_agg(p.row_data order by p.ord)) payload
+ from (select p.student_key,jsonb_build_object('id',p.student_key,'student_id',p.student_key,'rows',jsonb_agg(p.row_data order by p.ord)) payload
  from competition_v2_private.daily_projection(p_contest,p_day,page_ids) p group by p.student_key) q;
  if jsonb_array_length(rows_json)<>cardinality(page_ids) then return fallback; end if;
  token:=competition_v2_private.delta_seal(jsonb_build_object('protocol','contest_daily_1','owner',auth.uid(),'contest',p_contest,'day',p_day,
