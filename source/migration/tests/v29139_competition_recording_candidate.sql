@@ -366,11 +366,11 @@ language sql stable security definer set search_path='' as $$
  ) v
 $$;
 revoke all on function competition_v2_private.scoped_contest_list(uuid) from public,anon,authenticated;
-create or replace function public.contest_v2_list() returns jsonb language sql stable security definer set search_path='' as $
+create or replace function public.contest_v2_list() returns jsonb language sql stable security definer set search_path='' as $$
  select competition_v2_private.scoped_contest_list(null)
-$;
-create function public.contest_v2_get(p_contest uuid) returns jsonb language sql stable security definer set search_path='' as $
+$$;
+create function public.contest_v2_get(p_contest uuid) returns jsonb language sql stable security definer set search_path='' as $$
  select case when p_contest is null then '{}'::jsonb else coalesce(competition_v2_private.scoped_contest_list(p_contest)->0,'{}'::jsonb) end
-$;
+$$;
 revoke all on function public.contest_v2_list(),public.contest_v2_get(uuid) from public,anon,authenticated;
 grant execute on function public.contest_v2_list(),public.contest_v2_get(uuid) to authenticated;
