@@ -347,3 +347,45 @@ do $$ begin
 end $$;
 reset role;
 select 'competition delegated discovery and separate override authority passed' as result;
+
+
+-- Management read contracts: no global student picker for a donor or foreign supervisor.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_setup();
+ if jsonb_array_length(x->'halaqas')<>2 then raise exception 'Supervisor setup scope wrong: %',x; end if;
+ x:=public.contest_v2_setup('halaqa',array['30000000-0000-0000-0000-000000000002'::uuid]);
+ if not exists(select 1 from jsonb_array_elements(x->'students') r where r->>'id'='40000000-0000-0000-0000-000000000001')
+ or exists(select 1 from jsonb_array_elements(x->'students') r where r->>'id'='40000000-0000-0000-0000-000000000003') then
+  raise exception 'Scope picker omits secondary student or leaks foreign student: %',x; end if;
+ begin
+  perform public.contest_v2_setup('halaqa',array['30000000-0000-0000-0000-000000000003'::uuid]);
+  raise exception 'Foreign scope picker accepted';
+ exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_setup('halaqa',array['30000000-0000-0000-0000-000000000001'::uuid]);
+ if jsonb_array_length(x->'students')<>0 or (x->>'participant_count')::int<1 then
+  raise exception 'Donor must receive count only: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ begin
+ if jsonb_array_length(public.contest_v2_setup()->'halaqas')<>0 then raise exception 'Guardian saw creator picker'; end if;
+ if jsonb_array_length(public.contest_v2_corrections(current_setting('test.lifecycle')::uuid)->'rows')<>0 then raise exception 'Guardian saw correction queue'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_corrections(current_setting('test.lifecycle')::uuid);
+ if jsonb_array_length(x->'rows')<1 or (x#>>'{rows,0,current_revision}') is null then
+  raise exception 'Owner cannot discover pending corrections/current revisions: %',x; end if;
+end $$;
+reset role;
+select 'management scope picker and correction privacy passed' as result;
