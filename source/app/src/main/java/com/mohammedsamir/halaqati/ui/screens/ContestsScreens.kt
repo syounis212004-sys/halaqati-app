@@ -46,17 +46,27 @@ import org.json.JSONObject
  * reviews them, and everyone connected to the halaqa (teacher, supervisor, guardian, student) sees approved ones read-only.
  */
 @Composable
-fun ContestsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+fun ContestsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, initialContestId: String? = null, onContestFocusConsumed: () -> Unit = {}) {
     var enabled by remember(profile.id) { mutableStateOf(false) }
+    var checking by remember(profile.id) { mutableStateOf(true) }
+    var linkUnavailable by remember(profile.id) { mutableStateOf(false) }
     var legacy by remember(profile.id) { mutableStateOf(false) }
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(profile.id, syncEpoch) {
+    LaunchedEffect(profile.id, syncEpoch, initialContestId) {
+        checking = true
         enabled = runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.contestV2Available() } }.getOrDefault(false)
+        checking = false
+        if (initialContestId != null) {
+            if (enabled) legacy = false else { linkUnavailable = true; onContestFocusConsumed() }
+        }
     }
-    if (enabled && !legacy) {
-        key(profile.id) { PrayerCompetitionsScreen(profile.role, onLegacy = { legacy = true }) }
+    if (checking && initialContestId != null && !enabled) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else if (enabled && !legacy) {
+        key(profile.id) { PrayerCompetitionsScreen(profile.role, onLegacy = { legacy = true }, initialContestId = initialContestId, onContestFocusConsumed = onContestFocusConsumed) }
     } else {
         Column(Modifier.fillMaxSize()) {
+            if (linkUnavailable) StateNotice("المسابقة غير متاحة لهذا الحساب أو لم تُفعَّل الميزة بعد.","warning")
             if (enabled) TextButton(onClick = { legacy = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مسابقات الصلاة") }
             Box(Modifier.weight(1f)) {
                 when (profile.role) {
