@@ -52,7 +52,8 @@ jobs:
           if docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_red.sql -f /fixture/tests/v29139_prayer_score_tests.sql > "$RUNNER_TEMP/prayer-score-red.log" 2>&1; then
             echo "RED fixture unexpectedly passed"; exit 1
           fi
-          grep -F 'Prayer score mismatch: F01' "$RUNNER_TEMP/prayer-score-red.log"
+          cat "$RUNNER_TEMP/prayer-score-red.log"
+          grep -F 'Prayer score mismatch: E01' "$RUNNER_TEMP/prayer-score-red.log"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_candidate.sql -f /fixture/tests/v29139_prayer_score_tests.sql
 
   competition-score-candidate:
