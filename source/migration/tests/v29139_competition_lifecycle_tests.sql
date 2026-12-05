@@ -713,8 +713,8 @@ select 'delegation role-change revocation passed' as result;
 -- Review regression: a better rank must precede a smaller UUID across page boundaries.
 begin;
 insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
-select current_setting('test.result_c')::uuid,s.id,s.id,s.full_name,current_setting('test.result_day')::date
-from public.students s where s.id in ('40000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000003')
+select current_setting('test.result_c')::uuid,s.id,null,'Synthetic historical participant',current_setting('test.result_day')::date
+from (values ('40000000-0000-0000-0000-000000000001'::uuid),('40000000-0000-0000-0000-000000000003'::uuid)) s(id)
 on conflict do nothing;
 insert into competition_v2_private.results(contest_id,version,student_key,name_snapshot,points,counted,effective,recorded,eligible,streak,rank,winner)
 values
@@ -746,12 +746,14 @@ end $$;
 reset role;
 insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
 select current_setting('test.cap_contest')::uuid,md5('cap-test-'||i)::uuid,null,'Historical synthetic participant',current_date from generate_series(1,9999) i;
+insert into public.students(id,full_name,user_id,halaqa_id,status,withdrawn_at)
+values ('40000000-0000-0000-0000-000000000099','New synthetic cap student',null,'30000000-0000-0000-0000-000000000002','active',null);
 set local role authenticated;
-do $$ declare c uuid:=current_setting('test.cap_contest')::uuid; x jsonb; begin
+do $ declare c uuid:=current_setting('test.cap_contest')::uuid; x jsonb; begin
  x:=public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000002'::uuid],'enroll','Already enrolled replay');
  if x->>'changed' is distinct from '0' then raise exception 'Existing participant at cap failed'; end if;
  begin
-  perform public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000006'::uuid],'enroll','Over participant limit');
+  perform public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000099'::uuid],'enroll','Over participant limit');
   raise exception 'Enrollment exceeded 10000 participant cap';
  exception when invalid_parameter_value then null; end;
 end $$;
