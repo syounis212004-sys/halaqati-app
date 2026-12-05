@@ -11,6 +11,7 @@ on:
       - 'source/migration/tests/v29139_competition_results_*.sql'
       - 'source/migration/tests/v29139_competition_lifecycle_*.sql'
       - 'source/scripts/kotlin-selftest/competition-v2/**'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/DeepLinkRules.kt'
       - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetition*.kt'
       - 'source/scripts/kotlin-selftest/AccountRequestScopeSelfTest.kt'
       - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/AccountRequestScope.kt'
@@ -85,6 +86,8 @@ jobs:
           java -jar "$RUNNER_TEMP/prayer-score.jar" prayer_scores.tsv
           kotlinc ../../../app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetitionSync.kt PrayerCompetitionSyncSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-sync.jar"
           java -jar "$RUNNER_TEMP/prayer-sync.jar"
+          kotlinc ../../../app/src/main/java/com/mohammedsamir/halaqati/data/DeepLinkRules.kt CompetitionDeepLinkSelfTest.kt -include-runtime -d "$RUNNER_TEMP/contest-links.jar"
+          java -jar "$RUNNER_TEMP/contest-links.jar"
 
   outbox-account-scope:
     if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
