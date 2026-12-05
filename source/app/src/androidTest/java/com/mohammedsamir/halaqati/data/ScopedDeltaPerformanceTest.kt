@@ -46,6 +46,14 @@ class ScopedDeltaPerformanceTest {
             }
             assertEquals("sample-54", cache.deltaCursor(owner, "bench-0", from, to))
             assertEquals("initial", cache.deltaCursor(owner, "bench-9", from, to))
+            fun savedRow(circle: Int): JSONObject {
+                val entry = requireNotNull(cache.get(owner, "mobile-delta:v1:bench-$circle:row:r-0"))
+                return JSONObject(entry)
+            }
+            val changed = savedRow(0)
+            assertEquals(55.toString(16).padStart(32, '0'), changed.getString("version"))
+            assertEquals(true, changed.getJSONObject("row").getBoolean("observed"))
+            assertEquals(false, savedRow(9).getJSONObject("row").getBoolean("observed"))
             val sorted = nanos.sorted()
             Log.i("HalaqatiPerf", "scope=Room_delta_one_row rows=100000 api=${Build.VERSION.SDK_INT} " +
                 "device=${Build.FINGERPRINT} samples_ns=${nanos.joinToString(",")} p50_ns=${sorted[24]} p95_ns=${sorted[47]}")

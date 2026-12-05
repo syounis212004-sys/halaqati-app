@@ -89,6 +89,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
           script: bash source/scripts/run-phase4-device-tests.sh scoped-delta com.mohammedsamir.halaqati.data.ScopedDeltaPerformanceTest
       - name: Require the device measurement
+        shell: bash
         run: |
           grep 'HalaqatiPerf.*scope=Room_delta_one_row.*samples_ns=.*p50_ns=.*p95_ns=' "$RUNNER_TEMP/phase4-device/scoped-delta/logcat.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

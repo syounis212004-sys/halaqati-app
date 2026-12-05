@@ -16,3 +16,9 @@
 **العمل التالي** إغلاق ما تبقى من G3/G4 وG5، ثم TDD لكل شريحة صغيرة ورفعها إلى فرع التطوير بعد التحقق. المراحل 2–8 والقرارات الـ24 وF-01 إلى F-16 ما زالت بانتظار التنفيذ والتحقق. لا يوجد APK مرشح.
 
 [عقد التنفيذ](docs/superpowers/plans/2026-12-04-v29139-competitions-final-ar.md) · [فرع Web](https://github.com/syounis212004-sys/halaqati-web/tree/feature/competitions-engine-v1)
+
+## أدلة إضافية من الاستئناف
+
+- PostgreSQL 17.12 داخل Docker معزول عن الشبكة، قاعدة scoped_delta_fixture. نجحت fixture عقد v29135 ثم v29139_delta_baseline.sql على 100000 سجل اصطناعي موزعة على 500 طالب و40 يومًا. حجم النطاق اليومي 2500، والتغيير المقاس صف واحد. بعد خمس عينات إحماء، أعطت 30 عينة p50 = 113.247 ms وp95 = 124.923 ms وحجم JSON أقصاه 1502 بايت. EXPLAIN على استدعاء RPC سجّل 3029 shared hits. هذا خط أساس لمسار plan_recitations. ملف القياس في source/migration/tests. سجل الجهاز المحلي في /workspace/scratch/g5-postgres-reviewed.log.
+- اختبار Room على جهاز API 35 منفصل عن قياس PostgreSQL. إصدار الاختبار الأول ae3af25 أطلق تشغيل GitHub رقم 47499590875. يلزم أخذ قياس النسخة بعد المراجعة.
+- Web: تحقق المصدر من outbox وsnapshots في core/offline-store.js، ونسخة localStorage في core/runtime.js:167، ودمج الإشعارات على recipient_id,source_key. نجحت اختبارات V1 الستة عشر. خرج offline-sync-recovery-vm-smoke.mjs بالرمز 13 في المسار الصحيح. كائن fetch الوهمي بلا status، وsetTimeout لا يستدعي callback. مجس مؤقت برد HTTP صحيح كشف توقعًا قديمًا لإعادة إنشاء جلسة أزيلت من الخادم. يلزم تمييز حالتي الجلسة المحلية المحفوظة والجلسة المحذوفة قبل إعلان نجاح الانحدار. لم يُعدّل سلوك Web.
