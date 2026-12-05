@@ -13,12 +13,15 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AccountRequestScopeDeviceTest {
     @Test fun oldOutboxCannotUseNewAccountOrLoggedOutSession() {
-        // Use the test APK's private preferences, not the target app's session.
-        val store = SecureSessionStore(InstrumentationRegistry.getInstrumentation().context)
+        // Tink needs a real application context; a separate file isolates synthetic sessions.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val preferenceName = "halaqati_scope_fixture"
+        val store = SecureSessionStore(context, preferenceName)
         val api = SupabaseApi(store)
         val a = UserSession("synthetic-token-a", "synthetic-refresh-a", "account-a")
         val b = UserSession("synthetic-token-b", "synthetic-refresh-b", "account-b")
         try {
+            store.clear()
             store.save(a)
             api.withExpectedAccount(a.userId) {
                 assertEquals(a.accessToken, api.currentAccessToken())
@@ -41,6 +44,7 @@ class AccountRequestScopeDeviceTest {
             }
         } finally {
             store.clear()
+            context.deleteSharedPreferences(preferenceName)
         }
     }
 }

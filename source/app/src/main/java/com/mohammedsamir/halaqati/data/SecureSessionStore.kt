@@ -5,10 +5,10 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.mohammedsamir.halaqati.model.UserSession
 
-class SecureSessionStore(ctx: Context) {
+class SecureSessionStore(ctx: Context, preferenceName: String = "halaqati_secure") {
     private val prefs = EncryptedSharedPreferences.create(
         ctx,
-        "halaqati_secure",
+        preferenceName,
         MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
