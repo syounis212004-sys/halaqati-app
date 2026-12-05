@@ -909,18 +909,24 @@ begin
  if p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid result page size'; end if;
  if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return jsonb_build_object('rows','[]'::jsonb,'result_version',null,'next_after',null); end if;
  select c.result_version,r.show_rank_to_guardian into v,reveal_rank from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1 where c.id=p_contest;
- with visible as (
-  select a.student_key,a.name_snapshot,a.points,a.counted,a.effective,a.recorded,a.eligible,a.streak,a.rank,a.winner
+ with visible as not materialized (
+  select a.student_key,a.name_snapshot,a.points,a.counted,a.effective,a.recorded,a.eligible,a.streak,a.rank,a.winner,
+   case when role_name in ('guardian','student') and not reveal_rank then 0 else a.rank end sort_rank
   from competition_v2_private.results a join competition_v2_private.participants p on p.contest_id=a.contest_id and p.student_key=a.student_key
-  where a.contest_id=p_contest and a.version=v and (p_after_student is null or a.student_key>p_after_student)
+  where a.contest_id=p_contest and a.version=v
   and (competition_v2_private.owner()
    or (role_name in ('admin','teacher','supervisor') and p.student_id is not null and exists(select 1 from competition_v2_private.scopes s where s.contest_id=p_contest and competition_v2_private.scope_allowed(s.halaqa_id) and competition_v2_private.student_in_scope(p.student_id,s.halaqa_id)))
    or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid())))))
-  order by a.student_key limit p_limit+1
- ), page as (select * from visible order by student_key limit p_limit)
- select jsonb_build_object('rows',coalesce((select jsonb_agg(case when role_name in ('guardian','student') and not reveal_rank then to_jsonb(page)-'rank' else to_jsonb(page) end order by rank nulls last,student_key) from page),'[]'::jsonb),
+ ), anchor as (select sort_rank,student_key from visible where student_key=p_after_student),
+ candidates as (
+  select a.* from visible a where p_after_student is null or exists(select 1 from anchor k where
+   (k.sort_rank is not null and (a.sort_rank is null or a.sort_rank>k.sort_rank))
+   or (a.sort_rank is not distinct from k.sort_rank and a.student_key>k.student_key))
+  order by a.sort_rank nulls last,a.student_key limit p_limit+1
+ ), page as (select * from candidates order by sort_rank nulls last,student_key limit p_limit)
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(case when role_name in ('guardian','student') and not reveal_rank then to_jsonb(page)-'rank'-'sort_rank' else to_jsonb(page)-'sort_rank' end order by sort_rank nulls last,student_key) from page),'[]'::jsonb),
  'result_version',case when exists(select 1 from page) then v else null end,
- 'next_after',case when (select count(*) from visible)>p_limit then (select student_key from page order by student_key desc limit 1) else null end) into response;
+ 'next_after',case when (select count(*) from candidates)>p_limit then (select student_key from page order by sort_rank desc nulls first,student_key desc limit 1) else null end) into response;
  return response;
 end $$;
 revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
