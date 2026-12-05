@@ -44,7 +44,7 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify | tee "$evidence/graphify-verify.txt"
           "$interpreter" -m unittest discover -s tools/knowledge/tests 2>&1 | tee "$evidence/knowledge-tests.txt"
-          graphify query 'PrayerCompetitionsScreen contest_v2_progress opportunities score_rows notification deeplink' --budget 900 | tee "$evidence/delta-query.txt"
+          graphify query 'PrayerCompetitionsScreen contestV2Overview LocalCache HalaqatiTheme participant_scope_snapshots publish_notice' --budget 900 | tee "$evidence/delta-query.txt"
           test -s "$evidence/delta-query.txt"
       - name: Verify skill sources and run scoped design search
         shell: bash
@@ -56,7 +56,7 @@ jobs:
             test -s "$file"
             sha256sum "$file"
           done | tee "$evidence/skill-source-hashes.txt"
-          python3 .claude/skills/ui-ux-pro-max/scripts/search.py 'reduced motion accessibility' --domain ux -n 3 | tee "$evidence/ux-query.txt"
+          python3 .claude/skills/ui-ux-pro-max/scripts/search.py 'RTL dashboard accessibility hierarchy dark mode' --domain ux -n 3 | tee "$evidence/ux-query.txt"
           python3 .claude/skills/ui-ux-pro-max/scripts/search.py 'lazy list stable keys' --stack jetpack-compose -n 3 | tee "$evidence/compose-query.txt"
           test -s "$evidence/ux-query.txt"
           test -s "$evidence/compose-query.txt"
