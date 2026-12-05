@@ -99,3 +99,85 @@ do $$ begin
 end $$;
 reset role;
 select 'competition progress: live denominator, future exclusion, published guardian snapshot and privacy passed' as result;
+
+
+-- Archiving preserves the published version, and never archives an active contest.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+reset role;
+-- Reuse the already-verified result-version fixture; its last review was deliberately left open.
+update competition_v2_private.contests set run_status='finalized'
+where id=current_setting('test.result_c')::uuid and result_version=2 and run_status='in_review';
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.result_c')::uuid; op uuid:=gen_random_uuid(); x jsonb; before_result jsonb; begin
+ before_result:=public.contest_v2_results(c,null,100);
+ begin
+  perform public.contest_v2_transition(gen_random_uuid(),current_setting('test.lifecycle')::uuid,'archive','Invalid active archive');
+  raise exception 'Active competition archived';
+ exception when invalid_parameter_value then null; end;
+ x:=public.contest_v2_transition(op,c,'archive','Archive published competition');
+ if x->>'run_status' is distinct from 'archived' then raise exception 'Archive failed: %',x; end if;
+ if public.contest_v2_transition(op,c,'archive','Archive published competition') is distinct from x then raise exception 'Archive replay failed'; end if;
+ if public.contest_v2_results(c,null,100) is distinct from before_result then raise exception 'Archive changed published result'; end if;
+ x:=public.contest_v2_progress(c,'40000000-0000-0000-0000-000000000002');
+ if x->>'mode' is distinct from 'published' or x->>'result_version' is distinct from '2' then raise exception 'Archive lost published progress: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'mode' is distinct from 'published' then raise exception 'Guardian lost archived history'; end if;
+end $$;
+reset role;
+select 'competition archive: transition, replay, immutable results and guardian history passed' as result;
+
+-- Journal contract is intentionally private: exercise actual out-of-order commits.
+do $$ begin
+ if to_regprocedure('competition_v2_private.changes_between(pg_snapshot,pg_snapshot)') is null then
+  raise exception 'Competition delta journal not implemented';
+ end if;
+ if has_table_privilege('authenticated','competition_v2_private.change_journal','SELECT')
+ or has_function_privilege('authenticated','competition_v2_private.changes_between(pg_snapshot,pg_snapshot)','EXECUTE')
+ or has_function_privilege('anon','competition_v2_private.changes_between(pg_snapshot,pg_snapshot)','EXECUTE') then
+  raise exception 'Private change journal exposed';
+ end if;
+end $$;
+select set_config('test.delta_day',((now() at time zone 'Asia/Gaza')::date+100)::text,false);
+select dblink_connect('competition_slow','dbname='||current_database());
+select dblink_connect('competition_fast','dbname='||current_database());
+select set_config('test.delta_base',pg_current_snapshot()::text,false);
+select dblink_exec('competition_slow','BEGIN');
+select dblink_exec('competition_slow',format(
+ 'insert into competition_v2_private.prayer_facts(student_key,student_id,day,prayer,status,revision) values(%L::uuid,%L::uuid,%L::date,''fajr'',''not_prayed'',1)',
+ '40000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000002',current_setting('test.delta_day')));
+select dblink_exec('competition_fast',format(
+ 'insert into competition_v2_private.prayer_facts(student_key,student_id,day,prayer,status,revision) values(%L::uuid,%L::uuid,%L::date,''isha'',''not_prayed'',1)',
+ '40000000-0000-0000-0000-000000000002','40000000-0000-0000-0000-000000000002',current_setting('test.delta_day')));
+select set_config('test.delta_mid',pg_current_snapshot()::text,false);
+do $$ declare n int; p text; begin
+ select count(*),min(prayer) into n,p from competition_v2_private.changes_between(
+ current_setting('test.delta_base')::pg_snapshot,current_setting('test.delta_mid')::pg_snapshot)
+ where day=current_setting('test.delta_day')::date and change_kind='fact';
+ if n<>1 or p is distinct from 'isha' then raise exception 'Uncommitted or missing fast journal row: % %',n,p; end if;
+end $$;
+select dblink_exec('competition_slow','COMMIT');
+select set_config('test.delta_end',pg_current_snapshot()::text,false);
+do $$ declare n int; p text; begin
+ select count(*),min(prayer) into n,p from competition_v2_private.changes_between(
+ current_setting('test.delta_mid')::pg_snapshot,current_setting('test.delta_end')::pg_snapshot)
+ where day=current_setting('test.delta_day')::date and change_kind='fact';
+ if n<>1 or p is distinct from 'fajr' then raise exception 'Late commit missing or fast row duplicated: % %',n,p; end if;
+end $$;
+select dblink_exec('competition_slow','BEGIN');
+select dblink_exec('competition_slow',format('update competition_v2_private.prayer_facts set revision=2 where day=%L::date and prayer=''fajr''',current_setting('test.delta_day')));
+select dblink_exec('competition_slow','ROLLBACK');
+select dblink_exec('competition_fast',format('delete from competition_v2_private.prayer_facts where day=%L::date and prayer=''isha''',current_setting('test.delta_day')));
+select set_config('test.delta_after_delete',pg_current_snapshot()::text,false);
+do $$ declare n int; o text; p text; begin
+ select count(*),min(operation),min(prayer) into n,o,p from competition_v2_private.changes_between(
+ current_setting('test.delta_end')::pg_snapshot,current_setting('test.delta_after_delete')::pg_snapshot)
+ where day=current_setting('test.delta_day')::date and change_kind='fact';
+ if n<>1 or o is distinct from 'DELETE' or p is distinct from 'isha' then raise exception 'Rollback or deletion journal incorrect: % % %',n,o,p; end if;
+end $$;
+select dblink_disconnect('competition_slow');
+select dblink_disconnect('competition_fast');
+select 'competition delta journal: reversed commits, rollback, deletion and private grants passed' as result;
