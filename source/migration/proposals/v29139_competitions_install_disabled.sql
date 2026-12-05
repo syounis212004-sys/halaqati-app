@@ -7,6 +7,7 @@ set local lock_timeout='5s';
 set local statement_timeout='120s';
 do $preflight$
 begin
+ if current_user <> 'postgres' then raise exception 'Expected postgres administrative migration owner'; end if;
  if current_setting('server_version_num')::int < 170000 then raise exception 'PostgreSQL 17+ required'; end if;
  if to_regnamespace('competition_v2_private') is not null or exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'contest_v2_%') then raise exception 'V2 already installed; do not overwrite'; end if;
  if to_regprocedure('extensions.pgp_sym_encrypt(text,text,text)') is null or to_regprocedure('extensions.gen_random_bytes(integer)') is null then raise exception 'Expected pgcrypto in extensions'; end if;
@@ -1553,7 +1554,7 @@ language plpgsql stable security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; p competition_v2_private.participants%rowtype; role_name text:=competition_v2_private.actor_role(); cid uuid;
 begin
  if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return '{"available":false}'; end if;
- select * into c from competition_v2_private.contests where id=p_contest and result_version>0;
+ select * into c from competition_v2_private.contests where id=p_contest and result_version>0 and run_status in ('finalized','archived');
  if not found then return '{"available":false}'; end if;
  select * into p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
  if not found or not(
@@ -1814,13 +1815,16 @@ grant execute on function public.contest_v2_abandon_create(uuid),public.contest_
 
 -- Protect the existing generic certificate tables as well as the new RPCs.
 -- This predicate does not alter unrelated RC24 or monthly-award rows.
-create function public.contest_v2_certificate_read_allowed(p_certificate uuid) returns boolean
+create function competition_v2_private.certificate_read_allowed(p_certificate uuid) returns boolean
 language sql stable security definer set search_path='' as $$
  select not exists(select 1 from competition_v2_private.certificate_links l where l.certificate_id=p_certificate)
  or exists(select 1 from competition_v2_private.certificate_links l
  join competition_v2_private.participants p on p.contest_id=l.contest_id and p.student_key=l.student_key
  join competition_v2_private.rules r on r.contest_id=l.contest_id and r.version=1
- where l.certificate_id=p_certificate and competition_v2_private.actor_role() is not null
+ join competition_v2_private.contests c on c.id=l.contest_id and c.result_version=l.result_version
+ join competition_v2_private.result_versions v on v.contest_id=l.contest_id and v.version=l.result_version
+ where l.certificate_id=p_certificate and c.run_status in ('finalized','archived') and v.superseded_at is null
+ and coalesce((select enabled from competition_v2_private.config where singleton),false) and competition_v2_private.actor_role() is not null
  and (competition_v2_private.owner()
  or (competition_v2_private.actor_role() in ('admin','teacher','supervisor') and p.student_id is not null and exists(
  select 1 from competition_v2_private.scopes s where s.contest_id=l.contest_id and competition_v2_private.scope_allowed(s.halaqa_id)
@@ -1829,10 +1833,10 @@ language sql stable security definer set search_path='' as $$
  and exists(select 1 from public.students s where s.id=p.student_id and
  (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))))
 $$;
-revoke all on function public.contest_v2_certificate_read_allowed(uuid) from public,anon,authenticated;
-grant execute on function public.contest_v2_certificate_read_allowed(uuid) to authenticated;
-create policy contest_v2_certificate_privacy on public.certificates as restrictive for select to authenticated using(public.contest_v2_certificate_read_allowed(id));
-create policy contest_v2_revision_privacy on public.certificate_revisions as restrictive for select to authenticated using(public.contest_v2_certificate_read_allowed(certificate_id));
+revoke all on function competition_v2_private.certificate_read_allowed(uuid) from public,anon,authenticated;
+grant execute on function competition_v2_private.certificate_read_allowed(uuid) to authenticated;
+create policy contest_v2_certificate_privacy on public.certificates as restrictive for select to authenticated using(competition_v2_private.certificate_read_allowed(id));
+create policy contest_v2_revision_privacy on public.certificate_revisions as restrictive for select to authenticated using(competition_v2_private.certificate_read_allowed(certificate_id));
 
 -- Stop old revision/void/issue RPCs from modifying a frozen linked result.
 create function competition_v2_private.guard_linked_certificate() returns trigger
@@ -1840,8 +1844,17 @@ language plpgsql security definer set search_path='' as $$
 begin
  if exists(select 1 from competition_v2_private.certificate_links l where l.certificate_id=old.id) then
   if tg_op='DELETE' then raise exception using errcode='55000',message='Linked competition certificate requires archive review'; end if;
-  if old.status<>'draft' and (new.current_revision_id is distinct from old.current_revision_id or new.revision_count is distinct from old.revision_count or new.status is distinct from old.status)
-  then raise exception using errcode='55000',message='Linked competition certificate is frozen'; end if;
+  if old.status<>'draft' and new is distinct from old then
+   -- Only platform owner may void a superseded award, preserving its entire historical content.
+   if not (old.status='issued' and new.status='voided' and competition_v2_private.owner()
+    and coalesce((select enabled from competition_v2_private.config where singleton),false)
+    and char_length(btrim(coalesce(to_jsonb(new)->>'void_reason',''))) between 3 and 500
+    and (to_jsonb(new)-array['status','void_reason','updated_at'])=(to_jsonb(old)-array['status','void_reason','updated_at'])
+    and exists(select 1 from competition_v2_private.certificate_links l
+     join competition_v2_private.result_versions v on v.contest_id=l.contest_id and v.version=l.result_version
+     where l.certificate_id=old.id and v.superseded_at is not null))
+   then raise exception using errcode='55000',message='Linked competition certificate is frozen'; end if;
+  end if;
  end if;
  if tg_op='DELETE' then return old; end if;
  return new;
@@ -1852,7 +1865,8 @@ language plpgsql security definer set search_path='' as $$
 declare cid uuid;
 begin
  cid:=case when tg_op='INSERT' then new.certificate_id else old.certificate_id end;
- if exists(select 1 from competition_v2_private.certificate_links l join public.certificates c on c.id=l.certificate_id where l.certificate_id=cid and (tg_op<>'INSERT' or c.status<>'draft')) then
+ if exists(select 1 from competition_v2_private.certificate_links l join public.certificates c on c.id=l.certificate_id where l.certificate_id=cid and (tg_op<>'INSERT' or c.status<>'draft'))
+ or (tg_op='UPDATE' and exists(select 1 from competition_v2_private.certificate_links l where l.certificate_id=new.certificate_id)) then
   raise exception using errcode='55000',message='Linked competition certificate revision is frozen';
  end if;
  if tg_op='DELETE' then return old; end if;
@@ -1862,7 +1876,7 @@ create trigger contest_v2_guard_linked_revision before insert or update or delet
 
 -- Notifications never contain prayer facts. Existing non-V2 notification policies are unchanged.
 create policy contest_v2_notice_privacy on public.notifications as restrictive for select to authenticated
-using(source_key not like 'contest_v2:%' or recipient_id=auth.uid());
+using(coalesce(source_key,'') not like 'contest_v2:%' or recipient_id=auth.uid());
 -- Keep scheduling dormant until explicit rollout. No push credentials or network calls in migration.
 create function competition_v2_private.run_notice_job() returns void
 language plpgsql security definer set search_path='' as $$
@@ -1874,12 +1888,19 @@ end $$;
 revoke all on all tables in schema competition_v2_private from public,anon,authenticated;
 revoke all on all sequences in schema competition_v2_private from public,anon,authenticated;
 revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
+-- RLS resolves this pre-bound helper by OID; do not grant private schema USAGE or expose it as a public RPC.
+grant execute on function competition_v2_private.certificate_read_allowed(uuid) to authenticated;
+do $dormant$ declare fn record; begin
+ for fn in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public' and p.proname like 'contest_v2_%' and p.proname<>'contest_v2_capabilities'
+ loop execute format('revoke all on function %s from public,anon,authenticated',fn.signature); end loop;
+end $dormant$;
 do $checks$
 begin
  if (select enabled from competition_v2_private.config where singleton) is distinct from false then raise exception 'Feature must remain disabled'; end if;
  if has_schema_privilege('authenticated','competition_v2_private','usage') or has_schema_privilege('anon','competition_v2_private','usage') then raise exception 'Private schema leaked'; end if;
  if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='competition_v2_private' and c.relkind='r' and not c.relrowsecurity) then raise exception 'Private RLS missing'; end if;
- if exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'contest_v2_%' and has_function_privilege('anon',p.oid,'EXECUTE')) then raise exception 'Anonymous function exposed'; end if;
+ if exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'contest_v2_%' and (has_function_privilege('anon',p.oid,'EXECUTE') or (p.proname<>'contest_v2_capabilities' and has_function_privilege('authenticated',p.oid,'EXECUTE')))) then raise exception 'Dormant function exposed'; end if;
 end
 $checks$;
 notify pgrst,'reload schema';
