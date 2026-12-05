@@ -206,6 +206,7 @@ private fun MainShell(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var deepLinkedStudentId by remember(profile.id) { mutableStateOf<String?>(null) }
+    var deepLinkedContestId by remember(profile.id) { mutableStateOf<String?>(null) }
     var guardianFocus by remember(profile.id) { mutableStateOf<String?>(null) }
     var supervisorFocus by remember(profile.id) { mutableStateOf<String?>(null) }
     val current = nav.currentBackStackEntryAsState().value?.destination?.route ?: AppDestination.Home.route
@@ -244,6 +245,7 @@ private fun MainShell(
         if (destination == AppDestination.Home) {
             quickAddOpen = false
             deepLinkedStudentId = null
+            deepLinkedContestId = null
             guardianFocus = null
             supervisorFocus = null
             scope.launch { drawerState.close() }
@@ -343,6 +345,7 @@ private fun MainShell(
         }
         val dest = AppDestination.fromRoute(parsed.route)?.takeIf { it.route in destinationRoutes } ?: return false
         navigateTo(dest)
+        if (dest.route == "contests") deepLinkedContestId = parsed.contestId
         return true
     }
     LaunchedEffect(initialDeepLink, deepLinkEventId, profile.id) {
@@ -510,6 +513,8 @@ private fun MainShell(
                                 onLogout,
                                 if (guardianMode) guardianFocus else if (destination.route == "halaqas") supervisorFocus else deepLinkedStudentId,
                                 { deepLinkedStudentId = null },
+                                initialContestId = deepLinkedContestId,
+                                onContestFocusConsumed = { deepLinkedContestId = null },
                             )
                         }
                     }
@@ -558,11 +563,11 @@ private fun MainShell(
 }
 
 @Composable
-private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncState,onSync:()->Unit,navigate:(String)->Unit,onLogout:()->Unit,deepLinkedStudentId:String?,onStudentFocusConsumed:()->Unit){
+private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncState,onSync:()->Unit,navigate:(String)->Unit,onLogout:()->Unit,deepLinkedStudentId:String?,onStudentFocusConsumed:()->Unit,initialContestId:String?=null,onContestFocusConsumed:()->Unit={}){
     when(destination.route){
         "home"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) com.mohammedsamir.halaqati.ui.screens.DonorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN) com.mohammedsamir.halaqati.ui.guardian.GuardianHomeScreen(navigate, vm = androidx.lifecycle.viewmodel.compose.viewModel(key = "guardian:${profile.id}")) else if (RoleNavigationPolicy.isStaff(profile.role)) DashboardScreen(profile,sync,navigate,onSync) else EmptyState("لا توجد واجهة تشغيلية معتمدة لهذا الدور")
         "observer_requests"->ObserverRequestsAdminScreen(profile)
-        "contests"->com.mohammedsamir.halaqati.ui.screens.ContestsScreen(profile,sync.pending,onSync)
+        "contests"->com.mohammedsamir.halaqati.ui.screens.ContestsScreen(profile,sync.pending,onSync,initialContestId,onContestFocusConsumed)
         "contribute"->com.mohammedsamir.halaqati.ui.screens.ContributeScreen(profile,sync.pending,onSync,navigate)
         "students"->StudentsScreen(sync.pending,onSync,initialStudentId=deepLinkedStudentId,onInitialStudentConsumed=onStudentFocusConsumed,openStudentProfile={ navigate("student:$it") },role=profile.role.name.lowercase(),openScopedStudentProfile={ id, activity -> navigate("student:$id" + (activity?.let { "?activityId=$it" } ?: "")) })
         "sessions"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorSessionsScreen(profile,sync.pending,onSync) else SessionsScreen(sync.pending,onSync,role=profile.role.name.lowercase(),onOpenSyncCenter={ navigate("sync_center") })
