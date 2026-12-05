@@ -4036,6 +4036,58 @@ class HalaqatiRepository(
         contestV2OnlineRpc("contest_v2_issue_certificate", JSONObject().put("p_contest", contest)
             .put("p_student", student).put("p_version", version).put("p_kind", kind))
 
+    fun contestV2Overview(contest: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_overview", JSONObject().put("p_contest", contest))
+
+    fun contestV2CopyRejected(contest: String): JSONObject {
+        val owner = contestV2Owner()
+        val response = contestV2OnlineRpc("contest_v2_rejected_draft", JSONObject().put("p_contest", contest), owner)
+        check(response.optBoolean("available")) { "لا يمكن إعادة تقديم هذا الطلب" }
+        val draft = JSONObject(response.getJSONObject("draft").toString())
+            .put("p_op_id", UUID.randomUUID().toString())
+        requireContestOwner(owner)
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            check(cache.get(owner, "contest-v2:draft") == null) { "لديك مسودة محفوظة؛ أكملها أو احذفها أولًا" }
+            cache.put(owner, "contest-v2:draft", draft.toString())
+        })
+        return response
+    }
+
+    fun contestV2EditSubmittedDraft(op: String): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(op).toString() == op)
+        val before = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) } ?: error("لا توجد مسودة")
+        check(before.optBoolean("_submitted") && before.optString("p_op_id") == op)
+        val response = contestV2OnlineRpc("contest_v2_abandon_create", JSONObject().put("p_op", op), owner)
+        requireContestOwner(owner)
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val current = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) }
+            check(current?.optString("p_op_id") == op) { "تغيّرت المسودة" }
+            when (response.optString("status")) {
+                "abandoned" -> {
+                    before.remove("_submitted")
+                    before.put("p_op_id", UUID.randomUUID().toString())
+                    cache.put(owner, "contest-v2:draft", before.toString())
+                }
+                "submitted" -> offlineDb.cache().deleteExact(owner, "contest-v2:draft")
+                else -> error("لم يؤكد الخادم حالة الطلب")
+            }
+        })
+        return response
+    }
+
+    fun contestV2DiscardUnsentDraft(op: String) {
+        val owner = contestV2Owner()
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val current = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) } ?: return@Runnable
+            check(!current.optBoolean("_submitted") && current.optString("p_op_id") == op) { "تحقق من الطلب المرسل أولًا" }
+            offlineDb.cache().deleteExact(owner, "contest-v2:draft")
+        })
+    }
+
     fun contestV2Manage(contest: String): JSONObject =
         contestV2OnlineRpc("contest_v2_manage", JSONObject().put("p_contest", contest))
 
