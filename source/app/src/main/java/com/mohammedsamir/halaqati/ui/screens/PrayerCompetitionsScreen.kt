@@ -1,0 +1,287 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.mohammedsamir.halaqati.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.model.UserRole
+import com.mohammedsamir.halaqati.ui.components.AppTopBar
+import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
+import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.runCatchingCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+
+private fun prayerName(key: String) = when (key) {
+    "fajr" -> "الفجر"
+    "dhuhr" -> "الظهر"
+    "asr" -> "العصر"
+    "maghrib" -> "المغرب"
+    "isha" -> "العشاء"
+    else -> key
+}
+private fun prayerState(key: String) = when (key) {
+    "qualified" -> "محقق للشروط"
+    "outside_mosque" -> "خارج المسجد"
+    "not_prayed" -> "لم يصلِّ"
+    "excused" -> "بعذر"
+    "condition_unmet" -> "لم يحقق الشروط"
+    "suspended" -> "معلّقة"
+    "unrecorded" -> "غير مرصودة"
+    "in_mosque" -> "في المسجد"
+    "none" -> "إزالة الحكم الإضافي"
+    else -> "غير متاح"
+}
+private fun competitionState(key: String) = when (key) {
+    "active" -> "نشطة"
+    "upcoming" -> "قادمة"
+    "paused" -> "موقوفة مؤقتًا"
+    "in_review" -> "قيد المراجعة"
+    "finalized" -> "معتمدة"
+    "archived" -> "مؤرشفة"
+    "cancelled" -> "ملغاة"
+    "pending" -> "بانتظار الاعتماد"
+    "rejected" -> "مرفوضة"
+    else -> "غير متاحة"
+}
+
+/** The server's scoped projection decides editability; a role label alone never grants recording. */
+@Composable
+internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
+    val repo = AppGraph.repo
+    var contests by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var selection by remember { mutableStateOf<JSONObject?>(null) }
+    var filter by remember { mutableIntStateOf(0) }
+    var tick by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(true) }
+    var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tick) {
+        busy = true
+        message = null
+        runCatchingCancellable { withContext(Dispatchers.IO) {
+            if (repo.contestV2Available()) repo.contestV2List() else emptyList()
+        } }.onSuccess {
+            contests = it
+            val selectedId = selection?.optString("id")
+            if (selectedId != null) selection = it.firstOrNull { c -> c.optString("id") == selectedId }
+        }.onFailure {
+            contests = emptyList()
+            selection = null
+            message = "تعذر التحقق من المسابقات المتاحة."
+        }
+        busy = false
+    }
+    selection?.let { contest ->
+        key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null }) }
+        return
+    }
+    val shown = contests.filter { c ->
+        val status = c.optString("run_status")
+        when (filter) {
+            0 -> status in setOf("active", "paused", "in_review")
+            1 -> status == "upcoming"
+            2 -> c.optString("approval_status") == "pending" || c.optString("approval_status") == "rejected"
+            else -> status in setOf("finalized", "archived", "cancelled")
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(title = "مسابقات الصلاة", onRefresh = { tick++ })
+        TextButton(onClick = onLegacy, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("الإعلانات والمسابقات السابقة") }
+        SegmentedTabs(listOf("نشطة", "قادمة", "اعتماد", "أرشيف"), filter, { filter = it }, Modifier.padding(horizontal = 12.dp))
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        message?.let { StateNotice(it, "danger") }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!busy && shown.isEmpty()) item { Text("لا توجد مسابقات في هذا القسم.", style = MaterialTheme.typography.bodyMedium) }
+            items(shown, key = { it.getString("id") }) { contest ->
+                val status = contest.optString("run_status").takeUnless { it.isBlank() || it == "null" } ?: contest.optString("approval_status")
+                Card(onClick = { selection = contest }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(contest.optString("name"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(competitionState(status), color = MaterialTheme.colorScheme.primary)
+                        Text(contest.optString("title"), style = MaterialTheme.typography.bodyMedium)
+                        Text("${contest.optString("starts_on")} — ${contest.optString("ends_on")}", style = MaterialTheme.typography.labelMedium)
+                        Text("عرض التفاصيل", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack: () -> Unit) {
+    val repo = AppGraph.repo
+    val id = contest.getString("id")
+    val start = LocalDate.parse(contest.getString("starts_on"))
+    val end = LocalDate.parse(contest.getString("ends_on"))
+    val today = LocalDate.now(ZoneId.of("Asia/Gaza"))
+    val state = contest.optString("run_status")
+    val finalized = state in setOf("finalized", "archived")
+    var day by remember { mutableStateOf(today.coerceIn(start, end)) }
+    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var tick by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var progress by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var search by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val epoch by repo.contestV2MutationEpoch.collectAsState()
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    LaunchedEffect(day, tick, epoch, syncEpoch) {
+        loading = true
+        message = null
+        rows = emptyList()
+        results = emptyList()
+        if (state in setOf("active", "upcoming", "paused", "in_review", "finalized", "archived")) {
+            runCatchingCancellable { withContext(Dispatchers.IO) {
+                check(repo.contestV2Available()) { "ميزة المسابقات غير متاحة" }
+                if (finalized) repo.contestV2Results(id) else repo.contestV2Daily(id, day.toString())
+            } }.onSuccess { if (finalized) results = it else rows = it }
+                .onFailure { message = "تعذر تحديث البيانات. أعد المحاولة بعد التحقق من الاتصال والصلاحيات." }
+        }
+        loading = false
+    }
+    fun openProgress(student: String, name: String) {
+        scope.launch {
+            runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Progress(id, student) } }
+                .onSuccess { if (it.optBoolean("available")) progress = name to it else message = "تقدم الطالب غير متاح." }
+                .onFailure { message = "تعذر تحميل تقدم الطالب." }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(title = contest.optString("name"), onRefresh = { tick++ })
+        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("العودة إلى المسابقات") }
+        Text(competitionState(state), modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary)
+        if (!finalized && state in setOf("active", "upcoming", "paused", "in_review")) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { day = day.minusDays(1) }, enabled = day > start) { Text("السابق") }
+                Text(day.toString(), modifier = Modifier.padding(top = 14.dp))
+                TextButton(onClick = { day = day.plusDays(1) }, enabled = day < minOf(today, end)) { Text("التالي") }
+            }
+        }
+        OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("بحث باسم الطالب") }, singleLine = true)
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        message?.let { StateNotice(it, "danger") }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (finalized) {
+                items(results.filter { it.optString("name_snapshot").contains(search, true) }, key = { it.getString("student_key") }) { result ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(result.optString("name_snapshot"), fontWeight = FontWeight.Bold)
+                            Text("النقاط: ${result.optInt("points")} من ${result.optInt("counted")}")
+                            if (!result.isNull("rank")) Text("المركز: ${result.getInt("rank")}")
+                            if (result.optBoolean("winner")) Text("ضمن المكرّمين")
+                            TextButton(onClick = { openProgress(result.getString("student_key"), result.optString("name_snapshot")) }) { Text("التقويم والإنجاز") }
+                        }
+                    }
+                }
+            } else {
+                val grouped = rows.filter { it.optString("name").contains(search, true) }.groupBy { it.getString("student_id") }
+                items(grouped.entries.toList(), key = { it.key }) { entry ->
+                    val name = entry.value.first().optString("name")
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            entry.value.forEach { row ->
+                                val pending = row.has("local_proposals")
+                                val sent = row.has("local_ack")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                        Text(prayerName(row.optString("prayer")))
+                                        Text(prayerState(row.optString("status")), style = MaterialTheme.typography.bodySmall)
+                                        if (pending) {
+                                            val proposal = row.getJSONArray("local_proposals").getJSONObject(0)
+                                            Text((if (proposal.optString("local_state") == "review") "قيد المراجعة: " else "محفوظ على الجهاز: ") + prayerState(proposal.optString("p_status")), style = MaterialTheme.typography.labelMedium)
+                                        } else if (sent) Text("وصل تأكيد الحفظ؛ حدّث الكشف", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR) &&
+                                        row.has("fact_revision") && row.optString("status") != "suspended" && !pending && !sent &&
+                                        state in setOf("active", "paused", "in_review")) {
+                                        TextButton(onClick = { editing = row }, modifier = Modifier.heightIn(min = 48.dp)) { Text("رصد") }
+                                    }
+                                }
+                            }
+                            TextButton(onClick = { openProgress(entry.key, name) }) { Text("تقدم الطالب") }
+                        }
+                    }
+                }
+            }
+            if (!loading && rows.isEmpty() && results.isEmpty()) item { Text("لا توجد سجلات مرئية لهذا اليوم أو لم تُعتمد النتائج بعد.") }
+        }
+    }
+    editing?.let { row ->
+        PrayerRecordingDialog(row, onDismiss = { editing = null }) { kind, status, mosque ->
+            scope.launch {
+                runCatchingCancellable { withContext(Dispatchers.IO) {
+                    repo.contestV2QueueRecord(id, day.toString(), row.getString("student_id"), row.getString("prayer"),
+                        kind, status, mosque, row.getInt(if (kind == "fact") "fact_revision" else "override_revision"))
+                } }.onSuccess {
+                    editing = null
+                    AppGraph.connectivity.requestImmediateSync()
+                }.onFailure { message = it.message ?: "تعذر حفظ الرصد محليًا" }
+            }
+        }
+    }
+    progress?.let { (name, data) ->
+        val score = data.optJSONObject("score") ?: JSONObject()
+        val calendar = data.optJSONArray("calendar")
+        AlertDialog(onDismissRequest = { progress = null }, title = { Text(name) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (data.optString("mode") == "published") "نتيجة معتمدة" else "تقدم مرحلي")
+                Text("النقاط: ${score.optInt("points")} من ${score.optInt("counted")}")
+                if (!score.isNull("rank")) Text("المركز: ${score.getInt("rank")}")
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                    items(calendar?.length() ?: 0) { i ->
+                        val cell = calendar!!.getJSONObject(i)
+                        Text("${cell.optString("day")}  ${prayerName(cell.optString("prayer"))}: ${prayerState(cell.optString("status"))}", modifier = Modifier.padding(vertical = 6.dp))
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { progress = null }) { Text("إغلاق") } })
+    }
+}
+
+@Composable
+private fun PrayerRecordingDialog(row: JSONObject, onDismiss: () -> Unit,
+    onSave: (String, String, String?) -> Unit) {
+    var status by remember { mutableStateOf("") }
+    var mosque by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val options = listOf("in_mosque", "outside_mosque", "not_prayed", "excused", "condition_unmet", "none")
+    AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("${row.optString("name")} — ${prayerName(row.optString("prayer"))}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("اختر حالة واحدة. الحفظ محلي أولًا، ثم يتحقق الخادم من الصلاحية والمراجعة.")
+                options.forEach { option ->
+                    Row {
+                        RadioButton(selected = status == option, onClick = { status = option }, enabled = !saving)
+                        Text(prayerState(option), modifier = Modifier.padding(top = 14.dp))
+                    }
+                }
+                if (status == "in_mosque") OutlinedTextField(mosque, { mosque = it }, label = { Text("المسجد") }, singleLine = true, enabled = !saving)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !saving && status.isNotBlank() && (status != "in_mosque" || mosque.isNotBlank()),
+                onClick = {
+                    saving = true
+                    val kind = if (status in setOf("excused", "condition_unmet", "none")) "override" else "fact"
+                    onSave(kind, status, mosque.trim().takeIf { status == "in_mosque" })
+                }) { Text("حفظ الرصد") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("إلغاء") } })
+}
