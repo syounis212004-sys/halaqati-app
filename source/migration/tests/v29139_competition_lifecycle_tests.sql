@@ -68,3 +68,34 @@ do $$ begin
  if not exists(select 1 from competition_v2_private.prayer_facts where student_key='40000000-0000-0000-0000-000000000006' and prayer='isha' and revision=1) then raise exception 'Suspension or withdrawal removed shared fact'; end if;
 end $$;
 select 'competition lifecycle: late join, scope, withdrawal, suspension, pause/resume and cancel passed' as result;
+
+-- Live progress excludes future dates; guardians receive the published snapshot while a result is reopened.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_progress(current_setting('test.lifecycle')::uuid,'40000000-0000-0000-0000-000000000006');
+ if x->>'available' is distinct from 'true' or x->>'mode' is distinct from 'live'
+ or x#>>'{score,points}' is distinct from '1' or x#>>'{score,counted}' is distinct from '1'
+ or x#>>'{score,effective}' is distinct from '5' or jsonb_array_length(x->'calendar')<>1 then raise exception 'Live progress or future exclusion wrong: %',x; end if;
+ x:=public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002');
+ if x->>'mode' is distinct from 'live' or x#>>'{score,points}' is distinct from '0' then raise exception 'Owner live reopened progress wrong: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ declare x jsonb; y jsonb; begin
+ x:=public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002');
+ if x->>'mode' is distinct from 'published' or x->>'result_version' is distinct from '2' or x#>>'{score,points}' is distinct from '1' then raise exception 'Guardian saw live facts in place of published result: %',x; end if;
+ if (x->'score') ? 'rank' or (x->'calendar'->0) ? 'fact_revision' then raise exception 'Guardian received restricted fields'; end if;
+ y:=public.contest_v2_results(current_setting('test.result_c')::uuid,null,100);
+ if (y->'rows'->0) ? 'rank' then raise exception 'Guardian rank hidden by default'; end if;
+ if public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000003')->>'available' is distinct from 'false' then raise exception 'Cross-guardian progress exposed'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'available' is distinct from 'false' then raise exception 'Donor saw detailed progress'; end if;
+end $$;
+reset role;
+select 'competition progress: live denominator, future exclusion, published guardian snapshot and privacy passed' as result;
