@@ -38,9 +38,23 @@ DO $$ DECLARE x record; sig text; a record; tab text; n integer; result jsonb; B
   IF result->>'fallback_required' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'Frozen sync not fail closed: %',a.label; END IF;
  END LOOP;
 END $$;
+SELECT set_config('request.jwt.claim.sub',md5('owner')::uuid::text,false);
+DO $$ BEGIN
+ IF NOT public.is_platform_owner() OR (SELECT count(*) FROM public.students)<>3 THEN RAISE EXCEPTION 'Owner scope denied'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub',md5('guardian-A')::uuid::text,false);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.students WHERE id=md5('sA')::uuid) OR EXISTS(SELECT 1 FROM public.students WHERE id=md5('sB')::uuid) THEN RAISE EXCEPTION 'Guardian scope mismatch'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.smart_plan_phase_states WHERE id=md5('state-A')::uuid) OR EXISTS(SELECT 1 FROM public.smart_plan_phase_states WHERE id=md5('state-B')::uuid) THEN RAISE EXCEPTION 'Guardian phase state scope mismatch'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub',md5('independent')::uuid::text,false);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.students WHERE id=md5('sI')::uuid) OR EXISTS(SELECT 1 FROM public.students WHERE id IN (md5('sA')::uuid,md5('sB')::uuid)) THEN RAISE EXCEPTION 'Independent teacher scope mismatch'; END IF;
+END $$;
 SELECT set_config('request.jwt.claim.sub',md5('teacher-A')::uuid::text,false);
 DO $$ DECLARE r jsonb; d text; n integer; BEGIN
  IF public."current_role"() IS DISTINCT FROM 'teacher'::public.app_role THEN RAISE EXCEPTION 'Teacher denied'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.students WHERE id=md5('sA')::uuid) THEN RAISE EXCEPTION 'Teacher cannot read assigned student'; END IF;
  IF EXISTS(SELECT 1 FROM public.students WHERE id=md5('sB')::uuid) THEN RAISE EXCEPTION 'Cross association student exposure'; END IF;
  r:=public.rc_mobile_delta_batch_v2('{"halaqas_summary":{},"categories_summary":{},"memberships":{}}'::jsonb);
  IF (SELECT count(*) FROM jsonb_object_keys(r->'datasets'))<>3 THEN RAISE EXCEPTION 'Batch shape invalid'; END IF;
