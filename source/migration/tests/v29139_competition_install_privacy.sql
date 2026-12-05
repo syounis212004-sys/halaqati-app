@@ -58,3 +58,34 @@ do $$ begin
  exception when object_not_in_prerequisite_state then null; end;
 end $$;
 select 'reopen, superseded visibility and frozen certificate content passed' as result;
+
+
+-- Legacy SECURITY DEFINER issue RPCs must never act as a second read API for a linked issued award.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare cid uuid:=current_setting('test.linked_cert')::uuid; begin
+ begin
+  perform public.rc121_issue_certificate(cid,current_date);
+  raise exception 'Legacy RC121 issue returned linked certificate';
+ exception when object_not_in_prerequisite_state then null; end;
+ begin
+  perform public.rc24_issue_certificate(cid,'rank',current_date,'{}');
+  raise exception 'Legacy RC24 issue returned linked certificate';
+ exception when object_not_in_prerequisite_state then null; end;
+ begin
+  perform public.rc24_void_certificate(cid,'Cannot void a current award');
+  raise exception 'Current competition certificate was voided';
+ exception when object_not_in_prerequisite_state then null; end;
+end $$;
+reset role;
+begin;
+update competition_v2_private.result_versions set superseded_at=now() where contest_id=current_setting('test.result_c')::uuid and version=2;
+update competition_v2_private.contests set result_version=1 where id=current_setting('test.result_c')::uuid;
+set role authenticated;
+do $$ declare x jsonb; cid uuid:=current_setting('test.linked_cert')::uuid; begin
+ x:=public.rc24_void_certificate(cid,'Result version was superseded');
+ if x->>'status' is distinct from 'voided' or x->>'void_reason' is distinct from 'Result version was superseded' then raise exception 'Owner could not void superseded award'; end if;
+end $$;
+reset role;
+rollback;
+select 'legacy issue bypass denied and superseded owner void passed' as result;
