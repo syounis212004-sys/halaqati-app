@@ -652,12 +652,13 @@ revoke all on function competition_v2_private.due_reminder_recipients(timestampt
 
 
 -- Live leaderboard is explicitly provisional. Staff rank is scoped, family sees only its own rows.
-create function public.contest_v2_overview(p_contest uuid) returns jsonb
+create function public.contest_v2_overview(p_contest uuid,p_offset int default 0,p_limit int default 100) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype;
  actor text:=competition_v2_private.actor_role(); is_owner boolean:=competition_v2_private.owner();
  through_day date; response jsonb; donor_count int;
 begin
+ if p_offset is null or p_offset not between 0 and 10000 or p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid overview page'; end if;
  if actor is null or not coalesce((select enabled from competition_v2_private.config where singleton),false) then return '{"available":false}'; end if;
  select * into c from competition_v2_private.contests where id=p_contest and approval_status='approved' and run_status in ('upcoming','active','paused','in_review');
  if not found then return '{"available":false}'; end if;
@@ -713,11 +714,11 @@ begin
   select s.*,v.name_snapshot,k.rank,(s.eligible and s.unrecorded=0) ready
   from scored s join visible v using(student_key) left join ranked k using(student_key)
  ), page as (
-  select * from own_rows order by rank nulls last,points desc,name_snapshot,student_key limit 200
+  select * from own_rows order by rank nulls last,points desc,name_snapshot,student_key offset p_offset limit p_limit
  )
  select jsonb_build_object('available',exists(select 1 from visible),'mode','live','through',through_day,
  'scope',case when is_owner then 'contest' when actor in ('guardian','student') then 'family' else 'visible' end,
- 'participant_count',(select count(*) from own_rows),'points',(select coalesce(sum(points),0) from own_rows),
+ 'participant_count',(select count(*) from own_rows),'next_offset',case when (select count(*) from own_rows)>p_offset+p_limit then p_offset+p_limit end,'offset',p_offset,'points',(select coalesce(sum(points),0) from own_rows),
  'counted',(select coalesce(sum(counted),0) from own_rows),'unrecorded',(select coalesce(sum(unrecorded),0) from own_rows),
  'recorded',(select coalesce(sum(recorded),0) from own_rows),'enrolled',(select coalesce(sum(enrolled),0) from own_rows),
  'rows',coalesce((select jsonb_agg(case when actor in ('guardian','student') and not r.show_rank_to_guardian
@@ -725,8 +726,8 @@ begin
  into response;
  return response;
 end $$;
-revoke all on function public.contest_v2_overview(uuid) from public,anon,authenticated;
-grant execute on function public.contest_v2_overview(uuid) to authenticated;
+revoke all on function public.contest_v2_overview(uuid,int,int) from public,anon,authenticated;
+grant execute on function public.contest_v2_overview(uuid,int,int) to authenticated;
 
 
 -- A committed creation and a user-requested abandonment are mutually exclusive receipts.
