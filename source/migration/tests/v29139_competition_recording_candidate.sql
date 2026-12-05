@@ -343,7 +343,9 @@ create or replace function public.contest_v2_list() returns jsonb
 language sql stable security definer set search_path='' as $$
  select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc,v.id),'[]'::jsonb) from (
   select c.id,c.name,c.title,c.approval_status,case when c.run_status='upcoming' and (now() at time zone r.timezone)::date>=r.starts_on then 'active' else c.run_status end as run_status,
-   c.created_at,r.starts_on,r.ends_on,r.timezone,(now() at time zone r.timezone)::date as server_day,c.review_version,c.result_version,r.achievement_certificates,
+   c.created_at,r.starts_on,r.ends_on,r.timezone,(now() at time zone r.timezone)::date as server_day,c.review_version,c.result_version,r.achievement_certificates,c.conditions,c.reward,
+   (c.creator_id=auth.uid() and c.approval_status='rejected') as can_resubmit,
+   case when c.creator_id=auth.uid() or competition_v2_private.owner() then c.reject_reason end reject_reason,
    competition_v2_private.owner() as can_manage,
    (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes sc using(contest_id,halaqa_key)
     where a.contest_id=c.id and a.actor_id=auth.uid() and a.active and sc.halaqa_id in (select competition_v2_private.live_halaqas()))) as can_signoff
