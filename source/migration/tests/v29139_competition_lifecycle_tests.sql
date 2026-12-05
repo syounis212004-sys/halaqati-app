@@ -76,7 +76,7 @@ do $$ declare x jsonb; begin
  x:=public.contest_v2_progress(current_setting('test.lifecycle')::uuid,'40000000-0000-0000-0000-000000000006');
  if x->>'available' is distinct from 'true' or x->>'mode' is distinct from 'live'
  or x#>>'{score,points}' is distinct from '1' or x#>>'{score,counted}' is distinct from '1'
- or x#>>'{score,effective}' is distinct from '5' or jsonb_array_length(x->'calendar')<>1 then raise exception 'Live progress or future exclusion wrong: %',x; end if;
+ or x#>>'{score,effective}' is distinct from '5' or jsonb_array_length(x->'calendar')<>2 or x#>>'{calendar,0,status}' is distinct from 'suspended' then raise exception 'Live progress or future exclusion wrong: %',x; end if;
  x:=public.contest_v2_progress(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002');
  if x->>'mode' is distinct from 'live' or x#>>'{score,points}' is distinct from '0' then raise exception 'Owner live reopened progress wrong: %',x; end if;
 end $$;

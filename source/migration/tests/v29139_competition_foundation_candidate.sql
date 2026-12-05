@@ -36,6 +36,7 @@ create table competition_v2_private.rules(
  initial_grace_days int not null check(initial_grace_days between 0 and 365), edit_grace_days int not null check(edit_grace_days between 0 and 365),
  review_hours int not null check(review_hours between 1 and 8760), frozen_at timestamptz,
  late_join_until date check(late_join_until between starts_on and ends_on),
+ show_rank_to_guardian boolean not null default false,
  primary key(contest_id,version)
 );
 create table competition_v2_private.scopes(
@@ -119,7 +120,7 @@ create function public.contest_v2_create(p_op_id uuid,p_meta jsonb,p_scope_kind 
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare actor text:=competition_v2_private.actor_role(); scopes uuid[]; students uuid[]; chosen uuid[];
   d1 date; d2 date; late_until date; zone text; prayers text[]; mosques text[]; policy text; nr int; nc int; winners int; tie text;
-  initial_days int; edit_days int; review int; cid uuid; payload jsonb; response jsonb;
+  initial_days int; edit_days int; review int; reveal_rank boolean; cid uuid; payload jsonb; response jsonb;
 begin
  perform pg_advisory_xact_lock_shared(29139,100);
  if actor is null or actor not in ('admin','supervisor','teacher','donor') or not (select enabled from competition_v2_private.config where singleton) then
@@ -146,7 +147,7 @@ begin
  if jsonb_typeof(p_meta) is distinct from 'object' or jsonb_typeof(p_rules) is distinct from 'object'
  or jsonb_typeof(p_rules->'prayers') is distinct from 'array' then raise exception using errcode='22023',message='Invalid contest rules'; end if;
  if exists(select 1 from jsonb_object_keys(p_rules) k(key) where k.key not in
- ('starts_on','ends_on','timezone','prayers','approved_mosques','excuse_policy','min_rate','min_coverage','winners_count','tie_policy','initial_grace_days','edit_grace_days','review_hours','late_join_until')) then
+ ('starts_on','ends_on','timezone','prayers','approved_mosques','excuse_policy','min_rate','min_coverage','winners_count','tie_policy','initial_grace_days','edit_grace_days','review_hours','late_join_until','show_rank_to_guardian')) then
   raise exception using errcode='22023',message='Unsupported contest rule';
  end if;
  d1:=(p_rules->>'starts_on')::date; d2:=(p_rules->>'ends_on')::date; zone:=p_rules->>'timezone';
@@ -173,6 +174,8 @@ begin
  winners:=coalesce((p_rules->>'winners_count')::int,3); tie:=coalesce(p_rules->>'tie_policy','shared_rank');
  initial_days:=coalesce((p_rules->>'initial_grace_days')::int,7); edit_days:=coalesce((p_rules->>'edit_grace_days')::int,3);
  review:=coalesce((p_rules->>'review_hours')::int,72);
+ if p_rules ? 'show_rank_to_guardian' and jsonb_typeof(p_rules->'show_rank_to_guardian') is distinct from 'boolean' then raise exception using errcode='22023',message='Invalid rank visibility'; end if;
+ reveal_rank:=coalesce((p_rules->>'show_rank_to_guardian')::boolean,false);
  select array_agg(x order by x) into students from competition_v2_private.eligible_students(scopes) x;
  if p_student_ids is not null then
    chosen:=array(select distinct x from unnest(p_student_ids) x order by x);
@@ -184,7 +187,7 @@ begin
  insert into competition_v2_private.contests(creator_key,creator_id,creator_role,name,title,conditions,reward)
  values(auth.uid(),auth.uid(),actor,btrim(p_meta->>'name'),btrim(p_meta->>'title'),btrim(p_meta->>'conditions'),btrim(p_meta->>'reward'))
  returning id into cid;
- insert into competition_v2_private.rules values(cid,1,d1,d2,zone,prayers,mosques,policy,nr,nc,winners,tie,initial_days,edit_days,review,null,late_until);
+ insert into competition_v2_private.rules values(cid,1,d1,d2,zone,prayers,mosques,policy,nr,nc,winners,tie,initial_days,edit_days,review,null,late_until,reveal_rank);
  insert into competition_v2_private.scopes select cid,h.id,h.id,h.name from public.halaqas h where h.id=any(scopes);
  insert into competition_v2_private.participants select cid,s.id,s.id,s.full_name,d1 from public.students s where s.id=any(chosen);
  response:=jsonb_build_object('id',cid,'approval_status','pending');

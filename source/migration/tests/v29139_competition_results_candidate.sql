@@ -45,7 +45,7 @@ do $$ declare t text; begin
 end $$;
 revoke all on all tables in schema competition_v2_private from public,anon,authenticated;
 
-create function competition_v2_private.opportunities(p_contest uuid)
+create function competition_v2_private.opportunities(p_contest uuid,p_student uuid default null)
 returns table(student_key uuid,day date,prayer text,status text,fact_revision int,override_revision int)
 language sql stable set search_path='' as $$
  select p.student_key, r.starts_on+days.offset_day, q.prayer,
@@ -65,8 +65,8 @@ language sql stable set search_path='' as $$
  left join competition_v2_private.prayer_facts f on f.student_key=p.student_key and f.day=r.starts_on+days.offset_day and f.prayer=q.prayer
  left join competition_v2_private.prayer_overrides o on o.contest_id=p_contest and o.student_key=p.student_key and o.day=r.starts_on+days.offset_day and o.prayer=q.prayer
  left join competition_v2_private.suspended_prayers sp on sp.contest_id=p_contest and sp.day=r.starts_on+days.offset_day and sp.prayer=q.prayer
- where r.contest_id=p_contest and r.version=1
-$$;
+ where r.contest_id=p_contest and r.version=1 and (p_student is null or p.student_key=p_student)
+$;
 create function competition_v2_private.capture_review(p_contest uuid,p_reason text) returns jsonb
 language plpgsql set search_path='' as $$
 declare v int;
@@ -199,11 +199,11 @@ begin
 end $$;
 create function public.contest_v2_results(p_contest uuid,p_after_student uuid default null,p_limit int default 100) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare v int; role_name text:=competition_v2_private.actor_role(); response jsonb;
+declare v int; role_name text:=competition_v2_private.actor_role(); reveal_rank boolean; response jsonb;
 begin
  if p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid result page size'; end if;
  if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return jsonb_build_object('rows','[]'::jsonb,'result_version',null,'next_after',null); end if;
- select result_version into v from competition_v2_private.contests where id=p_contest;
+ select c.result_version,r.show_rank_to_guardian into v,reveal_rank from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1 where c.id=p_contest;
  with visible as (
   select a.student_key,a.name_snapshot,a.points,a.counted,a.effective,a.recorded,a.eligible,a.streak,a.rank,a.winner
   from competition_v2_private.results a join competition_v2_private.participants p on p.contest_id=a.contest_id and p.student_key=a.student_key
@@ -213,7 +213,7 @@ begin
    or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid())))))
   order by a.student_key limit p_limit+1
  ), page as (select * from visible order by student_key limit p_limit)
- select jsonb_build_object('rows',coalesce((select jsonb_agg(to_jsonb(page) order by rank nulls last,student_key) from page),'[]'::jsonb),
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(case when role_name in ('guardian','student') and not reveal_rank then to_jsonb(page)-'rank' else to_jsonb(page) end order by rank nulls last,student_key) from page),'[]'::jsonb),
  'result_version',case when exists(select 1 from page) then v else null end,
  'next_after',case when (select count(*) from visible)>p_limit then (select student_key from page order by student_key desc limit 1) else null end) into response;
  return response;
@@ -221,3 +221,70 @@ end $$;
 revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
 revoke all on function public.contest_v2_begin_review(uuid,uuid,text),public.contest_v2_signoff(uuid,uuid,int),public.contest_v2_finalize(uuid,uuid,int),public.contest_v2_reopen(uuid,uuid,text),public.contest_v2_results(uuid,uuid,int) from public,anon,authenticated;
 grant execute on function public.contest_v2_begin_review(uuid,uuid,text),public.contest_v2_signoff(uuid,uuid,int),public.contest_v2_finalize(uuid,uuid,int),public.contest_v2_reopen(uuid,uuid,text),public.contest_v2_results(uuid,uuid,int) to authenticated;
+
+-- Single-participant projection: live dates for staff, immutable published snapshot for guardians.
+create function public.contest_v2_progress(p_contest uuid,p_student uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; p competition_v2_private.participants%rowtype;
+ role_name text:=competition_v2_private.actor_role(); published boolean; review_no int; through_day date; response jsonb; final_row competition_v2_private.results%rowtype;
+begin
+ if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return '{"available":false}'::jsonb; end if;
+ select * into c from competition_v2_private.contests where id=p_contest;
+ if not found or c.approval_status<>'approved' or c.run_status='cancelled' then return '{"available":false}'::jsonb; end if;
+ select * into p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
+ if not found or not (
+  competition_v2_private.owner()
+  or (role_name in ('admin','teacher','supervisor') and p.student_id is not null and exists(
+    select 1 from competition_v2_private.scopes s where s.contest_id=p_contest and competition_v2_private.scope_allowed(s.halaqa_id) and competition_v2_private.student_in_scope(p.student_id,s.halaqa_id)))
+  or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and
+    (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
+ ) then return '{"available":false}'::jsonb; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ published:=c.result_version>0 and (c.run_status in ('finalized','archived') or role_name in ('guardian','student'));
+ if published then
+  select review_version into strict review_no from competition_v2_private.result_versions where contest_id=p_contest and version=c.result_version;
+  select * into strict final_row from competition_v2_private.results where contest_id=p_contest and version=c.result_version and student_key=p_student;
+  through_day:=r.ends_on;
+ else
+  through_day:=least((now() at time zone r.timezone)::date,r.ends_on);
+ end if;
+ with source_rows as (
+  select z.day,z.prayer,z.status from competition_v2_private.review_rows z where published and z.contest_id=p_contest and z.version=review_no and z.student_key=p_student
+  union all
+  select q.day,q.prayer,q.status from competition_v2_private.opportunities(p_contest,p_student) q where not published and q.day<=through_day
+ ), totals as (
+  select count(*) filter(where status='qualified')::int points,
+   count(*) filter(where status not in ('suspended','not_enrolled') and not(status='excused' and r.excuse_policy='exclude_from_denom'))::int counted,
+   count(*) filter(where status<>'suspended')::int effective,
+   count(*) filter(where status not in ('suspended','not_enrolled'))::int enrolled,
+   count(*) filter(where status not in ('suspended','not_enrolled','unrecorded'))::int recorded,
+   count(*) filter(where status='unrecorded')::int unrecorded
+  from source_rows
+ ), daily as (
+  select day,count(*) filter(where status not in ('suspended','not_enrolled') and not(status='excused' and r.excuse_policy='exclude_from_denom')) required,
+   count(*) filter(where status='qualified') points from source_rows group by day
+ ), runs as (
+  select points=required as complete,sum(case when points=required then 0 else 1 end) over(order by day) grp from daily where required>0
+ ), streaks as (
+  select count(*)::int n from runs where complete group by grp
+ ), scored as (
+  select t.*, (counted>0 and (r.min_rate is null or points::bigint*100>=r.min_rate::bigint*counted)
+   and (r.min_coverage is null or (effective>0 and counted::bigint*100>=r.min_coverage::bigint*effective))) eligible
+  from totals t
+ )
+ select jsonb_build_object('available',true,'mode',case when published then 'published' else 'live' end,
+  'result_version',case when published then c.result_version else null end,'through',through_day,
+  'score',jsonb_build_object('points',points,'counted',counted,'effective',effective,'enrolled',enrolled,'recorded',recorded,'unrecorded',unrecorded,
+   'rate',case when counted>0 then jsonb_build_object('numerator',points,'denominator',counted) else null end,
+   'coverage',case when effective>0 then jsonb_build_object('numerator',counted,'denominator',effective) else null end,
+   'completeness',case when enrolled>0 then jsonb_build_object('numerator',recorded,'denominator',enrolled) else null end,
+   'eligible',eligible,'complete',unrecorded=0,'ready',eligible and unrecorded=0,'streak',coalesce((select max(n) from streaks),0))
+   || case when published then jsonb_build_object('winner',final_row.winner) else '{}'::jsonb end
+   || case when published and (role_name not in ('guardian','student') or r.show_rank_to_guardian) then jsonb_build_object('rank',final_row.rank) else '{}'::jsonb end,
+  'calendar',coalesce((select jsonb_agg(jsonb_build_object('day',z.day,'prayer',z.prayer,'status',z.status) order by z.day,array_position(r.prayers,z.prayer))
+    from source_rows z where z.day>=p.joined_on and (p.left_on is null or z.day<=p.left_on)),'[]'::jsonb))
+ into response from scored;
+ return response;
+end $$;
+revoke all on function public.contest_v2_progress(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.contest_v2_progress(uuid,uuid) to authenticated;
