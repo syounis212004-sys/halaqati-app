@@ -100,3 +100,50 @@ end $$;
 reset role;
 do $$ begin if (select revision from competition_v2_private.prayer_facts)<>2 then raise exception 'Closed contest edit mutated fact'; end if; end $$;
 select 'competition recording: delegation, revocation, replay, shared fact, override, correction and closed-state guard passed' as result;
+
+-- Batch and daily projection: independent per-item responses and no cross-account disclosure.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$
+declare b uuid:=current_setting('test.record_b')::uuid; d date:=current_setting('test.record_day')::date; s uuid:='40000000-0000-0000-0000-000000000002'; op uuid:=gen_random_uuid(); x jsonb; input jsonb;
+begin
+ input:=jsonb_build_array(
+  jsonb_build_object('op_id',op,'student_id',s,'day',d,'prayer','isha','kind','fact','status','in_mosque','mosque','mosque-b','expected_revision',0),
+  jsonb_build_object('op_id',gen_random_uuid(),'student_id',s,'day',d+1,'prayer','fajr','kind','fact','status','not_prayed','expected_revision',0),
+  jsonb_build_object('op_id',gen_random_uuid(),'student_id',s,'day',d,'prayer','fajr','kind','fact','status','not_prayed','expected_revision',0)
+ );
+ x:=public.contest_v2_record_batch(b,input);
+ if jsonb_array_length(x)<>3 or x#>>'{0,status}' is distinct from 'saved' or x#>>'{1,status}' is distinct from 'error' or x#>>'{2,status}' is distinct from 'correction_requested' then raise exception 'Batch did not preserve independent outcomes: %',x; end if;
+ if public.contest_v2_record_batch(b,input) is distinct from x then raise exception 'Batch replay changed outcomes'; end if;
+ x:=public.contest_v2_daily(b,d,null,10);
+ if jsonb_array_length(x->'rows')<>2 or x#>>'{rows,0,status}' is distinct from 'excused' or x#>>'{rows,1,status}' is distinct from 'qualified' then raise exception 'Daily projection mismatch: %',x; end if;
+ if x#>>'{rows,0,fact_revision}' is distinct from '2' or x#>>'{rows,1,fact_revision}' is distinct from '1' then raise exception 'Revisions missing: %',x; end if;
+end $$;
+reset role;
+insert into public.student_guardians values('40000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000005');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_daily(current_setting('test.record_b')::uuid,current_setting('test.record_day')::date,null,10);
+ if jsonb_array_length(x->'rows')<>2 or x#>>'{rows,0,status}' is distinct from 'excused' or (x->'rows'->0) ? 'fact_revision' or (x->'rows'->1) ? 'mosque' then raise exception 'Guardian projection leaked staff fields: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000006',false);
+set role authenticated;
+do $$ begin
+ if jsonb_array_length(public.contest_v2_daily(current_setting('test.record_b')::uuid,current_setting('test.record_day')::date,null,10)->'rows')<>0 then raise exception 'Foreign guardian saw daily ledger'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+do $$ begin
+ if jsonb_array_length(public.contest_v2_daily(current_setting('test.record_a')::uuid,current_setting('test.record_day')::date,null,10)->'rows')<>0 then raise exception 'Revoked recorder saw ledger'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ begin
+ if jsonb_array_length(public.contest_v2_daily(current_setting('test.record_b')::uuid,current_setting('test.record_day')::date,null,10)->'rows')<>0 then raise exception 'Donor saw detailed ledger'; end if;
+end $$;
+reset role;
+select 'competition batch and daily projection: per-item outcomes, replay and viewer isolation passed' as result;
