@@ -1,0 +1,79 @@
+name: Halaqati remote skill execution — discovery gate
+on:
+  push:
+    branches: [feature/competitions-engine-v29139]
+    paths:
+      - '.github/workflows/halaqati-remote-skill-execution.yml'
+      - 'tools/knowledge/**'
+      - '.claude/skills-vendor/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: halaqati-remote-skill-discovery
+  cancel-in-progress: true
+
+jobs:
+  skill-preflight:
+    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore pinned knowledge tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/knowledge/bootstrap.sh
+      - name: Verify Graphify and run bounded source query
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PWD/.venv-graphify/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/remote-skill-evidence"
+          evidence="$RUNNER_TEMP/remote-skill-evidence"
+          graphify --version | tee "$evidence/graphify-version.txt"
+          grep -Fx 'graphify 0.9.121' "$evidence/graphify-version.txt"
+          interpreter="$(cat graphify-out/.graphify_python)"
+          "$interpreter" tools/knowledge/manage.py verify | tee "$evidence/graphify-verify.txt"
+          "$interpreter" -m unittest discover -s tools/knowledge/tests 2>&1 | tee "$evidence/knowledge-tests.txt"
+          graphify query 'MobileDeltaCursor OfflineQueue' --budget 900 | tee "$evidence/delta-query.txt"
+          test -s "$evidence/delta-query.txt"
+      - name: Verify skill sources and run scoped design search
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/remote-skill-evidence"
+          python3 .claude/skills-vendor/verify.py | tee "$evidence/skill-integrity.txt"
+          for file in .claude/skills/ponytail/SKILL.md .claude/skills/ponytail-review/SKILL.md .claude/skills/ponytail-audit/SKILL.md .claude/skills/frontend-design/SKILL.md .claude/skills/ui-ux-pro-max/SKILL.md; do
+            test -s "$file"
+            sha256sum "$file"
+          done | tee "$evidence/skill-source-hashes.txt"
+          python3 .claude/skills/ui-ux-pro-max/scripts/search.py 'reduced motion accessibility' --domain ux -n 3 | tee "$evidence/ux-query.txt"
+          python3 .claude/skills/ui-ux-pro-max/scripts/search.py 'lazy list stable keys' --stack jetpack-compose -n 3 | tee "$evidence/compose-query.txt"
+          test -s "$evidence/ux-query.txt"
+          test -s "$evidence/compose-query.txt"
+      - name: Probe isolated test runtime and unchanged product source
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/remote-skill-evidence"
+          docker version --format '{{.Server.Version}}' | tee "$evidence/docker-version.txt"
+          command -v psql | tee "$evidence/psql-path.txt"
+          git diff --exit-code -- source/
+          git rev-parse HEAD | tee "$evidence/checked-commit.txt"
+      - name: Upload bounded execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-skill-discovery-evidence
+          path: ${{ runner.temp }}/remote-skill-evidence/
+          if-no-files-found: warn
+          retention-days: 14
