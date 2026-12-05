@@ -44,7 +44,7 @@ jobs:
           interpreter="$(cat graphify-out/.graphify_python)"
           "$interpreter" tools/knowledge/manage.py verify | tee "$evidence/graphify-verify.txt"
           "$interpreter" -m unittest discover -s tools/knowledge/tests 2>&1 | tee "$evidence/knowledge-tests.txt"
-          graphify query 'contest_v2_results contestV2Results contest_v2_participation certificate_scope_authorized change_journal' --budget 900 | tee "$evidence/delta-query.txt"
+          graphify query 'contest_v2_certificate_read_allowed guard_linked_certificate contest_v2_reopen rc24_void_certificate change_journal contest_v2_delta' --budget 900 | tee "$evidence/delta-query.txt"
           test -s "$evidence/delta-query.txt"
       - name: Verify skill sources and run scoped design search
         shell: bash
