@@ -554,3 +554,69 @@ create trigger contest_v2_notice after insert or update of approval_status,resul
 revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
 revoke all on function public.contest_v2_issue_certificate(uuid,uuid,int,text),public.contest_v2_certificate(uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.contest_v2_issue_certificate(uuid,uuid,int,text),public.contest_v2_certificate(uuid,uuid,text) to authenticated;
+
+
+-- Internal scheduling candidate. Uses the contest timezone; no client execution or cron installation.
+create function competition_v2_private.due_reminder_recipients(p_now timestamptz)
+returns table(contest_id uuid,day date,recipient_id uuid)
+language sql stable set search_path='' as $$
+ with due as (
+ select c.id,(p_now at time zone r.timezone)::date d,r.prayers from competition_v2_private.contests c
+ join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
+ where (select enabled from competition_v2_private.config where singleton) and c.approval_status='approved'
+ and c.run_status in ('active','upcoming')
+ and (p_now at time zone r.timezone)::date between r.starts_on and r.ends_on
+ and (p_now at time zone r.timezone)::time>=time '21:30'
+ ), missing as (
+ select distinct d.id,d.d,sc.halaqa_id,q.prayer from due d
+ join competition_v2_private.scopes sc on sc.contest_id=d.id and sc.halaqa_id in(select competition_v2_private.live_halaqas())
+ join competition_v2_private.participants p on p.contest_id=d.id and p.student_id is not null and p.joined_on<=d.d and (p.left_on is null or p.left_on>=d.d)
+ cross join unnest(d.prayers) q(prayer)
+ left join competition_v2_private.prayer_facts f on f.student_key=p.student_key and f.day=d.d and f.prayer=q.prayer
+ left join competition_v2_private.prayer_overrides o on o.contest_id=d.id and o.student_key=p.student_key and o.day=d.d and o.prayer=q.prayer
+ left join competition_v2_private.suspended_prayers sp on sp.contest_id=d.id and sp.day=d.d and sp.prayer=q.prayer
+ where f.student_key is null and o.status is distinct from 'excused' and sp.contest_id is null
+ and competition_v2_private.student_in_scope(p.student_id,sc.halaqa_id)
+ ), recipients as (
+ select m.id,m.d,ht.teacher_id uid from missing m join public.halaqa_teachers ht on ht.halaqa_id=m.halaqa_id
+ union select m.id,m.d,hs.supervisor_id from missing m join public.halaqa_supervisors hs on hs.halaqa_id=m.halaqa_id
+ union select m.id,m.d,h.supervisor_id from missing m join public.halaqas h on h.id=m.halaqa_id
+ union select m.id,m.d,a.actor_id from missing m join competition_v2_private.recorders a on a.contest_id=m.id and a.halaqa_key=m.halaqa_id
+  and a.active and m.d between a.valid_from and a.valid_until and m.prayer=any(a.prayers)
+ )
+ select distinct u.id,u.d,p.id from recipients u join public.profiles p on p.id=u.uid
+ where p.active and not p.frozen and p.approval_status='approved' and p.role::text in ('admin','teacher','supervisor')
+$$;
+
+create function competition_v2_private.refresh_notices(p_now timestamptz default now()) returns jsonb
+language plpgsql set search_path='' as $$
+declare inserted int; cancelled int; summaries int:=0; item record;
+begin
+ if p_now is null then raise exception using errcode='22023',message='Invalid scheduler time'; end if;
+ -- Serialize the scheduler itself, not unrelated student/plan writes.
+ perform pg_advisory_xact_lock(29139,101);
+ with expected as materialized (select * from competition_v2_private.due_reminder_recipients(p_now)),
+ removed as (
+ delete from public.notifications n where n.kind='system' and n.push_status='pending'
+ and n.source_key like 'contest_v2:%:reminder:%'
+ and not exists(select 1 from expected e where n.recipient_id=e.recipient_id and n.source_key='contest_v2:'||e.contest_id||':reminder:'||e.day)
+ returning n.id
+ ), added as (
+ insert into public.notifications(recipient_id,kind,title,body,source_key,deep_link,data)
+ select e.recipient_id,'system','تذكير بالمتابعة','يوجد رصد يحتاج المراجعة. افتح التطبيق للاطلاع.',
+ 'contest_v2:'||e.contest_id||':reminder:'||e.day,'contests',jsonb_build_object('contest_id',e.contest_id,'event','reminder','day',e.day)
+ from expected e on conflict(recipient_id,source_key) do nothing returning id
+ )
+ select (select count(*) from added),(select count(*) from removed) into inserted,cancelled;
+ for item in select c.id,(p_now at time zone r.timezone)::date d from competition_v2_private.contests c
+ join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
+ where c.approval_status='approved' and c.run_status in ('active','upcoming')
+ and (p_now at time zone r.timezone)::date between r.starts_on and r.ends_on
+ and (p_now at time zone r.timezone)::time>=time '21:30'
+ and ((p_now at time zone r.timezone)::date-r.starts_on+1)%7=0
+ loop
+ summaries:=summaries+competition_v2_private.publish_notice(item.id,'summary',item.d::text);
+ end loop;
+ return jsonb_build_object('reminders',inserted,'cancelled_pending',cancelled,'summaries',summaries);
+end $$;
+revoke all on function competition_v2_private.due_reminder_recipients(timestamptz),competition_v2_private.refresh_notices(timestamptz) from public,anon,authenticated;
