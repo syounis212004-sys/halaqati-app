@@ -181,3 +181,35 @@ end $$;
 select dblink_disconnect('competition_slow');
 select dblink_disconnect('competition_fast');
 select 'competition delta journal: reversed commits, rollback, deletion and private grants passed' as result;
+
+
+-- Scope-local overrides/suspensions and roster changes must be journaled by the real RPCs.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+select set_config('test.local_delta_base',pg_current_snapshot()::text,false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.lifecycle')::uuid; d date:=current_setting('test.lifecycle_day')::date;
+s uuid:='40000000-0000-0000-0000-000000000006'; x jsonb; begin
+ x:=public.contest_v2_record(gen_random_uuid(),c,s,d,'isha','override','excused',null,0);
+ if x->>'status' is distinct from 'saved' then raise exception 'Test override was not saved: %',x; end if;
+ perform public.contest_v2_suspend(gen_random_uuid(),c,d,array['isha'],true,'Suspend prayer for journal test');
+ perform public.contest_v2_suspend(gen_random_uuid(),c,d,array['isha'],false,'Resume prayer for journal test');
+ perform public.contest_v2_transition(gen_random_uuid(),c,'pause','Pause for scope invalidation test');
+end $$;
+reset role;
+select set_config('test.local_delta_end',pg_current_snapshot()::text,false);
+do $$ declare c uuid:=current_setting('test.lifecycle')::uuid; d date:=current_setting('test.lifecycle_day')::date;
+s uuid:='40000000-0000-0000-0000-000000000006'; n int; begin
+ select count(*) into n from competition_v2_private.changes_between(current_setting('test.local_delta_base')::pg_snapshot,current_setting('test.local_delta_end')::pg_snapshot)
+ where change_kind='override' and contest_id=c and student_key=s and day=d and prayer='isha' and operation='INSERT';
+ if n<>1 then raise exception 'Contest-local override absent from journal'; end if;
+ select count(*) into n from competition_v2_private.changes_between(current_setting('test.local_delta_base')::pg_snapshot,current_setting('test.local_delta_end')::pg_snapshot)
+ where change_kind='suspension' and contest_id=c and student_key is null and day=d and prayer='isha' and operation in ('INSERT','DELETE');
+ if n<>2 then raise exception 'Suspension and resumption journal missing'; end if;
+ select count(*) into n from competition_v2_private.changes_between(current_setting('test.local_delta_base')::pg_snapshot,current_setting('test.local_delta_end')::pg_snapshot)
+ where change_kind='scope_reset' and contest_id=c and day is null and prayer is null;
+ if n<1 then raise exception 'Contest lifecycle scope invalidation missing'; end if;
+ if exists(select 1 from competition_v2_private.changes_between(current_setting('test.local_delta_base')::pg_snapshot,current_setting('test.local_delta_end')::pg_snapshot) where change_kind='fact') then
+  raise exception 'Contest-local override generated a shared fact change';
+ end if;
+end $$;
+select 'competition delta journal: override isolation, suspension tombstone and scope reset passed' as result;
