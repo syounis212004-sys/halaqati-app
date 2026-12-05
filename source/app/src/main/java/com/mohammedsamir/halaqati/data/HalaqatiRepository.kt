@@ -3925,6 +3925,207 @@ class HalaqatiRepository(
     }
 
     // ---- Donor contests (migration 20261125_v2920): lists are read through the stored-RPC cache so they open offline. ----
+
+    // V2 uses the existing account-scoped Room tables; V1 announcements remain independent.
+    private val competitionSyncLock = Any()
+    private val competitionMutationEpoch = MutableStateFlow(0L)
+    val contestV2MutationEpoch = competitionMutationEpoch.asStateFlow()
+
+    private fun contestV2Owner(): String = currentUserId() ?: error("يلزم تسجيل الدخول")
+    private fun requireContestOwner(owner: String) {
+        if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
+    }
+
+    private fun purgeContestV2Day(owner: String, dataset: String) {
+        cache.commitDeltaEntries(owner, dataset, emptyList(), emptySet(), replaceAll = true)
+        offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:$dataset:")
+    }
+
+    private fun purgeContestV2Reads(owner: String) {
+        offlineDb.runInTransaction(Runnable {
+            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:")
+            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:")
+            offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:")
+            offlineDb.cache().deleteExact(owner, "contest-v2:list")
+            offlineDb.cache().deleteExact(owner, "contest-v2:enabled")
+        })
+    }
+
+    fun contestV2Available(): Boolean {
+        val owner = currentUserId() ?: return false
+        if (!online()) return cache.get(owner, "contest-v2:enabled") == "true"
+        return api.withExpectedAccount(owner) {
+            val enabled = try {
+                val response = rpcObject(withAuthRetry { api.rpc("contest_v2_capabilities") })
+                response.optInt("version") == 1 && response.optBoolean("enabled")
+            } catch (e: SupabaseException) {
+                if (!RpcAvailability.isMissing(e.status, e.sqlState, e.message) && e.status != 403) throw e
+                false
+            }
+            requireContestOwner(owner)
+            synchronized(competitionSyncLock) {
+                if (enabled) cache.put(owner, "contest-v2:enabled", "true")
+                else purgeContestV2Reads(owner)
+            }
+            enabled
+        }
+    }
+
+    fun contestV2List(): List<JSONObject> {
+        val owner = contestV2Owner()
+        val key = "contest-v2:list"
+        val raw = if (!online()) cache.get(owner, key) ?: "[]" else api.withExpectedAccount(owner) {
+            val response = withAuthRetry { api.rpc("contest_v2_list") }
+            JSONArray(response)
+            requireContestOwner(owner)
+            cache.put(owner, key, response)
+            response
+        }
+        requireContestOwner(owner)
+        val arr = JSONArray(raw)
+        return (0 until arr.length()).map { arr.getJSONObject(it) }
+    }
+
+    /** Raw authoritative rows and local outbox proposals are deliberately separate. */
+    fun contestV2Daily(contest: String, day: String, refresh: Boolean = true): List<JSONObject> {
+        val owner = contestV2Owner()
+        val dataset = PrayerCompetitionSync.dataset(contest, day)
+        return api.withExpectedAccount(owner) {
+            synchronized(competitionSyncLock) {
+                requireContestOwner(owner)
+                if (refresh && online()) {
+                    fun collect(start: String?): MobileDeltaCursor.Result<JSONObject>? =
+                        MobileDeltaCursor.collect(start, { rawDeltaRows(owner, dataset) }) { token ->
+                            requireContestOwner(owner)
+                            val response = rpcObject(withAuthRetry {
+                                api.rpc("contest_v2_delta", JSONObject().put("p_contest", contest)
+                                    .put("p_day", day).put("p_cursor", token ?: JSONObject.NULL).put("p_limit", 100))
+                            })
+                            if (response.optBoolean("fallback_required")) {
+                                requireContestOwner(owner)
+                                offlineDb.runInTransaction(Runnable { purgeContestV2Day(owner, dataset) })
+                            }
+                            MobileDeltaJson.cursorPage(response)
+                        }
+                    val result = try {
+                        val start = cache.deltaCursor(owner, dataset, day, day)
+                        collect(start) ?: if (start != null) collect(null) else null
+                    } catch (e: SupabaseException) {
+                        if (e.status == 403 || RpcAvailability.isMissing(e.status, e.sqlState, e.message)) {
+                            requireContestOwner(owner)
+                            offlineDb.runInTransaction(Runnable { purgeContestV2Day(owner, dataset) })
+                        }
+                        throw e
+                    }
+                    requireContestOwner(owner)
+                    if (result != null) {
+                        require(result.rows.size <= 10000)
+                        offlineDb.runInTransaction(Runnable {
+                            cache.commitDeltaEntries(owner, dataset, result.upserts, result.deletes, result.cursor, day, day, result.rows.size, result.snapshot)
+                            offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:$dataset:")
+                        })
+                    } else return@synchronized emptyList()
+                }
+                if (cache.deltaCursor(owner, dataset, day, day) == null) return@synchronized emptyList()
+                val proposals = queue.snapshot(owner, 10000)
+                    .filter { it.path == PrayerCompetitionSync.RECORD_PATH }
+                    .mapNotNull { item -> item.body?.let { raw ->
+                        runCatching { JSONObject(raw) }.getOrNull()?.takeIf {
+                            it.optString("p_contest") == contest && it.optString("p_day") == day
+                        }?.apply { put("local_state", if (item.blocked) "review" else "pending") }
+                    } }
+                    .groupBy { it.optString("p_student") + ":" + it.optString("p_prayer") }
+                val output = rawDeltaRows(owner, dataset).flatMap { entry ->
+                    val rows = entry.value.getJSONArray("rows")
+                    (0 until rows.length()).map { i ->
+                        val row = JSONObject(rows.getJSONObject(i).toString())
+                        val cell = row.getString("student_id") + ":" + row.getString("prayer")
+                        if (row.has("fact_revision")) {
+                            val pending = proposals[cell].orEmpty()
+                            val ack = cache.get(owner, "contest-v2-ack:$dataset:$cell")
+                            if (pending.isNotEmpty()) row.put("local_proposals", JSONArray(pending))
+                            else if (ack != null) row.put("local_ack", JSONObject(ack))
+                        }
+                        row
+                    }
+                }
+                requireContestOwner(owner)
+                output
+            }
+        }
+    }
+
+    /** One durable operation per cell/kind until acknowledged; no last-write-wins replacement. */
+    fun contestV2QueueRecord(contest: String, day: String, student: String, prayer: String,
+        kind: String, status: String, mosque: String?, expected: Int): String {
+        val owner = contestV2Owner()
+        val dataset = PrayerCompetitionSync.dataset(contest, day)
+        require(UUID.fromString(student).toString() == student)
+        require(prayer in setOf("fajr", "dhuhr", "asr", "maghrib", "isha"))
+        require(expected >= 0 && kind in setOf("fact", "override"))
+        require(if (kind == "fact") status in setOf("in_mosque", "outside_mosque", "not_prayed")
+            else status in setOf("excused", "condition_unmet", "none"))
+        require(if (status == "in_mosque") !mosque.isNullOrBlank() && mosque.trim().length <= 120 else mosque == null)
+        val op = UUID.randomUUID().toString()
+        val dedupe = "contest-v2-op:$contest:$day:$student:$prayer:$kind:"
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            check(cache.get(owner, "contest-v2:enabled") == "true") { "ميزة المسابقات غير مفعّلة" }
+            check(cache.deltaCursor(owner, dataset, day, day) != null) { "حدّث كشف اليوم أولًا" }
+            val row = rawDeltaRows(owner, dataset).firstOrNull { it.id == student }?.value?.getJSONArray("rows")
+                ?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.firstOrNull { it.optString("prayer") == prayer } }
+                ?: error("السجل خارج النطاق المحفوظ")
+            check(row.has(if (kind == "fact") "fact_revision" else "override_revision") && row.optString("status") != "suspended") { "الرصد غير متاح" }
+            check(row.getInt(if (kind == "fact") "fact_revision" else "override_revision") == expected) { "تغيّر السجل، حدّث الكشف" }
+            check(offlineDb.outbox().countDedupePrefix(owner, dedupe) == 0) { "يوجد تعديل محفوظ لهذه الصلاة، زامن أولًا" }
+            check(cache.get(owner, "contest-v2-ack:$dataset:$student:$prayer") == null) { "حدّث الكشف بعد الحفظ السابق" }
+            val body = JSONObject().put("p_op", op).put("p_contest", contest).put("p_student", student)
+                .put("p_day", day).put("p_prayer", prayer).put("p_kind", kind).put("p_status", status)
+                .put("p_mosque", mosque?.trim() ?: JSONObject.NULL).put("p_expected", expected)
+            queue.add(owner, "POST", PrayerCompetitionSync.RECORD_PATH, body.toString(),
+                dedupe = dedupe + op, entityTable = PrayerCompetitionSync.ENTITY, entityId = op, preserveExisting = true)
+        })
+        competitionMutationEpoch.value += 1
+        return op
+    }
+
+    private fun flushContestV2Record(owner: String, item: OfflineQueue.Item): Boolean {
+        val body = JSONObject(requireNotNull(item.body))
+        val dataset = PrayerCompetitionSync.dataset(body.getString("p_contest"), body.getString("p_day"))
+        val ack = try {
+            rpcObject(withAuthRetry { api.rpc("contest_v2_record", body) })
+        } catch (e: SupabaseException) {
+            if (e.status == 403 || e.sqlState == "42501") {
+                synchronized(competitionSyncLock) {
+                    requireContestOwner(owner)
+                    offlineDb.runInTransaction(Runnable { purgeContestV2Day(owner, dataset) })
+                }
+            }
+            throw e
+        }
+        requireContestOwner(owner)
+        val revision = ack.opt("revision")?.let { it as? Number }?.toInt()
+        val correctionId = ack.optString("correction_id").takeUnless { it.isBlank() || it == "null" }
+        val outcome = PrayerCompetitionSync.ack(ack.optString("status"), revision, correctionId, body.getInt("p_expected"))
+        synchronized(competitionSyncLock) {
+            offlineDb.runInTransaction(Runnable {
+                requireContestOwner(owner)
+                when (outcome) {
+                    PrayerCompetitionSync.Ack.SAVED -> {
+                        val cell = body.getString("p_student") + ":" + body.getString("p_prayer")
+                        cache.put(owner, "contest-v2-ack:$dataset:$cell", ack.toString())
+                        queue.done(item.id, owner)
+                    }
+                    PrayerCompetitionSync.Ack.REVIEW -> queue.markConflict(item.id, owner,
+                        "أرسل طلب التصحيح للخادم؛ ينتظر المراجعة", ack.toString())
+                    PrayerCompetitionSync.Ack.RETRY -> error("لم يؤكد الخادم حفظ الرصد")
+                }
+            })
+        }
+        competitionMutationEpoch.value += 1
+        return outcome == PrayerCompetitionSync.Ack.SAVED
+    }
+
     fun contestsMine(force: Boolean = false): List<Contest> = storedRpcList("contest_my", force).map(Contest::fromJson)
     fun contestsAdmin(force: Boolean = false): List<Contest> = storedRpcList("contest_admin_list", force).map(Contest::fromJson)
     fun contestsVisible(force: Boolean = false): List<Contest> = storedRpcList("contest_visible", force).map(Contest::fromJson)
@@ -7861,6 +8062,10 @@ class HalaqatiRepository(
                 SyncErrorRules.sanitizeSmartPlan(parsed) { studentTrackOf(it) }.toString()
             } else item.body
             try {
+                if (item.path == PrayerCompetitionSync.RECORD_PATH) {
+                    if (flushContestV2Record(owner, item)) pushed += 1
+                    continue
+                }
                 var recitationAck: JSONObject? = null
                 // RC24.4: a queued session DELETE must never wipe recitation/attendance that another
                 // device already uploaded. Daily session ids are deterministic, so two phones share one id.
