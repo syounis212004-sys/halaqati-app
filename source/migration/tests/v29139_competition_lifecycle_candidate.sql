@@ -427,12 +427,37 @@ grant execute on function public.contest_v2_manage(uuid),public.contest_v2_corre
 -- RC24 is still the only certificate engine. This link binds an official document to a frozen result.
 create table competition_v2_private.certificate_links(
  contest_id uuid not null, result_version int not null, student_key uuid not null,
- kind text not null check(kind in ('rank','achievement')), certificate_id uuid not null unique references public.certificates(id),
+ kind text not null check(kind in ('rank','achievement')), certificate_id uuid not null unique references public.certificates(id) deferrable initially deferred,
+ halaqa_key uuid not null,
+ foreign key(contest_id,student_key,halaqa_key) references competition_v2_private.participant_scope_snapshots(contest_id,student_key,halaqa_key),
  primary key(contest_id,result_version,student_key,kind),
  foreign key(contest_id,result_version,student_key) references competition_v2_private.results(contest_id,version,student_key)
 );
 alter table competition_v2_private.certificate_links enable row level security;
 revoke all on competition_v2_private.certificate_links from public,anon,authenticated;
+
+
+-- Candidate for the existing RC12.1 guard's additional narrow award exception.
+-- The real production guard is NOT replaced by this fixture.
+create function competition_v2_private.certificate_scope_authorized(p_id uuid,p_student uuid,p_halaqa uuid,p_type text,p_series text) returns boolean
+language sql stable set search_path='' as $$
+ select p_type='achievement' and exists(
+ select 1 from competition_v2_private.certificate_links l
+ join competition_v2_private.results z on z.contest_id=l.contest_id and z.version=l.result_version and z.student_key=l.student_key
+ join competition_v2_private.participants p on p.contest_id=l.contest_id and p.student_key=l.student_key
+ join competition_v2_private.scopes s on s.contest_id=l.contest_id and s.halaqa_key=l.halaqa_key
+ join competition_v2_private.rules r on r.contest_id=l.contest_id and r.version=1
+ where l.certificate_id=p_id and p.student_id=p_student and s.halaqa_id=p_halaqa
+ and ((l.kind='rank' and p_series='rank' and z.winner) or (l.kind='achievement' and p_series='general' and r.achievement_certificates and z.eligible and z.points>0)))
+$$;
+create or replace function public.fixture_certificate_scope() returns trigger language plpgsql set search_path='' as $$
+begin
+ if not exists(select 1 from public.students s where s.id=new.student_id and s.halaqa_id=new.halaqa_id)
+ and not coalesce(competition_v2_private.certificate_scope_authorized(new.id,new.student_id,new.halaqa_id,new.certificate_type,new.series_key),false) then
+ raise exception 'Certificate scope mismatch' using errcode='23514'; end if;
+ return new;
+end $$;
+revoke all on function competition_v2_private.certificate_scope_authorized(uuid,uuid,uuid,text,text) from public,anon,authenticated;
 
 create function competition_v2_private.certificate_payload(p_id uuid) returns jsonb
 language sql stable set search_path='' as $$
@@ -461,11 +486,14 @@ begin
   return snap;
  end if;
  select * into strict p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
- -- Do not bypass the RC12.1 primary-circle guard. Historical secondary scopes need a separately verified adapter.
- select s.halaqa_id,h.name,coalesce(ce.name,h.name) into h_id,h_name,center_name from public.students s
- join public.halaqas h on h.id=s.halaqa_id left join public.centers ce on ce.id=h.center_id
- join competition_v2_private.scopes sc on sc.contest_id=p_contest and sc.halaqa_id=h.id where s.id=p.student_id;
- if not found then raise exception using errcode='55000',message='Historical or secondary scope requires certificate review'; end if;
+ -- Keep the original approved/enrolled circle, even when the student's current primary circle changes.
+ select sc.halaqa_id,ps.halaqa_name,ps.center_name into h_id,h_name,center_name
+ from competition_v2_private.participant_scope_snapshots ps
+ join competition_v2_private.scopes sc using(contest_id,halaqa_key)
+ join public.students st on st.id=p.student_id
+ where ps.contest_id=p_contest and ps.student_key=p_student and sc.halaqa_id is not null
+ order by ps.primary_at_join desc,ps.halaqa_key limit 1;
+ if not found then raise exception using errcode='55000',message='Historical student or circle was deleted; certificate archive review required'; end if;
  issue_day:=(now() at time zone r.timezone)::date;
  cert_title:=case when p_kind='rank' then 'شهادة تميز في مسابقة' else 'شهادة إنجاز في مسابقة' end;
  series:=case when p_kind='rank' then 'rank' else 'general' end;
@@ -476,11 +504,12 @@ begin
   'intro','تتشرف إدارة حلقاتي بمنح هذه الشهادة للطالب','achievement',details,'dua','بارك الله في علمه وعمله.',
   'issue_date',issue_day,'official_number','','teacher_name','','supervisor_name','','style','{}'::jsonb,
   'asset_refs',jsonb_build_object('policy','local_only'),'renderer_version','rc24',
-  'source',jsonb_build_object('contest_id',p_contest,'result_version',p_version,'kind',p_kind,'starts_on',r.starts_on,'ends_on',r.ends_on,'points',res.points,'counted',res.counted,'rank',case when p_kind='rank' then res.rank end));
+  'source',jsonb_build_object('contest_id',p_contest,'result_version',p_version,'kind',p_kind,'halaqa_key',h_id,'starts_on',r.starts_on,'ends_on',r.ends_on,'points',res.points,'counted',res.counted,'rank',case when p_kind='rank' then res.rank end));
  cid:=gen_random_uuid();
+ insert into competition_v2_private.certificate_links(contest_id,result_version,student_key,kind,certificate_id,halaqa_key)
+ values(p_contest,p_version,p_student,p_kind,cid,h_id);
  insert into public.certificates(id,student_id,halaqa_id,certificate_type,title,issue_date,status,series_key,snapshot,created_by)
  values(cid,p.student_id,h_id,'achievement',cert_title,issue_day,'draft',series,'{}',auth.uid());
- insert into competition_v2_private.certificate_links values(p_contest,p_version,p_student,p_kind,cid);
  perform public.rc24_issue_certificate(cid,series,issue_day,snap);
  snap:=competition_v2_private.certificate_payload(cid);
  if snap is null then raise exception using errcode='55000',message='RC24 did not issue a certificate'; end if;
