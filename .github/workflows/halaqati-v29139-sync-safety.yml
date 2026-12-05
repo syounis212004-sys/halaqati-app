@@ -83,6 +83,8 @@ jobs:
           kotlinc -version
           kotlinc ../../../app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetitionRules.kt PrayerCompetitionRulesSelfTest.kt ../../../app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetitionSchedule.kt PrayerCompetitionScheduleSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-score.jar"
           java -jar "$RUNNER_TEMP/prayer-score.jar" prayer_scores.tsv
+          kotlinc ../../../app/src/main/java/com/mohammedsamir/halaqati/data/PrayerCompetitionSync.kt PrayerCompetitionSyncSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-sync.jar"
+          java -jar "$RUNNER_TEMP/prayer-sync.jar"
 
   outbox-account-scope:
     if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
