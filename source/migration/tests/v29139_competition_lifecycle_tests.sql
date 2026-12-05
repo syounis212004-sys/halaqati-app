@@ -520,3 +520,30 @@ do $$ begin
  if has_function_privilege('authenticated','competition_v2_private.refresh_notices(timestamptz)','EXECUTE') then raise exception 'Client can run notification scheduler'; end if;
 end $$;
 select 'notification reminder replay, current delegation and pause cancellation passed' as result;
+
+
+-- Set-based visibility must remain identical to the authoritative write permission predicate.
+do $$ declare actor uuid; c uuid; d date; n int; begin
+ for actor in select id from public.profiles loop
+  perform set_config('request.jwt.claim.sub',actor::text,false);
+  for c in select unnest(array[current_setting('test.lifecycle')::uuid,current_setting('test.delta_contest')::uuid,current_setting('test.notice_contest')::uuid]) loop
+   select (now() at time zone timezone)::date into d from competition_v2_private.rules where contest_id=c and version=1;
+   with expected_raw as (
+    select p.student_key,q.prayer,competition_v2_private.can_record(c,p.student_key,d,q.prayer,d,false) staff,
+    competition_v2_private.can_record(c,p.student_key,d,q.prayer,d,true) can_override,
+    competition_v2_private.actor_role() in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and
+    (s.user_id=actor or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=actor))) family
+    from competition_v2_private.participants p join competition_v2_private.contests co on co.id=p.contest_id
+    join competition_v2_private.rules r on r.contest_id=co.id and r.version=1 cross join unnest(r.prayers) q(prayer)
+    where p.contest_id=c and p.student_id is not null and d between r.starts_on and r.ends_on
+    and d>=p.joined_on and (p.left_on is null or d<=p.left_on) and co.approval_status='approved'
+    and co.run_status in ('active','upcoming','paused','in_review') and competition_v2_private.actor_role() is not null and competition_v2_private.actor_role()<>'donor'
+   ), expected as (select student_key,prayer,staff,staff and can_override as can_override from expected_raw where staff or family),
+   observed as (select student_key,prayer,staff,can_override from competition_v2_private.daily_access(c,d,null)),
+   differences as ((select * from expected except all select * from observed) union all (select * from observed except all select * from expected))
+   select count(*) into n from differences;
+   if n<>0 then raise exception 'Visibility parity mismatch actor=% contest=% rows=%',actor,c,n; end if;
+  end loop;
+ end loop;
+end $$;
+select 'daily access parity against can_record for all fixture actors passed' as result;
