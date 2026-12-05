@@ -244,54 +244,69 @@ begin
  return (select jsonb_agg(value order by key::int) from jsonb_each(results));
 end $$;
 
--- Only expose live daily data. Finalized history must use an immutable result snapshot, not the shared live facts.
+-- Shared current-scope projection for daily reads and competition delta. No fact data is used
+-- to determine scope; guardians/students never receive staff revision or mosque fields.
+create function competition_v2_private.daily_access(p_contest uuid,p_day date,p_students uuid[] default null)
+returns table(student_key uuid,name_snapshot text,prayer text,ord bigint,staff boolean)
+language sql stable security definer set search_path='' as $$
+ with context as materialized (
+  select r.prayers,r.starts_on,r.ends_on,(now() at time zone r.timezone)::date today,competition_v2_private.actor_role() role_name
+  from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
+  where c.id=p_contest and c.approval_status='approved' and c.run_status in ('active','upcoming','paused','in_review')
+  and p_day between r.starts_on and least(r.ends_on,(now() at time zone r.timezone)::date)
+  and (select enabled from competition_v2_private.config where singleton)
+ ), candidates as materialized (
+  select p.student_key,p.name_snapshot,q.prayer,q.ord,x.role_name,
+   competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,x.today,false) staff,
+   p.student_id
+  from competition_v2_private.participants p cross join context x
+  cross join unnest(x.prayers) with ordinality q(prayer,ord)
+  where p.contest_id=p_contest and p.student_id is not null and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on)
+  and (p_students is null or p.student_key=any(p_students)) and x.role_name is not null and x.role_name<>'donor'
+ )
+ select a.student_key,a.name_snapshot,a.prayer,a.ord,a.staff
+ from candidates a
+ where a.staff or (a.role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=a.student_id and
+ (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
+$$;
+
+create function competition_v2_private.daily_projection(p_contest uuid,p_day date,p_students uuid[])
+returns table(student_key uuid,ord bigint,row_data jsonb)
+language sql stable security definer set search_path='' as $$
+ select a.student_key,a.ord,
+ jsonb_build_object('student_id',a.student_key,'name',a.name_snapshot,'day',p_day,'prayer',a.prayer,'status',
+  case when s.contest_id is not null then 'suspended'
+   when o.status='excused' then 'excused'
+   when f.status is null then 'unrecorded'
+   when f.status='not_prayed' then 'not_prayed'
+   when f.status='outside_mosque' then 'outside_mosque'
+   when o.status='condition_unmet' or (r.approved_mosques is not null and not(f.mosque=any(r.approved_mosques))) then 'condition_unmet'
+   else 'qualified' end)
+ || case when a.staff then jsonb_build_object('fact_status',f.status,'mosque',f.mosque,'fact_revision',coalesce(f.revision,0),
+  'override_status',o.status,'override_revision',coalesce(o.revision,0)) else '{}'::jsonb end
+ from competition_v2_private.daily_access(p_contest,p_day,p_students) a
+ join competition_v2_private.rules r on r.contest_id=p_contest and r.version=1
+ left join competition_v2_private.prayer_facts f on f.student_key=a.student_key and f.day=p_day and f.prayer=a.prayer
+ left join competition_v2_private.prayer_overrides o on o.contest_id=p_contest and o.student_key=a.student_key and o.day=p_day and o.prayer=a.prayer
+ left join competition_v2_private.suspended_prayers s on s.contest_id=p_contest and s.day=p_day and s.prayer=a.prayer
+$$;
+revoke all on function competition_v2_private.daily_access(uuid,date,uuid[]),competition_v2_private.daily_projection(uuid,date,uuid[])
+from public,anon,authenticated;
+
+-- Only expose live daily data. Finalized history must use immutable results.
 create function public.contest_v2_daily(p_contest uuid,p_day date,p_after_student uuid default null,p_limit int default 100)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; role_name text:=competition_v2_private.actor_role(); response jsonb;
+declare ids uuid[]; page_ids uuid[]; response jsonb; more boolean;
 begin
  if p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid page size'; end if;
- if role_name is null or role_name='donor' or not (select enabled from competition_v2_private.config where singleton) then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
- select * into c from competition_v2_private.contests where id=p_contest;
- if not found or c.approval_status<>'approved' or c.run_status not in ('active','upcoming','paused','in_review') then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
- select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
- today:=(now() at time zone r.timezone)::date;
- if p_day is null or p_day>today or p_day not between r.starts_on and r.ends_on then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
- with candidates as (
-  select p.student_key, p.name_snapshot, q.prayer,q.ord,
-   competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,today,false) as staff
-  from competition_v2_private.participants p
-  cross join unnest(r.prayers) with ordinality q(prayer,ord)
-  where p.contest_id=p_contest and p.student_id is not null and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on)
-   and (p_after_student is null or p.student_key>p_after_student)
-   and (
-    competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,today,false)
-    or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and
-     (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
-   )
- ), visible_students as (
-  select distinct student_key from candidates order by student_key limit p_limit+1
- ), page as (
-  select student_key from visible_students order by student_key limit p_limit
- ), projected as (
-  select a.student_key,a.ord,
-   jsonb_build_object('student_id',a.student_key,'name',a.name_snapshot,'day',p_day,'prayer',a.prayer,'status',
-    case when s.contest_id is not null then 'suspended'
-     when o.status='excused' then 'excused'
-     when f.status is null then 'unrecorded'
-     when f.status='not_prayed' then 'not_prayed'
-     when f.status='outside_mosque' then 'outside_mosque'
-     when o.status='condition_unmet' or (r.approved_mosques is not null and not(f.mosque=any(r.approved_mosques))) then 'condition_unmet'
-     else 'qualified' end)
-    || case when a.staff then jsonb_build_object('fact_status',f.status,'mosque',f.mosque,'fact_revision',coalesce(f.revision,0),
-       'override_status',o.status,'override_revision',coalesce(o.revision,0)) else '{}'::jsonb end as row_data
-  from candidates a join page using(student_key)
-  left join competition_v2_private.prayer_facts f on f.student_key=a.student_key and f.day=p_day and f.prayer=a.prayer
-  left join competition_v2_private.prayer_overrides o on o.contest_id=p_contest and o.student_key=a.student_key and o.day=p_day and o.prayer=a.prayer
-  left join competition_v2_private.suspended_prayers s on s.contest_id=p_contest and s.day=p_day and s.prayer=a.prayer
- )
- select jsonb_build_object('rows',coalesce((select jsonb_agg(row_data order by student_key,ord) from projected),'[]'::jsonb),
-  'next_after',case when (select count(*) from visible_students)>p_limit then (select student_key from page order by student_key desc limit 1) else null end)
- into response;
+ select coalesce(array_agg(student_key order by student_key),'{}'::uuid[]) into ids
+ from (select distinct a.student_key from competition_v2_private.daily_access(p_contest,p_day,null) a
+ where p_after_student is null or a.student_key>p_after_student order by a.student_key limit p_limit+1) q;
+ more:=cardinality(ids)>p_limit;
+ page_ids:=ids[1:p_limit];
+ select jsonb_build_object('rows',coalesce(jsonb_agg(p.row_data order by p.student_key,p.ord),'[]'::jsonb),
+ 'next_after',case when more then page_ids[cardinality(page_ids)] else null end) into response
+ from competition_v2_private.daily_projection(p_contest,p_day,page_ids) p;
  return response;
 end $$;
 revoke all on function public.contest_v2_record_batch(uuid,jsonb),public.contest_v2_daily(uuid,date,uuid,int) from public,anon,authenticated;
