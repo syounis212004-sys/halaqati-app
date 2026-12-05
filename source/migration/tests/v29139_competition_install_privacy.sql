@@ -23,3 +23,38 @@ do $$ begin
  exception when object_not_in_prerequisite_state then null; end;
 end $$;
 select 'exact installer legacy API rank/privacy and immutable certificate guard passed' as result;
+
+-- Reopening suspends certificate visibility; supersession must not allow old certificates back.
+begin;
+update competition_v2_private.contests set run_status='in_review' where id=current_setting('test.result_c')::uuid;
+set role authenticated;
+do $$ begin
+ if exists(select 1 from public.certificates where id=current_setting('test.linked_cert')::uuid)
+ or exists(select 1 from public.certificate_revisions where certificate_id=current_setting('test.linked_cert')::uuid)
+ or public.contest_v2_certificate(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'available' is distinct from 'false'
+ then raise exception 'Reopened competition certificate remained visible'; end if;
+end $$;
+reset role;
+rollback;
+begin;
+update competition_v2_private.contests set result_version=1 where id=current_setting('test.result_c')::uuid;
+update competition_v2_private.result_versions set superseded_at=now() where contest_id=current_setting('test.result_c')::uuid and version=2;
+set role authenticated;
+do $$ begin
+ if exists(select 1 from public.certificates where id=current_setting('test.linked_cert')::uuid)
+ or exists(select 1 from public.certificate_revisions where certificate_id=current_setting('test.linked_cert')::uuid)
+ then raise exception 'Superseded certificate visible'; end if;
+end $$;
+reset role;
+rollback;
+do $$ begin
+ begin
+  update public.certificates set title='Unauthorized change' where id=current_setting('test.linked_cert')::uuid;
+  raise exception 'Linked certificate title mutable';
+ exception when object_not_in_prerequisite_state then null; end;
+ begin
+  update public.certificates set snapshot='{}' where id=current_setting('test.linked_cert')::uuid;
+  raise exception 'Linked certificate snapshot mutable';
+ exception when object_not_in_prerequisite_state then null; end;
+end $$;
+select 'reopen, superseded visibility and frozen certificate content passed' as result;
