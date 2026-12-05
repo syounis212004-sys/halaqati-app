@@ -137,6 +137,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var message by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var bulkMode by remember { mutableStateOf(false) }
+    var selectedCells by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var bulkDialog by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var action by remember { mutableStateOf<Pair<String, String>?>(null) }
     var actionBusy by remember { mutableStateOf(false) }
@@ -144,8 +147,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    BackHandler(enabled = editing == null && progress == null && action == null, onBack = onBack)
+    BackHandler(enabled = editing == null && progress == null && action == null && !bulkDialog, onBack = onBack)
     LaunchedEffect(day, tick, syncEpoch) {
+        selectedCells = emptySet()
+        bulkMode = false
         loading = true
         message = null
         rows = emptyList()
@@ -165,6 +170,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 .onSuccess { rows = it }
         }
     }
+    fun cellKey(row: JSONObject) = row.getString("student_id") + ":" + row.getString("prayer")
+    fun editable(row: JSONObject) = role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR) &&
+        row.has("fact_revision") && row.optString("status") != "suspended" && !row.has("local_proposals") && !row.has("local_ack") &&
+        state in setOf("active", "paused", "in_review")
     fun openProgress(student: String, name: String) {
         scope.launch {
             runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Progress(id, student) } }
@@ -213,6 +222,16 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 TextButton(onClick = { day = day.plusDays(1) }, enabled = day < minOf(today, end)) { Text("التالي") }
             }
         }
+        if (rows.any(::editable)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { bulkMode = !bulkMode; selectedCells = emptySet() }) {
+                    Text(if (bulkMode) "إلغاء التحديد" else "رصد جماعي")
+                }
+                if (bulkMode) Button(onClick = { bulkDialog = true }, enabled = selectedCells.isNotEmpty() && !saving) {
+                    Text("رصد المحدد (${selectedCells.size})")
+                }
+            }
+        }
         OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("بحث باسم الطالب") }, singleLine = true)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { StateNotice(it, "danger") }
@@ -248,10 +267,12 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                             Text((if (proposal.optString("local_state") == "review") "قيد المراجعة: " else "محفوظ على الجهاز: ") + prayerState(proposal.optString("p_status")), style = MaterialTheme.typography.labelMedium)
                                         } else if (sent) Text("وصل تأكيد الحفظ؛ حدّث الكشف", style = MaterialTheme.typography.labelMedium)
                                     }
-                                    if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR) &&
-                                        row.has("fact_revision") && row.optString("status") != "suspended" && !pending && !sent &&
-                                        state in setOf("active", "paused", "in_review")) {
-                                        TextButton(onClick = { editing = row }, modifier = Modifier.heightIn(min = 48.dp)) { Text("رصد") }
+                                    if (editable(row)) {
+                                        if (bulkMode) Checkbox(checked = cellKey(row) in selectedCells, onCheckedChange = { checked ->
+                                            val key = cellKey(row)
+                                            if (!checked) selectedCells = selectedCells - key
+                                            else if (selectedCells.size < 100) selectedCells = selectedCells + key
+                                        }) else TextButton(onClick = { editing = row }, modifier = Modifier.heightIn(min = 48.dp)) { Text("رصد") }
                                     }
                                 }
                             }
@@ -274,6 +295,26 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     editing = null
                     AppGraph.connectivity.requestImmediateSync()
                 }.onFailure { message = it.message ?: "تعذر حفظ الرصد محليًا" }
+                saving = false
+            }
+        }
+    }
+    if (bulkDialog) {
+        val cells = rows.filter { cellKey(it) in selectedCells && editable(it) }
+        val summary = JSONObject().put("name", "${cells.size} سجلًا محددًا").put("prayer", "")
+            .put("can_override", cells.isNotEmpty() && cells.all { it.optBoolean("can_override") })
+        PrayerRecordingDialog(summary, saving = saving, onDismiss = { bulkDialog = false }) { kind, status, mosque ->
+            saving = true
+            scope.launch {
+                runCatchingCancellable { withContext(Dispatchers.IO) {
+                    check(cells.size == selectedCells.size) { "تغيرت السجلات المحددة؛ حدّث الكشف" }
+                    repo.contestV2QueueBatch(id, day.toString(), cells, kind, status, mosque)
+                } }.onSuccess {
+                    bulkDialog = false
+                    selectedCells = emptySet()
+                    bulkMode = false
+                    AppGraph.connectivity.requestImmediateSync()
+                }.onFailure { message = it.message ?: "تعذر حفظ المجموعة" }
                 saving = false
             }
         }
@@ -331,7 +372,7 @@ private fun PrayerRecordingDialog(row: JSONObject, saving: Boolean, onDismiss: (
     val options = listOf("in_mosque", "outside_mosque", "not_prayed") +
         if (row.optBoolean("can_override")) listOf("excused", "condition_unmet", "none") else emptyList()
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("${row.optString("name")} — ${prayerName(row.optString("prayer"))}") },
+        title = { Text(listOf(row.optString("name"), prayerName(row.optString("prayer"))).filter { it.isNotBlank() }.joinToString(" — ")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("اختر حالة واحدة. الحفظ محلي أولًا، ثم يتحقق الخادم من الصلاحية والمراجعة.")
