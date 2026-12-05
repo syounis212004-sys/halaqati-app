@@ -4028,6 +4028,38 @@ class HalaqatiRepository(
         return response
     }
 
+    fun contestV2Manage(contest: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_manage", JSONObject().put("p_contest", contest))
+
+    // A conflict is retained until the server explicitly confirms its terminal decision.
+    private fun settleContestCorrections(owner: String, contest: String) {
+        val receipts = offlineDb.outbox().snapshotByDedupePrefix(owner, "contest-v2-op:$contest:")
+            .filter { it.state == OutboxState.CONFLICT }
+            .mapNotNull { row -> row.serverJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { it.optString("status") == "correction_requested" }
+                ?.optString("correction_id")?.takeIf { id -> id.isNotBlank() && id != "null" }?.let { id -> id to row } }
+        for (page in receipts.chunked(100)) {
+            val response = JSONArray(withAuthRetry {
+                api.rpc("contest_v2_correction_receipts", JSONObject().put("p_ids", JSONArray(page.map { it.first })))
+            })
+            val states = (0 until response.length()).associate { i ->
+                val row = response.getJSONObject(i)
+                row.getString("id") to row.getString("state")
+            }
+            requireContestOwner(owner)
+            offlineDb.runInTransaction(Runnable {
+                requireContestOwner(owner)
+                for ((id, row) in page) {
+                    val state = states[id]
+                    if (state in setOf("approved", "rejected") && offlineDb.outbox().byId(owner, row.id) == row) {
+                        cache.put(owner, "contest-v2-correction-receipt:$id", JSONObject().put("id", id).put("state", state).toString())
+                        queue.done(row.id, owner)
+                    }
+                }
+            })
+        }
+    }
+
     fun contestV2Corrections(contest: String, after: String? = null): JSONObject =
         contestV2OnlineRpc("contest_v2_corrections", JSONObject().put("p_contest", contest)
             .put("p_after", after ?: JSONObject.NULL).put("p_limit", 100))
@@ -4098,6 +4130,7 @@ class HalaqatiRepository(
             }
             "signoff", "finalize" -> {
                 require(review > 0)
+                api.withExpectedAccount(owner) { settleContestCorrections(owner, contest) }
                 check(offlineDb.outbox().countDedupePrefix(owner, "contest-v2-op:$contest:") == 0) {
                     "أكمل مزامنة جميع عمليات رصد هذه المسابقة ومراجعة تعارضاتها أولًا"
                 }
@@ -4144,6 +4177,7 @@ class HalaqatiRepository(
             synchronized(competitionSyncLock) {
                 requireContestOwner(owner)
                 if (refresh && online()) {
+                    settleContestCorrections(owner, contest)
                     fun collect(start: String?): MobileDeltaCursor.Result<JSONObject>? =
                         MobileDeltaCursor.collect(start, { rawDeltaRows(owner, dataset) }) { token ->
                             requireContestOwner(owner)
