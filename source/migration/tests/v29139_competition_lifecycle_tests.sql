@@ -749,7 +749,7 @@ select current_setting('test.cap_contest')::uuid,md5('cap-test-'||i)::uuid,null,
 insert into public.students(id,full_name,user_id,halaqa_id,status,withdrawn_at)
 values ('40000000-0000-0000-0000-000000000099','New synthetic cap student',null,'30000000-0000-0000-0000-000000000002','active',null);
 set local role authenticated;
-do $ declare c uuid:=current_setting('test.cap_contest')::uuid; x jsonb; begin
+do $$ declare c uuid:=current_setting('test.cap_contest')::uuid; x jsonb; begin
  x:=public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000002'::uuid],'enroll','Already enrolled replay');
  if x->>'changed' is distinct from '0' then raise exception 'Existing participant at cap failed'; end if;
  begin
