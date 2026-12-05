@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
@@ -132,6 +133,7 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
 private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack: () -> Unit) {
     val repo = AppGraph.repo
     val id = contest.getString("id")
+    val context = LocalContext.current
     val start = LocalDate.parse(contest.getString("starts_on"))
     val end = LocalDate.parse(contest.getString("ends_on"))
     val today = runCatching { LocalDate.parse(contest.getString("server_day")) }.getOrElse { LocalDate.now(ZoneId.of("Asia/Gaza")) }
@@ -150,6 +152,8 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var selectedCells by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bulkDialog by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var certificateTarget by remember { mutableStateOf<Pair<JSONObject, String>?>(null) }
+    var certificateBusy by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<Pair<String, String>?>(null) }
     var actionBusy by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -260,6 +264,13 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                             Text("النقاط: ${result.optInt("points")} من ${result.optInt("counted")}")
                             if (!result.isNull("rank")) Text("المركز: ${result.getInt("rank")}")
                             if (result.optBoolean("winner")) Text("ضمن المكرّمين")
+                            if (result.optBoolean("winner")) TextButton(enabled = !certificateBusy,onClick={certificateTarget=result to "rank"}) {
+                                Text(if(contest.optBoolean("can_manage")) "إصدار أو تنزيل شهادة المركز" else "تنزيل شهادة المركز")
+                            }
+                            if (result.optBoolean("eligible") && result.optInt("points")>0 && contest.optBoolean("achievement_certificates"))
+                                TextButton(enabled = !certificateBusy,onClick={certificateTarget=result to "achievement"}) {
+                                    Text(if(contest.optBoolean("can_manage")) "إصدار أو تنزيل شهادة الإنجاز" else "تنزيل شهادة الإنجاز")
+                                }
                             TextButton(onClick = { openProgress(result.getString("student_key"), result.optString("name_snapshot")) }) { Text("التقويم والإنجاز") }
                         }
                     }
@@ -360,6 +371,38 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             }) { Text(if (actionBusy) "جارٍ التحقق…" else "تأكيد") } },
             dismissButton = { TextButton(onClick = { action = null }, enabled = !actionBusy) { Text("إلغاء") } }
         )
+    }
+    certificateTarget?.let { (result, kind) ->
+        val title = if(kind=="rank") "شهادة المركز" else "شهادة الإنجاز"
+        var error by remember(result,kind) { mutableStateOf<String?>(null) }
+        AlertDialog(onDismissRequest={if(!certificateBusy) certificateTarget=null},title={Text(title)},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(result.optString("name_snapshot"))
+                Text(if(contest.optBoolean("can_manage")) "إصدار شهادة رسمية من النتيجة المعتمدة أو تنزيل الشهادة الموجودة دون تكرار رقمها." else "تنزيل نسخة الشهادة الرسمية إذا صدرت وكانت مرئية لهذا الحساب.")
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            }
+        },confirmButton={TextButton(enabled=!certificateBusy,onClick={
+            certificateBusy=true
+            scope.launch {
+                runCatchingCancellable {
+                    val owner=requireNotNull(repo.currentUserId())
+                    val response=withContext(Dispatchers.IO){
+                        val student=result.getString("student_key")
+                        if(contest.optBoolean("can_manage")) repo.contestV2IssueCertificate(id,student,contest.getInt("result_version"),kind)
+                        else repo.contestV2Certificate(id,student,kind)
+                    }
+                    require(repo.currentUserId()==owner) { "تغيّر الحساب" }
+                    check(response.optBoolean("available")) { if(response.optString("reason")=="rank_hidden") "إظهار رتبة الطالب غير مفعّل لهذه المسابقة" else "الشهادة لم تصدر بعد أو غير متاحة" }
+                    val record=com.mohammedsamir.halaqati.model.CertificateRecord.from(response.getJSONObject("record"))
+                    val revision=com.mohammedsamir.halaqati.model.CertificateRevisionRow.from(response.getJSONObject("revision"))
+                    val draft=NativeCertificate.draftFromRevision(record,revision)
+                    NativeCertificate.archive(context,owner,listOf(draft))
+                    NativeCertificate.exportToDownloads(context,owner,draft)
+                }.onSuccess { certificateTarget=null;message="تم حفظ الشهادة في التنزيلات" }
+                    .onFailure { error=it.message?:"تعذر تنزيل الشهادة" }
+                certificateBusy=false
+            }
+        }){Text(if(certificateBusy)"جارٍ التحقق…" else "تأكيد وتنزيل")}},dismissButton={TextButton(onClick={certificateTarget=null},enabled=!certificateBusy){Text("إلغاء")}})
     }
     progress?.let { (name, data) ->
         val score = data.optJSONObject("score") ?: JSONObject()
