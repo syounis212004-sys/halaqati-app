@@ -627,7 +627,7 @@ create function public.contest_v2_overview(p_contest uuid) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype;
  actor text:=competition_v2_private.actor_role(); is_owner boolean:=competition_v2_private.owner();
- through_day date; response jsonb; n int;
+ through_day date; response jsonb; donor_count int;
 begin
  if actor is null or not coalesce((select enabled from competition_v2_private.config where singleton),false) then return '{"available":false}'; end if;
  select * into c from competition_v2_private.contests where id=p_contest and approval_status='approved' and run_status in ('upcoming','active','paused','in_review');
@@ -636,8 +636,8 @@ begin
  through_day:=least((now() at time zone r.timezone)::date,r.ends_on);
  if actor='donor' then
   if c.creator_id is distinct from auth.uid() or exists(select 1 from competition_v2_private.scopes s where s.contest_id=p_contest and not competition_v2_private.scope_allowed(s.halaqa_id)) then return '{"available":false}'; end if;
-  select count(*) into n from competition_v2_private.participants p where p.contest_id=p_contest;
-  return jsonb_build_object('available',n>=10,'mode','aggregate','participant_count',case when n>=10 then n end,'rows','[]'::jsonb);
+  select count(*) into donor_count from competition_v2_private.participants p where p.contest_id=p_contest;
+  return jsonb_build_object('available',donor_count>=10,'mode','aggregate','participant_count',case when donor_count>=10 then donor_count end,'rows','[]'::jsonb);
  end if;
  with visible as materialized (
   select p.student_key,p.name_snapshot
