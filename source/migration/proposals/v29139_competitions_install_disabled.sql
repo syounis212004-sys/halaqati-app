@@ -1029,6 +1029,12 @@ begin
   if exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=any(ids) and p.left_on is not null) then
    raise exception using errcode='22023',message='Withdrawn participant cannot be silently reenrolled';
   end if;
+  -- The contest row lock serializes enrollment; include historical/withdrawn identities in the cap.
+  if (select count(*) from competition_v2_private.participants p where p.contest_id=p_contest)
+   + (select count(*) from unnest(ids) u(id) where not exists(
+      select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=u.id))>10000 then
+   raise exception using errcode='22023',message='Participant limit exceeded';
+  end if;
   effective_day:=greatest(today,r.starts_on);
   insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
   select p_contest,s.id,s.id,s.full_name,effective_day from public.students s where s.id=any(ids)
