@@ -698,3 +698,52 @@ begin
 end $$;
 revoke all on function public.contest_v2_overview(uuid) from public,anon,authenticated;
 grant execute on function public.contest_v2_overview(uuid) to authenticated;
+
+
+-- A committed creation and a user-requested abandonment are mutually exclusive receipts.
+create function public.contest_v2_abandon_create(p_op uuid) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare old competition_v2_private.receipts%rowtype; result jsonb;
+begin
+ perform pg_advisory_xact_lock(29139,100);
+ if competition_v2_private.actor_role() not in ('admin','teacher','supervisor','donor') or competition_v2_private.actor_role() is null
+ or not coalesce((select enabled from competition_v2_private.config where singleton),false) then raise exception using errcode='42501',message='Create cancellation denied'; end if;
+ if p_op is null then raise exception using errcode='22023',message='Operation required'; end if;
+ select * into old from competition_v2_private.receipts where actor_key=auth.uid() and op_id=p_op;
+ if found then
+  if old.payload->>'action'='create' then return jsonb_build_object('status','submitted','id',old.response->>'id'); end if;
+  if old.payload->>'action'='abandoned_create' then return old.response; end if;
+  raise exception using errcode='22023',message='Operation has a different purpose';
+ end if;
+ result:='{"status":"abandoned"}'::jsonb;
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,'{"action":"abandoned_create"}'::jsonb,result);
+ return result;
+end $$;
+
+-- Rejected requests stay immutable; copy the author's editable inputs into a new local draft.
+create function public.contest_v2_rejected_draft(p_contest uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; req jsonb; sids uuid[]; picker jsonb; allowed_ids uuid[]; chosen jsonb; k text;
+begin
+ if competition_v2_private.actor_role() is null or not coalesce((select enabled from competition_v2_private.config where singleton),false) then return '{"available":false}'; end if;
+ select * into c from competition_v2_private.contests where id=p_contest and creator_id=auth.uid() and approval_status='rejected';
+ if not found then return '{"available":false}'; end if;
+ select payload into req from competition_v2_private.receipts where actor_key=auth.uid() and payload->>'action'='create' and response->>'id'=p_contest::text;
+ if not found then return '{"available":false}'; end if;
+ k:=req->>'scope_kind'; sids:=array(select jsonb_array_elements_text(req->'scope_ids')::uuid);
+ begin
+  picker:=public.contest_v2_setup(k,sids);
+  if not coalesce((picker->>'can_create')::boolean,false) then raise exception using errcode='42501',message='Scope unavailable'; end if;
+  if jsonb_typeof(req->'student_ids')='array' and not coalesce((picker->>'all_only')::boolean,false) then
+   allowed_ids:=array(select (x->>'id')::uuid from jsonb_array_elements(picker->'students') x);
+   select coalesce(jsonb_agg(x),'[]') into chosen from jsonb_array_elements(req->'student_ids') x where (x#>>'{}')::uuid=any(allowed_ids);
+  elsif jsonb_typeof(req->'student_ids')='array' then chosen:='[]';
+  else chosen:='null'; end if;
+ exception when insufficient_privilege or invalid_parameter_value then
+  sids:='{}'; chosen:='[]';
+ end;
+ return jsonb_build_object('available',true,'reason',c.reject_reason,'draft',jsonb_build_object('p_meta',req->'meta','p_scope_kind',k,
+   'p_scope_ids',to_jsonb(sids),'p_student_ids',chosen,'p_rules',req->'rules'));
+end $$;
+revoke all on function public.contest_v2_abandon_create(uuid),public.contest_v2_rejected_draft(uuid) from public,anon,authenticated;
+grant execute on function public.contest_v2_abandon_create(uuid),public.contest_v2_rejected_draft(uuid) to authenticated;
