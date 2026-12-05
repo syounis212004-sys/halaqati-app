@@ -213,3 +213,184 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
         }
     }
 }
+
+
+private data class ManagementCommand(val title: String, val reasonRequired: Boolean, val execute: (String,String)->JSONObject)
+
+@Composable
+internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -> Unit) {
+    val repo=AppGraph.repo
+    val scope=rememberCoroutineScope()
+    val id=contest.getString("id")
+    val owner=contest.optBoolean("can_manage")
+    var tab by remember { mutableIntStateOf(0) }
+    var tick by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var data by remember { mutableStateOf(JSONObject()) }
+    var corrections by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var next by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var command by remember { mutableStateOf<ManagementCommand?>(null) }
+    var staffId by remember { mutableStateOf("") }
+    var halaqaId by remember { mutableStateOf("") }
+    var prayerSet by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var from by remember { mutableStateOf(contest.optString("starts_on")) }
+    var until by remember { mutableStateOf(contest.optString("ends_on")) }
+    var day by remember { mutableStateOf(contest.optString("server_day")) }
+    val validWindow = runCatching {
+        val a=LocalDate.parse(from);val b=LocalDate.parse(until)
+        a<=b && a>=LocalDate.parse(contest.getString("starts_on")) && b<=LocalDate.parse(contest.getString("ends_on"))
+    }.getOrDefault(false)
+    BackHandler(enabled=!busy && command==null,onBack=onBack)
+    LaunchedEffect(tick,tab) {
+        loading=true
+        message=null
+        data=JSONObject();corrections=emptyList();next=null
+        runCatchingCancellable { withContext(Dispatchers.IO) {
+            if(tab==0) repo.contestV2Corrections(id) else repo.contestV2Manage(id)
+        } }.onSuccess {
+            if(tab==0) {
+                corrections=it.getJSONArray("rows").objects()
+                next=it.optString("next_after").takeUnless { token->token.isBlank()||token=="null" }
+            } else data=it
+        }.onFailure { message="تعذر تحميل الإدارة؛ تحقق من صلاحياتك والاتصال." }
+        loading=false
+    }
+    fun selectAction(title: String, reason: Boolean, execute: (String,String)->JSONObject) {
+        command=ManagementCommand(title,reason,execute)
+    }
+    Column(Modifier.fillMaxSize()) {
+        AppTopBar(title="إدارة المسابقة",onRefresh={if(!busy)tick++})
+        TextButton(onClick=onBack,enabled=!busy){Text("عودة إلى المسابقة")}
+        if(owner) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                listOf("تصحيحات","طلاب","راصدون","تعليق").forEachIndexed { index,label ->
+                    FilterChip(selected=tab==index,onClick={if(!busy){tab=index;query="";prayerSet=emptySet()}},label={Text(label)})
+                }
+            }
+        }
+        message?.let { Text(it,color=MaterialTheme.colorScheme.error,modifier=Modifier.padding(12.dp)) }
+        if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        OutlinedTextField(query,{query=it},label={Text("بحث")},singleLine=true,modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp))
+        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(!loading) when(tab) {
+                0 -> {
+                    items(corrections.filter{it.optString("name_snapshot").contains(query,true)},key={it.getString("id")}) { q ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(q.optString("name_snapshot"),style=MaterialTheme.typography.titleMedium)
+                                Text(q.optString("day")+" — "+prayers[q.optString("prayer")].orEmpty())
+                                Text("المقترح: "+when(q.optString("proposed_status")){
+                                    "in_mosque"->"في المسجد";"outside_mosque"->"خارج المسجد";"not_prayed"->"لم يصلِّ";"excused"->"بعذر";"condition_unmet"->"لم يحقق الشروط";else->"إزالة الحكم الإضافي"
+                                })
+                                Text(when(q.optString("reason")){"revision_conflict"->"تعارض مع تعديل آخر";"past_window"->"انتهت مهلة التعديل";else->"بعد إغلاق الرصد"})
+                                if(q.optBoolean("can_decide")) Row {
+                                    TextButton(onClick={selectAction("اعتماد التصحيح",false){op,_->repo.contestV2DecideCorrection(q.getString("id"),op,true,q.getInt("current_revision"))}}){Text("اعتماد")}
+                                    TextButton(onClick={selectAction("رفض التصحيح",false){op,_->repo.contestV2DecideCorrection(q.getString("id"),op,false,q.getInt("current_revision"))}}){Text("رفض")}
+                                }
+                            }
+                        }
+                    }
+                    if(corrections.isEmpty()) item { Text("لا توجد تصحيحات معلقة مرئية.") }
+                    if(next!=null) item {
+                        TextButton(enabled=!busy,onClick={
+                            busy=true
+                            scope.launch {
+                                runCatchingCancellable { withContext(Dispatchers.IO){repo.contestV2Corrections(id,next)} }.onSuccess {
+                                    corrections=(corrections+it.getJSONArray("rows").objects()).distinctBy{q->q.getString("id")}
+                                    next=it.optString("next_after").takeUnless{n->n.isBlank()||n=="null"}
+                                }.onFailure{message="تعذر تحميل الصفحة التالية"}
+                                busy=false
+                            }
+                        }){Text("عرض المزيد")}
+                    }
+                }
+                1 -> if(data.optBoolean("available")) {
+                    item { Text("المشاركون المسجلون",style=MaterialTheme.typography.titleMedium) }
+                    items(data.optJSONArray("participants")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={"p:"+it.getString("id")}) { student ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)){
+                                Text(student.optString("name"))
+                                Text(if(student.isNull("left_on")) "انضم: "+student.optString("joined_on") else "انسحب: "+student.optString("left_on"),style=MaterialTheme.typography.bodySmall)
+                            }
+                            if(student.isNull("left_on")&&student.optBoolean("live"))
+                                TextButton(onClick={selectAction("انسحاب "+student.optString("name"),true){op,reason->repo.contestV2Participation(id,op,listOf(student.getString("id")),"withdraw",reason)}}){Text("انسحاب")}
+                        }
+                    }
+                    item { HorizontalDivider();Text("طلاب يمكن إضافتهم وفق مهلة الانضمام",style=MaterialTheme.typography.titleMedium) }
+                    items(data.optJSONArray("eligible")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={"e:"+it.getString("id")}) { student ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            Text(student.optString("name"),Modifier.weight(1f).padding(vertical=12.dp))
+                            TextButton(onClick={selectAction("إضافة "+student.optString("name"),true){op,reason->repo.contestV2Participation(id,op,listOf(student.getString("id")),"enroll",reason)}}){Text("إضافة")}
+                        }
+                    }
+                }
+                2 -> if(data.optBoolean("available")) {
+                    item { Text("التفويضات الحالية",style=MaterialTheme.typography.titleMedium) }
+                    items(data.optJSONArray("recorders")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={it.getString("actor_id")+it.getString("halaqa_id")}) { recorder ->
+                        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)){
+                            Text(recorder.optString("name"))
+                            Text(recorder.optString("from")+" — "+recorder.optString("until"))
+                            Text(if(recorder.optBoolean("active")) "مفعّل" else "مسحوب")
+                            if(recorder.optBoolean("active")) TextButton(onClick={
+                                selectAction("سحب تفويض الراصد",false){op,_->repo.contestV2Assign(id,op,recorder.getString("actor_id"),recorder.getString("halaqa_id"),recorder.getJSONArray("prayers").strings().sorted(),recorder.getString("from"),recorder.getString("until"),false)}
+                            }){Text("سحب التفويض")}
+                        } }
+                    }
+                    item { HorizontalDivider();Text("تعيين راصد",style=MaterialTheme.typography.titleMedium) }
+                    items(data.optJSONArray("scopes")?.objects().orEmpty().filter{!it.isNull("id")}){h->
+                        Row {RadioButton(halaqaId==h.getString("id"),{halaqaId=h.getString("id")});Text(h.optString("name"),Modifier.padding(top=14.dp))}
+                    }
+                    items(data.optJSONArray("staff")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={"s:"+it.getString("id")}){p->
+                        Row {RadioButton(staffId==p.getString("id"),{staffId=p.getString("id")});Text(p.optString("name"),Modifier.padding(top=14.dp))}
+                    }
+                    items(data.optJSONArray("prayers")?.strings()?.toList().orEmpty()){p->
+                        Row{Checkbox(p in prayerSet,{checked->prayerSet=if(checked)prayerSet+p else prayerSet-p});Text(prayers[p].orEmpty(),Modifier.padding(top=14.dp))}
+                    }
+                    item { OutlinedTextField(from,{from=it},label={Text("من تاريخ")},modifier=Modifier.fillMaxWidth()) }
+                    item { OutlinedTextField(until,{until=it},label={Text("حتى تاريخ")},modifier=Modifier.fillMaxWidth()) }
+                    item { Button(enabled=staffId.isNotBlank()&&halaqaId.isNotBlank()&&prayerSet.isNotEmpty()&&validWindow,onClick={
+                        val actor=staffId;val h=halaqaId;val selected=prayerSet.sorted();val a=from;val b=until
+                        selectAction("تأكيد تفويض الراصد",false){op,_->repo.contestV2Assign(id,op,actor,h,selected,a,b,true)}
+                    }){Text("تعيين الراصد")} }
+                }
+                3 -> if(data.optBoolean("available")){
+                    item { Text("تعليق فرص صلاة يوم محدد أو استئنافها") }
+                    item { OutlinedTextField(day,{day=it},label={Text("اليوم YYYY-MM-DD")},modifier=Modifier.fillMaxWidth()) }
+                    items(data.optJSONArray("prayers")?.strings()?.toList().orEmpty()){p->
+                        Row{Checkbox(p in prayerSet,{checked->prayerSet=if(checked)prayerSet+p else prayerSet-p});Text(prayers[p].orEmpty(),Modifier.padding(top=14.dp))}
+                    }
+                    item { Row {
+                        listOf(true,false).forEach{active->
+                            TextButton(enabled=prayerSet.isNotEmpty()&&runCatching{LocalDate.parse(day)}.isSuccess,onClick={
+                                val selected=prayerSet.sorted();val target=day
+                                selectAction(if(active)"تعليق الصلوات المحددة" else "استئناف الصلوات المحددة",true){op,reason->repo.contestV2Suspend(id,op,target,selected,active,reason)}
+                            }){Text(if(active)"تعليق" else "استئناف")}
+                        }
+                    } }
+                }
+            }
+        }
+    }
+    command?.let { action ->
+        val op=remember(action){UUID.randomUUID().toString()}
+        var reason by remember(action){mutableStateOf("")}
+        var error by remember(action){mutableStateOf<String?>(null)}
+        AlertDialog(onDismissRequest={if(!busy)command=null},title={Text(action.title)},text={
+            Column {
+                Text("سيتم التحقق من القرار والصلاحيات على الخادم.")
+                if(action.reasonRequired) OutlinedTextField(reason,{reason=it},label={Text("سبب الإجراء")},enabled=!busy)
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+            }
+        },confirmButton={TextButton(enabled=!busy&&(!action.reasonRequired||reason.trim().length in 3..500),onClick={
+            busy=true
+            scope.launch{
+                runCatchingCancellable { withContext(Dispatchers.IO){action.execute(op,reason.trim())} }.onSuccess{command=null;tick++}
+                    .onFailure{error=it.message?:"تعذر تنفيذ الإجراء"}
+                busy=false
+            }
+        }){Text(if(busy)"جارٍ التحقق…" else "تأكيد")}},dismissButton={TextButton(onClick={command=null},enabled=!busy){Text("إلغاء")}})
+    }
+}
