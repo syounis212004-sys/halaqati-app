@@ -1,0 +1,63 @@
+package com.mohammedsamir.halaqati.data
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.mohammedsamir.halaqati.model.UserSession
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PrayerCompetitionRoomDeviceTest {
+    @Test fun durableProposalSurvivesReopenAndIsolatedAccount() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val dbName = "competition-v2-fixture.db"
+        val preferences = "competition-v2-fixture-auth"
+        val owner = "00000000-0000-0000-0000-000000000001"
+        val other = "00000000-0000-0000-0000-000000000002"
+        val contest = "30000000-0000-0000-0000-000000000001"
+        val student = "40000000-0000-0000-0000-000000000001"
+        val day = "2026-12-05"
+        val dataset = PrayerCompetitionSync.dataset(contest, day)
+        context.deleteDatabase(dbName)
+        val store = SecureSessionStore(context, preferences)
+        var db = Room.databaseBuilder(context, HalaqatiOfflineDatabase::class.java, dbName).build()
+        fun repo() = HalaqatiRepository(context, SupabaseApi(store), store, OfflineQueue(db), LocalCache(db), db)
+        try {
+            store.clear()
+            store.save(UserSession("synthetic-a", "refresh-a", owner))
+            val cache = LocalCache(db)
+            cache.put(owner, "contest-v2:enabled", "true")
+            val cell = JSONObject().put("student_id", student).put("prayer", "fajr")
+                .put("status", "unrecorded").put("fact_revision", 0).put("override_revision", 0)
+            val row = JSONObject().put("id", student).put("rows", JSONArray().put(cell))
+            cache.commitDeltaEntries(owner, dataset, listOf(VersionedRow(student, "a".repeat(32), row)),
+                emptySet(), "cursor-a", day, day, 1, true)
+            val op = repo().contestV2QueueRecord(contest, day, student, "fajr", "fact", "outside_mosque", null, 0)
+            val pending = repo().contestV2Daily(contest, day, refresh = false).single()
+            assertEquals("unrecorded", pending.getString("status"))
+            assertEquals(op, pending.getJSONArray("local_proposals").getJSONObject(0).getString("p_op"))
+            assertTrue(runCatching { repo().contestV2QueueRecord(contest, day, student, "fajr", "fact", "not_prayed", null, 0) }.isFailure)
+            assertEquals(1, OfflineQueue(db).size(owner))
+            db.close()
+            db = Room.databaseBuilder(context, HalaqatiOfflineDatabase::class.java, dbName).build()
+            assertEquals(op, JSONObject(OfflineQueue(db).all(owner).single().body!!).getString("p_op"))
+            assertEquals("cursor-a", LocalCache(db).deltaCursor(owner, dataset, day, day))
+            store.save(UserSession("synthetic-b", "refresh-b", other))
+            assertTrue(repo().contestV2Daily(contest, day, refresh = false).isEmpty())
+            assertEquals(0, OfflineQueue(db).size(other))
+            store.save(UserSession("synthetic-a", "refresh-a", owner))
+            assertEquals(op, repo().contestV2Daily(contest, day, refresh = false).single()
+                .getJSONArray("local_proposals").getJSONObject(0).getString("p_op"))
+            assertFalse(CoreWriteScopeRules.blocks("plans", PrayerCompetitionSync.ENTITY, PrayerCompetitionSync.RECORD_PATH))
+        } finally {
+            db.close()
+            store.clear()
+            context.deleteSharedPreferences(preferences)
+            context.deleteDatabase(dbName)
+        }
+    }
+}
