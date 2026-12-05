@@ -533,7 +533,7 @@ begin
  select p.id,null,'system','تحديث في المسابقات',
  case p_event when 'request' then 'يوجد طلب مسابقة بانتظار الاعتماد.' when 'approved' then 'تم اعتماد مسابقة. افتح التطبيق للاطلاع.'
  when 'results' then 'تتوفر نتائج معتمدة. افتح التطبيق للاطلاع.' else 'يتوفر ملخص للمسابقة. افتح التطبيق للاطلاع.' end,
- 'contest_v2:'||p_contest||':'||p_event||':'||p_key,'contests',jsonb_build_object('contest_id',p_contest,'event',p_event)
+ 'contest_v2:'||p_contest||':'||p_event||':'||p_key,'contest:'||p_contest,jsonb_build_object('contest_id',p_contest,'event',p_event)
  from recipients u join public.profiles p on p.id=u.uid where p.active and not p.frozen and p.approval_status='approved'
  on conflict(recipient_id,source_key) do nothing;
  get diagnostics n=row_count;
@@ -604,7 +604,7 @@ begin
  ), added as (
  insert into public.notifications(recipient_id,kind,title,body,source_key,deep_link,data)
  select e.recipient_id,'system','تذكير بالمتابعة','يوجد رصد يحتاج المراجعة. افتح التطبيق للاطلاع.',
- 'contest_v2:'||e.contest_id||':reminder:'||e.day,'contests',jsonb_build_object('contest_id',e.contest_id,'event','reminder','day',e.day)
+ 'contest_v2:'||e.contest_id||':reminder:'||e.day,'contest:'||e.contest_id,jsonb_build_object('contest_id',e.contest_id,'event','reminder','day',e.day)
  from expected e on conflict(recipient_id,source_key) do nothing returning id
  )
  select (select count(*) from added),(select count(*) from removed) into inserted,cancelled;
