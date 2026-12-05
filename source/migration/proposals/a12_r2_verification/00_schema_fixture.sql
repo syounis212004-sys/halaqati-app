@@ -2478,6 +2478,152 @@ GRANT EXECUTE ON FUNCTION "public"."can_view_profile"(pid uuid) TO service_role;
 
 REVOKE ALL ON FUNCTION "rc_internal"."prune_change_log"(p_keep interval) FROM PUBLIC, authenticated,anon,service_role;
 
+REVOKE ALL ON FUNCTION "public"."assoc_of_halaqa"(h uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_halaqa"(h uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_halaqa"(h uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_of_plan"(p uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_plan"(p uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_plan"(p uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_of_profile"(p uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_profile"(p uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_profile"(p uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_of_session"(s uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_session"(s uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_session"(s uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_of_student"(s uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_student"(s uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_of_student"(s uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_ok"(a uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_ok"(a uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_ok"(a uuid) TO anon;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_ok"(a uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."assoc_writable"(a uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_writable"(a uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_writable"(a uuid) TO anon;
+
+GRANT EXECUTE ON FUNCTION "public"."assoc_writable"(a uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."can_access_halaqa"(hid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."can_access_halaqa"(hid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."can_access_halaqa"(hid uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."can_administer_student"(sid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."can_administer_student"(sid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."can_administer_student"(sid uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."can_manage_halaqa"(hid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."can_manage_halaqa"(hid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."can_manage_halaqa"(hid uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."halaqati_smallint_array_between"(items smallint[], minimum smallint, maximum smallint) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."halaqati_smallint_array_between"(items smallint[], minimum smallint, maximum smallint) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."halaqati_smallint_array_between"(items smallint[], minimum smallint, maximum smallint) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."is_halaqa_supervisor"(hid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."is_halaqa_supervisor"(hid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."is_halaqa_supervisor"(hid uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."is_halaqa_teacher"(hid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."is_halaqa_teacher"(hid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."is_halaqa_teacher"(hid uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "halaqati_scope_private"."may_access_record"(p_session uuid, p_student uuid, p_write boolean) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "halaqati_scope_private"."may_access_record"(p_session uuid, p_student uuid, p_write boolean) TO authenticated;
+
+REVOKE ALL ON FUNCTION "halaqati_scope_private"."may_read_student"(p_student uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "halaqati_scope_private"."may_read_student"(p_student uuid) TO authenticated;
+
+REVOKE ALL ON FUNCTION "public"."my_association"() FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."my_association"() TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."my_association"() TO anon;
+
+GRANT EXECUTE ON FUNCTION "public"."my_association"() TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc18_can_manage_student"(p_student_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_can_manage_student"(p_student_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_can_manage_student"(p_student_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc18_can_view_student"(p_student_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_can_view_student"(p_student_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_can_view_student"(p_student_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc18_guardian_owns_student"(p_student_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_guardian_owns_student"(p_student_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc18_guardian_owns_student"(p_student_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc21_can_manage_membership"(p_student_id uuid, p_halaqa_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_can_manage_membership"(p_student_id uuid, p_halaqa_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_can_manage_membership"(p_student_id uuid, p_halaqa_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc21_can_view_membership"(p_student_id uuid, p_halaqa_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_can_view_membership"(p_student_id uuid, p_halaqa_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_can_view_membership"(p_student_id uuid, p_halaqa_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc21_secondary_student_access"(p_student_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_secondary_student_access"(p_student_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc21_secondary_student_access"(p_student_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc2750_can_manage_plan_phase"(p_phase_id uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc2750_can_manage_plan_phase"(p_phase_id uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc2750_can_manage_plan_phase"(p_phase_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION "public"."rc86_admin_scope_halaqa"(hid uuid) FROM PUBLIC, authenticated,anon,service_role;
+
+GRANT EXECUTE ON FUNCTION "public"."rc86_admin_scope_halaqa"(hid uuid) TO authenticated;
+
+GRANT EXECUTE ON FUNCTION "public"."rc86_admin_scope_halaqa"(hid uuid) TO service_role;
+
 INSERT INTO rc_internal.mobile_sync_config(singleton,epoch,secret) VALUES(true,gen_random_uuid(),'synthetic-fixture-key-not-production');
 
 INSERT INTO rc_internal.change_meta(key,val) VALUES('mobile_prune_generation',0);
