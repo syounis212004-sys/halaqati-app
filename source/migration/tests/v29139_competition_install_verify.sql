@@ -16,5 +16,4 @@ do $$ begin
 end $$;
 reset role;
 select 'dormant production installer and legacy preservation passed' as result;
--- Enable ONLY in the disposable fixture to exercise exact installer functionality.
-update competition_v2_private.config set enabled=true where singleton;
+-- The existing foundation tests check disabled first, then enable only the disposable fixture.
