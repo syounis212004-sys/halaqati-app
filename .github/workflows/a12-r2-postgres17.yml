@@ -1,3 +1,4 @@
+# Fixture revision 2: seed plan-B association and explicit helper ACLs.
 name: Halaqati A12 R2 | disposable PostgreSQL 17
 
 on:
