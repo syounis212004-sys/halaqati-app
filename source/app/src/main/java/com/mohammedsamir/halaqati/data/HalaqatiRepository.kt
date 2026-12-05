@@ -4028,6 +4028,14 @@ class HalaqatiRepository(
         return response
     }
 
+    fun contestV2Certificate(contest: String, student: String, kind: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_certificate", JSONObject().put("p_contest", contest)
+            .put("p_student", student).put("p_kind", kind))
+
+    fun contestV2IssueCertificate(contest: String, student: String, version: Int, kind: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_issue_certificate", JSONObject().put("p_contest", contest)
+            .put("p_student", student).put("p_version", version).put("p_kind", kind))
+
     fun contestV2Manage(contest: String): JSONObject =
         contestV2OnlineRpc("contest_v2_manage", JSONObject().put("p_contest", contest))
 
