@@ -53,6 +53,27 @@ class PrayerCompetitionRoomDeviceTest {
             assertEquals(op, repo().contestV2Daily(contest, day, refresh = false).single()
                 .getJSONArray("local_proposals").getJSONObject(0).getString("p_op"))
             assertFalse(CoreWriteScopeRules.blocks("plans", PrayerCompetitionSync.ENTITY, PrayerCompetitionSync.RECORD_PATH))
+
+            // An invalid second item must roll back an otherwise valid first item.
+            val batchDay = "2026-12-06"
+            val batchDataset = PrayerCompetitionSync.dataset(contest, batchDay)
+            fun cellFor(prayer: String, rev: Int = 0) = JSONObject()
+                .put("student_id", student).put("prayer", prayer).put("status", "unrecorded")
+                .put("fact_revision", rev).put("override_revision", 0)
+            val batchRow = JSONObject().put("id", student)
+                .put("rows", JSONArray().put(cellFor("fajr")).put(cellFor("dhuhr")))
+            LocalCache(db).commitDeltaEntries(owner, batchDataset,
+                listOf(VersionedRow(student, "b".repeat(32), batchRow)),
+                emptySet(), "cursor-b", batchDay, batchDay, 1, true)
+            assertTrue(runCatching {
+                repo().contestV2QueueBatch(contest, batchDay, listOf(cellFor("fajr"), cellFor("dhuhr", 99)),
+                    "fact", "outside_mosque", null)
+            }.isFailure)
+            assertEquals(1, OfflineQueue(db).size(owner))
+            assertEquals(2, repo().contestV2QueueBatch(contest, batchDay,
+                listOf(cellFor("fajr"), cellFor("dhuhr")), "fact", "outside_mosque", null))
+            assertEquals(3, OfflineQueue(db).size(owner))
+
         } finally {
             db.close()
             store.clear()
