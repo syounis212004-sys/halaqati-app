@@ -71,24 +71,33 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit, init
     var tick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
+    var lastLoadedTick by remember { mutableIntStateOf(-1) }
     LaunchedEffect(tick, initialContestId) {
+        if(initialContestId==null && lastLoadedTick==tick) return@LaunchedEffect
         busy = true
         message = null
+        val requested = initialContestId ?: selection?.optString("id")
         runCatchingCancellable { withContext(Dispatchers.IO) {
-            if (repo.contestV2Available()) repo.contestV2List() else emptyList()
-        } }.onSuccess {
-            contests = it
-            val selectedId = initialContestId ?: selection?.optString("id")
-            if (selectedId != null) {
-                selection = it.firstOrNull { c -> c.optString("id") == selectedId }
-                if (initialContestId != null && selection == null) message = "المسابقة غير متاحة لهذا الحساب."
-                if (initialContestId != null && selection != null) creating = false
+            val list = if (repo.contestV2Available()) repo.contestV2List() else emptyList()
+            val target = requested?.let { id ->
+                if(initialContestId!=null) repo.contestV2Get(id).takeIf{it.optString("id")==id}
+                else list.firstOrNull{it.optString("id")==id}
+                    ?: repo.contestV2Get(id).takeIf{it.optString("id")==id}
+            }
+            list to target
+        } }.onSuccess { (list,target) ->
+            contests = list
+            if(requested!=null) selection=target
+            if(initialContestId!=null){
+                if(target==null)message="المسابقة غير متاحة لهذا الحساب."
+                else creating=false
             }
         }.onFailure {
             contests = emptyList()
             selection = null
             message = "تعذر التحقق من المسابقات المتاحة."
         }
+        lastLoadedTick=tick
         busy = false
         if(initialContestId != null) onContestFocusConsumed()
     }
