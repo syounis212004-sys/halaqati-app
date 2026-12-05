@@ -19,6 +19,8 @@ create table competition_v2_private.contests(
  run_status text check(run_status in ('upcoming','active','paused','in_review','finalized','archived','cancelled')),
  decided_by uuid references public.profiles(id) on delete set null, decided_at timestamptz, reject_reason text,
  created_at timestamptz not null default now(),
+ review_version int not null default 0 check(review_version>=0), result_version int not null default 0 check(result_version>=0),
+ review_dirty boolean not null default false,
  check((approval_status='approved')=(run_status is not null))
 );
 create index on competition_v2_private.contests(creator_id);
@@ -118,6 +120,7 @@ declare actor text:=competition_v2_private.actor_role(); scopes uuid[]; students
   d1 date; d2 date; zone text; prayers text[]; mosques text[]; policy text; nr int; nc int; winners int; tie text;
   initial_days int; edit_days int; review int; cid uuid; payload jsonb; response jsonb;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if actor is null or actor not in ('admin','supervisor','teacher','donor') or not (select enabled from competition_v2_private.config where singleton) then
   raise exception using errcode='42501',message='Competition creation not allowed';
  end if;
@@ -186,6 +189,7 @@ create function public.contest_v2_decide(p_op_id uuid,p_contest_id uuid,p_decisi
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; rules competition_v2_private.rules%rowtype; scope_ids uuid[]; live_students uuid[]; payload jsonb; response jsonb; today date;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then
   raise exception using errcode='42501',message='Only active platform owner may approve';
  end if;

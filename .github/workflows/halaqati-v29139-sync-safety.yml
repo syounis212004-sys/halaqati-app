@@ -63,7 +63,7 @@ jobs:
           grep -F 'Prayer score mismatch: E01' "$RUNNER_TEMP/prayer-score-red.log"
           docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_prayer_score_candidate.sql -f /fixture/tests/v29139_prayer_score_tests.sql
           docker exec "$name" createdb -U postgres competition_fixture
-          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_competition_foundation_fixture.sql -f /fixture/tests/v29139_competition_foundation_candidate.sql -f /fixture/tests/v29139_competition_foundation_tests.sql -f /fixture/tests/v29139_competition_recording_candidate.sql -f /fixture/tests/v29139_competition_recording_tests.sql -f /fixture/tests/v29139_competition_results_tests.sql
+          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_competition_foundation_fixture.sql -f /fixture/tests/v29139_competition_foundation_candidate.sql -f /fixture/tests/v29139_competition_foundation_tests.sql -f /fixture/tests/v29139_competition_recording_candidate.sql -f /fixture/tests/v29139_competition_recording_tests.sql -f /fixture/tests/v29139_competition_results_candidate.sql -f /fixture/tests/v29139_competition_results_tests.sql
 
   competition-score-candidate:
     if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'

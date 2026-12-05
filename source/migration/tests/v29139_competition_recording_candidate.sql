@@ -83,11 +83,12 @@ create function public.contest_v2_assign_recorder(p_op uuid,p_contest uuid,p_act
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; payload jsonb; response jsonb;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Owner required'; end if;
  payload:=jsonb_build_object('action','assign_recorder','contest',p_contest,'actor',p_actor,'halaqa',p_halaqa,'prayers',p_prayers,'from',p_from,'until',p_until,'active',p_active);
  response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
  select * into c from competition_v2_private.contests where id=p_contest for update;
- if not found or c.approval_status<>'approved' or c.run_status not in ('upcoming','active','paused') then raise exception using errcode='22023',message='Invalid contest state'; end if;
+ if not found or c.approval_status<>'approved' or not (c.run_status in ('upcoming','active','paused') or (c.run_status='in_review' and p_active=false)) then raise exception using errcode='22023',message='Invalid contest state'; end if;
  select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
  if p_active is null or p_actor is null or p_halaqa is null or p_from is null or p_until is null or p_from<r.starts_on or p_until>r.ends_on or p_until<p_from
  or cardinality(p_prayers) is null or cardinality(p_prayers)=0 or array_position(p_prayers,null) is not null or not(p_prayers<@r.prayers)
@@ -100,6 +101,7 @@ begin
  else
   update competition_v2_private.recorders set active=false where contest_id=p_contest and halaqa_key=p_halaqa and actor_key=p_actor;
  end if;
+ if c.run_status='in_review' then update competition_v2_private.contests set review_dirty=true where id=p_contest; end if;
  response:=jsonb_build_object('status',case when p_active then 'assigned' else 'revoked' end);
  insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'recorder_assignment',payload);
  insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
@@ -132,6 +134,7 @@ create function public.contest_v2_record(p_op uuid,p_contest uuid,p_student uuid
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; rev int; why text; correction uuid; payload jsonb; response jsonb;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if p_kind is null or p_kind not in ('fact','override') or p_status is null or p_expected is null or p_expected<0
  or p_student is null or p_day is null or p_prayer is null
  or (p_kind='fact' and (p_status not in ('in_mosque','outside_mosque','not_prayed') or
@@ -173,6 +176,7 @@ create function public.contest_v2_review_correction(p_op uuid,p_correction uuid,
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare q competition_v2_private.corrections%rowtype; c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; rev int; payload jsonb; response jsonb;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if p_approve is null or p_expected is null or p_expected<0 then raise exception using errcode='22023',message='Invalid review'; end if;
  if auth.uid() is null or p_op is null or competition_v2_private.actor_role() is null then raise exception using errcode='42501',message='Operation account required'; end if;
  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||':'||p_op::text,29139));
@@ -197,6 +201,7 @@ begin
   rev:=competition_v2_private.apply_record(q.contest_id,q.student_key,q.day,q.prayer,q.kind,q.proposed_status,q.mosque,rev);
  end if;
  update competition_v2_private.corrections set state=case when p_approve then 'approved' else 'rejected' end,reviewer_key=auth.uid(),reviewed_at=now() where id=p_correction;
+ if c.run_status='in_review' then update competition_v2_private.contests set review_dirty=true where id=q.contest_id; end if;
  response:=jsonb_build_object('status',case when p_approve then 'approved' else 'rejected' end,'revision',rev);
  insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(q.contest_id,auth.uid(),'review_correction',jsonb_build_object('input',payload,'result',response));
  insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
@@ -213,6 +218,7 @@ create function public.contest_v2_record_batch(p_contest uuid,p_items jsonb) ret
 language plpgsql security definer set search_path='' as $$
 declare item record; op uuid; result jsonb; results jsonb:='{}'::jsonb;
 begin
+ perform pg_advisory_xact_lock_shared(29139,100);
  if auth.uid() is null or competition_v2_private.actor_role() is null or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Recording unavailable'; end if;
  if p_contest is null or jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) not between 1 and 100 then raise exception using errcode='22023',message='Batch must contain 1 to 100 records'; end if;
  for op in select distinct case when pg_input_is_valid(e->>'op_id','uuid') then (e->>'op_id')::uuid end as id
