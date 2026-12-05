@@ -44,6 +44,14 @@ jobs:
           docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/v29139_competition_foundation_fixture.sql -f /fixture/v29139_competition_install_rehearsal.sql -f /fixture/v29139_consolidated_legacy_fixture.sql -f /installer.sql -f /fixture/v29139_overview_snapshot_fixture.sql -f /fixture/v29139_push_dispatch_fixture.sql -f /final.sql -f /fixture/v29139_activation_gate_regression.sql -f /fixture/v29139_competition_install_verify.sql -f /fixture/v29139_competition_foundation_tests.sql -f /fixture/v29139_competition_recording_tests.sql -f /fixture/v29139_competition_results_tests.sql -f /fixture/v29139_competition_lifecycle_tests.sql -f /fixture/v29139_competition_lifecycle_benchmark.sql -f /fixture/v29139_competition_install_privacy.sql -f /fixture/v29139_consolidated_regression.sql -f /fixture/v29139_overview_snapshot_regression.sql -f /fixture/v29139_push_dispatch_regression.sql
           sha256sum source/migration/proposals/v29139_competitions_consolidated_review.sql | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload exact tested final SQL
+        uses: actions/upload-artifact@v4
+        with:
+          name: halaqati-v29139-final-activation-sql
+          path: source/migration/proposals/v29139_competitions_prepare_activation.sql
+          if-no-files-found: error
+          retention-days: 14
+
   worker-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

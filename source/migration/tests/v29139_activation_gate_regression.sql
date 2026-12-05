@@ -29,8 +29,9 @@ do $$ declare x jsonb; begin
  if (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'contest_v2_%'
  and has_function_privilege('authenticated',p.oid,'EXECUTE'))<>29 then raise exception 'Explicit RPC grants incomplete'; end if;
 end $$;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
 set role authenticated;
-do $$ begin
+do $ begin
  if public.contest_v2_capabilities()->>'enabled' is distinct from 'true' then raise exception 'Android capability mismatch'; end if;
  if has_function_privilege('authenticated','public.competition_push_claim(uuid)','EXECUTE') then raise exception 'Activation leaked service RPC'; end if;
 end $$;

@@ -1,4 +1,4 @@
-import {createHandler,classifyFcm} from './index.ts';
+import {createHandler,classifyFcm} from './worker.ts';
 function assert(ok:unknown,msg='assertion failed'):void {if(!ok)throw Error(msg);}
 const ticket='12345678-0000-0000-0000-000000000001', id='12345678-0000-0000-0000-000000000002', lease='12345678-0000-0000-0000-000000000003';
 const req=()=>new Request('https://example.invalid',{method:'POST',body:JSON.stringify({ticket})});
