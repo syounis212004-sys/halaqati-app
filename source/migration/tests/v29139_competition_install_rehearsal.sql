@@ -52,3 +52,180 @@ grant usage on schema auth to authenticated;
 grant execute on function auth.uid() to authenticated;
 grant select on public.notifications to authenticated;
 create policy fixture_legacy_notification_read on public.notifications for select to authenticated using(true);
+
+-- Real legacy issue/void functions, copied from the read-only catalog for bypass regression tests.
+alter table public.certificates add column void_reason text;
+CREATE OR REPLACE FUNCTION public.rc121_issue_certificate(p_certificate_id uuid, p_issue_date date DEFAULT CURRENT_DATE)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  c public.certificates%rowtype;
+  issued public.certificates%rowtype;
+  number text;
+  allowed boolean := false;
+
+begin
+
+  select *
+  into c
+  from public.certificates
+  where id=p_certificate_id
+  for update;
+
+  if not found then
+    raise exception 'RC12.1: certificate not found';
+  end if;
+
+  allowed :=
+    public.is_admin()
+
+    or c.created_by=auth.uid()
+
+    or exists(
+      select 1
+      from public.halaqa_teachers ht
+      where ht.halaqa_id=c.halaqa_id
+        and ht.teacher_id=auth.uid()
+    )
+
+    or exists(
+      select 1
+      from public.halaqa_supervisors hs
+      where hs.halaqa_id=c.halaqa_id
+        and hs.supervisor_id=auth.uid()
+    );
+
+  if not allowed then
+    raise exception 'RC12.1: certificate access denied';
+  end if;
+
+  if c.status='issued' then
+    return to_jsonb(c);
+  end if;
+
+  if c.status='voided' then
+    raise exception 'RC12.1: voided certificate cannot be issued';
+  end if;
+
+  number :=
+    coalesce(
+      c.certificate_number,
+
+      public.rc121_next_certificate_number(
+        coalesce(
+          p_issue_date,
+          current_date
+        )
+      )
+    );
+
+  update public.certificates
+
+  set
+    certificate_number =
+      number,
+
+    issue_date =
+      coalesce(
+        p_issue_date,
+        current_date
+      ),
+
+    status =
+      'issued',
+
+    issued_by =
+      auth.uid(),
+
+    issued_at =
+      now(),
+
+    updated_at =
+      now()
+
+  where id=p_certificate_id
+
+  returning *
+  into issued;
+
+  return to_jsonb(issued);
+
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.rc24_void_certificate(p_certificate_id uuid, p_reason text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+
+declare
+  c public.certificates%rowtype;
+
+begin
+
+  select *
+  into c
+
+  from public.certificates
+
+  where id=p_certificate_id
+
+  for update;
+
+  if not found then
+
+    raise exception
+      'RC24: certificate not found';
+
+  end if;
+
+  if not public.rc24_can_manage_certificate(
+    p_certificate_id
+  ) then
+
+    raise exception
+      'RC24: certificate access denied';
+
+  end if;
+
+  if c.status='draft' then
+
+    raise exception
+      'RC24: delete draft instead of voiding';
+
+  end if;
+
+  update public.certificates
+
+  set
+    status='voided',
+
+    void_reason=
+      nullif(
+        trim(
+          coalesce(
+            p_reason,
+            ''
+          )
+        ),
+        ''
+      ),
+
+    updated_at=now()
+
+  where id=c.id
+
+  returning *
+  into c;
+
+  return to_jsonb(c);
+
+end;
+
+$function$;
+grant execute on function public.rc121_issue_certificate(uuid,date),public.rc24_void_certificate(uuid,text),public.rc24_issue_certificate(uuid,text,date,jsonb) to authenticated;
