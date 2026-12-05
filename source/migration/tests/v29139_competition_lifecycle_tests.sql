@@ -667,3 +667,22 @@ do $$ begin
  exception when check_violation then null; end;
 end $$;
 select 'secondary historical certificate scope and unlinked forgery guard passed' as result;
+
+
+-- Live overview is paginated; the totals are not reduced to the current page.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; a jsonb; b jsonb; begin
+ a:=public.contest_v2_overview(c,0,1); b:=public.contest_v2_overview(c,1,1);
+ if jsonb_array_length(a->'rows')<>1 or jsonb_array_length(b->'rows')<>1
+ or a#>>'{rows,0,student_key}'=b#>>'{rows,0,student_key}'
+ or a->>'next_offset' is distinct from '1' or b->>'next_offset' is not null
+ or a->>'participant_count' is distinct from '2' or a->>'participant_count' is distinct from b->>'participant_count'
+ then raise exception 'Overview pages/totals invalid: % %',a,b; end if;
+ begin
+  perform public.contest_v2_overview(c,-1,1);
+  raise exception 'Negative page accepted';
+ exception when invalid_parameter_value then null; end;
+end $$;
+reset role;
+select 'overview pagination and stable totals passed' as result;
