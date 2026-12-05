@@ -6,7 +6,9 @@
 -- It does NOT change v1/v2, fallback behavior, scoring, outbox or client data.
 -- Activation requires Android/Web integration tests and a separately approved
 -- release migration. New client must start with no old v2 cursor, stage all
--- pages, discard incomplete attempts, and keep previous verified cache.
+-- pages, discard incomplete attempts, and retain previous cache on disk only.
+-- On revocation or ambiguous fallback, cached rows must be hidden until scope
+-- revalidation; pending Outbox must remain intact and user-isolated.
 -- Explicitly bounded datasets remain bounded (not total-table completeness).
 BEGIN;
 SET LOCAL search_path=pg_catalog,public;
@@ -47,7 +49,8 @@ DECLARE
   v_snapshot boolean;
   v_count integer;
   v_failure jsonb:='{"protocol":3,"commit_allowed":false,"fallback_required":true,
-     "preserve_cache":true,"has_more":false,"cursor":null,"upserts":[],"deletes":[]}'::jsonb;
+     "preserve_cache":true,"cached_read_allowed":false,"preserve_outbox":true,
+     "has_more":false,"cursor":null,"upserts":[],"deletes":[]}'::jsonb;
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'sync authorization required' USING ERRCODE='42501'; END IF;
   IF p_dataset IS NULL OR p_dataset NOT IN ('students','halaqas_summary','categories_summary','memberships',
@@ -129,7 +132,8 @@ BEGIN
     'coverage',CASE WHEN v_more THEN 'incomplete' WHEN v_window IS NOT NULL THEN 'bounded_window' ELSE 'dataset' END,
     'window',v_window,'commit_allowed',NOT v_more,
     'requires_verified_baseline',NOT v_snapshot,
-    'preserve_cache',v_more);
+    'preserve_cache',v_more,'preserve_outbox',true,
+    'cached_read_allowed',false,'requires_scope_revalidation',true);
 END $function$;
 
 -- Dormant by contract; even service_role cannot call the new function through
@@ -159,6 +163,8 @@ SELECT 'B2_COMPLETENESS_INSTALLED_DORMANT' AS migration_status;
 -- concurrent insert/update/delete and snapshot fallback.
 -- Android/Web: fresh V3 baseline (no V2 cursor), atomic Room staging, stale
 -- callback protection, fallback/no cache replacement, old clients unchanged,
--- no loss of Outbox, marks, archive and honors. Do not activate on this file.
+-- no loss of Outbox, marks, archive and honors. cached_read_allowed=false is
+-- deliberate: successful transport alone does not prove cached authorization.
+-- Do not activate on this file.
 -- Rollback (only before activation): DROP FUNCTION
 -- rc_internal.b2_mobile_delta_v3(text,text,date,date);
