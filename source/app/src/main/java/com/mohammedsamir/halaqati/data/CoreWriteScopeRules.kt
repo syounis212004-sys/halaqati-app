@@ -12,7 +12,8 @@ internal object CoreWriteScopeRules {
     fun blocks(dataset: String, entityTable: String?, path: String): Boolean {
         val table = entityTable?.takeIf { it.isNotBlank() }
             ?: path.removePrefix("/rest/v1/").substringBefore('?')
-        if (table in unrelated || table == "rpc/rc_save_education_score_v12") return false
+        if (table in unrelated || table == "rpc/rc_save_education_score_v12" ||
+            (table == PrayerCompetitionSync.ENTITY && path == PrayerCompetitionSync.RECORD_PATH)) return false
         if (dataset == "students" || dataset == "plan_recitations") return false
         return when (table) {
             "recitation_entries" -> dataset in plans || dataset in setOf("plans", "phases", "states", "events", "dashboard_recitations")
