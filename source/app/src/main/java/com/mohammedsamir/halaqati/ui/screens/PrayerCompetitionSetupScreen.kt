@@ -40,6 +40,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
     var message by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var mosquesInput by remember { mutableStateOf("") }
+    var discardDialog by remember { mutableStateOf(false) }
     val meta = draft.optJSONObject("p_meta") ?: JSONObject()
     val rules = draft.optJSONObject("p_rules") ?: JSONObject()
     val kind = draft.optString("p_scope_kind","halaqa")
@@ -113,7 +114,31 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
     }
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "إنشاء مسابقة صلاة", onRefresh = { if (!busy) retry++ })
-        TextButton(onClick = { if (ready) persist(true) else onBack() },enabled = !busy) { Text("حفظ المسودة والعودة") }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            TextButton(onClick = { if (ready) persist(true) else onBack() },enabled = !busy) { Text("حفظ المسودة والعودة") }
+            if(ready && !submitted) TextButton(enabled=!busy,onClick={discardDialog=true}){Text("حذف المسودة")}
+        }
+        if(submitted) TextButton(enabled=!busy,onClick={discardDialog=true}){Text("تعديل الطلب غير المؤكد")}
+        if(discardDialog) AlertDialog(onDismissRequest={if(!busy)discardDialog=false},
+            title={Text(if(submitted)"التحقق من الطلب قبل تعديله" else "حذف المسودة؟")},
+            text={Text(if(submitted)"سيتحقق الخادم من عدم إنشاء المسابقة. إذا أُنشئت، ستعود إلى قائمة الطلبات دون إنشاء نسخة أخرى." else "ستحذف هذه المسودة المحلية فقط.")},
+            confirmButton={TextButton(enabled=!busy,onClick={
+                busy=true
+                scope.launch {
+                    runCatchingCancellable { withContext(Dispatchers.IO) {
+                        val op=draft.getString("p_op_id")
+                        if(submitted) repo.contestV2EditSubmittedDraft(op)
+                        else {repo.contestV2DiscardUnsentDraft(op);JSONObject().put("status","discarded")}
+                    } }.onSuccess { result->
+                        discardDialog=false
+                        if(result.optString("status")=="abandoned"){ready=false;retry++}
+                        else if(result.optString("status")=="submitted")onCreated()
+                        else onBack()
+                    }.onFailure{message=it.message?:"تعذر التحقق من المسودة"}
+                    busy=false
+                }
+            }){Text("تأكيد")}},dismissButton={TextButton(onClick={discardDialog=false},enabled=!busy){Text("إلغاء")}})
+
         LinearProgressIndicator(progress = { (step+1)/7f },modifier = Modifier.fillMaxWidth())
         Text("الخطوة ${step+1} من 7",modifier = Modifier.padding(12.dp))
         message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal=12.dp)) }
