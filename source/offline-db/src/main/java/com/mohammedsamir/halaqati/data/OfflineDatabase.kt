@@ -256,6 +256,8 @@ interface OutboxDao {
     /** RC31: creation time of the oldest change that is still waiting to be uploaded (null when nothing waits). */
     @Query("SELECT MIN(createdAt) FROM outbox WHERE ownerUserId=:owner AND state='pending'") fun oldestPendingAt(owner: String): Long?
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner ORDER BY CASE state WHEN 'conflict' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,id LIMIT :limit") fun snapshot(owner: String, limit: Int): List<OutboxEntity>
+    @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND substr(dedupe,1,length(:prefix))=:prefix ORDER BY id")
+    fun snapshotByDedupePrefix(owner: String, prefix: String): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND dedupe=:dedupe LIMIT 1")
     fun byDedupe(owner: String, dedupe: String): OutboxEntity?
 
