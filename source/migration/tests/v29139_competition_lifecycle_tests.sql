@@ -314,3 +314,36 @@ do $$ declare x jsonb; begin
 end $$;
 reset role;
 select 'competition daily delta: pagination, unchanged/changed rows, snapshot reset, account binding, guardian isolation and revocation passed' as result;
+
+
+-- A delegated recorder can discover only the assigned contest and cannot adjudicate excuses.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+select public.contest_v2_assign_recorder(gen_random_uuid(),current_setting('test.delta_contest')::uuid,
+ '00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['fajr'],
+ current_setting('test.delta_p_day')::date,current_setting('test.delta_p_day')::date,true);
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb; begin
+ if not exists(select 1 from jsonb_array_elements(public.contest_v2_list()) a where a->>'id'=c::text) then
+  raise exception 'Delegated recorder cannot discover assigned contest'; end if;
+ x:=public.contest_v2_daily(c,d,null,100);
+ if jsonb_array_length(x->'rows')<>2 or x#>>'{rows,0,prayer}' is distinct from 'fajr'
+ or x#>>'{rows,0,can_override}' is distinct from 'false' then raise exception 'Delegated role projection wrong: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+select public.contest_v2_assign_recorder(gen_random_uuid(),current_setting('test.delta_contest')::uuid,
+ '00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['fajr'],
+ current_setting('test.delta_p_day')::date,current_setting('test.delta_p_day')::date,false);
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+do $$ begin
+ if exists(select 1 from jsonb_array_elements(public.contest_v2_list()) a where a->>'id'=current_setting('test.delta_contest')) then
+  raise exception 'Revoked recorder still sees contest'; end if;
+end $$;
+reset role;
+select 'competition delegated discovery and separate override authority passed' as result;
