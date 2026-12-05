@@ -213,3 +213,87 @@ s uuid:='40000000-0000-0000-0000-000000000006'; n int; begin
  end if;
 end $$;
 select 'competition delta journal: override isolation, suspension tombstone and scope reset passed' as result;
+
+
+-- Daily delta is a separate dataset per contest and server-valid day.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+do $$ begin
+ if to_regprocedure('public.contest_v2_delta(uuid,date,text,integer)') is null then raise exception 'Competition daily delta RPC not implemented'; end if;
+ if has_function_privilege('anon','public.contest_v2_delta(uuid,date,text,integer)','EXECUTE') then raise exception 'Anonymous delta access'; end if;
+end $$;
+set role authenticated;
+do $$ declare c uuid; d date:=(now() at time zone 'Asia/Gaza')::date; x jsonb; y jsonb; z jsonb; first_id text;
+begin
+ c:=(public.contest_v2_create(gen_random_uuid(),public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],
+ array['40000000-0000-0000-0000-000000000002'::uuid,'40000000-0000-0000-0000-000000000006'::uuid],
+ public.fixture_rules()||jsonb_build_object('starts_on',d,'ends_on',d+5,'prayers',array['fajr','isha']))->>'id')::uuid;
+ perform public.contest_v2_decide(gen_random_uuid(),c,'approve');
+ -- Advance upcoming state if necessary before obtaining the snapshot.
+ perform public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000006',d,'fajr','fact','not_prayed',null,0);
+ x:=public.contest_v2_delta(c,d,null,1);
+ if x->>'snapshot' is distinct from 'true' or x->>'has_more' is distinct from 'true'
+ or jsonb_array_length(x->'upserts')<>1 or x->>'cursor' is null then raise exception 'Initial delta page incorrect: %',x; end if;
+ first_id:=x#>>'{upserts,0,id}';
+ y:=public.contest_v2_delta(c,d,x->>'cursor',1);
+ if y->>'snapshot' is distinct from 'true' or y->>'has_more' is distinct from 'false'
+ or y->>'count' is distinct from '2' or jsonb_array_length(y->'upserts')<>1 or y#>>'{upserts,0,id}' is not distinct from first_id then raise exception 'Delta snapshot pagination incorrect: %',y; end if;
+ z:=public.contest_v2_delta(c,d,y->>'cursor',1);
+ if z->>'snapshot' is distinct from 'false' or z->>'count' is distinct from '2' or jsonb_array_length(z->'upserts')<>0 then raise exception 'Unchanged delta not empty: %',z; end if;
+ perform set_config('test.delta_contest',c::text,false);
+ perform set_config('test.delta_cursor',z->>'cursor',false);
+ perform set_config('test.delta_p_day',d::text,false);
+end $$;
+reset role;
+select set_config('test.delta_expected',competition_v2_private.current_revision(current_setting('test.delta_contest')::uuid,'40000000-0000-0000-0000-000000000002',current_setting('test.delta_p_day')::date,'fajr','fact')::text,false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb; y jsonb;
+begin
+ x:=public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000002',d,'fajr','fact','outside_mosque',null,current_setting('test.delta_expected')::int);
+ if x->>'status' is distinct from 'saved' then raise exception 'Test mutation not saved: %',x; end if;
+ y:=public.contest_v2_delta(c,d,current_setting('test.delta_cursor'),100);
+ if y->>'snapshot' is distinct from 'false' or y->>'count' is distinct from '2' or jsonb_array_length(y->'upserts')<>1
+ or y#>>'{upserts,0,id}' is distinct from '40000000-0000-0000-0000-000000000002' or y#>>'{upserts,0,row,rows,0,status}' is distinct from 'outside_mosque' then raise exception 'Changed-row delta incorrect: %',y; end if;
+ perform set_config('test.delta_cursor',y->>'cursor',false);
+ x:=public.contest_v2_delta(c,d,null,1);
+ perform public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000006',d,'fajr','override','excused',null,0);
+ y:=public.contest_v2_delta(c,d,x->>'cursor',1);
+ if y->>'fallback_required' is distinct from 'true' then raise exception 'Mixed-version snapshot page accepted: %',y; end if;
+ perform public.contest_v2_suspend(gen_random_uuid(),c,d,array['isha'],true,'Suspend for delta reset');
+ y:=public.contest_v2_delta(c,d,current_setting('test.delta_cursor'),100);
+ if y->>'fallback_required' is distinct from 'true' then raise exception 'Suspension did not invalidate day window'; end if;
+ x:=public.contest_v2_delta(c,d,null,100);
+ if x->>'count' is distinct from '2' or x#>>'{upserts,0,row,rows,1,status}' is distinct from 'suspended' then raise exception 'Reset snapshot missing suspension: %',x; end if;
+ perform set_config('test.delta_owner_cursor',x->>'cursor',false);
+end $$;
+reset role;
+-- A cursor is tied to its account; a guardian receives no staff fields and loses access when unlinked.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb;
+begin
+ x:=public.contest_v2_delta(c,d,current_setting('test.delta_owner_cursor'),100);
+ if x->>'fallback_required' is distinct from 'true' then raise exception 'Cross-account delta cursor accepted'; end if;
+ x:=public.contest_v2_delta(c,d,null,100);
+ if x->>'count' is distinct from '1' or x#>>'{upserts,0,id}' is distinct from '40000000-0000-0000-0000-000000000002'
+ or (x#>'{upserts,0,row,rows,0}') ? 'fact_revision' then raise exception 'Guardian delta projection leaked or missing: %',x; end if;
+ perform set_config('test.delta_guardian_cursor',x->>'cursor',false);
+end $$;
+reset role;
+delete from public.student_guardians where guardian_id='00000000-0000-0000-0000-000000000005' and student_id='40000000-0000-0000-0000-000000000002';
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb;
+begin
+ x:=public.contest_v2_delta(c,d,current_setting('test.delta_guardian_cursor'),100);
+ if x->>'fallback_required' is distinct from 'true' then raise exception 'Guardian link removal did not invalidate scope'; end if;
+ x:=public.contest_v2_delta(c,d,null,100);
+ if x->>'count' is distinct from '0' or jsonb_array_length(x->'upserts')<>0 then raise exception 'Unlinked guardian still received rows'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_delta(current_setting('test.delta_contest')::uuid,current_setting('test.delta_p_day')::date,null,100);
+ if x->>'fallback_required' is distinct from 'true' then raise exception 'Donor detailed delta access'; end if;
+end $$;
+reset role;
+select 'competition daily delta: pagination, unchanged/changed rows, snapshot reset, account binding, guardian isolation and revocation passed' as result;
