@@ -329,3 +329,59 @@ begin
 end $$;
 revoke all on function public.contest_v2_delta(uuid,date,text,integer) from public,anon,authenticated;
 grant execute on function public.contest_v2_delta(uuid,date,text,integer) to authenticated;
+
+
+-- Creation picker: whole expanded scope must be authorized; donors receive counts only.
+create function public.contest_v2_setup(p_scope_kind text default null,p_scope_ids uuid[] default null) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare actor text:=competition_v2_private.actor_role(); allowed uuid[]; selected uuid[]; hs jsonb; cs jsonb; ass jsonb; students jsonb:='[]'; n int:=0;
+begin
+ if actor is null or actor not in ('admin','teacher','supervisor','donor') or not (select enabled from competition_v2_private.config where singleton) then
+ return jsonb_build_object('halaqas','[]'::jsonb,'centers','[]'::jsonb,'associations','[]'::jsonb,'students','[]'::jsonb,'participant_count',0,'can_create',false); end if;
+ select coalesce(array_agg(h),'{}') into allowed from competition_v2_private.live_halaqas() h where competition_v2_private.scope_allowed(h);
+ select coalesce(jsonb_agg(jsonb_build_object('id',h.id,'name',h.name) order by h.name,h.id),'[]') into hs from public.halaqas h where h.id=any(allowed);
+ select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) order by c.name,c.id),'[]') into cs from public.centers c
+ where exists(select 1 from public.halaqas h where h.center_id=c.id and h.id=any(allowed)) and not exists(
+ select 1 from public.halaqas h where h.center_id=c.id and h.id in (select competition_v2_private.live_halaqas()) and not(h.id=any(allowed)));
+ select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'name',a.name) order by a.name,a.id),'[]') into ass from public.associations a
+ where exists(select 1 from public.halaqas h where h.association_id=a.id and h.id=any(allowed)) and not exists(
+ select 1 from public.halaqas h where h.association_id=a.id and h.id in (select competition_v2_private.live_halaqas()) and not(h.id=any(allowed)));
+ if p_scope_kind is not null or p_scope_ids is not null then
+  if p_scope_kind is null or p_scope_kind not in ('halaqa','multiple_halaqas','center','association') or coalesce(cardinality(p_scope_ids),0) not between 1 and 500
+  or array_position(p_scope_ids,null) is not null or (select count(distinct x) from unnest(p_scope_ids) x)<>cardinality(p_scope_ids)
+  or (p_scope_kind<>'multiple_halaqas' and cardinality(p_scope_ids)<>1) then raise exception using errcode='22023',message='Invalid picker scope'; end if;
+  select array_agg(h.id) into selected from public.halaqas h where h.id in (select competition_v2_private.live_halaqas())
+    and case p_scope_kind when 'center' then h.center_id=any(p_scope_ids) when 'association' then h.association_id=any(p_scope_ids) else h.id=any(p_scope_ids) end;
+  if selected is null or not(selected<@allowed) or (p_scope_kind in ('halaqa','multiple_halaqas') and cardinality(selected)<>cardinality(p_scope_ids)) then raise exception using errcode='42501',message='Picker scope denied'; end if;
+  select count(*) into n from competition_v2_private.eligible_students(selected);
+  if n>10000 then raise exception using errcode='22023',message='Participant limit exceeded'; end if;
+  if actor<>'donor' then
+    select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'name',s.full_name) order by s.full_name,s.id),'[]') into students from public.students s where s.id in (select competition_v2_private.eligible_students(selected));
+  end if;
+ end if;
+ return jsonb_build_object('halaqas',hs,'centers',cs,'associations',ass,'students',students,'participant_count',n,'can_create',true,'all_only',actor='donor');
+end $$;
+
+create function public.contest_v2_corrections(p_contest uuid,p_after uuid default null,p_limit int default 100) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; d date; rows jsonb; next_key uuid;
+begin
+ if p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid page size'; end if;
+ select * into c from competition_v2_private.contests where id=p_contest;
+ if not found or c.run_status not in ('active','paused','in_review') then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
+ select (now() at time zone timezone)::date into d from competition_v2_private.rules where contest_id=p_contest and version=1;
+ with visible as (
+  select q.id,p.name_snapshot,q.student_key,q.day,q.prayer,q.kind,q.proposed_status,q.mosque,q.reason,q.observed_revision,
+   competition_v2_private.current_revision(q.contest_id,q.student_key,q.day,q.prayer,q.kind) as current_revision,
+   (c.run_status='active' or (c.run_status='in_review' and competition_v2_private.owner())) as can_decide
+  from competition_v2_private.corrections q join competition_v2_private.participants p using(contest_id,student_key)
+  where q.contest_id=p_contest and q.state='pending' and (p_after is null or q.id>p_after)
+   and competition_v2_private.can_record(q.contest_id,q.student_key,q.day,q.prayer,d,true)
+  order by q.id limit p_limit+1
+ ), page as (select * from visible order by id limit p_limit)
+ select coalesce(jsonb_agg(to_jsonb(page) order by id),'[]'),case when (select count(*) from visible)>p_limit then (select id from page order by id desc limit 1) end
+ into rows,next_key from page;
+ return jsonb_build_object('rows',rows,'next_after',next_key);
+end $$;
+revoke all on function public.contest_v2_setup(text,uuid[]),public.contest_v2_corrections(uuid,uuid,int) from public,anon,authenticated;
+grant execute on function public.contest_v2_setup(text,uuid[]),public.contest_v2_corrections(uuid,uuid,int) to authenticated;
