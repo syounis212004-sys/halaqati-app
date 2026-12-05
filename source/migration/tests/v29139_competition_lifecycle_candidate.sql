@@ -257,7 +257,7 @@ begin
  select coalesce(array_agg(v.student_key order by v.student_key),'{}'::uuid[]),
  encode(extensions.digest(role_name||':'||coalesce(string_agg(v.student_key::text||':'||v.mask,';' order by v.student_key),''),'sha256'),'hex')
  into visible_ids,scope_hash
- from (select a.student_key,string_agg(a.prayer||':'||a.staff::text,',' order by a.ord) mask
+ from (select a.student_key,string_agg(a.prayer||':'||a.staff::text||':'||a.can_override::text,',' order by a.ord) mask
  from competition_v2_private.daily_access(p_contest,p_day,null) a group by a.student_key) v;
  total:=cardinality(visible_ids);
  if total>10000 then return fallback; end if;
