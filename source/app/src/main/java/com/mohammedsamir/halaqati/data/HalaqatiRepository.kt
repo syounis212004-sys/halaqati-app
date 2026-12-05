@@ -3986,6 +3986,48 @@ class HalaqatiRepository(
         return (0 until arr.length()).map { arr.getJSONObject(it) }
     }
 
+    fun contestV2Results(contest: String): List<JSONObject> {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest)
+        require(online()) { "عرض النتائج المعتمدة يحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val result = mutableListOf<JSONObject>()
+            val seen = hashSetOf<String>()
+            var after: String? = null
+            var version: Int? = null
+            repeat(100) {
+                val response = rpcObject(withAuthRetry { api.rpc("contest_v2_results", JSONObject()
+                    .put("p_contest", contest).put("p_after_student", after ?: JSONObject.NULL).put("p_limit", 200)) })
+                requireContestOwner(owner)
+                val rows = response.getJSONArray("rows")
+                val pageVersion = if (response.isNull("result_version")) null else response.getInt("result_version")
+                if (it == 0) version = pageVersion else check(pageVersion == version) { "تغيّرت نسخة النتائج، حدّث الصفحة" }
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    check(seen.add(row.getString("student_key"))) { "نتائج مكررة" }
+                    result.add(row)
+                }
+                val next = response.optString("next_after").takeUnless { token -> token.isBlank() || token == "null" }
+                if (next == null) return@withExpectedAccount result
+                check(next != after)
+                after = next
+            }
+            error("تجاوزت النتائج حد القراءة")
+        }
+    }
+
+    fun contestV2Progress(contest: String, student: String): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest && UUID.fromString(student).toString() == student)
+        require(online()) { "عرض تقدم الطالب يحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val response = rpcObject(withAuthRetry { api.rpc("contest_v2_progress",
+                JSONObject().put("p_contest", contest).put("p_student", student)) })
+            requireContestOwner(owner)
+            response
+        }
+    }
+
     /** Raw authoritative rows and local outbox proposals are deliberately separate. */
     fun contestV2Daily(contest: String, day: String, refresh: Boolean = true): List<JSONObject> {
         val owner = contestV2Owner()
