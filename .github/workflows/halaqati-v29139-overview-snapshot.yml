@@ -1,0 +1,40 @@
+name: Halaqati 2.91.39 stable overview snapshot rehearsal
+on:
+  push:
+    branches: [feature/competitions-engine-v29139]
+    paths:
+      - '.github/workflows/halaqati-v29139-overview-snapshot.yml'
+      - 'source/migration/proposals/v29139_competitions_consolidated_review.sql'
+      - 'source/migration/tests/v29139_competition_install_*.sql'
+      - 'source/migration/tests/v29139_consolidated_*.sql'
+      - 'source/migration/proposals/v29139_competitions_overview_snapshot.sql'
+      - 'source/migration/tests/v29139_overview_snapshot_*.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install exact candidate into disposable isolated PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=competition-installer
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=competition_fixture postgres:17.12
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture
+          docker cp source/migration/tests "$name:/fixture"
+          echo '3a615598ce0683364194c6fc30abc8ea83477fe3146b20d7225c344990f39562  source/migration/proposals/v29139_competitions_consolidated_review.sql' | sha256sum -c -
+          docker cp source/migration/proposals/v29139_competitions_consolidated_review.sql "$name:/installer.sql"
+          docker cp source/migration/proposals/v29139_competitions_overview_snapshot.sql "$name:/snapshot.sql"
+          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/v29139_competition_foundation_fixture.sql -f /fixture/v29139_competition_install_rehearsal.sql -f /fixture/v29139_consolidated_legacy_fixture.sql -f /installer.sql -f /fixture/v29139_overview_snapshot_fixture.sql -f /snapshot.sql -f /fixture/v29139_competition_install_verify.sql -f /fixture/v29139_competition_foundation_tests.sql -f /fixture/v29139_competition_recording_tests.sql -f /fixture/v29139_competition_results_tests.sql -f /fixture/v29139_competition_lifecycle_tests.sql -f /fixture/v29139_competition_lifecycle_benchmark.sql -f /fixture/v29139_competition_install_privacy.sql -f /fixture/v29139_consolidated_regression.sql -f /fixture/v29139_overview_snapshot_regression.sql
+          sha256sum source/migration/proposals/v29139_competitions_consolidated_review.sql | tee -a "$GITHUB_STEP_SUMMARY"
