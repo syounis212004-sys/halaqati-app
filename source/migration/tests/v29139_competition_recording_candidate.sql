@@ -250,25 +250,49 @@ create function competition_v2_private.daily_access(p_contest uuid,p_day date,p_
 returns table(student_key uuid,name_snapshot text,prayer text,ord bigint,staff boolean,can_override boolean)
 language sql stable security definer set search_path='' as $$
  with context as materialized (
-  select r.prayers,r.starts_on,r.ends_on,(now() at time zone r.timezone)::date today,competition_v2_private.actor_role() role_name
+  select r.prayers,(now() at time zone r.timezone)::date today,competition_v2_private.actor_role() role_name,
+   competition_v2_private.owner() is_owner
   from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
   where c.id=p_contest and c.approval_status='approved' and c.run_status in ('active','upcoming','paused','in_review')
   and p_day between r.starts_on and least(r.ends_on,(now() at time zone r.timezone)::date)
   and (select enabled from competition_v2_private.config where singleton)
  ), candidates as materialized (
-  select p.student_key,p.name_snapshot,q.prayer,q.ord,x.role_name,
-   competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,x.today,false) staff,
-   p.student_id
-  from competition_v2_private.participants p cross join context x
-  cross join unnest(x.prayers) with ordinality q(prayer,ord)
+  select p.student_key,p.name_snapshot,p.student_id,x.is_owner,x.role_name,
+   (x.role_name in ('guardian','student') and (s.user_id=auth.uid() or exists(
+    select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))) family
+  from competition_v2_private.participants p cross join context x join public.students s on s.id=p.student_id
   where p.contest_id=p_contest and p.student_id is not null and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on)
   and (p_students is null or p.student_key=any(p_students)) and x.role_name is not null and x.role_name<>'donor'
+ ), scope_rights as materialized (
+  select sc.halaqa_id,competition_v2_private.scope_allowed(sc.halaqa_id) allowed,x.role_name
+  from competition_v2_private.scopes sc cross join context x
+  where sc.contest_id=p_contest and sc.halaqa_id in(select competition_v2_private.live_halaqas()) and not x.is_owner
+ ), membership as materialized (
+  select p.student_key,s.halaqa_id from candidates p join public.students s on s.id=p.student_id
+   join scope_rights sc on sc.halaqa_id=s.halaqa_id where s.status='active' and s.withdrawn_at is null
+  union
+  select p.student_key,m.halaqa_id from candidates p join public.students s on s.id=p.student_id
+   join public.student_halaqa_memberships m on m.student_id=s.id and m.status='active' and m.ended_at is null
+   join scope_rights sc on sc.halaqa_id=m.halaqa_id where s.status='active' and s.withdrawn_at is null
+ ), implicit as materialized (
+  select m.student_key,bool_or(sc.allowed and sc.role_name in ('admin','teacher','supervisor')) can_record,
+   bool_or(sc.allowed and sc.role_name='supervisor') can_review
+  from membership m join scope_rights sc using(halaqa_id) group by m.student_key
+ ), delegated as materialized (
+  select distinct m.student_key,q.prayer from membership m cross join context x
+  join competition_v2_private.recorders a on a.contest_id=p_contest and a.halaqa_key=m.halaqa_id
+   and a.actor_id=auth.uid() and a.active and p_day between a.valid_from and a.valid_until and x.today between a.valid_from and a.valid_until
+  cross join unnest(a.prayers) q(prayer)
+ ), cells as (
+  select p.student_key,p.name_snapshot,q.prayer,q.ord,p.family,
+   (p.is_owner or coalesce(i.can_record,false) or d.student_key is not null) staff,
+   (p.is_owner or coalesce(i.can_review,false)) can_override
+  from candidates p cross join context x cross join unnest(x.prayers) with ordinality q(prayer,ord)
+  left join implicit i on i.student_key=p.student_key
+  left join delegated d on d.student_key=p.student_key and d.prayer=q.prayer
  )
- select a.student_key,a.name_snapshot,a.prayer,a.ord,a.staff,
- case when a.staff then competition_v2_private.can_record(p_contest,a.student_key,p_day,a.prayer,(select today from context),true) else false end
- from candidates a
- where a.staff or (a.role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=a.student_id and
- (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
+ select c.student_key,c.name_snapshot,c.prayer,c.ord,c.staff,c.staff and c.can_override
+ from cells c where c.staff or c.family
 $$;
 
 create function competition_v2_private.daily_projection(p_contest uuid,p_day date,p_students uuid[])
