@@ -247,7 +247,7 @@ end $$;
 -- Shared current-scope projection for daily reads and competition delta. No fact data is used
 -- to determine scope; guardians/students never receive staff revision or mosque fields.
 create function competition_v2_private.daily_access(p_contest uuid,p_day date,p_students uuid[] default null)
-returns table(student_key uuid,name_snapshot text,prayer text,ord bigint,staff boolean)
+returns table(student_key uuid,name_snapshot text,prayer text,ord bigint,staff boolean,can_override boolean)
 language sql stable security definer set search_path='' as $$
  with context as materialized (
   select r.prayers,r.starts_on,r.ends_on,(now() at time zone r.timezone)::date today,competition_v2_private.actor_role() role_name
@@ -264,7 +264,8 @@ language sql stable security definer set search_path='' as $$
   where p.contest_id=p_contest and p.student_id is not null and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on)
   and (p_students is null or p.student_key=any(p_students)) and x.role_name is not null and x.role_name<>'donor'
  )
- select a.student_key,a.name_snapshot,a.prayer,a.ord,a.staff
+ select a.student_key,a.name_snapshot,a.prayer,a.ord,a.staff,
+ case when a.staff then competition_v2_private.can_record(p_contest,a.student_key,p_day,a.prayer,(select today from context),true) else false end
  from candidates a
  where a.staff or (a.role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=a.student_id and
  (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
@@ -283,7 +284,7 @@ language sql stable security definer set search_path='' as $$
    when o.status='condition_unmet' or (r.approved_mosques is not null and not(f.mosque=any(r.approved_mosques))) then 'condition_unmet'
    else 'qualified' end)
  || case when a.staff then jsonb_build_object('fact_status',f.status,'mosque',f.mosque,'fact_revision',coalesce(f.revision,0),
-  'override_status',o.status,'override_revision',coalesce(o.revision,0)) else '{}'::jsonb end
+  'override_status',o.status,'override_revision',coalesce(o.revision,0),'can_override',a.can_override) else '{}'::jsonb end
  from competition_v2_private.daily_access(p_contest,p_day,p_students) a
  join competition_v2_private.rules r on r.contest_id=p_contest and r.version=1
  left join competition_v2_private.prayer_facts f on f.student_key=a.student_key and f.day=p_day and f.prayer=a.prayer
@@ -311,3 +312,30 @@ begin
 end $$;
 revoke all on function public.contest_v2_record_batch(uuid,jsonb),public.contest_v2_daily(uuid,date,uuid,int) from public,anon,authenticated;
 grant execute on function public.contest_v2_record_batch(uuid,jsonb),public.contest_v2_daily(uuid,date,uuid,int) to authenticated;
+
+
+-- Delegations grant contest discovery only while their current scope and period are valid.
+create or replace function public.contest_v2_list() returns jsonb
+language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc,v.id),'[]'::jsonb) from (
+  select c.id,c.name,c.title,c.approval_status,case when c.run_status='upcoming' and (now() at time zone r.timezone)::date>=r.starts_on then 'active' else c.run_status end as run_status,
+   c.created_at,r.starts_on,r.ends_on,r.timezone,(now() at time zone r.timezone)::date as server_day,c.review_version,c.result_version,
+   competition_v2_private.owner() as can_manage
+  from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
+  where competition_v2_private.actor_role() is not null and (select enabled from competition_v2_private.config where singleton) and
+    (competition_v2_private.owner() or c.creator_id=auth.uid() or
+      (c.approval_status='approved' and (
+        (competition_v2_private.actor_role() in ('admin','teacher','supervisor') and exists(select 1 from competition_v2_private.scopes s where s.contest_id=c.id and competition_v2_private.scope_allowed(s.halaqa_id)))
+        or (c.run_status in ('upcoming','active','paused','in_review') and exists(
+          select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s on s.contest_id=a.contest_id and s.halaqa_key=a.halaqa_key
+          where a.contest_id=c.id and a.actor_id=auth.uid() and a.active
+          and s.halaqa_id in (select competition_v2_private.live_halaqas())
+          and (now() at time zone r.timezone)::date between a.valid_from and a.valid_until))
+        or (competition_v2_private.actor_role() in ('guardian','student') and exists(
+          select 1 from competition_v2_private.participants p join public.students s on s.id=p.student_id where p.contest_id=c.id and
+            (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid())))))))
+  order by c.created_at desc,c.id limit 100
+ ) v
+$$;
+revoke all on function public.contest_v2_list() from public,anon,authenticated;
+grant execute on function public.contest_v2_list() to authenticated;
