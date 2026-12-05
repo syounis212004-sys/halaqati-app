@@ -64,6 +64,7 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
     var contests by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selection by remember { mutableStateOf<JSONObject?>(null) }
     var filter by remember { mutableIntStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -83,6 +84,10 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
         }
         busy = false
     }
+    if (creating) {
+        PrayerCompetitionSetupScreen(onBack = { creating = false }, onCreated = { creating = false; filter = 2; tick++ })
+        return
+    }
     selection?.let { contest ->
         key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null; tick++ }) }
         return
@@ -98,6 +103,9 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "مسابقات الصلاة", onRefresh = { tick++ })
+        if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.OBSERVER)) {
+            Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { Text("إنشاء مسابقة صلاة") }
+        }
         TextButton(onClick = onLegacy, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("الإعلانات والمسابقات السابقة") }
         SegmentedTabs(listOf("نشطة", "قادمة", "اعتماد", "أرشيف"), filter, { filter = it }, Modifier.padding(horizontal = 12.dp))
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
