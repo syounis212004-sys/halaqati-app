@@ -200,3 +200,132 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function competition_v2_private.log_prayer_change(),competition_v2_private.log_scope_change(),
 competition_v2_private.changes_between(pg_snapshot,pg_snapshot) from public,anon,authenticated;
+
+
+-- Fixture-only cursor key, isolated from the existing recitation sync protocol.
+-- Staff-only rc_internal.mobile_seal is not usable for guardian competition cursors.
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create table competition_v2_private.delta_config(singleton boolean primary key check(singleton),secret text not null);
+insert into competition_v2_private.delta_config values(true,encode(extensions.gen_random_bytes(32),'hex'));
+alter table competition_v2_private.delta_config enable row level security;
+revoke all on competition_v2_private.delta_config from public,anon,authenticated;
+
+create function competition_v2_private.delta_seal(p_state jsonb) returns text
+language plpgsql stable set search_path='' as $$
+declare k text; token text;
+begin
+ if p_state->>'owner' is distinct from auth.uid()::text or octet_length(p_state::text)>2700 then return null; end if;
+ select secret into strict k from competition_v2_private.delta_config where singleton;
+ token:=replace(encode(extensions.pgp_sym_encrypt(p_state::text,k,'cipher-algo=aes256,compress-algo=0'),'base64'),E'\n','');
+ if length(token)>4096 then return null; end if;
+ return token;
+end $$;
+create function competition_v2_private.delta_open(p_token text) returns jsonb
+language plpgsql stable set search_path='' as $$
+declare k text; state jsonb;
+begin
+ if p_token is null or length(p_token)>4096 then return null; end if;
+ select secret into strict k from competition_v2_private.delta_config where singleton;
+ begin
+  state:=extensions.pgp_sym_decrypt(decode(p_token,'base64'),k)::jsonb;
+ exception when others then return null;
+ end;
+ if state->>'owner' is distinct from auth.uid()::text or state->>'protocol' is distinct from 'contest_daily_1' then return null; end if;
+ return state;
+end $$;
+revoke all on function competition_v2_private.delta_seal(jsonb),competition_v2_private.delta_open(text) from public,anon,authenticated;
+
+-- Bounded per-contest, per-day projection. A visibility change resets only this dataset.
+-- This implementation is not a production migration: retention/EXPLAIN and client transaction gates remain.
+create function public.contest_v2_delta(p_contest uuid,p_day date,p_cursor text default null,p_limit integer default 100)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+ role_name text:=competition_v2_private.actor_role();
+ visible_ids uuid[]; scope_hash text; total int; issued bigint;
+ current_snap pg_snapshot:=pg_current_snapshot(); target_snap pg_snapshot; old_snap pg_snapshot;
+ state jsonb; phase text; last_id uuid; ids uuid[]; page_ids uuid[];
+ more boolean; rows_json jsonb; token text;
+ fallback constant jsonb:='{"fallback_required":true,"purge_cached":true}'::jsonb;
+begin
+ if p_limit is null or p_limit not between 1 and 200 or p_contest is null or p_day is null then
+  raise exception using errcode='22023',message='Invalid competition delta request'; end if;
+ if role_name is null or role_name='donor' or not coalesce((select enabled from competition_v2_private.config where singleton),false)
+ or length(current_snap::text)>850 then return fallback; end if;
+ issued:=extract(epoch from now())::bigint;
+ -- Only access keys/masks, not the fact/override payloads, enter the scope fingerprint.
+ select coalesce(array_agg(v.student_key order by v.student_key),'{}'::uuid[]),
+ encode(extensions.digest(role_name||':'||coalesce(string_agg(v.student_key::text||':'||v.mask,';' order by v.student_key),''),'sha256'),'hex')
+ into visible_ids,scope_hash
+ from (select a.student_key,string_agg(a.prayer||':'||a.staff::text,',' order by a.ord) mask
+ from competition_v2_private.daily_access(p_contest,p_day,null) a group by a.student_key) v;
+ total:=cardinality(visible_ids);
+ if total>10000 then return fallback; end if;
+ target_snap:=current_snap;
+ if p_cursor is null then
+  phase:='snapshot';
+ else
+  state:=competition_v2_private.delta_open(p_cursor);
+  if state is null or state->>'contest' is distinct from p_contest::text or state->>'day' is distinct from p_day::text
+   or state->>'scope' is distinct from scope_hash or (state->>'count')::int is distinct from total
+   or not(state ? 'issued') or (state->>'issued')::bigint<issued-2592000 then return fallback; end if;
+  phase:=state->>'phase';
+  if phase='ready' then
+   old_snap:=(state->>'snapshot')::pg_snapshot;
+   phase:='delta';
+  elsif phase in ('snapshot','delta') then
+   target_snap:=(state->>'snapshot')::pg_snapshot;
+   last_id:=(state->>'last')::uuid;
+   if target_snap is null or last_id is null then return fallback; end if;
+   if phase='delta' then old_snap:=(state->>'old_snapshot')::pg_snapshot; end if;
+   -- Across HTTP requests the old MVCC snapshot cannot be reopened. Reject a
+   -- partially read window if its authorized projection changed since page 1.
+   if exists(select 1 from competition_v2_private.change_journal j
+    where j.txid>=pg_snapshot_xmin(target_snap) and j.txid<pg_snapshot_xmax(current_snap)
+    and not pg_visible_in_snapshot(j.txid,target_snap) and pg_visible_in_snapshot(j.txid,current_snap)
+    and ((j.change_kind='scope_reset' and j.contest_id=p_contest)
+     or (j.day=p_day and ((j.change_kind='suspension' and j.contest_id=p_contest)
+      or (j.student_key=any(visible_ids) and (j.change_kind='fact' or (j.change_kind='override' and j.contest_id=p_contest)))))))
+   then return fallback; end if;
+  else return fallback;
+  end if;
+ end if;
+ if phase='delta' then
+  if old_snap is null or length(old_snap::text)>850 or length(target_snap::text)>850 then return fallback; end if;
+  -- Scope-level and whole-prayer changes require a scoped snapshot; ordinary
+  -- fact edits/deletions and private overrides send only affected students.
+  if exists(select 1 from competition_v2_private.change_journal j
+   where j.txid>=pg_snapshot_xmin(old_snap) and j.txid<pg_snapshot_xmax(target_snap)
+   and not pg_visible_in_snapshot(j.txid,old_snap) and pg_visible_in_snapshot(j.txid,target_snap)
+   and j.contest_id=p_contest and (j.change_kind='scope_reset' or (j.change_kind='suspension' and j.day=p_day)))
+  then return fallback; end if;
+  select coalesce(array_agg(q.student_key order by q.student_key),'{}'::uuid[]) into ids
+  from (select distinct j.student_key from competition_v2_private.change_journal j
+   where j.txid>=pg_snapshot_xmin(old_snap) and j.txid<pg_snapshot_xmax(target_snap)
+   and not pg_visible_in_snapshot(j.txid,old_snap) and pg_visible_in_snapshot(j.txid,target_snap)
+   and j.day=p_day and j.student_key=any(visible_ids)
+   and (j.change_kind='fact' or (j.change_kind='override' and j.contest_id=p_contest))
+   and (last_id is null or j.student_key>last_id)
+   order by j.student_key limit p_limit+1) q;
+ else
+  select coalesce(array_agg(q.student_key order by q.student_key),'{}'::uuid[]) into ids
+  from (select v as student_key from unnest(visible_ids) v
+   where last_id is null or v>last_id order by v limit p_limit+1) q;
+ end if;
+ more:=cardinality(ids)>p_limit;
+ page_ids:=ids[1:p_limit];
+ select coalesce(jsonb_agg(jsonb_build_object('id',q.student_key,'version',md5(q.payload::text),'row',q.payload) order by q.student_key),'[]'::jsonb)
+ into rows_json
+ from (select p.student_key,jsonb_build_object('student_id',p.student_key,'rows',jsonb_agg(p.row_data order by p.ord)) payload
+ from competition_v2_private.daily_projection(p_contest,p_day,page_ids) p group by p.student_key) q;
+ if jsonb_array_length(rows_json)<>cardinality(page_ids) then return fallback; end if;
+ token:=competition_v2_private.delta_seal(jsonb_build_object('protocol','contest_daily_1','owner',auth.uid(),'contest',p_contest,'day',p_day,
+ 'scope',scope_hash,'count',total,'issued',issued,'phase',case when more then phase else 'ready' end,
+ 'snapshot',target_snap::text,'old_snapshot',case when more and phase='delta' then old_snap::text else null end,
+ 'last',case when more then page_ids[cardinality(page_ids)] else null end));
+ if token is null then return fallback; end if;
+ return jsonb_build_object('fallback_required',false,'snapshot',phase='snapshot','cursor',token,'has_more',more,
+ 'count',case when more then null else total end,'upserts',rows_json,'deletes','[]'::jsonb);
+end $$;
+revoke all on function public.contest_v2_delta(uuid,date,text,integer) from public,anon,authenticated;
+grant execute on function public.contest_v2_delta(uuid,date,text,integer) to authenticated;
