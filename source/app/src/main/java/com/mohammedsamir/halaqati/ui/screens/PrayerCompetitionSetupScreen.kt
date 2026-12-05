@@ -39,6 +39,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
     var ready by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
+    var mosquesInput by remember { mutableStateOf("") }
     val meta = draft.optJSONObject("p_meta") ?: JSONObject()
     val rules = draft.optJSONObject("p_rules") ?: JSONObject()
     val kind = draft.optString("p_scope_kind","halaqa")
@@ -77,6 +78,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         .put("excuse_policy","keep_in_denom").put("tie_policy","shared_rank")
                         .put("winners_count",3).put("initial_grace_days",7).put("edit_grace_days",3)
                         .put("review_hours",72).put("show_rank_to_guardian",false))
+                mosquesInput = draft.optJSONObject("p_rules")?.optJSONArray("approved_mosques")?.strings()?.joinToString("، ").orEmpty()
                 ready = true
                 step = if (draft.optBoolean("_submitted")) 6 else 0
             }
@@ -157,7 +159,8 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                 }
                 4 -> {
                     item { Text("قواعد الرصد والأعذار") }
-                    item { OutlinedTextField(rules.optJSONArray("approved_mosques")?.strings()?.joinToString("، ").orEmpty(),{ raw ->
+                    item { OutlinedTextField(mosquesInput,{ raw ->
+                        mosquesInput = raw
                         val names=raw.split('،',',').map{it.trim()}.filter{it.isNotEmpty()}.distinct()
                         editPart("p_rules","approved_mosques",if(names.isEmpty()) JSONObject.NULL else JSONArray(names))
                     },label={Text("المساجد المعتمدة، فارغ = أي مسجد")},modifier=Modifier.fillMaxWidth()) }
@@ -201,7 +204,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                             listOf("winners_count","initial_grace_days","edit_grace_days","review_hours","min_rate","min_coverage").forEach { k->if(r.has(k)&&!r.isNull(k)) r.put(k,r.getString(k).toInt()) }
                         }
                         draft=JSONObject(request.toString()).put("_submitted",true)
-                        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2SaveDraft(draft);repo.contestV2Create(request) } }
+                        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Create(request) } }
                             .onSuccess { onCreated() }.onFailure { message="لم يتأكد إرسال الطلب. أعد المحاولة بنفس الطلب." }
                         busy=false
                     }
