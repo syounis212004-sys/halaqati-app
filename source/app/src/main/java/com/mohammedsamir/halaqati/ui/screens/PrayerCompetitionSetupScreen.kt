@@ -180,6 +180,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                     }
                     item { OutlinedTextField(if(rules.isNull("late_join_until")) "" else rules.optString("late_join_until"),{editPart("p_rules","late_join_until",if(it.isBlank()) JSONObject.NULL else it)},label={Text("آخر موعد للانضمام المتأخر")},supportingText={Text("فارغ = لا انضمام متأخر")},modifier=Modifier.fillMaxWidth()) }
                     item { Row { Checkbox(rules.optBoolean("show_rank_to_guardian"),{editPart("p_rules","show_rank_to_guardian",it)});Text("إظهار ترتيب الابن لولي الأمر",Modifier.padding(top=14.dp)) } }
+                    item { Row { Checkbox(rules.optBoolean("achievement_certificates"),{editPart("p_rules","achievement_certificates",it)});Text("شهادات إنجاز للمؤهلين",Modifier.padding(top=14.dp)) } }
                 }
                 else -> {
                     item { Text(meta.optString("name"),style=MaterialTheme.typography.titleLarge) }
