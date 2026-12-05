@@ -47,5 +47,8 @@ create trigger fixture_production_certificate_scope before insert or update on p
 grant select on public.certificates,public.certificate_revisions to authenticated;
 create policy fixture_legacy_certificate_read on public.certificates for select to authenticated using(true);
 create policy fixture_legacy_revision_read on public.certificate_revisions for select to authenticated using(true);
+-- Match Supabase authenticated access to auth.uid in RLS.
+grant usage on schema auth to authenticated;
+grant execute on function auth.uid() to authenticated;
 grant select on public.notifications to authenticated;
 create policy fixture_legacy_notification_read on public.notifications for select to authenticated using(true);
