@@ -3998,8 +3998,8 @@ class HalaqatiRepository(
         return (0 until arr.length()).map { arr.getJSONObject(it) }
     }
 
-    private fun contestV2OnlineRpc(name: String, args: JSONObject = JSONObject()): JSONObject {
-        val owner = contestV2Owner()
+    private fun contestV2OnlineRpc(name: String, args: JSONObject = JSONObject(), owner: String = contestV2Owner()): JSONObject {
+        requireContestOwner(owner)
         require(online()) { "هذه العملية تحتاج اتصالًا بالإنترنت" }
         return api.withExpectedAccount(owner) {
             val result = rpcObject(withAuthRetry { api.rpc(name, args) })
@@ -4020,8 +4020,8 @@ class HalaqatiRepository(
         // Persist the exact immutable submitted payload before any network IO.
         val saved = JSONObject(draft.toString())
         check(saved.has("p_op_id"))
-        contestV2SaveDraft(saved)
-        val response = contestV2OnlineRpc("contest_v2_create", saved)
+        cache.put(owner, "contest-v2:draft", JSONObject(saved.toString()).put("_submitted", true).toString())
+        val response = contestV2OnlineRpc("contest_v2_create", saved, owner)
         requireContestOwner(owner)
         check(response.optString("approval_status") == "pending" && response.optString("id").isNotBlank())
         offlineDb.cache().deleteExact(owner, "contest-v2:draft")
