@@ -4028,6 +4028,45 @@ class HalaqatiRepository(
         }
     }
 
+    fun contestV2Action(contest: String, op: String, action: String, reason: String, review: Int): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest && UUID.fromString(op).toString() == op)
+        require(online()) { "القرار يحتاج اتصالًا بالإنترنت" }
+        val args = JSONObject().put("p_op", op).put("p_contest", contest)
+        val rpc = when (action) {
+            "approve", "reject" -> {
+                if (action == "reject") require(reason.trim().length in 3..500)
+                args.remove("p_op")
+                args.remove("p_contest")
+                args.put("p_op_id", op).put("p_contest_id", contest).put("p_decision", action)
+                    .put("p_reason", reason.trim().takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                "contest_v2_decide"
+            }
+            "signoff", "finalize" -> {
+                require(review > 0)
+                args.put("p_review", review)
+                "contest_v2_$action"
+            }
+            "begin_review", "reopen" -> {
+                require(reason.trim().length in 3..500)
+                args.put("p_reason", reason.trim())
+                "contest_v2_$action"
+            }
+            "pause", "resume", "archive", "cancel" -> {
+                require(reason.trim().length in 3..500)
+                args.put("p_action", action).put("p_reason", reason.trim())
+                "contest_v2_transition"
+            }
+            else -> error("قرار غير مدعوم")
+        }
+        return api.withExpectedAccount(owner) {
+            val response = rpcObject(withAuthRetry { api.rpc(rpc, args) })
+            requireContestOwner(owner)
+            check(response.length() > 0 && !response.has("error")) { "لم يؤكد الخادم القرار" }
+            response
+        }
+    }
+
     fun contestV2Progress(contest: String, student: String): JSONObject {
         val owner = contestV2Owner()
         require(UUID.fromString(contest).toString() == contest && UUID.fromString(student).toString() == student)
