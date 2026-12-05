@@ -139,6 +139,8 @@ begin
   (p_status<>'in_mosque' and p_mosque is not null)))
  or (p_kind='override' and (p_status not in ('excused','condition_unmet','none') or p_mosque is not null))
  then raise exception using errcode='22023',message='Invalid recording payload'; end if;
+ if auth.uid() is null or p_op is null or competition_v2_private.actor_role() is null then raise exception using errcode='42501',message='Operation account required'; end if;
+ perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||':'||p_op::text,29139));
  select * into c from competition_v2_private.contests where id=p_contest for update;
  if not found or c.approval_status<>'approved' then raise exception using errcode='42501',message='Recording unavailable'; end if;
  select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
@@ -172,6 +174,8 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare q competition_v2_private.corrections%rowtype; c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; rev int; payload jsonb; response jsonb;
 begin
  if p_approve is null or p_expected is null or p_expected<0 then raise exception using errcode='22023',message='Invalid review'; end if;
+ if auth.uid() is null or p_op is null or competition_v2_private.actor_role() is null then raise exception using errcode='42501',message='Operation account required'; end if;
+ perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||':'||p_op::text,29139));
  select * into q from competition_v2_private.corrections where id=p_correction;
  if not found then raise exception using errcode='42501',message='Correction unavailable'; end if;
  select * into strict c from competition_v2_private.contests where id=q.contest_id for update;
@@ -203,3 +207,83 @@ revoke all on function public.contest_v2_assign_recorder(uuid,uuid,uuid,uuid,tex
  public.contest_v2_record(uuid,uuid,uuid,date,text,text,text,text,int),public.contest_v2_review_correction(uuid,uuid,boolean,int) from public,anon,authenticated;
 grant execute on function public.contest_v2_assign_recorder(uuid,uuid,uuid,uuid,text[],date,date,boolean),
  public.contest_v2_record(uuid,uuid,uuid,date,text,text,text,text,int),public.contest_v2_review_correction(uuid,uuid,boolean,int) to authenticated;
+
+-- One contest per batch; acquire receipt locks first, then process fact keys in a stable order.
+create function public.contest_v2_record_batch(p_contest uuid,p_items jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare item record; op uuid; result jsonb; results jsonb:='{}'::jsonb;
+begin
+ if auth.uid() is null or competition_v2_private.actor_role() is null or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Recording unavailable'; end if;
+ if p_contest is null or jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) not between 1 and 100 then raise exception using errcode='22023',message='Batch must contain 1 to 100 records'; end if;
+ for op in select distinct case when pg_input_is_valid(e->>'op_id','uuid') then (e->>'op_id')::uuid end as id
+  from jsonb_array_elements(p_items) e order by id
+ loop
+  if op is not null then perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||':'||op::text,29139)); end if;
+ end loop;
+ for item in select e,i from jsonb_array_elements(p_items) with ordinality as t(e,i)
+  order by case when pg_input_is_valid(e->>'student_id','uuid') then (e->>'student_id')::uuid end, e->>'day', e->>'prayer',i
+ loop
+  begin
+   if jsonb_typeof(item.e) is distinct from 'object' or coalesce(item.e->>'day','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception using errcode='22023',message='Invalid batch item'; end if;
+   result:=public.contest_v2_record((item.e->>'op_id')::uuid,p_contest,(item.e->>'student_id')::uuid,(item.e->>'day')::date,
+    item.e->>'prayer',item.e->>'kind',item.e->>'status',item.e->>'mosque',(item.e->>'expected_revision')::int);
+  exception when insufficient_privilege or invalid_parameter_value or invalid_text_representation or invalid_datetime_format or datetime_field_overflow or numeric_value_out_of_range then
+   result:=jsonb_build_object('status','error','code',SQLSTATE);
+  end;
+  results:=results||jsonb_build_object(item.i::text,result);
+ end loop;
+ return (select jsonb_agg(value order by key::int) from jsonb_each(results));
+end $$;
+
+-- Only expose live daily data. Finalized history must use an immutable result snapshot, not the shared live facts.
+create function public.contest_v2_daily(p_contest uuid,p_day date,p_after_student uuid default null,p_limit int default 100)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; role_name text:=competition_v2_private.actor_role(); response jsonb;
+begin
+ if p_limit is null or p_limit not between 1 and 200 then raise exception using errcode='22023',message='Invalid page size'; end if;
+ if role_name is null or role_name='donor' or not (select enabled from competition_v2_private.config where singleton) then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
+ select * into c from competition_v2_private.contests where id=p_contest;
+ if not found or c.approval_status<>'approved' or c.run_status not in ('active','upcoming','paused','in_review') then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ today:=(now() at time zone r.timezone)::date;
+ if p_day is null or p_day>today or p_day not between r.starts_on and r.ends_on then return jsonb_build_object('rows','[]'::jsonb,'next_after',null); end if;
+ with candidates as (
+  select p.student_key, p.name_snapshot, q.prayer,q.ord,
+   competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,today,false) as staff
+  from competition_v2_private.participants p
+  cross join unnest(r.prayers) with ordinality q(prayer,ord)
+  where p.contest_id=p_contest and p.student_id is not null and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on)
+   and (p_after_student is null or p.student_key>p_after_student)
+   and (
+    competition_v2_private.can_record(p_contest,p.student_key,p_day,q.prayer,today,false)
+    or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and
+     (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
+   )
+ ), visible_students as (
+  select distinct student_key from candidates order by student_key limit p_limit+1
+ ), page as (
+  select student_key from visible_students order by student_key limit p_limit
+ ), projected as (
+  select a.student_key,a.ord,
+   jsonb_build_object('student_id',a.student_key,'name',a.name_snapshot,'day',p_day,'prayer',a.prayer,'status',
+    case when s.contest_id is not null then 'suspended'
+     when o.status='excused' then 'excused'
+     when f.status is null then 'unrecorded'
+     when f.status='not_prayed' then 'not_prayed'
+     when f.status='outside_mosque' then 'outside_mosque'
+     when o.status='condition_unmet' or (r.approved_mosques is not null and not(f.mosque=any(r.approved_mosques))) then 'condition_unmet'
+     else 'qualified' end)
+    || case when a.staff then jsonb_build_object('fact_status',f.status,'mosque',f.mosque,'fact_revision',coalesce(f.revision,0),
+       'override_status',o.status,'override_revision',coalesce(o.revision,0)) else '{}'::jsonb end as row_data
+  from candidates a join page using(student_key)
+  left join competition_v2_private.prayer_facts f on f.student_key=a.student_key and f.day=p_day and f.prayer=a.prayer
+  left join competition_v2_private.prayer_overrides o on o.contest_id=p_contest and o.student_key=a.student_key and o.day=p_day and o.prayer=a.prayer
+  left join competition_v2_private.suspended_prayers s on s.contest_id=p_contest and s.day=p_day and s.prayer=a.prayer
+ )
+ select jsonb_build_object('rows',coalesce((select jsonb_agg(row_data order by student_key,ord) from projected),'[]'::jsonb),
+  'next_after',case when (select count(*) from visible_students)>p_limit then (select student_key from page order by student_key desc limit 1) else null end)
+ into response;
+ return response;
+end $$;
+revoke all on function public.contest_v2_record_batch(uuid,jsonb),public.contest_v2_daily(uuid,date,uuid,int) from public,anon,authenticated;
+grant execute on function public.contest_v2_record_batch(uuid,jsonb),public.contest_v2_daily(uuid,date,uuid,int) to authenticated;
