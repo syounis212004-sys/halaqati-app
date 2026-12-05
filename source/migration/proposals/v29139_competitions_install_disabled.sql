@@ -43,6 +43,11 @@ begin
 end $function$
 $expected_guard$ then raise exception 'Certificate guard changed since read-only catalog review'; end if;
  if not exists(select 1 from pg_constraint where conrelid='public.notifications'::regclass and contype='u' and pg_get_constraintdef(oid)='UNIQUE (recipient_id, source_key)') then raise exception 'Notification dedupe contract changed'; end if;
+ if not exists(select 1 from pg_proc p where p.oid='public.rc24_issue_certificate(uuid,text,date,jsonb)'::regprocedure
+   and p.prosecdef and p.proconfig @> array['search_path=pg_catalog, public, extensions']) then raise exception 'RC24 issue function security/search_path contract changed'; end if;
+ if exists(select 1 from (values ('recipient_id','uuid'),('source_key','text'),('push_status','text'),('data','jsonb')) expected(name,typ)
+   where not exists(select 1 from pg_attribute a where a.attrelid='public.notifications'::regclass and a.attname=expected.name
+     and not a.attisdropped and a.attnotnull and format_type(a.atttypid,a.atttypmod)=expected.typ)) then raise exception 'Notification column contract changed'; end if;
 end
 $preflight$;
 
