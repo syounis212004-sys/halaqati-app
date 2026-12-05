@@ -2,6 +2,7 @@
 do $$ begin
  if current_database()<>'competition_fixture' or current_setting('halaqati.synthetic_fixture',true) is distinct from 'yes' then raise exception 'Fixture only'; end if;
  if (select enabled from competition_v2_private.config where singleton) then raise exception 'Installer activated feature'; end if;
+ if exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname like 'contest_v2_%' and p.proname<>'contest_v2_capabilities' and (has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('anon',p.oid,'EXECUTE'))) then raise exception 'Dormant RPC grant exposed'; end if;
  if not exists(select 1 from public.donor_contests where title='legacy announcement') then raise exception 'Legacy contest removed'; end if;
  if not exists(select 1 from pg_policies where policyname='contest_v2_certificate_privacy' and permissive='RESTRICTIVE') then raise exception 'Missing certificate privacy guard'; end if;
 end $$;
