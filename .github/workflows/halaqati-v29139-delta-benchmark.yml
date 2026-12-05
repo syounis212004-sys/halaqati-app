@@ -7,6 +7,8 @@ on:
       - 'source/app/src/androidTest/**/ScopedDeltaPerformanceTest.kt'
       - 'source/app/src/androidTest/**/AccountRequestScopeDeviceTest.kt'
       - 'source/app/src/androidTest/**/PrayerCompetitionRoomDeviceTest.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/PrayerCompetitionsScreen.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ContestsScreens.kt'
   workflow_dispatch:
 
 permissions:
