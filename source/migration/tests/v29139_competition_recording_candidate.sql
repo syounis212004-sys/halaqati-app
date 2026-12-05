@@ -320,7 +320,9 @@ language sql stable security definer set search_path='' as $$
  select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc,v.id),'[]'::jsonb) from (
   select c.id,c.name,c.title,c.approval_status,case when c.run_status='upcoming' and (now() at time zone r.timezone)::date>=r.starts_on then 'active' else c.run_status end as run_status,
    c.created_at,r.starts_on,r.ends_on,r.timezone,(now() at time zone r.timezone)::date as server_day,c.review_version,c.result_version,
-   competition_v2_private.owner() as can_manage
+   competition_v2_private.owner() as can_manage,
+   (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes sc using(contest_id,halaqa_key)
+    where a.contest_id=c.id and a.actor_id=auth.uid() and a.active and sc.halaqa_id in (select competition_v2_private.live_halaqas()))) as can_signoff
   from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
   where competition_v2_private.actor_role() is not null and (select enabled from competition_v2_private.config where singleton) and
     (competition_v2_private.owner() or c.creator_id=auth.uid() or
@@ -330,7 +332,7 @@ language sql stable security definer set search_path='' as $$
           select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s on s.contest_id=a.contest_id and s.halaqa_key=a.halaqa_key
           where a.contest_id=c.id and a.actor_id=auth.uid() and a.active
           and s.halaqa_id in (select competition_v2_private.live_halaqas())
-          and (now() at time zone r.timezone)::date between a.valid_from and a.valid_until))
+          and (c.run_status='in_review' or (now() at time zone r.timezone)::date between a.valid_from and a.valid_until)))
         or (competition_v2_private.actor_role() in ('guardian','student') and exists(
           select 1 from competition_v2_private.participants p join public.students s on s.id=p.student_id where p.contest_id=c.id and
             (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid())))))))
