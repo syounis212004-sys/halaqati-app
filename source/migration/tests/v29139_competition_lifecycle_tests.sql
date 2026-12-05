@@ -230,6 +230,12 @@ begin
  perform public.contest_v2_decide(gen_random_uuid(),c,'approve');
  -- Advance upcoming state if necessary before obtaining the snapshot.
  perform public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000006',d,'fajr','fact','not_prayed',null,0);
+ perform set_config('test.delta_contest',c::text,false);
+ perform set_config('test.delta_p_day',d::text,false);
+end $$;
+-- Each simulated HTTP request receives a new transaction/snapshot.
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb; y jsonb; z jsonb; first_id text;
+begin
  x:=public.contest_v2_delta(c,d,null,1);
  if x->>'snapshot' is distinct from 'true' or x->>'has_more' is distinct from 'true'
  or jsonb_array_length(x->'upserts')<>1 or x->>'cursor' is null then raise exception 'Initial delta page incorrect: %',x; end if;
@@ -250,15 +256,25 @@ do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=curre
 begin
  x:=public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000002',d,'fajr','fact','outside_mosque',null,current_setting('test.delta_expected')::int);
  if x->>'status' is distinct from 'saved' then raise exception 'Test mutation not saved: %',x; end if;
+end $$;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb; y jsonb;
+begin
  y:=public.contest_v2_delta(c,d,current_setting('test.delta_cursor'),100);
  if y->>'snapshot' is distinct from 'false' or y->>'count' is distinct from '2' or jsonb_array_length(y->'upserts')<>1
  or y#>>'{upserts,0,id}' is distinct from '40000000-0000-0000-0000-000000000002' or y#>>'{upserts,0,row,rows,0,status}' is distinct from 'outside_mosque' then raise exception 'Changed-row delta incorrect: %',y; end if;
  perform set_config('test.delta_cursor',y->>'cursor',false);
  x:=public.contest_v2_delta(c,d,null,1);
- perform public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000006',d,'fajr','override','excused',null,0);
- y:=public.contest_v2_delta(c,d,x->>'cursor',1);
+ perform set_config('test.delta_partial_cursor',x->>'cursor',false);
+end $$;
+select public.contest_v2_record(gen_random_uuid(),current_setting('test.delta_contest')::uuid,'40000000-0000-0000-0000-000000000006',current_setting('test.delta_p_day')::date,'fajr','override','excused',null,0);
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; y jsonb;
+begin
+ y:=public.contest_v2_delta(c,d,current_setting('test.delta_partial_cursor'),1);
  if y->>'fallback_required' is distinct from 'true' then raise exception 'Mixed-version snapshot page accepted: %',y; end if;
- perform public.contest_v2_suspend(gen_random_uuid(),c,d,array['isha'],true,'Suspend for delta reset');
+end $$;
+select public.contest_v2_suspend(gen_random_uuid(),current_setting('test.delta_contest')::uuid,current_setting('test.delta_p_day')::date,array['isha'],true,'Suspend for delta reset');
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; x jsonb; y jsonb;
+begin
  y:=public.contest_v2_delta(c,d,current_setting('test.delta_cursor'),100);
  if y->>'fallback_required' is distinct from 'true' then raise exception 'Suspension did not invalidate day window'; end if;
  x:=public.contest_v2_delta(c,d,null,100);
