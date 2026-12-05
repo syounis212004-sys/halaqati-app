@@ -27,3 +27,13 @@ Deno.test('only UNREGISTERED disables the token',()=>{
  assert(classifyFcm(503,'UNAVAILABLE')==='retry');
  assert(classifyFcm(200,'')==='sent');
 });
+
+Deno.test('dormant readiness probe validates without dispatching and records the exact worker version',async()=>{
+ let probes=0;let sends=0;let completed=0;
+ const h=createHandler({rpc:async(name,args)=>{
+  if(name.endsWith('claim'))return {accepted:true,probe:true,rows:[]};
+  assert(name==='competition_push_probe_complete'&&args.p_worker_version==='29139-push-v1'&&args.p_ok===true&&args.p_ticket===ticket);
+  completed++;return true;
+ },probe:async()=>{probes++;return true;},send:async()=>{sends++;return 'sent';}});
+ const r=await h(req());assert(r.status===200&&probes===1&&completed===1&&sends===0);
+});
