@@ -121,3 +121,70 @@ do $$ begin
 end $$;
 reset role;
 select 'competition results: review window, versioned signoffs, stale shared facts, immutable results, reopen and privacy passed' as result;
+
+-- Two-session races. The writer holds its actual transaction open, not a simulated flag.
+create extension if not exists dblink;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+select public.contest_v2_reopen(gen_random_uuid(),current_setting('test.result_c')::uuid,'Concurrency review');
+select public.contest_v2_signoff(gen_random_uuid(),current_setting('test.result_c')::uuid,4);
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+select public.contest_v2_signoff(gen_random_uuid(),current_setting('test.result_c')::uuid,4);
+reset role;
+update competition_v2_private.reviews set started_at=now()-interval '2 hours' where contest_id=current_setting('test.result_c')::uuid and version=4;
+select dblink_connect('writer','dbname='||current_database());
+select dblink_connect('finalizer','dbname='||current_database());
+select dblink_exec('writer','SET request.jwt.claim.sub = ''00000000-0000-0000-0000-000000000001''');
+select dblink_exec('finalizer','SET request.jwt.claim.sub = ''00000000-0000-0000-0000-000000000001''');
+select dblink_exec('writer','SET ROLE authenticated');
+select dblink_exec('finalizer','SET ROLE authenticated');
+select dblink_exec('writer','SET statement_timeout = ''10s''');
+select dblink_exec('finalizer','SET statement_timeout = ''10s''');
+select dblink_exec('writer','BEGIN');
+select * from dblink('writer',format(
+ 'select public.contest_v2_record(gen_random_uuid(),%L::uuid,%L::uuid,%L::date,''isha'',''fact'',''outside_mosque'',null,1)',
+ current_setting('test.result_d'),'40000000-0000-0000-0000-000000000002',current_setting('test.result_day'))) as t(result jsonb);
+select dblink_send_query('finalizer',format('select public.contest_v2_finalize(gen_random_uuid(),%L::uuid,4)',current_setting('test.result_c')));
+select pg_sleep(0.2);
+do $$ begin if dblink_is_busy('finalizer')<>1 then raise exception 'Finalizer did not wait for real outstanding recording transaction'; end if; end $$;
+select dblink_exec('writer','COMMIT');
+select * from dblink_get_result('finalizer',false) as t(result jsonb);
+do $$ begin
+ if dblink_error_message('finalizer') not like '%Review snapshot stale%' then raise exception 'Finalize did not reject changed shared fact: %',dblink_error_message('finalizer'); end if;
+ if (select result_version from competition_v2_private.contests where id=current_setting('test.result_c')::uuid)<>2 then raise exception 'Race published a stale result'; end if;
+ if (select revision from competition_v2_private.prayer_facts where student_key='40000000-0000-0000-0000-000000000002' and day=current_setting('test.result_day')::date and prayer='isha')<>2 then raise exception 'Race lost committed recording'; end if;
+end $$;
+select dblink_disconnect('writer');
+select dblink_disconnect('finalizer');
+
+-- Revocation commits first while an already-started recorder RPC waits on its contest lock.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+select public.contest_v2_assign_recorder(gen_random_uuid(),current_setting('test.record_b')::uuid,'00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['isha'],current_setting('test.record_day')::date,current_setting('test.record_day')::date,true);
+reset role;
+select dblink_connect('revoker','dbname='||current_database());
+select dblink_connect('recorder','dbname='||current_database());
+select dblink_exec('revoker','SET request.jwt.claim.sub = ''00000000-0000-0000-0000-000000000001''');
+select dblink_exec('recorder','SET request.jwt.claim.sub = ''00000000-0000-0000-0000-000000000004''');
+select dblink_exec('revoker','SET ROLE authenticated');
+select dblink_exec('recorder','SET ROLE authenticated');
+select dblink_exec('revoker','SET statement_timeout = ''10s''');
+select dblink_exec('recorder','SET statement_timeout = ''10s''');
+select dblink_exec('revoker','BEGIN');
+select * from dblink('revoker',format('select public.contest_v2_assign_recorder(gen_random_uuid(),%L::uuid,%L::uuid,%L::uuid,array[''isha''],%L::date,%L::date,false)',
+ current_setting('test.record_b'),'00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',current_setting('test.record_day'),current_setting('test.record_day'))) as t(result jsonb);
+select dblink_send_query('recorder',format('select public.contest_v2_record(gen_random_uuid(),%L::uuid,%L::uuid,%L::date,''isha'',''fact'',''not_prayed'',null,1)',
+ current_setting('test.record_b'),'40000000-0000-0000-0000-000000000002',current_setting('test.record_day')));
+select pg_sleep(0.2);
+do $$ begin if dblink_is_busy('recorder')<>1 then raise exception 'Recorder did not wait for revocation'; end if; end $$;
+select dblink_exec('revoker','COMMIT');
+select * from dblink_get_result('recorder',false) as t(result jsonb);
+do $$ begin
+ if dblink_error_message('recorder') not like '%Recording scope denied%' then raise exception 'Revoked request not denied: %',dblink_error_message('recorder'); end if;
+ if (select revision from competition_v2_private.prayer_facts where student_key='40000000-0000-0000-0000-000000000002' and day=current_setting('test.record_day')::date and prayer='isha')<>1 then raise exception 'Revoked recorder changed fact'; end if;
+end $$;
+select dblink_disconnect('revoker');
+select dblink_disconnect('recorder');
+select 'competition concurrent finalize and recorder revocation races passed' as result;
