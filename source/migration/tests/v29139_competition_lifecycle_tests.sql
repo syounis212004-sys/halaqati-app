@@ -686,3 +686,25 @@ do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; a jsonb; b js
 end $$;
 reset role;
 select 'overview pagination and stable totals passed' as result;
+
+
+-- An explicitly delegated staff account loses recording rights when its role changes.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+select public.contest_v2_assign_recorder(gen_random_uuid(),current_setting('test.delta_contest')::uuid,
+'00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['fajr'],
+current_setting('test.delta_p_day')::date,current_setting('test.delta_p_day')::date+1,true);
+reset role;
+update public.profiles set role='guardian' where id='00000000-0000-0000-0000-000000000004';
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; d date:=current_setting('test.delta_p_day')::date; begin
+ if public.contest_v2_get(c) is distinct from '{}'::jsonb or jsonb_array_length(public.contest_v2_daily(c,d,null,100)->'rows')<>0 then raise exception 'Role-changed recorder retains read access'; end if;
+ begin
+  perform public.contest_v2_record(gen_random_uuid(),c,'40000000-0000-0000-0000-000000000006',d,'fajr','fact','not_prayed',null,1);
+  raise exception 'Role-changed recorder retains write access';
+ exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+update public.profiles set role='teacher' where id='00000000-0000-0000-0000-000000000004';
+select 'delegation role-change revocation passed' as result;
