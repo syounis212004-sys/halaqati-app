@@ -1,0 +1,205 @@
+-- Test-only recording implementation; not a migration or production installation.
+\set ON_ERROR_STOP on
+do $$ begin
+ if current_database()<>'competition_fixture' or current_setting('halaqati.synthetic_fixture',true) is distinct from 'yes' then raise exception 'Isolated competition fixture required'; end if;
+end $$;
+alter table competition_v2_private.participants add column left_on date check(left_on>=joined_on);
+create table competition_v2_private.recorders(
+ contest_id uuid not null, halaqa_key uuid not null, actor_key uuid not null,
+ actor_id uuid references public.profiles(id) on delete set null,
+ prayers text[] not null, valid_from date not null, valid_until date not null check(valid_until>=valid_from),
+ active boolean not null, primary key(contest_id,halaqa_key,actor_key),
+ foreign key(contest_id,halaqa_key) references competition_v2_private.scopes(contest_id,halaqa_key)
+);
+create index on competition_v2_private.recorders(actor_id);
+create table competition_v2_private.prayer_facts(
+ student_key uuid not null, student_id uuid references public.students(id) on delete set null,
+ day date not null, prayer text not null check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
+ status text not null check(status in ('in_mosque','outside_mosque','not_prayed')),
+ mosque text, revision int not null check(revision>0), changed_at timestamptz not null default now(),
+ primary key(student_key,day,prayer),
+ check((status='in_mosque' and mosque is not null and char_length(btrim(mosque)) between 1 and 120) or (status<>'in_mosque' and mosque is null))
+);
+create index on competition_v2_private.prayer_facts(student_id);
+create table competition_v2_private.prayer_overrides(
+ contest_id uuid not null, student_key uuid not null, day date not null,
+ prayer text not null check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
+ status text not null check(status in ('excused','condition_unmet','none')),
+ revision int not null check(revision>0), changed_at timestamptz not null default now(),
+ primary key(contest_id,student_key,day,prayer),
+ foreign key(contest_id,student_key) references competition_v2_private.participants(contest_id,student_key)
+);
+create table competition_v2_private.suspended_prayers(
+ contest_id uuid not null references competition_v2_private.contests(id),
+ day date not null, prayer text not null check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
+ primary key(contest_id,day,prayer)
+);
+create table competition_v2_private.corrections(
+ id uuid primary key default gen_random_uuid(), contest_id uuid not null, student_key uuid not null,
+ day date not null, prayer text not null, kind text not null check(kind in ('fact','override')),
+ proposed_status text not null, mosque text, expected_revision int not null check(expected_revision>=0),
+ observed_revision int not null check(observed_revision>=0), requester_key uuid not null,
+ reason text not null check(reason in ('revision_conflict','past_window','contest_closed')),
+ state text not null default 'pending' check(state in ('pending','approved','rejected')),
+ reviewer_key uuid, reviewed_at timestamptz, requested_at timestamptz not null default now(),
+ foreign key(contest_id,student_key) references competition_v2_private.participants(contest_id,student_key)
+);
+create index on competition_v2_private.corrections(contest_id,state,student_key);
+create table competition_v2_private.recording_audit(
+ id bigint generated always as identity primary key, contest_id uuid not null references competition_v2_private.contests(id),
+ actor_key uuid not null, action text not null, details jsonb not null, created_at timestamptz not null default now()
+);
+create index on competition_v2_private.recording_audit(contest_id,id);
+do $$ declare t text; begin
+ foreach t in array array['recorders','prayer_facts','prayer_overrides','suspended_prayers','corrections','recording_audit'] loop
+   execute format('alter table competition_v2_private.%I enable row level security',t);
+ end loop;
+end $$;
+revoke all on all tables in schema competition_v2_private from public,anon,authenticated;
+
+create function competition_v2_private.student_in_scope(p_student uuid,p_halaqa uuid) returns boolean
+language sql stable security definer set search_path='' as $$
+ select exists(select 1 from public.students s where s.id=p_student and s.status='active' and s.withdrawn_at is null
+ and (s.halaqa_id=p_halaqa or exists(select 1 from public.student_halaqa_memberships m where m.student_id=s.id and m.halaqa_id=p_halaqa and m.status='active' and m.ended_at is null)))
+$$;
+create function competition_v2_private.can_record(p_contest uuid,p_student uuid,p_day date,p_prayer text,p_today date,p_review boolean) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select enabled from competition_v2_private.config where singleton),false)
+ and competition_v2_private.actor_role() is not null
+ and exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=p_student and p.student_id is not null)
+ and (competition_v2_private.owner() or exists(
+  select 1 from competition_v2_private.scopes s
+  where s.contest_id=p_contest and s.halaqa_id in (select competition_v2_private.live_halaqas())
+  and competition_v2_private.student_in_scope(p_student,s.halaqa_id)
+  and (
+   (competition_v2_private.scope_allowed(s.halaqa_id) and
+    (case when p_review then competition_v2_private.actor_role()='supervisor' else competition_v2_private.actor_role() in ('admin','supervisor','teacher') end))
+   or (not p_review and exists(select 1 from competition_v2_private.recorders a where a.contest_id=s.contest_id and a.halaqa_key=s.halaqa_key
+      and a.actor_id=auth.uid() and a.active and p_prayer=any(a.prayers)
+      and p_day between a.valid_from and a.valid_until and p_today between a.valid_from and a.valid_until))
+  )))
+$$;
+create function public.contest_v2_assign_recorder(p_op uuid,p_contest uuid,p_actor uuid,p_halaqa uuid,p_prayers text[],p_from date,p_until date,p_active boolean)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; payload jsonb; response jsonb;
+begin
+ if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Owner required'; end if;
+ payload:=jsonb_build_object('action','assign_recorder','contest',p_contest,'actor',p_actor,'halaqa',p_halaqa,'prayers',p_prayers,'from',p_from,'until',p_until,'active',p_active);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.approval_status<>'approved' or c.run_status not in ('upcoming','active','paused') then raise exception using errcode='22023',message='Invalid contest state'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ if p_active is null or p_actor is null or p_halaqa is null or p_from is null or p_until is null or p_from<r.starts_on or p_until>r.ends_on or p_until<p_from
+ or cardinality(p_prayers) is null or cardinality(p_prayers)=0 or array_position(p_prayers,null) is not null or not(p_prayers<@r.prayers)
+ or (select count(distinct x) from unnest(p_prayers) x)<>cardinality(p_prayers) then raise exception using errcode='22023',message='Invalid assignment'; end if;
+ if not exists(select 1 from competition_v2_private.scopes where contest_id=p_contest and halaqa_id=p_halaqa) then raise exception using errcode='42501',message='Invalid assignment scope'; end if;
+ if p_active and not exists(select 1 from public.profiles p where p.id=p_actor and p.active and not p.frozen and p.approval_status='approved' and p.role::text in ('teacher','supervisor','admin')) then raise exception using errcode='42501',message='Inactive or unauthorized recorder'; end if;
+ if p_active then
+  insert into competition_v2_private.recorders values(p_contest,p_halaqa,p_actor,p_actor,p_prayers,p_from,p_until,true)
+  on conflict(contest_id,halaqa_key,actor_key) do update set actor_id=excluded.actor_id,prayers=excluded.prayers,valid_from=excluded.valid_from,valid_until=excluded.valid_until,active=true;
+ else
+  update competition_v2_private.recorders set active=false where contest_id=p_contest and halaqa_key=p_halaqa and actor_key=p_actor;
+ end if;
+ response:=jsonb_build_object('status',case when p_active then 'assigned' else 'revoked' end);
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'recorder_assignment',payload);
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+create function competition_v2_private.lock_record(p_student uuid,p_day date,p_prayer text) returns void
+language sql volatile set search_path='' as $$ select pg_advisory_xact_lock(hashtextextended('prayer:'||p_student::text||':'||p_day::text||':'||p_prayer,29139)) $$;
+create function competition_v2_private.current_revision(p_contest uuid,p_student uuid,p_day date,p_prayer text,p_kind text) returns int
+language sql volatile set search_path='' as $$
+ select coalesce(case when p_kind='fact' then
+  (select revision from competition_v2_private.prayer_facts where student_key=p_student and day=p_day and prayer=p_prayer)
+ else (select revision from competition_v2_private.prayer_overrides where contest_id=p_contest and student_key=p_student and day=p_day and prayer=p_prayer) end,0)
+$$;
+create function competition_v2_private.apply_record(p_contest uuid,p_student uuid,p_day date,p_prayer text,p_kind text,p_status text,p_mosque text,p_revision int) returns int
+language plpgsql volatile set search_path='' as $$
+begin
+ if competition_v2_private.current_revision(p_contest,p_student,p_day,p_prayer,p_kind)<>p_revision then raise exception using errcode='40001',message='Revision changed'; end if;
+ if p_kind='fact' then
+  insert into competition_v2_private.prayer_facts(student_key,student_id,day,prayer,status,mosque,revision)
+  values(p_student,p_student,p_day,p_prayer,p_status,p_mosque,p_revision+1)
+  on conflict(student_key,day,prayer) do update set status=excluded.status,mosque=excluded.mosque,revision=excluded.revision,changed_at=now();
+ else
+  insert into competition_v2_private.prayer_overrides(contest_id,student_key,day,prayer,status,revision)
+  values(p_contest,p_student,p_day,p_prayer,p_status,p_revision+1)
+  on conflict(contest_id,student_key,day,prayer) do update set status=excluded.status,revision=excluded.revision,changed_at=now();
+ end if;
+ return p_revision+1;
+end $$;
+create function public.contest_v2_record(p_op uuid,p_contest uuid,p_student uuid,p_day date,p_prayer text,p_kind text,p_status text,p_mosque text,p_expected int)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; rev int; why text; correction uuid; payload jsonb; response jsonb;
+begin
+ if p_kind is null or p_kind not in ('fact','override') or p_status is null or p_expected is null or p_expected<0
+ or p_student is null or p_day is null or p_prayer is null
+ or (p_kind='fact' and (p_status not in ('in_mosque','outside_mosque','not_prayed') or
+  (p_status='in_mosque' and (p_mosque is null or char_length(btrim(p_mosque)) not between 1 and 120)) or
+  (p_status<>'in_mosque' and p_mosque is not null)))
+ or (p_kind='override' and (p_status not in ('excused','condition_unmet','none') or p_mosque is not null))
+ then raise exception using errcode='22023',message='Invalid recording payload'; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.approval_status<>'approved' then raise exception using errcode='42501',message='Recording unavailable'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ today:=(now() at time zone r.timezone)::date;
+ if not competition_v2_private.can_record(p_contest,p_student,p_day,p_prayer,today,p_kind='override') then raise exception using errcode='42501',message='Recording scope denied'; end if;
+ if p_day>today or p_day not between r.starts_on and r.ends_on or not(p_prayer=any(r.prayers))
+ or not exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=p_student and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on))
+ or exists(select 1 from competition_v2_private.suspended_prayers s where s.contest_id=p_contest and s.day=p_day and s.prayer=p_prayer)
+ then raise exception using errcode='22023',message='Not a current recording opportunity'; end if;
+ payload:=jsonb_build_object('action','record','contest',p_contest,'student',p_student,'day',p_day,'prayer',p_prayer,'kind',p_kind,'status',p_status,'mosque',p_mosque,'expected',p_expected);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ perform competition_v2_private.lock_record(p_student,p_day,p_prayer);
+ rev:=competition_v2_private.current_revision(p_contest,p_student,p_day,p_prayer,p_kind);
+ why:=case when c.run_status not in ('active','upcoming') then 'contest_closed'
+ when rev<>p_expected then 'revision_conflict'
+ when today-p_day>case when rev=0 then r.initial_grace_days else r.edit_grace_days end then 'past_window' end;
+ if why is not null then
+  insert into competition_v2_private.corrections(contest_id,student_key,day,prayer,kind,proposed_status,mosque,expected_revision,observed_revision,requester_key,reason)
+  values(p_contest,p_student,p_day,p_prayer,p_kind,p_status,p_mosque,p_expected,rev,auth.uid(),why) returning id into correction;
+  response:=jsonb_build_object('status','correction_requested','correction_id',correction,'reason',why,'revision',rev);
+ else
+  rev:=competition_v2_private.apply_record(p_contest,p_student,p_day,p_prayer,p_kind,p_status,p_mosque,rev);
+  response:=jsonb_build_object('status','saved','revision',rev);
+ end if;
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'record',jsonb_build_object('input',payload,'result',response));
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+create function public.contest_v2_review_correction(p_op uuid,p_correction uuid,p_approve boolean,p_expected int)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare q competition_v2_private.corrections%rowtype; c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; rev int; payload jsonb; response jsonb;
+begin
+ if p_approve is null or p_expected is null or p_expected<0 then raise exception using errcode='22023',message='Invalid review'; end if;
+ select * into q from competition_v2_private.corrections where id=p_correction;
+ if not found then raise exception using errcode='42501',message='Correction unavailable'; end if;
+ select * into strict c from competition_v2_private.contests where id=q.contest_id for update;
+ select * into strict q from competition_v2_private.corrections where id=p_correction for update;
+ select * into strict r from competition_v2_private.rules where contest_id=q.contest_id and version=1;
+ today:=(now() at time zone r.timezone)::date;
+ if not competition_v2_private.can_record(q.contest_id,q.student_key,q.day,q.prayer,today,true)
+ or not(c.run_status='active' or (c.run_status='in_review' and competition_v2_private.owner()))
+ then raise exception using errcode='42501',message='Correction review denied'; end if;
+ payload:=jsonb_build_object('action','review_correction','id',p_correction,'approve',p_approve,'expected',p_expected);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ if q.state<>'pending' then raise exception using errcode='22023',message='Correction already reviewed'; end if;
+ perform competition_v2_private.lock_record(q.student_key,q.day,q.prayer);
+ rev:=competition_v2_private.current_revision(q.contest_id,q.student_key,q.day,q.prayer,q.kind);
+ if rev<>p_expected then raise exception using errcode='40001',message='Reload correction before review'; end if;
+ if p_approve then
+  if not exists(select 1 from competition_v2_private.participants p where p.contest_id=q.contest_id and p.student_key=q.student_key and p.student_id is not null and q.day>=p.joined_on and (p.left_on is null or q.day<=p.left_on))
+  or exists(select 1 from competition_v2_private.suspended_prayers s where s.contest_id=q.contest_id and s.day=q.day and s.prayer=q.prayer) then raise exception using errcode='22023',message='Opportunity no longer eligible'; end if;
+  rev:=competition_v2_private.apply_record(q.contest_id,q.student_key,q.day,q.prayer,q.kind,q.proposed_status,q.mosque,rev);
+ end if;
+ update competition_v2_private.corrections set state=case when p_approve then 'approved' else 'rejected' end,reviewer_key=auth.uid(),reviewed_at=now() where id=p_correction;
+ response:=jsonb_build_object('status',case when p_approve then 'approved' else 'rejected' end,'revision',rev);
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(q.contest_id,auth.uid(),'review_correction',jsonb_build_object('input',payload,'result',response));
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
+revoke all on function public.contest_v2_assign_recorder(uuid,uuid,uuid,uuid,text[],date,date,boolean),
+ public.contest_v2_record(uuid,uuid,uuid,date,text,text,text,text,int),public.contest_v2_review_correction(uuid,uuid,boolean,int) from public,anon,authenticated;
+grant execute on function public.contest_v2_assign_recorder(uuid,uuid,uuid,uuid,text[],date,date,boolean),
+ public.contest_v2_record(uuid,uuid,uuid,date,text,text,text,text,int),public.contest_v2_review_correction(uuid,uuid,boolean,int) to authenticated;
