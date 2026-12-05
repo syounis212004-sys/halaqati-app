@@ -49,7 +49,7 @@ $expected_guard$ then raise exception 'Certificate guard changed since read-only
  if exists(select 1 from (values ('recipient_id','uuid'),('source_key','text'),('push_status','text'),('data','jsonb')) expected(name,typ)
    where not exists(select 1 from pg_attribute a where a.attrelid='public.notifications'::regclass and a.attname=expected.name
      and not a.attisdropped and a.attnotnull and format_type(a.atttypid,a.atttypmod)=expected.typ)) then raise exception 'Notification column contract changed'; end if;
- if btrim(pg_get_functiondef('public.rc121_issue_certificate(uuid,date)'::regprocedure)) is distinct from $expected_issue_0$CREATE OR REPLACE FUNCTION public.rc121_issue_certificate(p_certificate_id uuid, p_issue_date date DEFAULT CURRENT_DATE)
+ if btrim(pg_get_functiondef('public.rc121_issue_certificate(uuid,date)'::regprocedure), E' \n\r\t') is distinct from $expected_issue_0$CREATE OR REPLACE FUNCTION public.rc121_issue_certificate(p_certificate_id uuid, p_issue_date date DEFAULT CURRENT_DATE)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -149,7 +149,7 @@ begin
 
 end;
 $function$$expected_issue_0$ then raise exception 'Legacy issue function changed since catalog review: rc121_issue_certificate'; end if;
- if btrim(pg_get_functiondef('public.rc24_issue_certificate(uuid,text,date,jsonb)'::regprocedure)) is distinct from $expected_issue_1$CREATE OR REPLACE FUNCTION public.rc24_issue_certificate(p_certificate_id uuid, p_series_key text, p_issue_date date, p_render_snapshot jsonb)
+ if btrim(pg_get_functiondef('public.rc24_issue_certificate(uuid,text,date,jsonb)'::regprocedure), E' \n\r\t') is distinct from $expected_issue_1$CREATE OR REPLACE FUNCTION public.rc24_issue_certificate(p_certificate_id uuid, p_series_key text, p_issue_date date, p_render_snapshot jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
