@@ -3998,6 +3998,60 @@ class HalaqatiRepository(
         return (0 until arr.length()).map { arr.getJSONObject(it) }
     }
 
+    private fun contestV2OnlineRpc(name: String, args: JSONObject = JSONObject()): JSONObject {
+        val owner = contestV2Owner()
+        require(online()) { "هذه العملية تحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val result = rpcObject(withAuthRetry { api.rpc(name, args) })
+            requireContestOwner(owner)
+            check(!result.has("error")) { result.optString("error", "رد غير متوقع") }
+            result
+        }
+    }
+
+    fun contestV2Setup(kind: String? = null, ids: List<String> = emptyList()): JSONObject =
+        contestV2OnlineRpc("contest_v2_setup", if (kind == null) JSONObject() else
+            JSONObject().put("p_scope_kind", kind).put("p_scope_ids", JSONArray(ids)))
+
+    fun contestV2Draft(): JSONObject? = cache.get(contestV2Owner(), "contest-v2:draft")?.let { JSONObject(it) }
+    fun contestV2SaveDraft(draft: JSONObject) = cache.put(contestV2Owner(), "contest-v2:draft", draft.toString())
+    fun contestV2Create(draft: JSONObject): JSONObject {
+        val owner = contestV2Owner()
+        // Persist the exact immutable submitted payload before any network IO.
+        val saved = JSONObject(draft.toString())
+        check(saved.has("p_op_id"))
+        contestV2SaveDraft(saved)
+        val response = contestV2OnlineRpc("contest_v2_create", saved)
+        requireContestOwner(owner)
+        check(response.optString("approval_status") == "pending" && response.optString("id").isNotBlank())
+        offlineDb.cache().deleteExact(owner, "contest-v2:draft")
+        return response
+    }
+
+    fun contestV2Corrections(contest: String, after: String? = null): JSONObject =
+        contestV2OnlineRpc("contest_v2_corrections", JSONObject().put("p_contest", contest)
+            .put("p_after", after ?: JSONObject.NULL).put("p_limit", 100))
+
+    fun contestV2DecideCorrection(id: String, op: String, approve: Boolean, revision: Int): JSONObject =
+        contestV2OnlineRpc("contest_v2_review_correction", JSONObject().put("p_op", op)
+            .put("p_correction", id).put("p_approve", approve).put("p_expected", revision))
+
+    fun contestV2Assign(contest: String, op: String, actor: String, halaqa: String,
+        prayers: List<String>, from: String, until: String, active: Boolean): JSONObject =
+        contestV2OnlineRpc("contest_v2_assign_recorder", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_actor", actor).put("p_halaqa", halaqa)
+            .put("p_prayers", JSONArray(prayers)).put("p_from", from).put("p_until", until).put("p_active", active))
+
+    fun contestV2Participation(contest: String, op: String, students: List<String>, action: String, reason: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_participation", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_students", JSONArray(students))
+            .put("p_action", action).put("p_reason", reason))
+
+    fun contestV2Suspend(contest: String, op: String, day: String, prayers: List<String>, active: Boolean, reason: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_suspend", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_day", day).put("p_prayers", JSONArray(prayers))
+            .put("p_active", active).put("p_reason", reason))
+
     fun contestV2Results(contest: String): List<JSONObject> {
         val owner = contestV2Owner()
         require(UUID.fromString(contest).toString() == contest)
