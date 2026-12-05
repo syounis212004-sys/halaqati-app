@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/halaqati-v29139-delta-benchmark.yml'
       - 'source/app/src/androidTest/**/ScopedDeltaPerformanceTest.kt'
+      - 'source/app/src/androidTest/**/AccountRequestScopeDeviceTest.kt'
   workflow_dispatch:
 
 permissions:
@@ -76,7 +77,7 @@ jobs:
           done
           echo "::error::Unable to install a complete emulator system image"
           exit 1
-      - name: Measure a one-row Room delta on API 35
+      - name: Verify account-bound requests and measure a one-row Room delta on API 35
         uses: reactivecircus/android-emulator-runner@v2
         env:
           SUPABASE_URL: https://staging.invalid
@@ -87,7 +88,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
-          script: bash source/scripts/run-phase4-device-tests.sh scoped-delta com.mohammedsamir.halaqati.data.ScopedDeltaPerformanceTest
+          script: bash source/scripts/run-phase4-device-tests.sh scoped-delta com.mohammedsamir.halaqati.data.ScopedDeltaPerformanceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest
       - name: Require the device measurement
         shell: bash
         run: |

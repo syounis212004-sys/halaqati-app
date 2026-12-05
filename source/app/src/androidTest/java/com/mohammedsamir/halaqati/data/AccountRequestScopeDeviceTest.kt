@@ -1,0 +1,46 @@
+package com.mohammedsamir.halaqati.data
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.mohammedsamir.halaqati.model.UserSession
+import java.util.concurrent.CancellationException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class AccountRequestScopeDeviceTest {
+    @Test fun oldOutboxCannotUseNewAccountOrLoggedOutSession() {
+        // Use the test APK's private preferences, not the target app's session.
+        val store = SecureSessionStore(InstrumentationRegistry.getInstrumentation().context)
+        val api = SupabaseApi(store)
+        val a = UserSession("synthetic-token-a", "synthetic-refresh-a", "account-a")
+        val b = UserSession("synthetic-token-b", "synthetic-refresh-b", "account-b")
+        try {
+            store.save(a)
+            api.withExpectedAccount(a.userId) {
+                assertEquals(a.accessToken, api.currentAccessToken())
+                store.save(b)
+                val switched = runCatching { api.rpc("test_must_not_be_sent") }.exceptionOrNull()
+                assertTrue("Request must cancel before network I/O", switched is CancellationException)
+                assertFalse(store.saveIfCurrent(a, a.copy(accessToken = "late-a")))
+                assertEquals(b, store.load())
+                store.clear()
+                val loggedOut = runCatching { api.rpc("test_must_not_be_sent") }.exceptionOrNull()
+                assertTrue("Logged-out request must cancel before network I/O", loggedOut is CancellationException)
+                assertFalse(store.saveIfCurrent(a, a.copy(accessToken = "late-a")))
+            }
+            store.save(b)
+            api.withExpectedAccount(b.userId) {
+                assertEquals(b.accessToken, api.currentAccessToken())
+                val next = b.copy(accessToken = "refreshed-b")
+                assertTrue(store.saveIfCurrent(b, next))
+                assertEquals(next, store.load())
+            }
+        } finally {
+            store.clear()
+        }
+    }
+}
