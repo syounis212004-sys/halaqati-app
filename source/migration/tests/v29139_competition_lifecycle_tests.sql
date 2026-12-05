@@ -627,3 +627,43 @@ do $$ begin
   raise exception 'Notification not linked to its contest'; end if;
 end $$;
 select 'scoped direct contest and precise notification link passed' as result;
+
+
+-- Secondary-circle qualification is historical; moving the student must not rewrite the certificate.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare c uuid; d date:=(now() at time zone 'Asia/Gaza')::date; begin
+ c:=(public.contest_v2_create(gen_random_uuid(),public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],
+ array['40000000-0000-0000-0000-000000000008'::uuid],public.fixture_rules()||jsonb_build_object('starts_on',d,'ends_on',d,'prayers',array['fajr'],'review_hours',1,'min_rate',null,'min_coverage',null))->>'id')::uuid;
+ perform public.contest_v2_decide(gen_random_uuid(),c,'approve');
+ perform set_config('test.secondary_cert',c::text,false);
+ perform set_config('test.secondary_day',(d-1)::text,false);
+end $$;
+reset role;
+update competition_v2_private.rules set starts_on=current_setting('test.secondary_day')::date,ends_on=current_setting('test.secondary_day')::date where contest_id=current_setting('test.secondary_cert')::uuid;
+update competition_v2_private.participants set joined_on=current_setting('test.secondary_day')::date where contest_id=current_setting('test.secondary_cert')::uuid;
+set role authenticated;
+select public.contest_v2_record(gen_random_uuid(),current_setting('test.secondary_cert')::uuid,'40000000-0000-0000-0000-000000000008',current_setting('test.secondary_day')::date,'fajr','fact','in_mosque','synthetic',0);
+select public.contest_v2_begin_review(gen_random_uuid(),current_setting('test.secondary_cert')::uuid,'Secondary certificate fixture');
+select public.contest_v2_signoff(gen_random_uuid(),current_setting('test.secondary_cert')::uuid,1);
+reset role;
+update competition_v2_private.reviews set started_at=now()-interval '2 hours' where contest_id=current_setting('test.secondary_cert')::uuid and version=1;
+set role authenticated;
+select public.contest_v2_finalize(gen_random_uuid(),current_setting('test.secondary_cert')::uuid,1);
+reset role;
+delete from public.student_halaqa_memberships where student_id='40000000-0000-0000-0000-000000000008';
+set role authenticated;
+do $$ declare x jsonb; c uuid:=current_setting('test.secondary_cert')::uuid; begin
+ x:=public.contest_v2_issue_certificate(c,'40000000-0000-0000-0000-000000000008',1);
+ if x#>>'{record,halaqa_id}' is distinct from '30000000-0000-0000-0000-000000000002'
+ or x#>>'{revision,render_snapshot,source,halaqa_key}' is distinct from '30000000-0000-0000-0000-000000000002' then raise exception 'Secondary historical scope not preserved: %',x; end if;
+end $$;
+reset role;
+do $$ begin
+ begin
+  insert into public.certificates(student_id,halaqa_id,certificate_type,title,status,series_key) values
+  ('40000000-0000-0000-0000-000000000008','30000000-0000-0000-0000-000000000002','achievement','Forged scope','draft','rank');
+  raise exception 'Unlinked secondary certificate accepted';
+ exception when check_violation then null; end;
+end $$;
+select 'secondary historical certificate scope and unlinked forgery guard passed' as result;
