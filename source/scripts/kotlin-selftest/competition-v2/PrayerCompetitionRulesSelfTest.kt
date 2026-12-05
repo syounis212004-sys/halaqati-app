@@ -42,5 +42,6 @@ fun main(args: Array<String>) {
     check(runCatching { Rules.score(Rules.Counts(40,41,0,0,0,0), true,90,75) }.isFailure)
     check(runCatching { Rules.score(Rules.Counts(40,0,41,0,0,0), true,90,75) }.isFailure)
     check(runCatching { Rules.score(Rules.Counts(40,0,40,0,0,0), true,101,75) }.isFailure)
+    scheduleSelfTest()
     println("Prayer competition fixtures: ${rows.size} score cases + F13 ranks + streak, exact ties and invalid-input cases passed")
 }

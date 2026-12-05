@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           kotlinc -version
-          kotlinc PrayerCompetitionRules.kt PrayerCompetitionRulesSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-score.jar"
+          kotlinc PrayerCompetitionRules.kt PrayerCompetitionRulesSelfTest.kt PrayerCompetitionSchedule.kt PrayerCompetitionScheduleSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-score.jar"
           java -jar "$RUNNER_TEMP/prayer-score.jar" prayer_scores.tsv
 
   outbox-account-scope:
