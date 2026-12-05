@@ -547,3 +547,31 @@ do $$ declare actor uuid; c uuid; d date; n int; begin
  end loop;
 end $$;
 select 'daily access parity against can_record for all fixture actors passed' as result;
+
+
+-- Overview and live rank never expose other children or future opportunities.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare x jsonb; c uuid:=current_setting('test.delta_contest')::uuid; begin
+ x:=public.contest_v2_overview(c);
+ if x->>'available' is distinct from 'true' or x->>'mode' is distinct from 'live'
+ or (x->>'participant_count')::int<>2 or jsonb_array_length(x->'rows')<>2
+ or (x#>>'{rows,0,effective}')::int>2 or x#>>'{rows,0,ready}' is null
+ then raise exception 'Live overview or future exclusion incorrect: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_overview(current_setting('test.delta_contest')::uuid);
+ if jsonb_array_length(x->'rows')>1 or exists(select 1 from jsonb_array_elements(x->'rows') z where z->>'student_key'<>'40000000-0000-0000-0000-000000000002' or z ? 'rank')
+ then raise exception 'Guardian overview leaks unrelated student or rank: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_overview(current_setting('test.delta_contest')::uuid)->>'available' is distinct from 'false' then raise exception 'Foreign donor overview leaked'; end if;
+end $$;
+reset role;
+select 'overview scope, provisional scores and privacy passed' as result;
