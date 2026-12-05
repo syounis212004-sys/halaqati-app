@@ -66,7 +66,7 @@ language sql stable set search_path='' as $$
  left join competition_v2_private.prayer_overrides o on o.contest_id=p_contest and o.student_key=p.student_key and o.day=r.starts_on+days.offset_day and o.prayer=q.prayer
  left join competition_v2_private.suspended_prayers sp on sp.contest_id=p_contest and sp.day=r.starts_on+days.offset_day and sp.prayer=q.prayer
  where r.contest_id=p_contest and r.version=1 and (p_student is null or p.student_key=p_student)
-$;
+$$;
 create function competition_v2_private.capture_review(p_contest uuid,p_reason text) returns jsonb
 language plpgsql set search_path='' as $$
 declare v int;
