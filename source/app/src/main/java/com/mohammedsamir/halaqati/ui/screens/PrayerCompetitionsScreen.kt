@@ -60,7 +60,7 @@ private fun competitionState(key: String) = when (key) {
 
 /** The server's scoped projection decides editability; a role label alone never grants recording. */
 @Composable
-internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
+internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit, initialContestId: String? = null, onContestFocusConsumed: () -> Unit = {}) {
     val repo = AppGraph.repo
     var contests by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selection by remember { mutableStateOf<JSONObject?>(null) }
@@ -71,21 +71,26 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(tick) {
+    LaunchedEffect(tick, initialContestId) {
         busy = true
         message = null
         runCatchingCancellable { withContext(Dispatchers.IO) {
             if (repo.contestV2Available()) repo.contestV2List() else emptyList()
         } }.onSuccess {
             contests = it
-            val selectedId = selection?.optString("id")
-            if (selectedId != null) selection = it.firstOrNull { c -> c.optString("id") == selectedId }
+            val selectedId = initialContestId ?: selection?.optString("id")
+            if (selectedId != null) {
+                selection = it.firstOrNull { c -> c.optString("id") == selectedId }
+                if (initialContestId != null && selection == null) message = "المسابقة غير متاحة لهذا الحساب."
+                if (initialContestId != null && selection != null) creating = false
+            }
         }.onFailure {
             contests = emptyList()
             selection = null
             message = "تعذر التحقق من المسابقات المتاحة."
         }
         busy = false
+        if(initialContestId != null) onContestFocusConsumed()
     }
     if (creating) {
         PrayerCompetitionSetupScreen(onBack = { creating = false }, onCreated = { creating = false; filter = 2; tick++ })
