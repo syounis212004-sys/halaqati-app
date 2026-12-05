@@ -575,3 +575,34 @@ do $$ begin
 end $$;
 reset role;
 select 'overview scope, provisional scores and privacy passed' as result;
+
+
+-- An uncertain create can be abandoned only if no request was committed; late replay cannot create it.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare op uuid:=gen_random_uuid(); c uuid; x jsonb; d date:=(now() at time zone 'Asia/Gaza')::date; rules jsonb; begin
+ rules:=public.fixture_rules()||jsonb_build_object('starts_on',d+1,'ends_on',d+5);
+ x:=public.contest_v2_abandon_create(op);
+ if x->>'status'<>'abandoned' then raise exception 'Unsent create not abandoned'; end if;
+ begin
+  perform public.contest_v2_create(op,public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],null,rules);
+  raise exception 'Late abandoned create accepted';
+ exception when invalid_parameter_value then null; end;
+ op:=gen_random_uuid();
+ c:=(public.contest_v2_create(op,public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],null,rules)->>'id')::uuid;
+ x:=public.contest_v2_abandon_create(op);
+ if x->>'status'<>'submitted' or x->>'id'<>c::text then raise exception 'Committed create abandoned'; end if;
+ perform public.contest_v2_decide(gen_random_uuid(),c,'reject','Revise dates please');
+ x:=public.contest_v2_rejected_draft(c);
+ if x->>'available'<>'true' or x#>>'{draft,p_meta,name}'<>public.fixture_meta()->>'name'
+ or x->>'reason'<>'Revise dates please' or x#>>'{draft,p_op_id}' is not null then raise exception 'Rejected draft copy wrong: %',x; end if;
+ perform set_config('test.rejected_draft',c::text,false);
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_rejected_draft(current_setting('test.rejected_draft')::uuid)->>'available'<>'false' then raise exception 'Foreign rejected request leaked'; end if;
+end $$;
+reset role;
+select 'create abandonment fence and rejected draft copy passed' as result;
