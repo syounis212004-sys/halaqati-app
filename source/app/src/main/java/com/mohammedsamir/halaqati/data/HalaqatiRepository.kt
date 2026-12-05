@@ -4157,6 +4157,28 @@ class HalaqatiRepository(
     fun contestV2QueueRecord(contest: String, day: String, student: String, prayer: String,
         kind: String, status: String, mosque: String?, expected: Int): String {
         val owner = contestV2Owner()
+        val op = enqueueContestV2Record(owner, contest, day, student, prayer, kind, status, mosque, expected)
+        competitionMutationEpoch.value += 1
+        return op
+    }
+
+    fun contestV2QueueBatch(contest: String, day: String, cells: List<JSONObject>,
+        kind: String, status: String, mosque: String?): Int {
+        require(cells.size in 1..100)
+        require(cells.map { it.getString("student_id") + ":" + it.getString("prayer") }.distinct().size == cells.size)
+        val owner = contestV2Owner()
+        offlineDb.runInTransaction(Runnable {
+            cells.forEach { cell ->
+                enqueueContestV2Record(owner, contest, day, cell.getString("student_id"), cell.getString("prayer"),
+                    kind, status, mosque, cell.getInt(if (kind == "fact") "fact_revision" else "override_revision"))
+            }
+        })
+        competitionMutationEpoch.value += 1
+        return cells.size
+    }
+
+    private fun enqueueContestV2Record(owner: String, contest: String, day: String, student: String, prayer: String,
+        kind: String, status: String, mosque: String?, expected: Int): String {
         val dataset = PrayerCompetitionSync.dataset(contest, day)
         require(UUID.fromString(student).toString() == student)
         require(prayer in setOf("fajr", "dhuhr", "asr", "maghrib", "isha"))
@@ -4185,7 +4207,6 @@ class HalaqatiRepository(
             queue.add(owner, "POST", PrayerCompetitionSync.RECORD_PATH, body.toString(),
                 dedupe = dedupe + op, entityTable = PrayerCompetitionSync.ENTITY, entityId = op, preserveExisting = true)
         })
-        competitionMutationEpoch.value += 1
         return op
     }
 
