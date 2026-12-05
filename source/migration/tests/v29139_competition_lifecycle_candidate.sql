@@ -1,0 +1,106 @@
+-- Test-only participant and lifecycle management. All changes preserve history and share the V2 mutation gate.
+\set ON_ERROR_STOP on
+do $$ begin
+ if current_database()<>'competition_fixture' or current_setting('halaqati.synthetic_fixture',true) is distinct from 'yes' then raise exception 'Isolated competition fixture required'; end if;
+end $$;
+create function public.contest_v2_participation(p_op uuid,p_contest uuid,p_students uuid[],p_action text,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; scope_ids uuid[]; ids uuid[]; changed int; effective_day date; payload jsonb; response jsonb;
+begin
+ perform pg_advisory_xact_lock_shared(29139,100);
+ if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Owner required'; end if;
+ if p_action is null or p_action not in ('enroll','withdraw') or p_reason is null or char_length(btrim(p_reason)) not between 3 and 500
+ or cardinality(p_students) is null or cardinality(p_students) not between 1 and 1000 or array_position(p_students,null) is not null then
+  raise exception using errcode='22023',message='Invalid participant change';
+ end if;
+ payload:=jsonb_build_object('action','participation','contest',p_contest,'students',p_students,'change',p_action,'reason',p_reason);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.approval_status<>'approved' or c.run_status not in ('upcoming','active','paused') then raise exception using errcode='22023',message='Participant roster is locked'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ today:=(now() at time zone r.timezone)::date;
+ if today>r.ends_on then raise exception using errcode='22023',message='Contest window has ended'; end if;
+ ids:=array(select distinct x from unnest(p_students) x order by x);
+ if p_action='enroll' then
+  if today>r.starts_on and (r.late_join_until is null or today>r.late_join_until) then raise exception using errcode='22023',message='Late enrollment window closed'; end if;
+  select array_agg(s.halaqa_id) into scope_ids from competition_v2_private.scopes s
+   where s.contest_id=p_contest and s.halaqa_id in (select competition_v2_private.live_halaqas());
+  if scope_ids is null or exists(select 1 from unnest(ids) x where not exists(select 1 from competition_v2_private.eligible_students(scope_ids) e where e=x)) then
+   raise exception using errcode='42501',message='Participant outside current scope';
+  end if;
+  if exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=any(ids) and p.left_on is not null) then
+   raise exception using errcode='22023',message='Withdrawn participant cannot be silently reenrolled';
+  end if;
+  effective_day:=greatest(today,r.starts_on);
+  insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
+  select p_contest,s.id,s.id,s.full_name,effective_day from public.students s where s.id=any(ids)
+  on conflict(contest_id,student_key) do nothing;
+  get diagnostics changed=row_count;
+  response:=jsonb_build_object('status','enrolled','changed',changed,'joined_on',effective_day);
+ else
+  if today<r.starts_on then raise exception using errcode='22023',message='Withdrawal is only available from the start date'; end if;
+  if exists(select 1 from unnest(ids) x where not exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=x and p.joined_on<=today)) then
+   raise exception using errcode='22023',message='Student is not an enrolled participant';
+  end if;
+  update competition_v2_private.participants set left_on=today where contest_id=p_contest and student_key=any(ids) and left_on is null;
+  get diagnostics changed=row_count;
+  response:=jsonb_build_object('status','withdrawn','changed',changed,'left_on',today);
+ end if;
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'participation',jsonb_build_object('input',payload,'result',response));
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+create function public.contest_v2_suspend(p_op uuid,p_contest uuid,p_day date,p_prayers text[],p_active boolean,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; changed int; payload jsonb; response jsonb;
+begin
+ perform pg_advisory_xact_lock_shared(29139,100);
+ if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Owner required'; end if;
+ if p_day is null or p_active is null or p_reason is null or char_length(btrim(p_reason)) not between 3 and 500
+ or cardinality(p_prayers) is null or cardinality(p_prayers) not between 1 and 5 or array_position(p_prayers,null) is not null then raise exception using errcode='22023',message='Invalid suspension'; end if;
+ payload:=jsonb_build_object('action','suspend','contest',p_contest,'day',p_day,'prayers',p_prayers,'active',p_active,'reason',p_reason);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.approval_status<>'approved' or c.run_status not in ('upcoming','active','paused','in_review') then raise exception using errcode='22023',message='Contest is locked'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ if p_day not between r.starts_on and r.ends_on or not(p_prayers<@r.prayers) then raise exception using errcode='22023',message='Suspension outside rule opportunities'; end if;
+ if p_active then
+  insert into competition_v2_private.suspended_prayers(contest_id,day,prayer)
+  select p_contest,p_day,x from unnest(p_prayers) x on conflict do nothing;
+ else
+  delete from competition_v2_private.suspended_prayers where contest_id=p_contest and day=p_day and prayer=any(p_prayers);
+ end if;
+ get diagnostics changed=row_count;
+ if c.run_status='in_review' and changed>0 then update competition_v2_private.contests set review_dirty=true where id=p_contest; end if;
+ response:=jsonb_build_object('status',case when p_active then 'suspended' else 'resumed' end,'changed',changed);
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'suspend',jsonb_build_object('input',payload,'result',response));
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+create function public.contest_v2_transition(p_op uuid,p_contest uuid,p_action text,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; today date; next_status text; payload jsonb; response jsonb;
+begin
+ perform pg_advisory_xact_lock_shared(29139,100);
+ if not competition_v2_private.owner() or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Owner required'; end if;
+ if p_action is null or p_action not in ('pause','resume','archive','cancel') or p_reason is null or char_length(btrim(p_reason)) not between 3 and 500 then raise exception using errcode='22023',message='Invalid state change'; end if;
+ payload:=jsonb_build_object('action','transition','contest',p_contest,'transition',p_action,'reason',p_reason);
+ response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.approval_status<>'approved' then raise exception using errcode='22023',message='Contest not approved'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ today:=(now() at time zone r.timezone)::date;
+ next_status:=case
+ when p_action='pause' and c.run_status in ('active','upcoming') and today between r.starts_on and r.ends_on then 'paused'
+ when p_action='resume' and c.run_status='paused' and today<=r.ends_on then case when today<r.starts_on then 'upcoming' else 'active' end
+ when p_action='archive' and c.run_status='finalized' and c.result_version>0 then 'archived'
+ when p_action='cancel' and c.run_status in ('upcoming','active','paused','in_review') and c.result_version=0 then 'cancelled' end;
+ if next_status is null then raise exception using errcode='22023',message='Invalid transition'; end if;
+ update competition_v2_private.contests set run_status=next_status where id=p_contest;
+ response:=jsonb_build_object('run_status',next_status);
+ insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'transition',jsonb_build_object('input',payload,'result',response));
+ insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
+ return response;
+end $$;
+revoke all on function public.contest_v2_participation(uuid,uuid,uuid[],text,text),public.contest_v2_suspend(uuid,uuid,date,text[],boolean,text),public.contest_v2_transition(uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.contest_v2_participation(uuid,uuid,uuid[],text,text),public.contest_v2_suspend(uuid,uuid,date,text[],boolean,text),public.contest_v2_transition(uuid,uuid,text,text) to authenticated;

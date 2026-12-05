@@ -145,10 +145,13 @@ begin
  if auth.uid() is null or p_op is null or competition_v2_private.actor_role() is null then raise exception using errcode='42501',message='Operation account required'; end if;
  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||':'||p_op::text,29139));
  select * into c from competition_v2_private.contests where id=p_contest for update;
- if not found or c.approval_status<>'approved' then raise exception using errcode='42501',message='Recording unavailable'; end if;
+ if not found or c.approval_status<>'approved' or c.run_status='cancelled' then raise exception using errcode='42501',message='Recording unavailable'; end if;
  select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
  today:=(now() at time zone r.timezone)::date;
  if not competition_v2_private.can_record(p_contest,p_student,p_day,p_prayer,today,p_kind='override') then raise exception using errcode='42501',message='Recording scope denied'; end if;
+ if c.run_status='upcoming' and today>=r.starts_on then
+  update competition_v2_private.contests set run_status='active' where id=p_contest returning * into c;
+ end if;
  if p_day>today or p_day not between r.starts_on and r.ends_on or not(p_prayer=any(r.prayers))
  or not exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=p_student and p_day>=p.joined_on and (p.left_on is null or p_day<=p.left_on))
  or exists(select 1 from competition_v2_private.suspended_prayers s where s.contest_id=p_contest and s.day=p_day and s.prayer=p_prayer)

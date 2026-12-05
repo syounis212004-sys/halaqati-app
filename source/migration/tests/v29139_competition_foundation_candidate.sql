@@ -35,6 +35,7 @@ create table competition_v2_private.rules(
  tie_policy text not null check(tie_policy in ('shared_rank','streak_then_shared','rate_then_shared')),
  initial_grace_days int not null check(initial_grace_days between 0 and 365), edit_grace_days int not null check(edit_grace_days between 0 and 365),
  review_hours int not null check(review_hours between 1 and 8760), frozen_at timestamptz,
+ late_join_until date check(late_join_until between starts_on and ends_on),
  primary key(contest_id,version)
 );
 create table competition_v2_private.scopes(
@@ -117,7 +118,7 @@ $$;
 create function public.contest_v2_create(p_op_id uuid,p_meta jsonb,p_scope_kind text,p_scope_ids uuid[],p_student_ids uuid[],p_rules jsonb)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare actor text:=competition_v2_private.actor_role(); scopes uuid[]; students uuid[]; chosen uuid[];
-  d1 date; d2 date; zone text; prayers text[]; mosques text[]; policy text; nr int; nc int; winners int; tie text;
+  d1 date; d2 date; late_until date; zone text; prayers text[]; mosques text[]; policy text; nr int; nc int; winners int; tie text;
   initial_days int; edit_days int; review int; cid uuid; payload jsonb; response jsonb;
 begin
  perform pg_advisory_xact_lock_shared(29139,100);
@@ -144,7 +145,13 @@ begin
  response:=competition_v2_private.replay(p_op_id,payload); if response is not null then return response; end if;
  if jsonb_typeof(p_meta) is distinct from 'object' or jsonb_typeof(p_rules) is distinct from 'object'
  or jsonb_typeof(p_rules->'prayers') is distinct from 'array' then raise exception using errcode='22023',message='Invalid contest rules'; end if;
+ if exists(select 1 from jsonb_object_keys(p_rules) k(key) where k.key not in
+ ('starts_on','ends_on','timezone','prayers','approved_mosques','excuse_policy','min_rate','min_coverage','winners_count','tie_policy','initial_grace_days','edit_grace_days','review_hours','late_join_until')) then
+  raise exception using errcode='22023',message='Unsupported contest rule';
+ end if;
  d1:=(p_rules->>'starts_on')::date; d2:=(p_rules->>'ends_on')::date; zone:=p_rules->>'timezone';
+ late_until:=(p_rules->>'late_join_until')::date;
+ if late_until is not null and (d1 is null or d2 is null or late_until not between d1 and d2) then raise exception using errcode='22023',message='Invalid late join deadline'; end if;
  prayers:=array(select jsonb_array_elements_text(p_rules->'prayers'));
  if d1 is null or d2 is null or d2-d1 not between 0 and 364
  or zone is null or not exists(select 1 from pg_catalog.pg_timezone_names z where z.name=zone)
@@ -177,7 +184,7 @@ begin
  insert into competition_v2_private.contests(creator_key,creator_id,creator_role,name,title,conditions,reward)
  values(auth.uid(),auth.uid(),actor,btrim(p_meta->>'name'),btrim(p_meta->>'title'),btrim(p_meta->>'conditions'),btrim(p_meta->>'reward'))
  returning id into cid;
- insert into competition_v2_private.rules values(cid,1,d1,d2,zone,prayers,mosques,policy,nr,nc,winners,tie,initial_days,edit_days,review,null);
+ insert into competition_v2_private.rules values(cid,1,d1,d2,zone,prayers,mosques,policy,nr,nc,winners,tie,initial_days,edit_days,review,null,late_until);
  insert into competition_v2_private.scopes select cid,h.id,h.id,h.name from public.halaqas h where h.id=any(scopes);
  insert into competition_v2_private.participants select cid,s.id,s.id,s.full_name,d1 from public.students s where s.id=any(chosen);
  response:=jsonb_build_object('id',cid,'approval_status','pending');
@@ -227,7 +234,7 @@ end $$;
 create function public.contest_v2_list() returns jsonb
 language sql stable security definer set search_path='' as $$
  select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc,v.id),'[]'::jsonb) from (
-  select c.id,c.name,c.title,c.approval_status,c.run_status,c.created_at,r.starts_on,r.ends_on
+  select c.id,c.name,c.title,c.approval_status,case when c.run_status='upcoming' and (now() at time zone r.timezone)::date>=r.starts_on then 'active' else c.run_status end as run_status,c.created_at,r.starts_on,r.ends_on
   from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
   where competition_v2_private.actor_role() is not null and (select enabled from competition_v2_private.config where singleton) and
     (competition_v2_private.owner() or c.creator_id=auth.uid() or

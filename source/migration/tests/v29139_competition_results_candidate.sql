@@ -191,7 +191,7 @@ begin
  payload:=jsonb_build_object('action','reopen','contest',p_contest,'reason',p_reason);
  response:=competition_v2_private.replay(p_op,payload); if response is not null then return response; end if;
  select * into c from competition_v2_private.contests where id=p_contest for update;
- if not found or c.run_status<>'finalized' or c.result_version=0 then raise exception using errcode='22023',message='No finalized result to reopen'; end if;
+ if not found or c.run_status not in ('finalized','archived') or c.result_version=0 then raise exception using errcode='22023',message='No finalized result to reopen'; end if;
  response:=competition_v2_private.capture_review(p_contest,btrim(p_reason));
  insert into competition_v2_private.recording_audit(contest_id,actor_key,action,details) values(p_contest,auth.uid(),'reopen',jsonb_build_object('input',payload,'result',response));
  insert into competition_v2_private.receipts values(auth.uid(),p_op,payload,response);
