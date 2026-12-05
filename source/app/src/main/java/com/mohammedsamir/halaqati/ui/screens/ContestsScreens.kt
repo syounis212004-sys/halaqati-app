@@ -47,11 +47,26 @@ import org.json.JSONObject
  */
 @Composable
 fun ContestsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
-    when (profile.role) {
-        UserRole.OBSERVER -> DonorContestsScreen(UserRole.OBSERVER)
-        UserRole.ADMIN -> AdminContestsScreen()
-        UserRole.TEACHER, UserRole.SUPERVISOR -> StaffContestsScreen(profile.role)
-        else -> ReadOnlyContestsScreen()
+    var enabled by remember(profile.id) { mutableStateOf(false) }
+    var legacy by remember(profile.id) { mutableStateOf(false) }
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    LaunchedEffect(profile.id, syncEpoch) {
+        enabled = runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.contestV2Available() } }.getOrDefault(false)
+    }
+    if (enabled && !legacy) {
+        key(profile.id) { PrayerCompetitionsScreen(profile.role, onLegacy = { legacy = true }) }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            if (enabled) TextButton(onClick = { legacy = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مسابقات الصلاة") }
+            Box(Modifier.weight(1f)) {
+                when (profile.role) {
+                    UserRole.OBSERVER -> DonorContestsScreen(UserRole.OBSERVER)
+                    UserRole.ADMIN -> AdminContestsScreen()
+                    UserRole.TEACHER, UserRole.SUPERVISOR -> StaffContestsScreen(profile.role)
+                    else -> ReadOnlyContestsScreen()
+                }
+            }
+        }
     }
 }
 
