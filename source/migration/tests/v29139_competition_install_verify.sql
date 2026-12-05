@@ -18,3 +18,11 @@ end $$;
 reset role;
 select 'dormant production installer and legacy preservation passed' as result;
 -- The existing foundation tests check disabled first, then enable only the disposable fixture.
+
+-- Fixture only: the full suite exercises a simulated activation AFTER verifying the actual dormant grants.
+do $$ declare fn record; begin
+ if current_database()<>'competition_fixture' or current_setting('halaqati.synthetic_fixture',true) is distinct from 'yes' then raise exception 'Fixture only'; end if;
+ for fn in select p.oid::regprocedure as signature from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='public' and p.proname like 'contest_v2_%' and p.proname<>'contest_v2_capabilities'
+ loop execute format('grant execute on function %s to authenticated',fn.signature); end loop;
+end $$;
