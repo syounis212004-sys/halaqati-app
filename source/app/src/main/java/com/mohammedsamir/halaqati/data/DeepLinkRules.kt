@@ -5,7 +5,7 @@ import java.util.UUID
 
 /** Pure navigation parsing for notification/app links. Auth callbacks stay owned by AppViewModel. */
 object DeepLinkRules {
-    data class Destination(val route: String, val studentId: String? = null)
+    data class Destination(val route: String, val studentId: String? = null, val contestId: String? = null)
 
     private val directRoutes = setOf(
         "home",
@@ -30,6 +30,9 @@ object DeepLinkRules {
         val value = raw?.trim().orEmpty()
         if (value.isBlank()) return null
 
+        if (value.startsWith("contest:")) {
+            return validContestId(value.substringAfter("contest:"))?.let { Destination("contests", contestId = it) }
+        }
         if (value.startsWith("student:")) {
             val id = value.substringAfter("student:").substringBefore('?').substringBefore('#').trim()
             return validStudentId(id)?.let { Destination("profile", it) }
@@ -50,12 +53,20 @@ object DeepLinkRules {
             return validStudentId(id)?.let { Destination("profile", it) }
         }
         if (host == "profile") return Destination("profile")
+        if (host == "contests" && parts.isNotEmpty()) {
+            if (parts.size != 1 || uri.rawQuery != null || uri.rawFragment != null) return null
+            return validContestId(parts.single())?.let { Destination("contests", contestId = it) }
+        }
         if (host in directRoutes) return Destination(host)
 
         val pathRoute = parts.firstOrNull().orEmpty()
         if (pathRoute == "profile") return Destination("profile")
         return pathRoute.takeIf { it in directRoutes }?.let { Destination(it) }
     }
+
+    private fun validContestId(value: String): String? = runCatching {
+        UUID.fromString(value).toString().takeIf { it == value }
+    }.getOrNull()
 
     private fun validStudentId(value: String): String? = runCatching {
         UUID.fromString(value).toString()
