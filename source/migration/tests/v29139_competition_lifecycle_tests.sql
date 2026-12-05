@@ -606,3 +606,24 @@ do $$ begin
 end $$;
 reset role;
 select 'create abandonment fence and rejected draft copy passed' as result;
+
+
+-- Notification target cannot authorize a contest outside the current account.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.delta_contest')::uuid; x jsonb; begin
+ x:=public.contest_v2_get(c);
+ if x->>'id' is distinct from c::text then raise exception 'Owner direct target missing: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000007',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_get(current_setting('test.delta_contest')::uuid) is distinct from '{}'::jsonb then raise exception 'Foreign notification target leaked'; end if;
+end $$;
+reset role;
+do $$ begin
+ if exists(select 1 from public.notifications where source_key like 'contest_v2:%' and deep_link is distinct from 'contest:'||(data->>'contest_id')) then
+  raise exception 'Notification not linked to its contest'; end if;
+end $$;
+select 'scoped direct contest and precise notification link passed' as result;
