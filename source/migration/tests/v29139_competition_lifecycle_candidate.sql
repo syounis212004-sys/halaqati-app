@@ -422,3 +422,135 @@ begin
 end $$;
 revoke all on function public.contest_v2_manage(uuid),public.contest_v2_correction_receipts(uuid[]) from public,anon,authenticated;
 grant execute on function public.contest_v2_manage(uuid),public.contest_v2_correction_receipts(uuid[]) to authenticated;
+
+
+-- RC24 is still the only certificate engine. This link binds an official document to a frozen result.
+create table competition_v2_private.certificate_links(
+ contest_id uuid not null, result_version int not null, student_key uuid not null,
+ kind text not null check(kind in ('rank','achievement')), certificate_id uuid not null unique references public.certificates(id),
+ primary key(contest_id,result_version,student_key,kind),
+ foreign key(contest_id,result_version,student_key) references competition_v2_private.results(contest_id,version,student_key)
+);
+alter table competition_v2_private.certificate_links enable row level security;
+revoke all on competition_v2_private.certificate_links from public,anon,authenticated;
+
+create function competition_v2_private.certificate_payload(p_id uuid) returns jsonb
+language sql stable set search_path='' as $$
+ select jsonb_build_object('available',true,'record',to_jsonb(c),'revision',to_jsonb(r))
+ from public.certificates c join public.certificate_revisions r on r.id=c.current_revision_id and r.certificate_id=c.id
+ where c.id=p_id and c.status='issued'
+$$;
+
+create function public.contest_v2_issue_certificate(p_contest uuid,p_student uuid,p_version int,p_kind text default 'rank') returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; res competition_v2_private.results%rowtype; p competition_v2_private.participants%rowtype;
+ cid uuid; h_id uuid; h_name text; center_name text; cert_title text; series text; details text; snap jsonb; issue_day date;
+begin
+ perform pg_advisory_xact_lock_shared(29139,100);
+ if not competition_v2_private.owner() or not(select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Certificate issuance denied'; end if;
+ if p_kind is null or p_kind not in ('rank','achievement') then raise exception using errcode='22023',message='Invalid certificate kind'; end if;
+ select * into c from competition_v2_private.contests where id=p_contest for update;
+ if not found or c.run_status not in ('finalized','archived') or p_version is distinct from c.result_version or p_version<=0 then raise exception using errcode='22023',message='Latest published result required'; end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ select * into res from competition_v2_private.results where contest_id=p_contest and version=p_version and student_key=p_student;
+ if not found or (p_kind='rank' and not res.winner) or (p_kind='achievement' and not(r.achievement_certificates and res.eligible and res.points>0)) then raise exception using errcode='42501',message='Student does not qualify for this certificate'; end if;
+ select certificate_id into cid from competition_v2_private.certificate_links where contest_id=p_contest and result_version=p_version and student_key=p_student and kind=p_kind;
+ if cid is not null then
+  snap:=competition_v2_private.certificate_payload(cid);
+  if snap is null then raise exception using errcode='55000',message='Existing certificate requires archive review'; end if;
+  return snap;
+ end if;
+ select * into strict p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
+ -- Do not bypass the RC12.1 primary-circle guard. Historical secondary scopes need a separately verified adapter.
+ select s.halaqa_id,h.name,coalesce(ce.name,h.name) into h_id,h_name,center_name from public.students s
+ join public.halaqas h on h.id=s.halaqa_id left join public.centers ce on ce.id=h.center_id
+ join competition_v2_private.scopes sc on sc.contest_id=p_contest and sc.halaqa_id=h.id where s.id=p.student_id;
+ if not found then raise exception using errcode='55000',message='Historical or secondary scope requires certificate review'; end if;
+ issue_day:=(now() at time zone r.timezone)::date;
+ cert_title:=case when p_kind='rank' then 'شهادة تميز في مسابقة' else 'شهادة إنجاز في مسابقة' end;
+ series:=case when p_kind='rank' then 'rank' else 'general' end;
+ details:=c.name||' — '||r.starts_on||' إلى '||r.ends_on||' — '||res.points||' من '||res.counted
+  ||case when p_kind='rank' then ' — المركز '||res.rank else '' end;
+ snap:=jsonb_build_object('schema','halaqati_certificate_render_v2','student_id',p.student_id,'student_name',res.name_snapshot,
+  'center_name',center_name,'halaqa_name',h_name,'certificate_type','achievement','series_key',series,'title',cert_title,
+  'intro','تتشرف إدارة حلقاتي بمنح هذه الشهادة للطالب','achievement',details,'dua','بارك الله في علمه وعمله.',
+  'issue_date',issue_day,'official_number','','teacher_name','','supervisor_name','','style','{}'::jsonb,
+  'asset_refs',jsonb_build_object('policy','local_only'),'renderer_version','rc24',
+  'source',jsonb_build_object('contest_id',p_contest,'result_version',p_version,'kind',p_kind,'starts_on',r.starts_on,'ends_on',r.ends_on,'points',res.points,'counted',res.counted,'rank',case when p_kind='rank' then res.rank end));
+ cid:=gen_random_uuid();
+ insert into public.certificates(id,student_id,halaqa_id,certificate_type,title,issue_date,status,series_key,snapshot,created_by)
+ values(cid,p.student_id,h_id,'achievement',cert_title,issue_day,'draft',series,'{}',auth.uid());
+ insert into competition_v2_private.certificate_links values(p_contest,p_version,p_student,p_kind,cid);
+ perform public.rc24_issue_certificate(cid,series,issue_day,snap);
+ snap:=competition_v2_private.certificate_payload(cid);
+ if snap is null then raise exception using errcode='55000',message='RC24 did not issue a certificate'; end if;
+ return snap;
+end $$;
+
+create function public.contest_v2_certificate(p_contest uuid,p_student uuid,p_kind text default 'rank') returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; p competition_v2_private.participants%rowtype; role_name text:=competition_v2_private.actor_role(); cid uuid;
+begin
+ if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return '{"available":false}'; end if;
+ select * into c from competition_v2_private.contests where id=p_contest and result_version>0;
+ if not found then return '{"available":false}'; end if;
+ select * into p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
+ if not found or not(
+  competition_v2_private.owner()
+  or (role_name in ('admin','teacher','supervisor') and p.student_id is not null and exists(select 1 from competition_v2_private.scopes s where s.contest_id=p_contest and competition_v2_private.scope_allowed(s.halaqa_id) and competition_v2_private.student_in_scope(p.student_id,s.halaqa_id)))
+  or (role_name in ('guardian','student') and exists(select 1 from public.students s where s.id=p.student_id and (s.user_id=auth.uid() or exists(select 1 from public.student_guardians g where g.student_id=s.id and g.guardian_id=auth.uid()))))
+ ) then return '{"available":false}'; end if;
+ -- A rank document reveals rank even if the list hides it.
+ if p_kind='rank' and role_name in ('guardian','student') and not exists(select 1 from competition_v2_private.rules r where r.contest_id=p_contest and r.version=1 and r.show_rank_to_guardian) then return '{"available":false,"reason":"rank_hidden"}'; end if;
+ select certificate_id into cid from competition_v2_private.certificate_links where contest_id=p_contest and result_version=c.result_version and student_key=p_student and kind=p_kind;
+ return coalesce(competition_v2_private.certificate_payload(cid),'{"available":false}'::jsonb);
+end $$;
+
+-- Only generic event notices; no names, prayer facts, scores or rank on a lock screen.
+create function competition_v2_private.publish_notice(p_contest uuid,p_event text,p_key text) returns int
+language plpgsql set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; n int;
+begin
+ if p_event not in ('approved','results','summary','request') or p_key is null or char_length(p_key)>40 then raise exception using errcode='22023',message='Invalid competition event'; end if;
+ if not(select enabled from competition_v2_private.config where singleton) then return 0; end if;
+ select * into c from competition_v2_private.contests where id=p_contest;
+ if not found or (p_event='request' and c.approval_status<>'pending') or (p_event<>'request' and c.approval_status<>'approved')
+ or (p_event='results' and (c.result_version<=0 or p_key<>c.result_version::text)) then return 0; end if;
+ with staff as (
+  select ht.teacher_id uid from competition_v2_private.scopes sc join public.halaqa_teachers ht on ht.halaqa_id=sc.halaqa_id where sc.contest_id=p_contest and sc.halaqa_id in(select competition_v2_private.live_halaqas())
+  union select hs.supervisor_id from competition_v2_private.scopes sc join public.halaqa_supervisors hs on hs.halaqa_id=sc.halaqa_id where sc.contest_id=p_contest and sc.halaqa_id in(select competition_v2_private.live_halaqas())
+  union select h.supervisor_id from competition_v2_private.scopes sc join public.halaqas h on h.id=sc.halaqa_id where sc.contest_id=p_contest and h.id in(select competition_v2_private.live_halaqas())
+ ), family as (
+  select s.user_id uid from competition_v2_private.participants p join public.students s on s.id=p.student_id where p.contest_id=p_contest
+  union select g.guardian_id from competition_v2_private.participants p join public.student_guardians g on g.student_id=p.student_id where p.contest_id=p_contest
+ ), recipients as (
+  select p.id uid from public.profiles p where p_event='request' and p.role::text='admin' and p.is_platform_owner
+  union select uid from staff where p_event<>'request'
+  union select uid from family where p_event<>'request'
+  union select c.creator_id where p_event in ('approved','results')
+ )
+ insert into public.notifications(recipient_id,sender_id,kind,title,body,source_key,deep_link,data)
+ select p.id,null,'system','تحديث في المسابقات',
+ case p_event when 'request' then 'يوجد طلب مسابقة بانتظار الاعتماد.' when 'approved' then 'تم اعتماد مسابقة. افتح التطبيق للاطلاع.'
+ when 'results' then 'تتوفر نتائج معتمدة. افتح التطبيق للاطلاع.' else 'يتوفر ملخص للمسابقة. افتح التطبيق للاطلاع.' end,
+ 'contest_v2:'||p_contest||':'||p_event||':'||p_key,'contests',jsonb_build_object('contest_id',p_contest,'event',p_event)
+ from recipients u join public.profiles p on p.id=u.uid where p.active and not p.frozen and p.approval_status='approved'
+ on conflict(recipient_id,source_key) do nothing;
+ get diagnostics n=row_count;
+ return n;
+end $$;
+
+create function competition_v2_private.contest_notice_trigger() returns trigger
+language plpgsql set search_path='' as $$
+begin
+ if tg_op='INSERT' then perform competition_v2_private.publish_notice(new.id,'request','1');
+ else
+  if old.approval_status is distinct from new.approval_status and new.approval_status='approved' then perform competition_v2_private.publish_notice(new.id,'approved','1'); end if;
+  if new.result_version>old.result_version and new.run_status='finalized' then perform competition_v2_private.publish_notice(new.id,'results',new.result_version::text); end if;
+ end if;
+ return new;
+end $$;
+create trigger contest_v2_notice after insert or update of approval_status,result_version on competition_v2_private.contests for each row execute function competition_v2_private.contest_notice_trigger();
+revoke all on all functions in schema competition_v2_private from public,anon,authenticated;
+revoke all on function public.contest_v2_issue_certificate(uuid,uuid,int,text),public.contest_v2_certificate(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.contest_v2_issue_certificate(uuid,uuid,int,text),public.contest_v2_certificate(uuid,uuid,text) to authenticated;
