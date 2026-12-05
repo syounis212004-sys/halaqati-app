@@ -33,7 +33,8 @@ BEGIN
  OR jsonb_array_length(r->'upserts')<>199 THEN RAISE EXCEPTION 'B2 cap-1 failed'; END IF;
  r:=rc_internal.b2_mobile_delta_v3('halaqas_summary','stale-invalid-token',NULL,NULL);
  IF r->>'status' IS DISTINCT FROM 'restart_snapshot' OR r->>'commit_allowed' IS DISTINCT FROM 'false'
- OR r->>'preserve_cache' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'B2 stale cursor failed'; END IF;
+ OR r->>'preserve_cache' IS DISTINCT FROM 'true' OR r->>'cached_read_allowed' IS DISTINCT FROM 'false'
+ OR r->>'preserve_outbox' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'B2 stale cursor failed'; END IF;
 END $test$;
 RESET ROLE;
 INSERT INTO public.halaqas(name) VALUES ('B2 fixture ceiling');
@@ -53,7 +54,8 @@ DECLARE r jsonb;
 BEGIN
  r:=rc_internal.b2_mobile_delta_v3('halaqas_summary',NULL,NULL,NULL);
  IF r->>'status' IS DISTINCT FROM 'overflow' OR r->>'commit_allowed' IS DISTINCT FROM 'false'
-    OR r->>'preserve_cache' IS DISTINCT FROM 'true' OR r->'cursor' IS DISTINCT FROM 'null'::jsonb
+    OR r->>'preserve_cache' IS DISTINCT FROM 'true' OR r->>'cached_read_allowed' IS DISTINCT FROM 'false'
+    OR r->>'preserve_outbox' IS DISTINCT FROM 'true' OR r->'cursor' IS DISTINCT FROM 'null'::jsonb
     OR jsonb_array_length(r->'upserts')<>0 THEN RAISE EXCEPTION 'B2 cap+1 failed'; END IF;
 END $test$;
 RESET ROLE;
