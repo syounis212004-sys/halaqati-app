@@ -391,3 +391,33 @@ do $$ declare x jsonb; begin
 end $$;
 reset role;
 select 'management scope picker and correction privacy passed' as result;
+
+-- Management remains owner-only, including recorder identities and student selections.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare x jsonb; begin
+ x:=public.contest_v2_manage(current_setting('test.lifecycle')::uuid);
+ if x->>'available' is distinct from 'true' or jsonb_array_length(x->'scopes')<>1
+ or not exists(select 1 from jsonb_array_elements(x->'participants') p where p->>'id'='40000000-0000-0000-0000-000000000006' and p->>'left_on' is not null)
+ then raise exception 'Management projection incomplete: %',x; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000002',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_manage(current_setting('test.lifecycle')::uuid)->>'available' is distinct from 'false' then raise exception 'Local admin has global management'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000004',false);
+set role authenticated;
+do $$ begin
+ if not exists(select 1 from jsonb_array_elements(public.contest_v2_correction_receipts(array[current_setting('test.correction')::uuid])) r where r->>'state'='approved') then raise exception 'Requester cannot settle approved correction'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ begin
+ if jsonb_array_length(public.contest_v2_correction_receipts(array[current_setting('test.correction')::uuid]))<>0 then raise exception 'Foreign correction receipt leaked'; end if;
+end $$;
+reset role;
+select 'management and correction receipt isolation passed' as result;
