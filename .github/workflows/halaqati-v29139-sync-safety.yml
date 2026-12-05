@@ -1,0 +1,43 @@
+name: Halaqati 2.91.39 reference sync safety
+on:
+  push:
+    branches: [feature/competitions-engine-v29139]
+    paths:
+      - '.github/workflows/halaqati-v29139-sync-safety.yml'
+      - 'source/migration/tests/v29139_delta_concurrency.sql'
+      - 'source/migration/tests/v29135_scoped_delta.sql'
+      - 'source/migration/tests/v29134_mobile_delta.sql'
+      - 'source/migration/manual/v29135_scoped_delta.sql'
+      - 'source/migration/manual/v29134_mobile_delta.sql'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delta-concurrency:
+    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run reference protocol and concurrency tests in disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=delta-fixture
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=scoped_delta_fixture postgres:17.12
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d scoped_delta_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d scoped_delta_fixture
+          mkdir -p "$RUNNER_TEMP/delta-fixture/tests" "$RUNNER_TEMP/delta-fixture/manual"
+          cp source/migration/tests/{v29134_mobile_delta,v29135_scoped_delta,v29139_delta_concurrency}.sql "$RUNNER_TEMP/delta-fixture/tests/"
+          cp source/migration/manual/{v29134_mobile_delta,v29135_scoped_delta}.sql "$RUNNER_TEMP/delta-fixture/manual/"
+          docker cp "$RUNNER_TEMP/delta-fixture" "$name:/fixture"
+          docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29135_scoped_delta.sql
+          docker exec "$name" psql -X -U postgres -d scoped_delta_fixture -v ON_ERROR_STOP=1 -f /fixture/tests/v29139_delta_concurrency.sql
