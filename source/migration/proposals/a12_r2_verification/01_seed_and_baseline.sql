@@ -46,7 +46,7 @@ INSERT INTO public.smart_plan_month_archives(id,student_id,halaqa_id,period_mont
  (md5('archive-B')::uuid,md5('sB')::uuid,md5('halaqa-B')::uuid,'2026-11-01','hifz','Synthetic archive');
 INSERT INTO public.recitation_entries(id,session_id,student_id,activity_type,created_by,phase_id,plan_id,start_page,end_page,pages_count)
  VALUES (md5('rec-A')::uuid,md5('session-A')::uuid,md5('sA')::uuid,'new_hifz',md5('teacher-A')::uuid,md5('phase-A')::uuid,md5('plan-A')::uuid,10,11,1),
- (md5('rec-B')::uuid,md5('session-B')::uuid,md5('sB')::uuid,'new_hifz',md5('teacher-B')::uuid,md5('phase-B')::uuid,10,11,1);
+ (md5('rec-B')::uuid,md5('session-B')::uuid,md5('sB')::uuid,'new_hifz',md5('teacher-B')::uuid,md5('phase-B')::uuid,md5('plan-B')::uuid,10,11,1);
 INSERT INTO public.attendance_records(id,session_id,student_id,recorded_by) VALUES
  (md5('attendance-A')::uuid,md5('session-A')::uuid,md5('sA')::uuid,md5('teacher-A')::uuid),
  (md5('attendance-B')::uuid,md5('session-B')::uuid,md5('sB')::uuid,md5('teacher-B')::uuid);
