@@ -17,6 +17,11 @@ import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.theme.cardHairline
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -169,6 +174,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     val staff = role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)
     var viewTab by remember { mutableIntStateOf(if (role == UserRole.OBSERVER) 0 else 1) }
     var overview by remember { mutableStateOf<JSONObject?>(null) }
+    var overviewOffset by remember { mutableIntStateOf(0) }
     var overviewLoading by remember { mutableStateOf(false) }
     var overviewError by remember { mutableStateOf<String?>(null) }
     var day by remember { mutableStateOf(today.coerceIn(start, end)) }
@@ -197,14 +203,14 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         return
     }
     BackHandler(enabled = editing == null && progress == null && action == null && !bulkDialog, onBack = onBack)
-    LaunchedEffect(day, tick, syncEpoch) {
+    LaunchedEffect(day, tick, syncEpoch, viewTab) {
         selectedCells = emptySet()
         bulkMode = false
         loading = true
         message = null
         rows = emptyList()
         results = emptyList()
-        if (state in setOf("active", "upcoming", "paused", "in_review", "finalized", "archived")) {
+        if (state in setOf("active", "upcoming", "paused", "in_review", "finalized", "archived") && (viewTab != 0 || finalized)) {
             runCatchingCancellable { withContext(Dispatchers.IO) {
                 check(repo.contestV2Available()) { "ميزة المسابقات غير متاحة" }
                 if (finalized) repo.contestV2Results(id) else repo.contestV2Daily(id, day.toString())
@@ -219,13 +225,13 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 .onSuccess { rows = it }
         }
     }
-    LaunchedEffect(viewTab, tick, syncEpoch) {
+    LaunchedEffect(viewTab, tick, syncEpoch, overviewOffset, epoch) {
         if (!live || viewTab != 0) return@LaunchedEffect
         overviewLoading = true
         overview = null
         overviewError = null
-        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Overview(id) } }
-            .onSuccess { overview = it }.onFailure { overviewError = "تعذر تحميل النظرة العامة؛ تحتاج اتصالًا وصلاحية." }
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Overview(id, overviewOffset) } }
+            .onSuccess { overview = it }.onFailure { overviewError = "تعذر تحميل النظرة العامة؛ تحقق من الاتصال والصلاحية." }
         overviewLoading = false
     }
     fun cellKey(row: JSONObject) = row.getString("student_id") + ":" + row.getString("prayer")
@@ -326,8 +332,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     item {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                Text(if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى "+data.optString("through"),style=MaterialTheme.typography.titleMedium)
-                                Text("المشاركون: "+data.optInt("participant_count"))
+                                Text(if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى "+data.optString("through"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics{heading()})
+                                if(data.optBoolean("offline_snapshot")) StateNotice("نسخة محفوظة من آخر اتصال، لا تشمل التغييرات الجديدة.","warning")
+                                Text("المشاركون: "+data.optInt("participant_count"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                                 if(data.optString("mode")=="live") {
                                     Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}")
                                     val enrolled=data.optLong("enrolled")
@@ -339,27 +346,38 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                     Text("غير مرصود: "+data.optLong("unrecorded"))
                                     Text("الترتيب مرحلي ولا يعني اعتماد التكريم.",style=MaterialTheme.typography.labelMedium)
                                     if(data.optString("scope")=="visible")Text("المراكز ضمن نطاقك المرئي فقط.",style=MaterialTheme.typography.labelMedium)
-                                    if(data.optInt("participant_count")>200)Text("عرض أول 200 مشارك حسب الترتيب.",style=MaterialTheme.typography.labelMedium)
+                                    if(data.optInt("participant_count")>100)Text("صفحات الترتيب المرحلي تتحدث عند كل طلب.",style=MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
                     }
                     val arr=data.optJSONArray("rows")
                     val scores=if(arr==null)emptyList() else (0 until arr.length()).map{arr.getJSONObject(it)}
+                    if(scores.isNotEmpty()) item { Text("ترتيب المشاركين",style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics{heading()}) }
                     items(scores,key={it.getString("student_key")}){ score ->
-                        Card(Modifier.fillMaxWidth()){
+                        Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),border=cardHairline(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
                             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                     Text(score.optString("name_snapshot"),modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold)
-                                    if(!score.isNull("rank"))Text("المركز "+score.optInt("rank"),color=MaterialTheme.colorScheme.primary)
+                                    if(!score.isNull("rank")) Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.secondaryContainer,contentColor=MaterialTheme.colorScheme.onSecondaryContainer){Text("المركز "+score.optInt("rank"),modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),style=MaterialTheme.typography.labelLarge)}
                                 }
                                 Text("${score.optInt("points")} / ${score.optInt("counted")} نقطة")
                                 Text(if(score.optBoolean("ready"))"مستوفٍ مرحليًا" else if(score.optInt("unrecorded")>0)"رصد غير مكتمل" else "لا يستوفي الشروط حاليًا",style=MaterialTheme.typography.labelMedium)
-                                TextButton(onClick={openProgress(score.getString("student_key"),score.optString("name_snapshot"))}){Text("تقويم الطالب")}
+                                TextButton(onClick={openProgress(score.getString("student_key"),score.optString("name_snapshot"))},modifier=Modifier.heightIn(min=48.dp)){Text("تقويم الطالب")}
                             }
                         }
                     }
-                }else if(!overviewLoading && overviewError==null) item { Text("لا تتوفر إحصائيات ضمن صلاحيات هذا الحساب.") }
+                    if(data.optString("mode")=="live" && (overviewOffset>0 || !data.isNull("next_offset"))) item {
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                            TextButton(onClick={overviewOffset=(overviewOffset-100).coerceAtLeast(0)},enabled=overviewOffset>0&&!overviewLoading,modifier=Modifier.heightIn(min=48.dp)){Text("السابقة")}
+                            Text("صفحة ${overviewOffset/100+1}",style=MaterialTheme.typography.labelMedium)
+                            TextButton(onClick={overviewOffset=data.getInt("next_offset")},enabled=!data.isNull("next_offset")&&!overviewLoading,modifier=Modifier.heightIn(min=48.dp)){Text("التالية")}
+                        }
+                    }
+                }else if(!overviewLoading && overviewError==null) item {
+                    Text(if(overview?.optBoolean("offline_snapshot")==true)"لا توجد نسخة محفوظة لهذه الصفحة؛ اتصل بالإنترنت." else "لا تتوفر إحصائيات ضمن صلاحيات هذا الحساب.")
+                    if(overviewOffset>0)TextButton(onClick={overviewOffset=0}){Text("العودة إلى أول صفحة")}
+                }
             } else if (finalized) {
                 items(results.filter { it.optString("name_snapshot").contains(search, true) }, key = { it.getString("student_key") }) { result ->
                     Card(Modifier.fillMaxWidth()) {
