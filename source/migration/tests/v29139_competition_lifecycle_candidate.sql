@@ -385,3 +385,40 @@ begin
 end $$;
 revoke all on function public.contest_v2_setup(text,uuid[]),public.contest_v2_corrections(uuid,uuid,int) from public,anon,authenticated;
 grant execute on function public.contest_v2_setup(text,uuid[]),public.contest_v2_corrections(uuid,uuid,int) to authenticated;
+
+
+create function public.contest_v2_manage(p_contest uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c competition_v2_private.contests%rowtype; r competition_v2_private.rules%rowtype; ids uuid[]; available jsonb; participants jsonb; scopes jsonb; recorders jsonb; staff jsonb;
+begin
+ if not competition_v2_private.owner() or not(select enabled from competition_v2_private.config where singleton) then return jsonb_build_object('available',false); end if;
+ select * into c from competition_v2_private.contests where id=p_contest;
+ if not found then return jsonb_build_object('available',false); end if;
+ select * into strict r from competition_v2_private.rules where contest_id=p_contest and version=1;
+ select coalesce(array_agg(s.halaqa_id) filter(where s.halaqa_id in(select competition_v2_private.live_halaqas())),'{}'),
+  coalesce(jsonb_agg(jsonb_build_object('id',s.halaqa_id,'name',s.name_snapshot) order by s.name_snapshot),'[]')
+ into ids,scopes from competition_v2_private.scopes s where s.contest_id=p_contest;
+ select coalesce(jsonb_agg(jsonb_build_object('id',p.student_key,'name',p.name_snapshot,'joined_on',p.joined_on,'left_on',p.left_on,'live',p.student_id is not null) order by p.name_snapshot,p.student_key),'[]')
+ into participants from competition_v2_private.participants p where p.contest_id=p_contest;
+ select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'name',s.full_name) order by s.full_name,s.id),'[]') into available
+ from public.students s where s.id in(select competition_v2_private.eligible_students(ids))
+ and not exists(select 1 from competition_v2_private.participants p where p.contest_id=p_contest and p.student_key=s.id);
+ select coalesce(jsonb_agg(jsonb_build_object('actor_id',a.actor_key,'name',coalesce(p.full_name,'حساب محذوف'),'halaqa_id',a.halaqa_key,'prayers',a.prayers,'from',a.valid_from,'until',a.valid_until,'active',a.active) order by p.full_name,a.actor_key,a.halaqa_key),'[]')
+ into recorders from competition_v2_private.recorders a left join public.profiles p on p.id=a.actor_id where a.contest_id=p_contest;
+ select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.full_name) order by p.full_name,p.id),'[]') into staff
+ from public.profiles p where p.active and not p.frozen and p.approval_status='approved' and p.role::text in ('teacher','supervisor','admin');
+ return jsonb_build_object('available',true,'scopes',scopes,'participants',participants,'eligible',available,'recorders',recorders,'staff',staff,
+  'starts_on',r.starts_on,'ends_on',r.ends_on,'prayers',r.prayers,'late_join_until',r.late_join_until,'run_status',c.run_status,'server_day',(now() at time zone r.timezone)::date);
+end $$;
+
+-- A requester may resolve their own durable receipt without redisclosing student data.
+create function public.contest_v2_correction_receipts(p_ids uuid[]) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if coalesce(cardinality(p_ids),0) not between 1 and 100 then raise exception using errcode='22023',message='Invalid receipt page size'; end if;
+ if competition_v2_private.actor_role() is null or not(select enabled from competition_v2_private.config where singleton) then return '[]'::jsonb; end if;
+ return coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'state',q.state) order by q.id)
+ from competition_v2_private.corrections q where q.id=any(p_ids) and q.requester_key=auth.uid()),'[]'::jsonb);
+end $$;
+revoke all on function public.contest_v2_manage(uuid),public.contest_v2_correction_receipts(uuid[]) from public,anon,authenticated;
+grant execute on function public.contest_v2_manage(uuid),public.contest_v2_correction_receipts(uuid[]) to authenticated;
