@@ -84,7 +84,7 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
         busy = false
     }
     selection?.let { contest ->
-        key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null }) }
+        key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null; tick++ }) }
         return
     }
     val shown = contests.filter { c ->
@@ -126,8 +126,8 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     val id = contest.getString("id")
     val start = LocalDate.parse(contest.getString("starts_on"))
     val end = LocalDate.parse(contest.getString("ends_on"))
-    val today = LocalDate.now(ZoneId.of("Asia/Gaza"))
-    val state = contest.optString("run_status")
+    val today = runCatching { LocalDate.parse(contest.getString("server_day")) }.getOrElse { LocalDate.now(ZoneId.of("Asia/Gaza")) }
+    val state = contest.optString("run_status").takeUnless { it.isBlank() || it == "null" } ?: contest.optString("approval_status")
     val finalized = state in setOf("finalized", "archived")
     var day by remember { mutableStateOf(today.coerceIn(start, end)) }
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -138,11 +138,13 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var saving by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var action by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var actionBusy by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    BackHandler(enabled = editing == null && progress == null, onBack = onBack)
+    BackHandler(enabled = editing == null && progress == null && action == null, onBack = onBack)
     LaunchedEffect(day, tick, syncEpoch) {
         loading = true
         message = null
@@ -174,6 +176,36 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         AppTopBar(title = contest.optString("name"), onRefresh = { tick++ })
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("العودة إلى المسابقات") }
         Text(competitionState(state), modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary)
+        val actions = buildList<Pair<String, String>> {
+            if (contest.optBoolean("can_manage")) {
+                when (state) {
+                    "pending" -> { add("approve" to "اعتماد المسابقة"); add("reject" to "رفض الطلب") }
+                    "active", "upcoming" -> {
+                        if (today in start..end) add("pause" to "إيقاف مؤقت")
+                        if (today > end) add("begin_review" to "بدء مراجعة النتائج")
+                        add("cancel" to "إلغاء المسابقة")
+                    }
+                    "paused" -> {
+                        if (today <= end) add("resume" to "استئناف")
+                        else add("begin_review" to "بدء المراجعة")
+                        add("cancel" to "إلغاء المسابقة")
+                    }
+                    "in_review" -> { add("begin_review" to "تحديث نسخة المراجعة"); add("finalize" to "اعتماد النتائج") }
+                    "finalized" -> { add("archive" to "أرشفة"); add("reopen" to "إعادة فتح النتائج") }
+                    "archived" -> add("reopen" to "إعادة فتح النتائج")
+                }
+            }
+            if (state == "in_review" && contest.optBoolean("can_signoff")) add("signoff" to "تأكيد اكتمال الرصد")
+        }
+        if (actions.isNotEmpty()) {
+            var expanded by remember { mutableStateOf(false) }
+            Box(Modifier.padding(horizontal = 12.dp)) {
+                OutlinedButton(onClick = { expanded = true }) { Text("إجراءات المسابقة") }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    actions.forEach { item -> DropdownMenuItem(text = { Text(item.second) }, onClick = { expanded = false; action = item }) }
+                }
+            }
+        }
         if (!finalized && state in setOf("active", "upcoming", "paused", "in_review")) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { day = day.minusDays(1) }, enabled = day > start) { Text("السابق") }
@@ -240,12 +272,37 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                         kind, status, mosque, row.getInt(if (kind == "fact") "fact_revision" else "override_revision"))
                 } }.onSuccess {
                     editing = null
-                    rows = withContext(Dispatchers.IO) { repo.contestV2Daily(id, day.toString(), refresh = false) }
                     AppGraph.connectivity.requestImmediateSync()
                 }.onFailure { message = it.message ?: "تعذر حفظ الرصد محليًا" }
                 saving = false
             }
         }
+    }
+    action?.let { (wire, label) ->
+        val op = remember(wire) { java.util.UUID.randomUUID().toString() }
+        var reason by remember(wire) { mutableStateOf("") }
+        val needsReason = wire !in setOf("approve", "signoff", "finalize")
+        AlertDialog(
+            onDismissRequest = { if (!actionBusy) action = null },
+            title = { Text(label) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (wire == "signoff") "أؤكد أنني أكملت إرسال سجلات الرصد الخاصة بي."
+                    else if (wire == "finalize") "ستُثبّت نسخة النتائج الحالية بعد تحقق الخادم من جميع شروط الاعتماد."
+                    else "هل تريد تنفيذ هذا الإجراء؟")
+                if (needsReason) OutlinedTextField(reason, { reason = it }, label = { Text("السبب") }, enabled = !actionBusy)
+            } },
+            confirmButton = { TextButton(enabled = !actionBusy && (!needsReason || reason.trim().length in 3..500), onClick = {
+                actionBusy = true
+                scope.launch {
+                    runCatchingCancellable { withContext(Dispatchers.IO) {
+                        repo.contestV2Action(id, op, wire, reason, contest.optInt("review_version"))
+                    } }.onSuccess { action = null; onBack() }
+                        .onFailure { message = it.message ?: "تعذر تنفيذ القرار" }
+                    actionBusy = false
+                }
+            }) { Text(if (actionBusy) "جارٍ التحقق…" else "تأكيد") } },
+            dismissButton = { TextButton(onClick = { action = null }, enabled = !actionBusy) { Text("إلغاء") } }
+        )
     }
     progress?.let { (name, data) ->
         val score = data.optJSONObject("score") ?: JSONObject()
@@ -271,7 +328,8 @@ private fun PrayerRecordingDialog(row: JSONObject, saving: Boolean, onDismiss: (
     onSave: (String, String, String?) -> Unit) {
     var status by remember { mutableStateOf("") }
     var mosque by remember { mutableStateOf("") }
-    val options = listOf("in_mosque", "outside_mosque", "not_prayed", "excused", "condition_unmet", "none")
+    val options = listOf("in_mosque", "outside_mosque", "not_prayed") +
+        if (row.optBoolean("can_override")) listOf("excused", "condition_unmet", "none") else emptyList()
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("${row.optString("name")} — ${prayerName(row.optString("prayer"))}") },
         text = {
