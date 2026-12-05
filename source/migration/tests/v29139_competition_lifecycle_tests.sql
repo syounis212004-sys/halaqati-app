@@ -708,3 +708,52 @@ end $$;
 reset role;
 update public.profiles set role='teacher' where id='00000000-0000-0000-0000-000000000004';
 select 'delegation role-change revocation passed' as result;
+
+
+-- Review regression: a better rank must precede a smaller UUID across page boundaries.
+begin;
+insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
+select current_setting('test.result_c')::uuid,s.id,s.id,s.full_name,current_setting('test.result_day')::date
+from public.students s where s.id in ('40000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000003')
+on conflict do nothing;
+insert into competition_v2_private.results(contest_id,version,student_key,name_snapshot,points,counted,effective,recorded,eligible,streak,rank,winner)
+values
+(current_setting('test.result_c')::uuid,2,'40000000-0000-0000-0000-000000000001','Second place',0,2,2,2,true,0,2,false),
+(current_setting('test.result_c')::uuid,2,'40000000-0000-0000-0000-000000000003','Unqualified',0,2,2,2,false,0,null,false);
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set local role authenticated;
+do $$ declare c uuid:=current_setting('test.result_c')::uuid; a jsonb; b jsonb; z jsonb; begin
+ a:=public.contest_v2_results(c,null,1);
+ if a#>>'{rows,0,rank}' is distinct from '1' then raise exception 'Rank pagination returned wrong first place: %',a; end if;
+ b:=public.contest_v2_results(c,(a->>'next_after')::uuid,1);
+ if b#>>'{rows,0,rank}' is distinct from '2' then raise exception 'Rank pagination skipped second place: %',b; end if;
+ z:=public.contest_v2_results(c,(b->>'next_after')::uuid,1);
+ if jsonb_array_length(z->'rows')<>1 or z#>>'{rows,0,rank}' is not null or z->>'next_after' is not null then raise exception 'Null-rank pagination invalid: %',z; end if;
+end $$;
+rollback;
+select 'global final rank keyset pages passed' as result;
+
+-- Count historical participants too; the delta protocol caps the entire participant identity set.
+begin;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set local role authenticated;
+do $$ declare c uuid; d date:=(now() at time zone 'Asia/Gaza')::date; begin
+ c:=(public.contest_v2_create(gen_random_uuid(),public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],
+ array['40000000-0000-0000-0000-000000000002'::uuid],public.fixture_rules()||jsonb_build_object('starts_on',d,'ends_on',d+5))->>'id')::uuid;
+ perform public.contest_v2_decide(gen_random_uuid(),c,'approve');
+ perform set_config('test.cap_contest',c::text,false);
+end $$;
+reset role;
+insert into competition_v2_private.participants(contest_id,student_key,student_id,name_snapshot,joined_on)
+select current_setting('test.cap_contest')::uuid,md5('cap-test-'||i)::uuid,null,'Historical synthetic participant',current_date from generate_series(1,9999) i;
+set local role authenticated;
+do $$ declare c uuid:=current_setting('test.cap_contest')::uuid; x jsonb; begin
+ x:=public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000002'::uuid],'enroll','Already enrolled replay');
+ if x->>'changed' is distinct from '0' then raise exception 'Existing participant at cap failed'; end if;
+ begin
+  perform public.contest_v2_participation(gen_random_uuid(),c,array['40000000-0000-0000-0000-000000000006'::uuid],'enroll','Over participant limit');
+  raise exception 'Enrollment exceeded 10000 participant cap';
+ exception when invalid_parameter_value then null; end;
+end $$;
+rollback;
+select 'late enrollment historical participant cap passed' as result;
