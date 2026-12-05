@@ -4036,6 +4036,11 @@ class HalaqatiRepository(
         contestV2OnlineRpc("contest_v2_issue_certificate", JSONObject().put("p_contest", contest)
             .put("p_student", student).put("p_version", version).put("p_kind", kind))
 
+    fun contestV2Get(contest: String): JSONObject {
+        require(UUID.fromString(contest).toString() == contest)
+        return contestV2OnlineRpc("contest_v2_get", JSONObject().put("p_contest", contest))
+    }
+
     fun contestV2Overview(contest: String): JSONObject =
         contestV2OnlineRpc("contest_v2_overview", JSONObject().put("p_contest", contest))
 
