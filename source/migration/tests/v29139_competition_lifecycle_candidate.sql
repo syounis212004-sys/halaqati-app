@@ -104,3 +104,60 @@ begin
 end $$;
 revoke all on function public.contest_v2_participation(uuid,uuid,uuid[],text,text),public.contest_v2_suspend(uuid,uuid,date,text[],boolean,text),public.contest_v2_transition(uuid,uuid,text,text) from public,anon,authenticated;
 grant execute on function public.contest_v2_participation(uuid,uuid,uuid[],text,text),public.contest_v2_suspend(uuid,uuid,date,text[],boolean,text),public.contest_v2_transition(uuid,uuid,text,text) to authenticated;
+
+
+-- Private delta journal candidate; initial sync must still read a permission-scoped snapshot.
+-- The journal carries keys, never prayer payloads. No public RPC is provided at this layer.
+create table competition_v2_private.change_journal(
+ id bigint generated always as identity primary key,
+ txid xid8 not null default pg_current_xact_id(),
+ change_kind text not null check(change_kind in ('fact','override','suspension')),
+ contest_id uuid,
+ student_key uuid,
+ day date not null,
+ prayer text not null check(prayer in ('fajr','dhuhr','asr','maghrib','isha')),
+ operation text not null check(operation in ('INSERT','UPDATE','DELETE')),
+ check((change_kind='fact' and contest_id is null and student_key is not null)
+ or (change_kind='override' and contest_id is not null and student_key is not null)
+ or (change_kind='suspension' and contest_id is not null and student_key is null))
+);
+create index on competition_v2_private.change_journal(txid,id);
+alter table competition_v2_private.change_journal enable row level security;
+revoke all on competition_v2_private.change_journal from public,anon,authenticated;
+revoke all on sequence competition_v2_private.change_journal_id_seq from public,anon,authenticated;
+
+create function competition_v2_private.log_prayer_change() returns trigger
+language plpgsql set search_path='' as $$
+begin
+ if tg_op='UPDATE' then
+  if new is not distinct from old then return null; end if;
+  if (old.student_key,old.day,old.prayer) is distinct from (new.student_key,new.day,new.prayer) then
+   insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
+   values('fact',old.student_key,old.day,old.prayer,'DELETE');
+  end if;
+ end if;
+ if tg_op='DELETE' then
+  insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
+  values('fact',old.student_key,old.day,old.prayer,'DELETE');
+ else
+  insert into competition_v2_private.change_journal(change_kind,student_key,day,prayer,operation)
+  values('fact',new.student_key,new.day,new.prayer,tg_op);
+ end if;
+ return null;
+end $$;
+create trigger competition_v2_fact_journal after insert or update or delete on competition_v2_private.prayer_facts
+for each row execute function competition_v2_private.log_prayer_change();
+
+-- XID visibility, not allocation order, determines the next window.
+-- An earlier allocated transaction can commit after a later one.
+create function competition_v2_private.changes_between(p_old pg_snapshot,p_new pg_snapshot)
+returns table(change_kind text,contest_id uuid,student_key uuid,day date,prayer text,operation text)
+language sql stable set search_path='' as $$
+ select j.change_kind,j.contest_id,j.student_key,j.day,j.prayer,j.operation
+ from competition_v2_private.change_journal j
+ where j.txid>=pg_snapshot_xmin(p_old) and j.txid<pg_snapshot_xmax(p_new)
+ and not pg_visible_in_snapshot(j.txid,p_old) and pg_visible_in_snapshot(j.txid,p_new)
+ order by j.id
+$$;
+revoke all on function competition_v2_private.log_prayer_change(),competition_v2_private.changes_between(pg_snapshot,pg_snapshot)
+from public,anon,authenticated;
