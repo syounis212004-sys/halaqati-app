@@ -1,4 +1,4 @@
-name: Halaqati 2.91.39 — Full debug candidate regression (no publish)
+name: Halaqati 2.91.39 — Full regression and signed candidate (no publish)
 on:
   push:
     branches: [feature/competitions-engine-v29139]
@@ -781,3 +781,279 @@ jobs:
             source/app/build/reports/androidTests/
           if-no-files-found: warn
 
+  room-delta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Configure the same Maven mirror as the successful package build
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+      - name: Enable KVM for emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Compile instrumentation APKs before booting emulator
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: gradle --no-daemon --max-workers=1 --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Provision and verify emulator system image
+        run: |
+          set -euo pipefail
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          for attempt in 1 2 3; do
+            if sdkmanager --install 'system-images;android-35;google_apis;x86_64' && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then
+              exit 0
+            fi
+            echo "::warning::System image installation attempt $attempt failed; removing incomplete runner-local image"
+            rm -rf "$image_dir"
+            if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 10))"; fi
+          done
+          echo "::error::Unable to install a complete emulator system image"
+          exit 1
+      - name: Verify account-bound requests and measure a one-row Room delta on API 35
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-phase4-device-tests.sh scoped-delta com.mohammedsamir.halaqati.data.ScopedDeltaPerformanceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest,com.mohammedsamir.halaqati.data.PrayerCompetitionRoomDeviceTest
+      - name: Require the device measurement
+        shell: bash
+        run: |
+          grep 'HalaqatiPerf.*scope=Room_delta_one_row.*samples_ns=.*p50_ns=.*p95_ns=' "$RUNNER_TEMP/phase4-device/scoped-delta/logcat.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scoped-delta-device-evidence
+          path: ${{ runner.temp }}/phase4-device/scoped-delta/
+
+  exact-installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install exact candidate into disposable isolated PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=competition-installer
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=competition_fixture postgres:17.12
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture
+          docker cp source/migration/tests "$name:/fixture"
+          docker cp source/migration/proposals/v29139_competitions_install_disabled.sql "$name:/installer.sql"
+          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -f /fixture/v29139_competition_foundation_fixture.sql -f /fixture/v29139_competition_install_rehearsal.sql -f /installer.sql -f /fixture/v29139_competition_install_verify.sql -f /fixture/v29139_competition_foundation_tests.sql -f /fixture/v29139_competition_recording_tests.sql -f /fixture/v29139_competition_results_tests.sql -f /fixture/v29139_competition_lifecycle_tests.sql -f /fixture/v29139_competition_lifecycle_benchmark.sql -f /fixture/v29139_competition_install_privacy.sql
+          sha256sum source/migration/proposals/v29139_competitions_install_disabled.sql | tee -a "$GITHUB_STEP_SUMMARY"
+
+  signed:
+    needs: [report, room-delta, exact-installer]
+    if: github.ref == 'refs/heads/feature/competitions-engine-v29140'
+    # Sign only after all debug, lint, SQL and device checks succeed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify quick contracts before signed compilation
+        working-directory: source
+        run: |
+          failed=0
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py v29136-report-contract-check.py v29137-mushaf-contract-check.py v29138-offline-contract-check.py; do
+            echo "::group::$script"
+            python3 "scripts/$script" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare verified production assets
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+      - name: Restore existing signing identity and Firebase configuration
+        working-directory: source
+        env:
+          FIREBASE_JSON_B64: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_JSON: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.HALAQATI_KEYSTORE_BASE64 }}
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+          GOOGLE_WEB_CLIENT_ID_SECRET: ${{ secrets.HALAQATI_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          for key in ('KEYSTORE_B64','HALAQATI_STORE_PASSWORD','HALAQATI_KEY_ALIAS','HALAQATI_KEY_PASSWORD'):
+              if not os.environ.get(key): raise SystemExit('Missing existing signing input: '+key)
+          raw=base64.b64decode(os.environ['FIREBASE_JSON_B64']).decode() if os.environ.get('FIREBASE_JSON_B64') else os.environ.get('FIREBASE_JSON','')
+          data=json.loads(raw)
+          clients=[c for c in data.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='com.mohammedsamir.halaqati']
+          if not clients: raise SystemExit('Firebase package mismatch')
+          Path('app/google-services.json').write_text(raw)
+          ks=Path(os.environ['RUNNER_TEMP'])/'halaqati-release.jks'
+          ks.write_bytes(base64.b64decode(os.environ['KEYSTORE_B64'],validate=True))
+          web=next((o['client_id'] for c in clients for o in c.get('oauth_client',[]) if o.get('client_type')==3 and o.get('client_id')),os.environ.get('GOOGLE_WEB_CLIENT_ID_SECRET',''))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('HALAQATI_KEYSTORE_PATH='+str(ks)+'\nGOOGLE_WEB_CLIENT_ID='+web+'\n')
+          PY
+      - name: Build production release
+        working-directory: source
+        env:
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          heap_mib=4096
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          # Room processing is isolated from the large Compose/application compilation.
+          # Release lint is required here as well as the successful debug lint gate.
+          # assembleRelease already builds the Room library transitively.
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleRelease :app:lintRelease
+          git diff --exit-code -- app/schemas
+      - name: Verify identical signer to published APK, package identity and version
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified "$RUNNER_TEMP/previous-release"
+          gh release download v2.91.23 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.23-release.apk' --dir "$RUNNER_TEMP/previous-release"
+          APK=app/build/outputs/apk/release/app-release.apk
+          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.23-release.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$PREVIOUS" > "$RUNNER_TEMP/previous-certs.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" > verified/apksigner.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > verified/badging.txt
+          python3 - <<'PY'
+          import os,re,zipfile
+          from pathlib import Path
+          previous=(Path(os.environ['RUNNER_TEMP'])/'previous-certs.txt').read_text()
+          current=Path('verified/apksigner.txt').read_text()
+          fingerprints=lambda s: sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: (\S+)',s))
+          assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
+          b=Path('verified/badging.txt').read_text()
+          assert "name='com.mohammedsamir.halaqati'" in b
+          assert "versionName='2.91.39'" in b and "versionCode='29140'" in b
+          assert "application-debuggable" not in b
+          with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
+              names=set(z.namelist())
+              assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
+              assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
+          PY
+          cp "$APK" verified/Halaqati-v2.91.39-release.apk
+          HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
+          cp update-publish/version.json verified/version.json
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.39-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.39 29140
+          (cd verified && sha256sum Halaqati-v2.91.39-release.apk Halaqati-v2.91.39-publish-update.zip version.json > SHA256SUMS.txt)
+      - name: Remove restored private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: halaqati-v29139-signed
+          path: source/verified/
+          if-no-files-found: error
+          retention-days: 14
+
+
+  candidate:
+    name: Verify signed candidate — no public rollout
+    needs: [report, signed]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: halaqati-v29139-signed
+          path: verified
+      - name: Verify final files and preserve current public update
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          root=Path('verified')
+          apk=(root/'Halaqati-v2.91.39-release.apk').read_bytes()
+          meta=json.loads((root/'version.json').read_text())
+          assert meta['versionName']=='2.91.39' and int(meta['versionCode'])==29140 and meta['mandatory'] is False
+          assert meta['sha256']==hashlib.sha256(apk).hexdigest()
+          with zipfile.ZipFile(root/'Halaqati-v2.91.39-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==apk
+              assert json.loads(z.read('version.json'))==meta
+          print(f'Verified candidate: {len(apk)} bytes')
+          PY
+          echo "Signed candidate ready for review. No release or updater mutation." >> "$GITHUB_STEP_SUMMARY"
