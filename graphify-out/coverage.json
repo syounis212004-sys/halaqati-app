@@ -1,8 +1,8 @@
 {
-  "nodes": 8306,
-  "relationships": 21838,
-  "source_files": 940,
-  "source_tree": "9167696ce4fe1f3a5e1c5b5a92d0fb1b9c4f5e14",
+  "nodes": 8337,
+  "relationships": 21919,
+  "source_files": 941,
+  "source_tree": "177a788dd9add9037b6e1c032685215914e7de9a",
   "graphify_version": "0.9.121",
   "directed": true,
   "documentation_mode": "native sections/links for all supported docs; selected semantic decisions",
