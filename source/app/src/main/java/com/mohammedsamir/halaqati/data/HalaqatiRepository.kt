@@ -4044,6 +4044,9 @@ class HalaqatiRepository(
             }
             "signoff", "finalize" -> {
                 require(review > 0)
+                check(offlineDb.outbox().countDedupePrefix(owner, "contest-v2-op:$contest:") == 0) {
+                    "أكمل مزامنة جميع عمليات رصد هذه المسابقة ومراجعة تعارضاتها أولًا"
+                }
                 args.put("p_review", review)
                 "contest_v2_$action"
             }
