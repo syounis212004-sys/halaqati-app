@@ -805,7 +805,7 @@ language plpgsql security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; payload jsonb; response jsonb;
 begin
  perform pg_advisory_xact_lock_shared(29139,100);
- if competition_v2_private.actor_role() is null or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Signoff denied'; end if;
+ if (competition_v2_private.actor_role() is null or competition_v2_private.actor_role() not in ('admin','teacher','supervisor')) or not (select enabled from competition_v2_private.config where singleton) then raise exception using errcode='42501',message='Signoff denied'; end if;
  if not (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s using(contest_id,halaqa_key)
   where a.contest_id=p_contest and a.actor_id=auth.uid() and a.active and s.halaqa_id in (select competition_v2_private.live_halaqas()))) then
   raise exception using errcode='42501',message='Not an assigned recorder'; end if;
@@ -814,7 +814,7 @@ begin
  select * into c from competition_v2_private.contests where id=p_contest for update;
  if not found or c.run_status<>'in_review' or p_review is distinct from c.review_version or c.review_dirty then raise exception using errcode='22023',message='Review version not current'; end if;
  -- Recheck after taking the contest lock: an assignment may have been revoked while waiting.
- if not (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s using(contest_id,halaqa_key)
+ if competition_v2_private.actor_role() is null or competition_v2_private.actor_role() not in ('admin','teacher','supervisor') or not (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s using(contest_id,halaqa_key)
   where a.contest_id=p_contest and a.actor_id=auth.uid() and a.active and s.halaqa_id in (select competition_v2_private.live_halaqas()))) then raise exception using errcode='42501',message='Recorder revoked'; end if;
  insert into competition_v2_private.signoffs(contest_id,review_version,actor_key) values(p_contest,p_review,auth.uid()) on conflict do nothing;
  response:=jsonb_build_object('status','signed','review_version',p_review);
@@ -842,7 +842,7 @@ begin
  if exists(select 1 from competition_v2_private.review_rows where contest_id=p_contest and version=p_review and status='unrecorded') then raise exception using errcode='22023',message='Unrecorded opportunities must be resolved'; end if;
  if not exists(select 1 from competition_v2_private.signoffs where contest_id=p_contest and review_version=p_review and actor_key=auth.uid()) then raise exception using errcode='22023',message='Owner signoff missing'; end if;
  if exists(select 1 from competition_v2_private.recorders a where a.contest_id=p_contest and a.active and
-  (a.actor_id is null or not exists(select 1 from public.profiles p where p.id=a.actor_id and p.active and not p.frozen and p.approval_status='approved')
+  (a.actor_id is null or not exists(select 1 from public.profiles p where p.id=a.actor_id and p.active and not p.frozen and p.approval_status='approved' and p.role::text in ('admin','teacher','supervisor'))
   or not exists(select 1 from competition_v2_private.signoffs s where s.contest_id=p_contest and s.review_version=p_review and s.actor_key=a.actor_key))) then raise exception using errcode='22023',message='Recorder signoffs missing; resolve revoked accounts explicitly'; end if;
  v:=c.result_version+1;
  insert into competition_v2_private.result_versions(contest_id,version,review_version,finalized_by) values(p_contest,v,p_review,auth.uid());
