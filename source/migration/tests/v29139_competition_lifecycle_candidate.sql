@@ -527,7 +527,7 @@ language plpgsql stable security definer set search_path='' as $$
 declare c competition_v2_private.contests%rowtype; p competition_v2_private.participants%rowtype; role_name text:=competition_v2_private.actor_role(); cid uuid;
 begin
  if role_name is null or role_name='donor' or not(select enabled from competition_v2_private.config where singleton) then return '{"available":false}'; end if;
- select * into c from competition_v2_private.contests where id=p_contest and result_version>0;
+ select * into c from competition_v2_private.contests where id=p_contest and result_version>0 and run_status in ('finalized','archived');
  if not found then return '{"available":false}'; end if;
  select * into p from competition_v2_private.participants where contest_id=p_contest and student_key=p_student;
  if not found or not(
