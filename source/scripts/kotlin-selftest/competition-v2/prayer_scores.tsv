@@ -1,0 +1,16 @@
+id	total	suspended	enrolled	qualified	excused	unrecorded	policy	minRate	minCoverage	counted	eligible	complete	ready
+F01	40	0	40	40	0	0	exclude	90	75	40	true	true	true
+F02	40	0	40	36	0	0	exclude	90	75	40	true	true	true
+F03	40	0	40	35	0	0	exclude	90	75	40	false	true	false
+F04	40	0	40	35	3	0	exclude	90	75	37	true	true	true
+F05	40	0	40	35	3	0	keep	90	75	40	false	true	false
+F06	10	0	10	0	10	0	exclude	90	75	0	false	true	false
+F07	40	0	40	28	12	0	exclude	90	75	28	false	true	false
+F08	40	0	30	29	0	0	exclude	90	75	30	true	true	true
+F09	40	0	20	20	0	0	exclude	90	75	20	false	true	false
+F10	40	2	38	35	0	0	exclude	90	75	38	true	true	true
+F11	200	0	200	180	0	5	exclude	90	75	200	true	false	false
+F12	30	0	30	27	0	0	exclude	90	75	30	true	true	true
+E01	40	40	0	0	0	0	exclude	-	-	0	false	true	false
+E02	40	0	20	1	0	0	keep	-	-	20	true	true	true
+E03	3	0	3	2	0	1	keep	-	-	3	true	false	false
