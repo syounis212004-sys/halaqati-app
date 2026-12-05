@@ -239,6 +239,7 @@ begin
  x:=public.contest_v2_delta(c,d,null,1);
  if x->>'snapshot' is distinct from 'true' or x->>'has_more' is distinct from 'true'
  or jsonb_array_length(x->'upserts')<>1 or x->>'cursor' is null then raise exception 'Initial delta page incorrect: %',x; end if;
+ if x#>>'{upserts,0,row,id}' is distinct from x#>>'{upserts,0,id}' then raise exception 'Delta row missing MobileDeltaJson identity'; end if;
  first_id:=x#>>'{upserts,0,id}';
  y:=public.contest_v2_delta(c,d,x->>'cursor',1);
  if y->>'snapshot' is distinct from 'true' or y->>'has_more' is distinct from 'false'
