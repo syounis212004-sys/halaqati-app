@@ -74,7 +74,7 @@ language sql stable security definer set search_path='' as $$
   and (
    (competition_v2_private.scope_allowed(s.halaqa_id) and
     (case when p_review then competition_v2_private.actor_role()='supervisor' else competition_v2_private.actor_role() in ('admin','supervisor','teacher') end))
-   or (not p_review and exists(select 1 from competition_v2_private.recorders a where a.contest_id=s.contest_id and a.halaqa_key=s.halaqa_key
+   or (not p_review and competition_v2_private.actor_role() in ('admin','teacher','supervisor') and exists(select 1 from competition_v2_private.recorders a where a.contest_id=s.contest_id and a.halaqa_key=s.halaqa_key
       and a.actor_id=auth.uid() and a.active and p_prayer=any(a.prayers)
       and p_day between a.valid_from and a.valid_until and p_today between a.valid_from and a.valid_until))
   )))
@@ -282,6 +282,7 @@ language sql stable security definer set search_path='' as $$
   select distinct m.student_key,q.prayer from membership m cross join context x
   join competition_v2_private.recorders a on a.contest_id=p_contest and a.halaqa_key=m.halaqa_id
    and a.actor_id=auth.uid() and a.active and p_day between a.valid_from and a.valid_until and x.today between a.valid_from and a.valid_until
+   and x.role_name in ('admin','teacher','supervisor')
   cross join unnest(a.prayers) q(prayer)
  ), cells as (
   select p.student_key,p.name_snapshot,q.prayer,q.ord,p.family,
@@ -354,7 +355,7 @@ language sql stable security definer set search_path='' as $$
     (competition_v2_private.owner() or c.creator_id=auth.uid() or
       (c.approval_status='approved' and (
         (competition_v2_private.actor_role() in ('admin','teacher','supervisor') and exists(select 1 from competition_v2_private.scopes s where s.contest_id=c.id and competition_v2_private.scope_allowed(s.halaqa_id)))
-        or (c.run_status in ('upcoming','active','paused','in_review') and exists(
+        or (competition_v2_private.actor_role() in ('admin','teacher','supervisor') and c.run_status in ('upcoming','active','paused','in_review') and exists(
           select 1 from competition_v2_private.recorders a join competition_v2_private.scopes s on s.contest_id=a.contest_id and s.halaqa_key=a.halaqa_key
           where a.contest_id=c.id and a.actor_id=auth.uid() and a.active
           and s.halaqa_id in (select competition_v2_private.live_halaqas())
