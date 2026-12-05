@@ -421,3 +421,53 @@ do $$ begin
 end $$;
 reset role;
 select 'management and correction receipt isolation passed' as result;
+
+
+-- Certificate bridge uses the existing RC24 numbering/revision contract, never a fabricated number.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.result_c')::uuid; s uuid:='40000000-0000-0000-0000-000000000002'; a jsonb; b jsonb; begin
+ a:=public.contest_v2_issue_certificate(c,s,2);
+ b:=public.contest_v2_issue_certificate(c,s,2);
+ if a is distinct from b or a#>>'{record,certificate_number}' not like 'HAL-CERT-%'
+ or a#>>'{revision,render_snapshot,source,result_version}' is distinct from '2' then raise exception 'Certificate bridge identity or snapshot invalid: %',a; end if;
+ begin
+  perform public.contest_v2_issue_certificate(c,s,1);
+  raise exception 'Superseded result issued';
+ exception when invalid_parameter_value then null; end;
+ begin
+  perform public.contest_v2_issue_certificate(current_setting('test.lifecycle')::uuid,s,1);
+  raise exception 'Unpublished result issued';
+ exception when invalid_parameter_value then null; end;
+end $$;
+reset role;
+insert into public.student_guardians values ('40000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000005');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000005',false);
+set role authenticated;
+do $$ declare c uuid:=current_setting('test.result_c')::uuid; s uuid:='40000000-0000-0000-0000-000000000002'; begin
+ if public.contest_v2_certificate(c,s)->>'available' is distinct from 'true' then raise exception 'Own guardian cannot read issued certificate'; end if;
+ begin
+  perform public.contest_v2_issue_certificate(c,s,2);
+  raise exception 'Guardian issued certificate';
+ exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000006',false);
+set role authenticated;
+do $$ begin
+ if public.contest_v2_certificate(current_setting('test.result_c')::uuid,'40000000-0000-0000-0000-000000000002')->>'available' is distinct from 'false' then raise exception 'Foreign guardian saw certificate'; end if;
+end $$;
+reset role;
+select 'competition certificate reuse, repeat issue, version guard and privacy passed' as result;
+
+-- Notification delivery candidates use the existing recipient/source-key constraint and generic copy.
+do $$ declare c uuid:=current_setting('test.result_c')::uuid; n int; begin
+ perform competition_v2_private.publish_notice(c,'results','2');
+ select count(*) into n from public.notifications where source_key='contest_v2:'||c||':results:2';
+ if n<1 then raise exception 'No result notification'; end if;
+ perform competition_v2_private.publish_notice(c,'results','2');
+ if (select count(*) from public.notifications where source_key='contest_v2:'||c||':results:2')<>n then raise exception 'Duplicate result notice'; end if;
+ if exists(select 1 from public.notifications where source_key='contest_v2:'||c||':results:2' and recipient_id='00000000-0000-0000-0000-000000000006') then raise exception 'Foreign guardian notified'; end if;
+ if exists(select 1 from public.notifications where source_key='contest_v2:'||c||':results:2' and (data ? 'student_id' or data ? 'score' or data ? 'prayer_status')) then raise exception 'Sensitive lock-screen payload'; end if;
+end $$;
+select 'competition notification idempotence and privacy passed' as result;
