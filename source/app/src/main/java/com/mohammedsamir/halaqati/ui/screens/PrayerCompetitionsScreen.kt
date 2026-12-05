@@ -66,6 +66,8 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
     var selection by remember { mutableStateOf<JSONObject?>(null) }
     var filter by remember { mutableIntStateOf(0) }
     var creating by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    val creationScope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -90,7 +92,17 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
         return
     }
     selection?.let { contest ->
-        key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null; tick++ }) }
+        key(contest.getString("id")) { PrayerCompetitionDetail(contest, role, onBack = { selection = null; tick++ }, onResubmit = {
+            if (!copying) {
+                copying = true
+                creationScope.launch {
+                    runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2CopyRejected(contest.getString("id")) } }
+                        .onSuccess { selection = null; creating = true }
+                        .onFailure { message = it.message ?: "تعذر نسخ الطلب"; selection = null }
+                    copying = false
+                }
+            }
+        }, copying = copying) }
         return
     }
     val shown = contests.filter { c ->
@@ -130,7 +142,7 @@ internal fun PrayerCompetitionsScreen(role: UserRole, onLegacy: () -> Unit) {
 }
 
 @Composable
-private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack: () -> Unit) {
+private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack: () -> Unit, onResubmit: () -> Unit, copying: Boolean) {
     val repo = AppGraph.repo
     val id = contest.getString("id")
     val context = LocalContext.current
@@ -139,6 +151,12 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     val today = runCatching { LocalDate.parse(contest.getString("server_day")) }.getOrElse { LocalDate.now(ZoneId.of("Asia/Gaza")) }
     val state = contest.optString("run_status").takeUnless { it.isBlank() || it == "null" } ?: contest.optString("approval_status")
     val finalized = state in setOf("finalized", "archived")
+    val live = state in setOf("active", "upcoming", "paused", "in_review")
+    val staff = role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)
+    var viewTab by remember { mutableIntStateOf(if (role == UserRole.OBSERVER) 0 else 1) }
+    var overview by remember { mutableStateOf<JSONObject?>(null) }
+    var overviewLoading by remember { mutableStateOf(false) }
+    var overviewError by remember { mutableStateOf<String?>(null) }
     var day by remember { mutableStateOf(today.coerceIn(start, end)) }
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -187,6 +205,15 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 .onSuccess { rows = it }
         }
     }
+    LaunchedEffect(viewTab, tick, syncEpoch) {
+        if (!live || viewTab != 0) return@LaunchedEffect
+        overviewLoading = true
+        overview = null
+        overviewError = null
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Overview(id) } }
+            .onSuccess { overview = it }.onFailure { overviewError = "تعذر تحميل النظرة العامة؛ تحتاج اتصالًا وصلاحية." }
+        overviewLoading = false
+    }
     fun cellKey(row: JSONObject) = row.getString("student_id") + ":" + row.getString("prayer")
     fun editable(row: JSONObject) = role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR) &&
         row.has("fact_revision") && row.optString("status") != "suspended" && !row.has("local_proposals") && !row.has("local_ack") &&
@@ -202,6 +229,17 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         AppTopBar(title = contest.optString("name"), onRefresh = { tick++ })
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("العودة إلى المسابقات") }
         Text(competitionState(state), modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary)
+        if(state=="rejected") {
+            val reason=contest.optString("reject_reason").takeUnless{it.isBlank()||it=="null"}
+            reason?.let{Text("سبب الرفض: "+it,modifier=Modifier.padding(12.dp))}
+            if(contest.optBoolean("can_resubmit")) Button(onClick=onResubmit,enabled=!copying,modifier=Modifier.padding(horizontal=12.dp)){
+                Text(if(copying)"جارٍ استعادة الطلب…" else "تعديل الطلب وإعادة تقديمه")
+            }
+        }
+        if(live) {
+            val labels=if(staff) listOf("نظرة عامة","كشف اليوم","مهامي") else if(role==UserRole.OBSERVER) listOf("نظرة عامة") else listOf("نظرة عامة","كشف اليوم")
+            if(labels.size>1) SegmentedTabs(labels,viewTab,{viewTab=it;bulkMode=false;selectedCells=emptySet()},Modifier.padding(horizontal=12.dp))
+        }
         if ((contest.optBoolean("can_manage") || role == UserRole.SUPERVISOR) && state in setOf("active","upcoming","paused","in_review")) {
             TextButton(onClick = { managing = true }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("المشاركون والتصحيحات والتفويض") }
         }
@@ -235,14 +273,14 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 }
             }
         }
-        if (!finalized && state in setOf("active", "upcoming", "paused", "in_review")) {
+        if (live && viewTab != 0) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { day = day.minusDays(1) }, enabled = day > start) { Text("السابق") }
                 Text(day.toString(), modifier = Modifier.padding(top = 14.dp))
                 TextButton(onClick = { day = day.plusDays(1) }, enabled = day < minOf(today, end)) { Text("التالي") }
             }
         }
-        if (rows.any(::editable)) {
+        if (viewTab != 0 && rows.any(::editable)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { bulkMode = !bulkMode; selectedCells = emptySet() }) {
                     Text(if (bulkMode) "إلغاء التحديد" else "رصد جماعي")
@@ -252,11 +290,63 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 }
             }
         }
-        OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("بحث باسم الطالب") }, singleLine = true)
+        if(finalized || (live && viewTab != 0)) OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), label = { Text("بحث باسم الطالب") }, singleLine = true)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { StateNotice(it, "danger") }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (finalized) {
+            if (live && viewTab == 0) {
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Text(contest.optString("title"),style=MaterialTheme.typography.titleMedium)
+                            Text("${start} — ${end}",style=MaterialTheme.typography.bodySmall)
+                            Text("الشروط: "+contest.optString("conditions"),style=MaterialTheme.typography.bodyMedium)
+                            Text("التكريم: "+contest.optString("reward"),style=MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if(overviewLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                overviewError?.let { error -> item{StateNotice(error,"danger")} }
+                val data=overview
+                if(data?.optBoolean("available")==true) {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                Text(if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى "+data.optString("through"),style=MaterialTheme.typography.titleMedium)
+                                Text("المشاركون: "+data.optInt("participant_count"))
+                                if(data.optString("mode")=="live") {
+                                    Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}")
+                                    val enrolled=data.optLong("enrolled")
+                                    if(enrolled>0) {
+                                        val fraction=(data.optLong("recorded").toDouble()/enrolled).toFloat().coerceIn(0f,1f)
+                                        LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth())
+                                        Text("الرصد المكتمل: ${data.optLong("recorded")} من $enrolled")
+                                    }
+                                    Text("غير مرصود: "+data.optLong("unrecorded"))
+                                    Text("الترتيب مرحلي ولا يعني اعتماد التكريم.",style=MaterialTheme.typography.labelMedium)
+                                    if(data.optString("scope")=="visible")Text("المراكز ضمن نطاقك المرئي فقط.",style=MaterialTheme.typography.labelMedium)
+                                    if(data.optInt("participant_count")>200)Text("عرض أول 200 مشارك حسب الترتيب.",style=MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                    val arr=data.optJSONArray("rows")
+                    val scores=if(arr==null)emptyList() else (0 until arr.length()).map{arr.getJSONObject(it)}
+                    items(scores,key={it.getString("student_key")}){ score ->
+                        Card(Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                    Text(score.optString("name_snapshot"),modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold)
+                                    if(!score.isNull("rank"))Text("المركز "+score.optInt("rank"),color=MaterialTheme.colorScheme.primary)
+                                }
+                                Text("${score.optInt("points")} / ${score.optInt("counted")} نقطة")
+                                Text(if(score.optBoolean("ready"))"مستوفٍ مرحليًا" else if(score.optInt("unrecorded")>0)"رصد غير مكتمل" else "لا يستوفي الشروط حاليًا",style=MaterialTheme.typography.labelMedium)
+                                TextButton(onClick={openProgress(score.getString("student_key"),score.optString("name_snapshot"))}){Text("تقويم الطالب")}
+                            }
+                        }
+                    }
+                }else if(!overviewLoading && overviewError==null) item { Text("لا تتوفر إحصائيات ضمن صلاحيات هذا الحساب.") }
+            } else if (finalized) {
                 items(results.filter { it.optString("name_snapshot").contains(search, true) }, key = { it.getString("student_key") }) { result ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -276,7 +366,18 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     }
                 }
             } else {
-                val grouped = rows.filter { it.optString("name").contains(search, true) }.groupBy { it.getString("student_id") }
+                val assigned = if(viewTab==2) rows.filter{it.has("fact_revision") && (it.optString("status")=="unrecorded" || it.has("local_proposals") || it.has("local_ack"))} else rows
+                if(viewTab==2) item {
+                    Card(Modifier.fillMaxWidth()){
+                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Text("مهام الرصد لهذا اليوم",style=MaterialTheme.typography.titleMedium)
+                            Text("تحتاج رصدًا: "+assigned.count{editable(it)&&it.optString("status")=="unrecorded"})
+                            Text("محفوظة أو قيد المراجعة: "+assigned.count{it.has("local_proposals")||it.has("local_ack")})
+                            if(assigned.isEmpty()&&!loading)Text("لا توجد مهام معلقة ضمن نطاقك.")
+                        }
+                    }
+                }
+                val grouped = assigned.filter { it.optString("name").contains(search, true) }.groupBy { it.getString("student_id") }
                 items(grouped.entries.toList(), key = { it.key }) { entry ->
                     val name = entry.value.first().optString("name")
                     Card(Modifier.fillMaxWidth()) {
@@ -308,7 +409,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     }
                 }
             }
-            if (!loading && rows.isEmpty() && results.isEmpty()) item { Text("لا توجد سجلات مرئية لهذا اليوم أو لم تُعتمد النتائج بعد.") }
+            if (!loading && (finalized || (live && viewTab != 0)) && rows.isEmpty() && results.isEmpty()) item { Text("لا توجد سجلات مرئية لهذا اليوم أو لم تُعتمد النتائج بعد.") }
         }
     }
     editing?.let { row ->
