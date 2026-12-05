@@ -8,6 +8,9 @@ create table halaqati_awards_private.certificate_links(run_id bigint,student_id 
 create table public.smart_plans(id uuid primary key,halaqa_id uuid,student_id uuid);
 create table public.smart_plan_phases(id uuid primary key,plan_id uuid,phase_type text);
 alter table public.certificates add column source_plan_id uuid, add column source_phase_id uuid;
+-- Match production recipient deletion behavior; existing fixture used NO ACTION.
+alter table public.notifications drop constraint notifications_recipient_id_fkey;
+alter table public.notifications add constraint notifications_recipient_id_fkey foreign key(recipient_id) references public.profiles(id) on delete cascade;
 drop trigger fixture_certificate_scope on public.certificates;
 CREATE OR REPLACE FUNCTION public.rc121_certificate_scope_guard()
  RETURNS trigger
