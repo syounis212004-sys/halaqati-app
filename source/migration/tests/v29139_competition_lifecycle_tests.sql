@@ -350,13 +350,15 @@ select 'competition delegated discovery and separate override authority passed' 
 
 
 -- Management read contracts: no global student picker for a donor or foreign supervisor.
+insert into public.students values ('40000000-0000-0000-0000-000000000008','Secondary fixture',null,'30000000-0000-0000-0000-000000000001','active',null);
+insert into public.student_halaqa_memberships values ('40000000-0000-0000-0000-000000000008','30000000-0000-0000-0000-000000000002','active',null);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000003',false);
 set role authenticated;
 do $$ declare x jsonb; begin
  x:=public.contest_v2_setup();
  if jsonb_array_length(x->'halaqas')<>2 then raise exception 'Supervisor setup scope wrong: %',x; end if;
  x:=public.contest_v2_setup('halaqa',array['30000000-0000-0000-0000-000000000002'::uuid]);
- if not exists(select 1 from jsonb_array_elements(x->'students') r where r->>'id'='40000000-0000-0000-0000-000000000001')
+ if not exists(select 1 from jsonb_array_elements(x->'students') r where r->>'id'='40000000-0000-0000-0000-000000000008')
  or exists(select 1 from jsonb_array_elements(x->'students') r where r->>'id'='40000000-0000-0000-0000-000000000003') then
   raise exception 'Scope picker omits secondary student or leaks foreign student: %',x; end if;
  begin
