@@ -50,3 +50,8 @@
 - Ponytail: إعادة استعمال Room وOutbox وMobileDeltaCursor وLocalCache بلا schema جديد أو dependencies؛ رصد مقيد بالحساب واليوم، فصل proposals عن facts، استثناء queue المسابقات من حارس core. دفعات 100 ومعاملة واحدة محليًا، تأكيد مستقل للخادم.
 - Frontend Design/UI/UX Pro Max: قرئت التعليمات والبحث المتعلق بـ Android/RTL؛ شاشة عربية وLazyColumn ومفاتيح ثابتة وحالات وCTA صريح وتأكيد للقرارات، legacy fallback. لم يُجرَ اختبار بصري/لقطات أو اختبار accessibility/motion، ولم تُراجع UI من طرف مستقل.
 - Supabase: قراءة skill ودليل RLS وكتالوج الإنتاج لتعريفات شهادة RC24 وscope guard وnotifications فقط؛ لا كتابة إنتاج أو staging، لا ادعاء RLS أو شهادة/إشعار عاملين. لا Codex ولا وكيل مراجعة مستقل.
+
+## دفعة الإدارة والتكريم والويب — 2026-12-05
+- Graphify Android 47523137742 success 8407 nodes و49/49 integrity؛ Web 47526531706 graph/UA query نجح لكن غاب verify.py، صحح المسار الفعلي في 455ba6f؛ 47526799666 RED لغياب v2-rules ثم Web build 47527188421 success. لم أستخدم Codex أو أدّع مراجعة مستقلة.
+- TDD / systematic debugging: setup 47523311334→47524879603 (تصحيح fixture لطالب ثانوي مستقل)، management 47525140794→47525223447، certificates 47525670440→47525978530، reminder 47526094101→47526196500، benchmark/parity 47526435846→47526671175. Android device runs 47525018797،47525430496،47526265579 success. ليست كل UI مختبرة.
+- Ponytail: إعادة استخدام Room/Outbox وRC24 وRC50 والمكونات الموجودة؛ set-based visibility بدلاً من per-row predicate؛ لا dependency إضافية. Supabase skill + read-only catalog؛ isolated SQL only؛ لا staging/production migration. واجهات RTL ومكونات قائمة؛ نسخة skill UI/UX Web غير متاحة في المسار المفحوص، لا ادعاء تحقق بصري أو accessibility أو motion.
