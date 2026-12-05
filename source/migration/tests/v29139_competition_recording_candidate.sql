@@ -339,7 +339,7 @@ grant execute on function public.contest_v2_record_batch(uuid,jsonb),public.cont
 
 
 -- Delegations grant contest discovery only while their current scope and period are valid.
-create or replace function public.contest_v2_list() returns jsonb
+create function competition_v2_private.scoped_contest_list(p_id uuid) returns jsonb
 language sql stable security definer set search_path='' as $$
  select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc,v.id),'[]'::jsonb) from (
   select c.id,c.name,c.title,c.approval_status,case when c.run_status='upcoming' and (now() at time zone r.timezone)::date>=r.starts_on then 'active' else c.run_status end as run_status,
@@ -350,7 +350,7 @@ language sql stable security definer set search_path='' as $$
    (competition_v2_private.owner() or exists(select 1 from competition_v2_private.recorders a join competition_v2_private.scopes sc using(contest_id,halaqa_key)
     where a.contest_id=c.id and a.actor_id=auth.uid() and a.active and sc.halaqa_id in (select competition_v2_private.live_halaqas()))) as can_signoff
   from competition_v2_private.contests c join competition_v2_private.rules r on r.contest_id=c.id and r.version=1
-  where competition_v2_private.actor_role() is not null and (select enabled from competition_v2_private.config where singleton) and
+  where (p_id is null or c.id=p_id) and competition_v2_private.actor_role() is not null and (select enabled from competition_v2_private.config where singleton) and
     (competition_v2_private.owner() or c.creator_id=auth.uid() or
       (c.approval_status='approved' and (
         (competition_v2_private.actor_role() in ('admin','teacher','supervisor') and exists(select 1 from competition_v2_private.scopes s where s.contest_id=c.id and competition_v2_private.scope_allowed(s.halaqa_id)))
@@ -365,5 +365,12 @@ language sql stable security definer set search_path='' as $$
   order by c.created_at desc,c.id limit 100
  ) v
 $$;
-revoke all on function public.contest_v2_list() from public,anon,authenticated;
-grant execute on function public.contest_v2_list() to authenticated;
+revoke all on function competition_v2_private.scoped_contest_list(uuid) from public,anon,authenticated;
+create or replace function public.contest_v2_list() returns jsonb language sql stable security definer set search_path='' as $
+ select competition_v2_private.scoped_contest_list(null)
+$;
+create function public.contest_v2_get(p_contest uuid) returns jsonb language sql stable security definer set search_path='' as $
+ select case when p_contest is null then '{}'::jsonb else coalesce(competition_v2_private.scoped_contest_list(p_contest)->0,'{}'::jsonb) end
+$;
+revoke all on function public.contest_v2_list(),public.contest_v2_get(uuid) from public,anon,authenticated;
+grant execute on function public.contest_v2_list(),public.contest_v2_get(uuid) to authenticated;
