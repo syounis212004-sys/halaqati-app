@@ -12,3 +12,10 @@
 فحصا Android المنفذان من source/ هما python3 scripts/v29134-delta-contract-check.py وpython3 scripts/v29135-sync-contract-check.py. عاد كلاهما بالرمز 0 على المرجع. قياسات الأداء واختبارات المرشح والمراجعة النهائية مفتوحة.
 
 - راجعت وحدة مستقلة فرق b9998f4..ae3af25 وSQL القياس باستخدام قالب مراجعة الكود وPonytail Review. شمل التصحيح تفعيل فشل pipeline عند غياب سطر القياس، والتحقق من محتوى صف Room خارج التوقيت، ورفض حقول JSON الغائبة في عينة SQL. أعيد تشغيل fixture وقياس SQL بعد التصحيح على قاعدة محلية جديدة. لم تدخل إعادة تشغيل المحاكي في قياسات PostgreSQL.
+
+## تنفيذ الأدوات عن بعد بواسطة ChatGPT — 2026-12-05
+- Ponytail: استُخدمت تعليمات المهارة الأصلية لاقتراح أصغر تغيير، وهو workflow واحد يعيد استخدام bootstrap وmanage.py وverify.py الموجودة بدل إنشاء محرك أو خدمة أخرى. لا تغيير لكود المنتج.
+- Superpowers systematic-debugging (upstream blob 62fc752aaef59a8bbed5d305f4cadc60f8ae07ed) وverification-before-completion (7d45333cc4a49c57a80df6c1fe2fa777a207afbc): قُرئت التعليمات، وحُدد عائق بيئة التنفيذ، ثم جُرب مسار runner وفُحصت سجلات التشغيل النهائي قبل إعلان النجاح. قُرئت TDD (46838cc9e893c06259e3bdad0fc2425b36242f15)، ولم تُنفذ دورة RED/GREEN لكود الميزة لأنها لم تبدأ.
+- CI/CD: استُخدم workflow ثابت الأوامر، مقيد بفرع التطوير وصلاحية contents: read، بدون أسرار أو كتابة أو نشر؛ [commit ac56092](https://github.com/syounis212004-sys/halaqati-app/commit/ac56092683b9643efb1161e613854650dfd16c25).
+- Graphify: [run 47503675252](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47503675252) completed/success؛ 0.9.121؛ 8161 عقدة، 21509 علاقة، 921 ملفًا، 5 اختبارات knowledge ناجحة، استعلام MobileDeltaCursor OfflineQueue بميزانية 900 أعاد 47 عقدة. AST جزئي في 21 ملفًا معروفًا؛ graph ليس دليلًا كافيًا على السلوك. لا API semantic calls في هذا التشغيل.
+- UI/UX Pro Max: search.py أعاد إرشادات reduced motion وstable keys لـJetpack Compose؛ 49/49 بصمات مهارات مطابقة. لم تُطبق نتائج التصميم على واجهة جديدة بعد. توفر Docker وpsql مثبت في runner، لم يُطبق ترحيل أو تُختبر قاعدة مسابقات جديدة. Artifact remote-skill-discovery-evidence (15925238185). لا ادعاء باستخدام شامل لجميع المهارات قبل التطبيق الفعلي.
