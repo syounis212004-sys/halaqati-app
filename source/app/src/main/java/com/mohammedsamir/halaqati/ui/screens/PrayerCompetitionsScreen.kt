@@ -2,6 +2,7 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -135,12 +136,14 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var saving by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
     var search by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(day, tick, epoch, syncEpoch) {
+    BackHandler(enabled = editing == null && progress == null, onBack = onBack)
+    LaunchedEffect(day, tick, syncEpoch) {
         loading = true
         message = null
         rows = emptyList()
@@ -153,6 +156,12 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 .onFailure { message = "تعذر تحديث البيانات. أعد المحاولة بعد التحقق من الاتصال والصلاحيات." }
         }
         loading = false
+    }
+    LaunchedEffect(epoch) {
+        if (!finalized && state in setOf("active", "paused", "in_review") && rows.isNotEmpty()) {
+            runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Daily(id, day.toString(), refresh = false) } }
+                .onSuccess { rows = it }
+        }
     }
     fun openProgress(student: String, name: String) {
         scope.launch {
@@ -223,15 +232,18 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         }
     }
     editing?.let { row ->
-        PrayerRecordingDialog(row, onDismiss = { editing = null }) { kind, status, mosque ->
+        PrayerRecordingDialog(row, saving = saving, onDismiss = { editing = null }) { kind, status, mosque ->
+            saving = true
             scope.launch {
                 runCatchingCancellable { withContext(Dispatchers.IO) {
                     repo.contestV2QueueRecord(id, day.toString(), row.getString("student_id"), row.getString("prayer"),
                         kind, status, mosque, row.getInt(if (kind == "fact") "fact_revision" else "override_revision"))
                 } }.onSuccess {
                     editing = null
+                    rows = withContext(Dispatchers.IO) { repo.contestV2Daily(id, day.toString(), refresh = false) }
                     AppGraph.connectivity.requestImmediateSync()
                 }.onFailure { message = it.message ?: "تعذر حفظ الرصد محليًا" }
+                saving = false
             }
         }
     }
@@ -255,11 +267,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
 }
 
 @Composable
-private fun PrayerRecordingDialog(row: JSONObject, onDismiss: () -> Unit,
+private fun PrayerRecordingDialog(row: JSONObject, saving: Boolean, onDismiss: () -> Unit,
     onSave: (String, String, String?) -> Unit) {
     var status by remember { mutableStateOf("") }
     var mosque by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
     val options = listOf("in_mosque", "outside_mosque", "not_prayed", "excused", "condition_unmet", "none")
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("${row.optString("name")} — ${prayerName(row.optString("prayer"))}") },
@@ -278,7 +289,6 @@ private fun PrayerRecordingDialog(row: JSONObject, onDismiss: () -> Unit,
         confirmButton = {
             TextButton(enabled = !saving && status.isNotBlank() && (status != "in_mosque" || mosque.isNotBlank()),
                 onClick = {
-                    saving = true
                     val kind = if (status in setOf("excused", "condition_unmet", "none")) "override" else "fact"
                     onSave(kind, status, mosque.trim().takeIf { status == "in_mosque" })
                 }) { Text("حفظ الرصد") }
