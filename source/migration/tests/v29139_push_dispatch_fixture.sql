@@ -2,6 +2,7 @@
 do $$ begin
  if current_database()<>'competition_fixture' or current_setting('halaqati.synthetic_fixture',true) is distinct from 'yes' then raise exception 'Fixture only'; end if;
 end $$;
+alter table public.notifications add column push_error text;
 create table public.user_devices(
  id uuid primary key default gen_random_uuid(),user_id uuid not null references public.profiles(id) on delete cascade,
  push_token text not null unique,active boolean not null default true,registration_type text not null default 'token',

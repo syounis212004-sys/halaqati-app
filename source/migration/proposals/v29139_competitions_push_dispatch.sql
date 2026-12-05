@@ -323,7 +323,7 @@ begin
  perform cron.schedule('halaqati-competition-v2-journal-retention','17 * * * *','select competition_v2_private.prune_change_journal()');
  perform cron.schedule('halaqati-competition-v2-push','* * * * *','select competition_v2_private.dispatch_push_job()');
  perform cron.schedule('halaqati-competition-v2-cache-cleanup','27 * * * *','select competition_v2_private.prune_push_events(),competition_v2_private.prune_overview_snapshots()');
-end $;
+end $$;
 
 revoke all on table competition_v2_private.push_events,competition_v2_private.push_targets,competition_v2_private.dispatch_tickets from public,anon,authenticated,service_role;
 revoke all on function competition_v2_private.due_reminder_recipients_scoped(timestamptz,uuid,uuid),
