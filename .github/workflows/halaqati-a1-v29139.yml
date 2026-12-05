@@ -1,0 +1,33 @@
+name: Halaqati A1 2.91.39 disposable SQL fixture
+on:
+  push:
+    branches: [fix/supabase-a1-v29139]
+    paths:
+      - '.github/workflows/halaqati-a1-v29139.yml'
+      - 'source/migration/proposals/a1_v29139/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  a1-synthetic:
+    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/fix/supabase-a1-v29139'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run only in disposable PostgreSQL with synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=a1-fixture
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=a1_fixture postgres:17.12
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d a1_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d a1_fixture
+          docker cp source/migration/proposals/a1_v29139 "$name:/fixture"
+          docker exec "$name" psql -X -U postgres -d a1_fixture -v ON_ERROR_STOP=1 -f /fixture/05_synthetic_test.sql
