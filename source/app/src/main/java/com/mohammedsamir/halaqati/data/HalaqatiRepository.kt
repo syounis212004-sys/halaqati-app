@@ -4027,14 +4027,16 @@ class HalaqatiRepository(
                     } else return@synchronized emptyList()
                 }
                 if (cache.deltaCursor(owner, dataset, day, day) == null) return@synchronized emptyList()
-                val proposals = queue.snapshot(owner, 10000)
+                val proposals = offlineDb.outbox().snapshotByDedupePrefix(owner, "contest-v2-op:$contest:$day:")
                     .filter { it.path == PrayerCompetitionSync.RECORD_PATH }
                     .mapNotNull { item -> item.body?.let { raw ->
                         runCatching { JSONObject(raw) }.getOrNull()?.takeIf {
                             it.optString("p_contest") == contest && it.optString("p_day") == day
-                        }?.apply { put("local_state", if (item.blocked) "review" else "pending") }
+                        }?.apply { put("local_state", if (item.state != OutboxState.PENDING) "review" else "pending") }
                     } }
                     .groupBy { it.optString("p_student") + ":" + it.optString("p_prayer") }
+                val acknowledgements = offlineDb.cache().firstChunks(owner, "contest-v2-ack:$dataset:")
+                    .associate { it.cacheKey to it.jsonValue }
                 val output = rawDeltaRows(owner, dataset).flatMap { entry ->
                     val rows = entry.value.getJSONArray("rows")
                     (0 until rows.length()).map { i ->
@@ -4042,7 +4044,7 @@ class HalaqatiRepository(
                         val cell = row.getString("student_id") + ":" + row.getString("prayer")
                         if (row.has("fact_revision")) {
                             val pending = proposals[cell].orEmpty()
-                            val ack = cache.get(owner, "contest-v2-ack:$dataset:$cell")
+                            val ack = acknowledgements["contest-v2-ack:$dataset:$cell"]
                             if (pending.isNotEmpty()) row.put("local_proposals", JSONArray(pending))
                             else if (ack != null) row.put("local_ack", JSONObject(ack))
                         }
@@ -4072,7 +4074,8 @@ class HalaqatiRepository(
             requireContestOwner(owner)
             check(cache.get(owner, "contest-v2:enabled") == "true") { "ميزة المسابقات غير مفعّلة" }
             check(cache.deltaCursor(owner, dataset, day, day) != null) { "حدّث كشف اليوم أولًا" }
-            val row = rawDeltaRows(owner, dataset).firstOrNull { it.id == student }?.value?.getJSONArray("rows")
+            val row = cache.get(owner, "mobile-delta:v1:$dataset:row:$student")
+                ?.let { MobileDeltaJson.row(JSONObject(it)).value }?.getJSONArray("rows")
                 ?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.firstOrNull { it.optString("prayer") == prayer } }
                 ?: error("السجل خارج النطاق المحفوظ")
             check(row.has(if (kind == "fact") "fact_revision" else "override_revision") && row.optString("status") != "suspended") { "الرصد غير متاح" }
