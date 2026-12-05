@@ -49,6 +49,377 @@ $expected_guard$ then raise exception 'Certificate guard changed since read-only
  if exists(select 1 from (values ('recipient_id','uuid'),('source_key','text'),('push_status','text'),('data','jsonb')) expected(name,typ)
    where not exists(select 1 from pg_attribute a where a.attrelid='public.notifications'::regclass and a.attname=expected.name
      and not a.attisdropped and a.attnotnull and format_type(a.atttypid,a.atttypmod)=expected.typ)) then raise exception 'Notification column contract changed'; end if;
+ if btrim(pg_get_functiondef('public.rc121_issue_certificate(uuid,date)'::regprocedure)) is distinct from $expected_issue_0$CREATE OR REPLACE FUNCTION public.rc121_issue_certificate(p_certificate_id uuid, p_issue_date date DEFAULT CURRENT_DATE)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  c public.certificates%rowtype;
+  issued public.certificates%rowtype;
+  number text;
+  allowed boolean := false;
+
+begin
+
+  select *
+  into c
+  from public.certificates
+  where id=p_certificate_id
+  for update;
+
+  if not found then
+    raise exception 'RC12.1: certificate not found';
+  end if;
+
+  allowed :=
+    public.is_admin()
+
+    or c.created_by=auth.uid()
+
+    or exists(
+      select 1
+      from public.halaqa_teachers ht
+      where ht.halaqa_id=c.halaqa_id
+        and ht.teacher_id=auth.uid()
+    )
+
+    or exists(
+      select 1
+      from public.halaqa_supervisors hs
+      where hs.halaqa_id=c.halaqa_id
+        and hs.supervisor_id=auth.uid()
+    );
+
+  if not allowed then
+    raise exception 'RC12.1: certificate access denied';
+  end if;
+
+  if c.status='issued' then
+    return to_jsonb(c);
+  end if;
+
+  if c.status='voided' then
+    raise exception 'RC12.1: voided certificate cannot be issued';
+  end if;
+
+  number :=
+    coalesce(
+      c.certificate_number,
+
+      public.rc121_next_certificate_number(
+        coalesce(
+          p_issue_date,
+          current_date
+        )
+      )
+    );
+
+  update public.certificates
+
+  set
+    certificate_number =
+      number,
+
+    issue_date =
+      coalesce(
+        p_issue_date,
+        current_date
+      ),
+
+    status =
+      'issued',
+
+    issued_by =
+      auth.uid(),
+
+    issued_at =
+      now(),
+
+    updated_at =
+      now()
+
+  where id=p_certificate_id
+
+  returning *
+  into issued;
+
+  return to_jsonb(issued);
+
+end;
+$function$$expected_issue_0$ then raise exception 'Legacy issue function changed since catalog review: rc121_issue_certificate'; end if;
+ if btrim(pg_get_functiondef('public.rc24_issue_certificate(uuid,text,date,jsonb)'::regprocedure)) is distinct from $expected_issue_1$CREATE OR REPLACE FUNCTION public.rc24_issue_certificate(p_certificate_id uuid, p_series_key text, p_issue_date date, p_render_snapshot jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'extensions'
+AS $function$
+
+declare
+
+  c public.certificates%rowtype;
+
+  v_number text;
+
+  v_code text;
+
+  v_snapshot jsonb;
+
+  v_hash text;
+
+  v_revision_id uuid;
+
+begin
+
+  select *
+  into c
+
+  from public.certificates
+
+  where id=p_certificate_id
+
+  for update;
+
+  if not found then
+
+    raise exception
+      'RC24: certificate not found';
+
+  end if;
+
+  if not public.rc24_can_manage_certificate(
+    p_certificate_id
+  ) then
+
+    raise exception
+      'RC24: certificate access denied';
+
+  end if;
+
+  if c.status='voided' then
+
+    raise exception
+      'RC24: voided certificate cannot be issued';
+
+  end if;
+
+  if c.status='issued' then
+
+    return to_jsonb(c);
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'schema',
+       ''
+     )
+     <>
+     'halaqati_certificate_render_v2'
+  then
+
+    raise exception
+      'RC24: invalid render snapshot schema';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'student_name',
+       ''
+     )=''
+     or coalesce(
+       p_render_snapshot->>'title',
+       ''
+     )=''
+     or coalesce(
+       p_render_snapshot->>'achievement',
+       ''
+     )=''
+  then
+
+    raise exception
+      'RC24: incomplete required render content';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'student_id',
+       ''
+     )
+     <>
+     c.student_id::text
+  then
+
+    raise exception
+      'RC24: snapshot student mismatch';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'series_key',
+       ''
+     )
+     <>
+     p_series_key
+  then
+
+    raise exception
+      'RC24: snapshot series mismatch';
+
+  end if;
+
+  if extract(
+       year
+       from p_issue_date
+     )::integer
+     <>
+     extract(
+       year
+       from coalesce(
+         (
+           p_render_snapshot->>'issue_date'
+         )::date,
+         p_issue_date
+       )
+     )::integer
+  then
+
+    raise exception
+      'RC24: snapshot issue year mismatch';
+
+  end if;
+
+  select code
+  into v_code
+
+  from public.certificate_series
+
+  where series_key=p_series_key
+    and active=true;
+
+  if v_code is null then
+
+    raise exception
+      'RC24: certificate series disabled or unknown';
+
+  end if;
+
+  v_number :=
+    public.rc24_next_certificate_number(
+      p_series_key,
+      p_issue_date
+    );
+
+  v_snapshot :=
+    jsonb_set(
+      p_render_snapshot,
+      '{official_number}',
+      to_jsonb(v_number),
+      true
+    );
+
+  v_hash :=
+    encode(
+      digest(
+        v_snapshot::text,
+        'sha256'
+      ),
+      'hex'
+    );
+
+  insert into public.certificate_revisions(
+    certificate_id,
+    revision_no,
+    render_snapshot,
+    content_hash,
+    note,
+    created_by
+  )
+
+  values(
+    c.id,
+    1,
+    v_snapshot,
+    v_hash,
+    'الإصدار الأول',
+    auth.uid()
+  )
+
+  returning id
+  into v_revision_id;
+
+  update public.certificates
+
+  set
+    certificate_number=v_number,
+
+    issue_date=p_issue_date,
+
+    status='issued',
+
+    issued_by=auth.uid(),
+
+    issued_at=now(),
+
+    series_key=p_series_key,
+
+    series_code_at_issue=v_code,
+
+    current_revision_id=v_revision_id,
+
+    revision_count=1,
+
+    legacy_number=false,
+
+    legacy_partial=false,
+
+    snapshot=
+      jsonb_build_object(
+        'schema',
+        'halaqati_certificate_archive_lite_v2',
+
+        'student_name',
+        v_snapshot->>'student_name',
+
+        'series_key',
+        p_series_key,
+
+        'revision_no',
+        1,
+
+        'render_schema',
+        'halaqati_certificate_render_v2',
+
+        'storage_policy',
+        'metadata_only_no_pdf_no_assets'
+      ),
+
+    updated_at=now()
+
+  where id=c.id
+
+  returning *
+  into c;
+
+  return
+    to_jsonb(c)
+
+    ||
+
+    jsonb_build_object(
+      'revision_id',
+      v_revision_id,
+
+      'revision_no',
+      1,
+
+      'render_snapshot',
+      v_snapshot
+    );
+
+end;
+
+$function$$expected_issue_1$ then raise exception 'Legacy issue function changed since catalog review: rc24_issue_certificate'; end if;
 end
 $preflight$;
 
@@ -1837,6 +2208,391 @@ revoke all on function competition_v2_private.certificate_read_allowed(uuid) fro
 grant execute on function competition_v2_private.certificate_read_allowed(uuid) to authenticated;
 create policy contest_v2_certificate_privacy on public.certificates as restrictive for select to authenticated using(competition_v2_private.certificate_read_allowed(id));
 create policy contest_v2_revision_privacy on public.certificate_revisions as restrictive for select to authenticated using(competition_v2_private.certificate_read_allowed(certificate_id));
+
+-- Preserve the original legacy functions except for a narrow linked-award guard.
+CREATE OR REPLACE FUNCTION public.rc121_issue_certificate(p_certificate_id uuid, p_issue_date date DEFAULT CURRENT_DATE)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  c public.certificates%rowtype;
+  issued public.certificates%rowtype;
+  number text;
+  allowed boolean := false;
+
+begin
+
+  select *
+  into c
+  from public.certificates
+  where id=p_certificate_id
+  for update;
+
+  if not found then
+    raise exception 'RC12.1: certificate not found';
+  end if;
+
+  -- Linked competition awards use only the scoped V2 read/issue path.
+  if exists(select 1 from competition_v2_private.certificate_links l where l.certificate_id=c.id) then
+    raise exception using errcode='55000',message='Use the competition certificate workflow';
+  end if;
+
+  allowed :=
+    public.is_admin()
+
+    or c.created_by=auth.uid()
+
+    or exists(
+      select 1
+      from public.halaqa_teachers ht
+      where ht.halaqa_id=c.halaqa_id
+        and ht.teacher_id=auth.uid()
+    )
+
+    or exists(
+      select 1
+      from public.halaqa_supervisors hs
+      where hs.halaqa_id=c.halaqa_id
+        and hs.supervisor_id=auth.uid()
+    );
+
+  if not allowed then
+    raise exception 'RC12.1: certificate access denied';
+  end if;
+
+  if c.status='issued' then
+    return to_jsonb(c);
+  end if;
+
+  if c.status='voided' then
+    raise exception 'RC12.1: voided certificate cannot be issued';
+  end if;
+
+  number :=
+    coalesce(
+      c.certificate_number,
+
+      public.rc121_next_certificate_number(
+        coalesce(
+          p_issue_date,
+          current_date
+        )
+      )
+    );
+
+  update public.certificates
+
+  set
+    certificate_number =
+      number,
+
+    issue_date =
+      coalesce(
+        p_issue_date,
+        current_date
+      ),
+
+    status =
+      'issued',
+
+    issued_by =
+      auth.uid(),
+
+    issued_at =
+      now(),
+
+    updated_at =
+      now()
+
+  where id=p_certificate_id
+
+  returning *
+  into issued;
+
+  return to_jsonb(issued);
+
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.rc24_issue_certificate(p_certificate_id uuid, p_series_key text, p_issue_date date, p_render_snapshot jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'extensions'
+AS $function$
+
+declare
+
+  c public.certificates%rowtype;
+
+  v_number text;
+
+  v_code text;
+
+  v_snapshot jsonb;
+
+  v_hash text;
+
+  v_revision_id uuid;
+
+begin
+
+  select *
+  into c
+
+  from public.certificates
+
+  where id=p_certificate_id
+
+  for update;
+
+  if not found then
+
+    raise exception
+      'RC24: certificate not found';
+
+  end if;
+
+  -- Linked competition awards use only the scoped V2 read/issue path.
+  if exists(select 1 from competition_v2_private.certificate_links l where l.certificate_id=c.id)
+    and (c.status<>'draft' or not competition_v2_private.owner() or not coalesce((select enabled from competition_v2_private.config where singleton),false)) then
+    raise exception using errcode='55000',message='Use the competition certificate workflow';
+  end if;
+
+  if not public.rc24_can_manage_certificate(
+    p_certificate_id
+  ) then
+
+    raise exception
+      'RC24: certificate access denied';
+
+  end if;
+
+  if c.status='voided' then
+
+    raise exception
+      'RC24: voided certificate cannot be issued';
+
+  end if;
+
+  if c.status='issued' then
+
+    return to_jsonb(c);
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'schema',
+       ''
+     )
+     <>
+     'halaqati_certificate_render_v2'
+  then
+
+    raise exception
+      'RC24: invalid render snapshot schema';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'student_name',
+       ''
+     )=''
+     or coalesce(
+       p_render_snapshot->>'title',
+       ''
+     )=''
+     or coalesce(
+       p_render_snapshot->>'achievement',
+       ''
+     )=''
+  then
+
+    raise exception
+      'RC24: incomplete required render content';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'student_id',
+       ''
+     )
+     <>
+     c.student_id::text
+  then
+
+    raise exception
+      'RC24: snapshot student mismatch';
+
+  end if;
+
+  if coalesce(
+       p_render_snapshot->>'series_key',
+       ''
+     )
+     <>
+     p_series_key
+  then
+
+    raise exception
+      'RC24: snapshot series mismatch';
+
+  end if;
+
+  if extract(
+       year
+       from p_issue_date
+     )::integer
+     <>
+     extract(
+       year
+       from coalesce(
+         (
+           p_render_snapshot->>'issue_date'
+         )::date,
+         p_issue_date
+       )
+     )::integer
+  then
+
+    raise exception
+      'RC24: snapshot issue year mismatch';
+
+  end if;
+
+  select code
+  into v_code
+
+  from public.certificate_series
+
+  where series_key=p_series_key
+    and active=true;
+
+  if v_code is null then
+
+    raise exception
+      'RC24: certificate series disabled or unknown';
+
+  end if;
+
+  v_number :=
+    public.rc24_next_certificate_number(
+      p_series_key,
+      p_issue_date
+    );
+
+  v_snapshot :=
+    jsonb_set(
+      p_render_snapshot,
+      '{official_number}',
+      to_jsonb(v_number),
+      true
+    );
+
+  v_hash :=
+    encode(
+      digest(
+        v_snapshot::text,
+        'sha256'
+      ),
+      'hex'
+    );
+
+  insert into public.certificate_revisions(
+    certificate_id,
+    revision_no,
+    render_snapshot,
+    content_hash,
+    note,
+    created_by
+  )
+
+  values(
+    c.id,
+    1,
+    v_snapshot,
+    v_hash,
+    'الإصدار الأول',
+    auth.uid()
+  )
+
+  returning id
+  into v_revision_id;
+
+  update public.certificates
+
+  set
+    certificate_number=v_number,
+
+    issue_date=p_issue_date,
+
+    status='issued',
+
+    issued_by=auth.uid(),
+
+    issued_at=now(),
+
+    series_key=p_series_key,
+
+    series_code_at_issue=v_code,
+
+    current_revision_id=v_revision_id,
+
+    revision_count=1,
+
+    legacy_number=false,
+
+    legacy_partial=false,
+
+    snapshot=
+      jsonb_build_object(
+        'schema',
+        'halaqati_certificate_archive_lite_v2',
+
+        'student_name',
+        v_snapshot->>'student_name',
+
+        'series_key',
+        p_series_key,
+
+        'revision_no',
+        1,
+
+        'render_schema',
+        'halaqati_certificate_render_v2',
+
+        'storage_policy',
+        'metadata_only_no_pdf_no_assets'
+      ),
+
+    updated_at=now()
+
+  where id=c.id
+
+  returning *
+  into c;
+
+  return
+    to_jsonb(c)
+
+    ||
+
+    jsonb_build_object(
+      'revision_id',
+      v_revision_id,
+
+      'revision_no',
+      1,
+
+      'render_snapshot',
+      v_snapshot
+    );
+
+end;
+
+$function$;
 
 -- Stop old revision/void/issue RPCs from modifying a frozen linked result.
 create function competition_v2_private.guard_linked_certificate() returns trigger
