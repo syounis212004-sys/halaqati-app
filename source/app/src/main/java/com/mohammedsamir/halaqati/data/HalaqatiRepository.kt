@@ -3604,7 +3604,7 @@ class HalaqatiRepository(
     @Volatile private var sessionCachesDirty = false
     @Volatile private var planEvidenceInvalidationPending = false
 
-    private fun invalidateSessionDerivedCaches(dropPlanRecitations: Boolean = true) {
+    private fun invalidateSessionDerivedCaches(dropPlanRecitations: Boolean = true, owner: String? = currentUserId()) {
         // RC27.23: offline, the cached copy is the ONLY copy. Dropping it (RC27.18 did, on every queued write) left the
         // sessions, recitations, plans and reports empty until the network came back. Offline we keep the cache and
         // remember to drop it once we are online again.
@@ -3615,7 +3615,7 @@ class HalaqatiRepository(
             signalLocalMutation()
             return
         }
-        currentUserId()?.let { owner ->
+        owner?.let { owner ->
             SESSION_DERIVED_TABLES.forEach { cache.invalidate(owner, "table:$it:") }
             // RC27.23: the plan recitation cache also holds rows saved on this phone that the server has not received yet;
             // it is only dropped when a session was deleted/cancelled/archived/restored/edited, never on an ordinary save.
@@ -6825,8 +6825,8 @@ class HalaqatiRepository(
     }
 
     /** Merge an optimistic local mutation into a session-scoped JSONArray cache immediately. */
-    private fun upsertSessionScopedCache(prefix: String, sessionId: String, row: JSONObject) {
-        val owner = currentUserId() ?: return
+    private fun upsertSessionScopedCache(prefix: String, sessionId: String, row: JSONObject, owner: String? = currentUserId()) {
+        if (owner == null) return
         cache.update(owner, prefix + sessionId) { raw ->
             val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
             val id = row.optString("id")
@@ -6928,8 +6928,8 @@ class HalaqatiRepository(
     }
 
 
-    private fun removeSessionFromLocalCache(sessionId: String) {
-        val owner = currentUserId() ?: return
+    private fun removeSessionFromLocalCache(sessionId: String, owner: String? = currentUserId()) {
+        if (owner == null) return
         val remaining = cachedSessions(owner, maxAge = null, includeArchived = true).orEmpty().filterNot { it.id == sessionId }
         val arr = JSONArray()
         remaining.forEach { session ->
@@ -7821,6 +7821,10 @@ class HalaqatiRepository(
     fun flushQueue(): Int {
         if (!online()) return 0
         val owner = currentUserId() ?: return 0
+        return api.withExpectedAccount(owner) { flushQueueForOwner(owner) }
+    }
+
+    private fun flushQueueForOwner(owner: String): Int {
         repairLegacyStudentSchemaQueue(owner)
         repairLegacySmartPlanUuidQueue(owner)
         compactLegacySessionDeletes(owner)
@@ -7831,6 +7835,7 @@ class HalaqatiRepository(
         val failedPlanIds = blockedSnapshot.filter { it.entityTable == "smart_plans" }.mapNotNull { it.entityId }.toMutableSet()
         val failedPhaseIds = blockedSnapshot.filter { it.entityTable == "smart_plan_phases" }.mapNotNull { it.entityId }.toMutableSet()
         for (item in queue.all(owner)) {
+            if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
             val conflicted = try {
                 detectConflict(owner, item)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -7874,8 +7879,8 @@ class HalaqatiRepository(
                     if (removed.optJSONObject(0)?.optString("id") != sessionDeleteId) {
                         throw SupabaseException("لم يؤكد الخادم حذف الجلسة", status = 403, sqlState = "42501")
                     }
-                    removeSessionFromLocalCache(sessionDeleteId)
-                    invalidateSessionDerivedCaches()
+                    removeSessionFromLocalCache(sessionDeleteId, owner)
+                    if (currentUserId() == owner) invalidateSessionDerivedCaches(owner = owner)
                 } else if (item.method == "POST_IF_ABSENT" && item.path == "/rest/v1/attendance_records?on_conflict=session_id,student_id" && parsed != null) {
                     // An explicit attendance from another device wins. Read its actual row before
                     // acknowledging the conditional outbox item; a lost response remains retryable.
@@ -7907,7 +7912,7 @@ class HalaqatiRepository(
                     val metric = parsed.optString("p_metric")
                     upsertSessionScopedCache(CACHE_EDUCATION_PREFIX, sid, JSONObject()
                         .put("id", "$student:$metric").put("session_id", sid).put("student_id", student)
-                        .put("metric", metric).put("score", actual))
+                        .put("metric", metric).put("score", actual), owner = owner)
                 } else {
                     val isRecitation = item.entityTable == "recitation_entries" &&
                         item.path.substringBefore('?') == "/rest/v1/recitation_entries"
@@ -7935,14 +7940,15 @@ class HalaqatiRepository(
                     }
                 }
                 if (item.entityTable == "students" && !item.entityId.isNullOrBlank()) {
-                    val server = runCatching { fetchServerStudent(item.entityId) }.getOrNull()
+                    val server = try { fetchServerStudent(item.entityId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+                    if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
                     if (server != null) upsertStudentLocal(owner, server, dirty = false)
                     else if (item.method == "DELETE") offlineDb.students().deleteClean(owner, item.entityId)
                     cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
                 }
                 // Commit the acknowledgement and outbox retirement in a single Room transaction.
                 offlineDb.runInTransaction(Runnable {
-                    check(currentUserId() == owner) { "Sync account changed" }
+                    if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
                     recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
                     queue.done(item.id, owner)
                 })

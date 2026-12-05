@@ -14,6 +14,7 @@ class SecureSessionStore(ctx: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
+    @Synchronized
     fun save(session: UserSession) {
         prefs.edit()
             .putString("a", session.accessToken)
@@ -23,6 +24,7 @@ class SecureSessionStore(ctx: Context) {
             .apply()
     }
 
+    @Synchronized
     fun load(): UserSession? {
         val access = prefs.getString("a", null) ?: return null
         return UserSession(
@@ -31,6 +33,14 @@ class SecureSessionStore(ctx: Context) {
             userId = prefs.getString("u", "").orEmpty(),
             email = prefs.getString("e", "").orEmpty(),
         )
+    }
+
+    /** A late refresh must never restore a session replaced by logout or sign-in. */
+    @Synchronized
+    fun saveIfCurrent(expected: UserSession, next: UserSession): Boolean {
+        if (load() != expected) return false
+        save(next)
+        return true
     }
 
     /** PKCE verifier of the Google sign-in in progress; one-shot, so a forged callback link cannot reuse it. */
@@ -61,6 +71,7 @@ class SecureSessionStore(ctx: Context) {
     }
 
     /** Clear only auth material; device registration is cleaned up explicitly during logout. */
+    @Synchronized
     fun clear() {
         prefs.edit()
             .remove("a")

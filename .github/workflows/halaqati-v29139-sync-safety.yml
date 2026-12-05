@@ -6,6 +6,11 @@ on:
       - '.github/workflows/halaqati-v29139-sync-safety.yml'
       - 'source/migration/tests/v29139_delta_concurrency.sql'
       - 'source/scripts/kotlin-selftest/competition-v2/**'
+      - 'source/scripts/kotlin-selftest/AccountRequestScopeSelfTest.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/AccountRequestScope.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/SupabaseApi.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/SecureSessionStore.kt'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt'
       - 'source/migration/tests/v29135_scoped_delta.sql'
       - 'source/migration/tests/v29134_mobile_delta.sql'
       - 'source/migration/manual/v29135_scoped_delta.sql'
@@ -59,3 +64,20 @@ jobs:
           kotlinc -version
           kotlinc PrayerCompetitionRules.kt PrayerCompetitionRulesSelfTest.kt -include-runtime -d "$RUNNER_TEMP/prayer-score.jar"
           java -jar "$RUNNER_TEMP/prayer-score.jar" prayer_scores.tsv
+
+  outbox-account-scope:
+    if: github.repository == 'syounis212004-sys/halaqati-app' && github.ref == 'refs/heads/feature/competitions-engine-v29139'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise account switching on two real JVM threads
+        working-directory: source
+        run: |
+          set -euo pipefail
+          kotlinc app/src/main/java/com/mohammedsamir/halaqati/data/AccountRequestScope.kt scripts/kotlin-selftest/AccountRequestScopeSelfTest.kt -include-runtime -d "$RUNNER_TEMP/account-scope.jar"
+          java -jar "$RUNNER_TEMP/account-scope.jar"
+          python3 scripts/v29135-sync-contract-check.py
+          python3 scripts/v29138-offline-contract-check.py

@@ -14,6 +14,14 @@ import java.util.Base64
 class SupabaseException(message: String, val status: Int = 0, val sqlState: String? = null, val errorCode: String? = null) : Exception(message)
 
 class SupabaseApi(private val sessionStore: SecureSessionStore) {
+    private val requestScope = AccountRequestScope()
+    private val authStateLock = Any()
+
+    internal fun <T> withExpectedAccount(owner: String, block: () -> T): T =
+        requestScope.withOwner(owner, block)
+
+    private fun checkedSession(): UserSession? = sessionStore.load().also { requestScope.requireOwner(it?.userId) }
+
     @Volatile private var refreshFailures = 0
     @Volatile private var firstRefreshFailureAt = 0L
     @Volatile private var lastRefreshFailureAt = 0L
@@ -38,7 +46,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
         setRequestProperty("Accept", "application/json")
         setRequestProperty("Content-Type", "application/json")
-        val bearer = bearerOverride ?: if (auth) sessionStore.load()?.accessToken else null
+        val bearer = bearerOverride ?: if (auth) checkedSession()?.accessToken else null
         bearer?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
         prefer?.let { setRequestProperty("Prefer", it) }
     }
@@ -60,6 +68,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (auth && bearerOverride == null) checkedSession()
         if (BuildConfig.DEBUG) RequestStats.global.recordResponse(method, url, text)
         if (code !in 200..299) {
             val json = runCatching { JSONObject(text) }.getOrNull()
@@ -75,7 +84,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     }
 
     /** Every successful sign-in lifts the "session gone" state; refresh success does the same below. */
-    private fun saved(session: UserSession): UserSession {
+    private fun saved(session: UserSession): UserSession = synchronized(authStateLock) {
         sessionStore.save(session)
         sessionDead = false
         refreshBlockedUntil = 0L
@@ -83,7 +92,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         refreshFailures = 0
         firstRefreshFailureAt = 0L
         SessionExpiry.expired.value = false
-        return session
+        session
     }
 
     fun signIn(email: String, password: String): UserSession {
@@ -156,7 +165,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     }
 
     /** The access token currently stored, so a caller can tell whether another thread already refreshed it. */
-    fun currentAccessToken(): String? = sessionStore.load()?.accessToken
+    fun currentAccessToken(): String? = checkedSession()?.accessToken
 
     private val refreshLock = Any()
     @Volatile private var refreshBlockedUntil = 0L
@@ -170,7 +179,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
      * A failed refresh is reported as an expired session (401, retried later), never as invalid data.
      */
     fun refresh(staleAccessToken: String? = null): UserSession? = synchronized(refreshLock) {
-        val old = sessionStore.load() ?: return null
+        val old = checkedSession() ?: return null
         if (old.refreshToken.isBlank()) return null
         // Another caller refreshed while we waited for the lock: use its fresh session.
         if (staleAccessToken != null && old.accessToken != staleAccessToken) return old
@@ -185,14 +194,21 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
                     auth = false,
                 ),
             )
-            refreshBlockedUntil = 0L
-            refreshBlockedError = null
-            refreshFailures = 0
-            firstRefreshFailureAt = 0L
-            SessionExpiry.expired.value = false
-            sessionDead = false
-            sessionFromAuthJson(json, old.email).also(sessionStore::save)
+            val next = sessionFromAuthJson(json, old.email)
+            synchronized(authStateLock) {
+                if (next.userId != old.userId || !sessionStore.saveIfCurrent(old, next))
+                    throw java.util.concurrent.CancellationException("Sync account changed")
+                refreshBlockedUntil = 0L
+                refreshBlockedError = null
+                refreshFailures = 0
+                firstRefreshFailureAt = 0L
+                SessionExpiry.expired.value = false
+                sessionDead = false
+                next
+            }
         } catch (e: SupabaseException) {
+            synchronized(authStateLock) {
+            if (sessionStore.load() != old) throw java.util.concurrent.CancellationException("Sync account changed")
             if (AuthFailureRules.isSessionGone(e.status, e.errorCode, e.message)) {
                 // The refresh token does not exist any more: no retry can work. Say so now, stop calling the server, keep local data.
                 val gone = SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401, e.sqlState, e.errorCode)
@@ -218,6 +234,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
             }
             refreshBlockedError = wrapped
             throw wrapped
+            }
         }
     }
 
