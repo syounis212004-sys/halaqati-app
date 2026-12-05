@@ -481,3 +481,42 @@ do $$ declare c uuid:=current_setting('test.result_c')::uuid; n int; begin
  if exists(select 1 from public.notifications where source_key='contest_v2:'||c||':results:2' and (data ? 'student_id' or data ? 'score' or data ? 'prayer_status')) then raise exception 'Sensitive lock-screen payload'; end if;
 end $$;
 select 'competition notification idempotence and privacy passed' as result;
+
+
+-- A reminder must follow current scope, date and missing observations, not a stale subscription.
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+set role authenticated;
+do $$ declare c uuid; d date:=(now() at time zone 'Asia/Gaza')::date; begin
+ c:=(public.contest_v2_create(gen_random_uuid(),public.fixture_meta(),'halaqa',array['30000000-0000-0000-0000-000000000002'::uuid],
+ array['40000000-0000-0000-0000-000000000008'::uuid],public.fixture_rules()||jsonb_build_object('starts_on',d,'ends_on',d+8,'prayers',array['fajr']))->>'id')::uuid;
+ perform public.contest_v2_decide(gen_random_uuid(),c,'approve');
+ perform public.contest_v2_assign_recorder(gen_random_uuid(),c,'00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['fajr'],d,d+1,true);
+ perform set_config('test.notice_contest',c::text,false);
+ perform set_config('test.notice_day',d::text,false);
+end $$;
+reset role;
+do $$ declare c uuid:=current_setting('test.notice_contest')::uuid; d date:=current_setting('test.notice_day')::date; at_time timestamptz; n int; begin
+ at_time:=(d+time '22:00') at time zone 'Asia/Gaza';
+ perform competition_v2_private.refresh_notices(at_time);
+ select count(*) into n from public.notifications where source_key='contest_v2:'||c||':reminder:'||d;
+ if n<1 or not exists(select 1 from public.notifications where source_key='contest_v2:'||c||':reminder:'||d and recipient_id='00000000-0000-0000-0000-000000000004') then raise exception 'Assigned recorder not reminded'; end if;
+ perform competition_v2_private.refresh_notices(at_time);
+ if (select count(*) from public.notifications where source_key='contest_v2:'||c||':reminder:'||d)<>n then raise exception 'Reminder duplicated'; end if;
+ if exists(select 1 from public.notifications where source_key='contest_v2:'||c||':reminder:'||d and recipient_id in ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000006')) then raise exception 'Guardian received staff reminder'; end if;
+end $$;
+set role authenticated;
+select public.contest_v2_assign_recorder(gen_random_uuid(),current_setting('test.notice_contest')::uuid,'00000000-0000-0000-0000-000000000004','30000000-0000-0000-0000-000000000002',array['fajr'],current_setting('test.notice_day')::date,current_setting('test.notice_day')::date+1,false);
+reset role;
+select competition_v2_private.refresh_notices((current_setting('test.notice_day')::date+time '22:05') at time zone 'Asia/Gaza');
+do $$ begin
+ if exists(select 1 from public.notifications where source_key='contest_v2:'||current_setting('test.notice_contest')||':reminder:'||current_setting('test.notice_day') and recipient_id='00000000-0000-0000-0000-000000000004' and push_status='pending') then raise exception 'Revoked reminder not cancelled'; end if;
+end $$;
+set role authenticated;
+select public.contest_v2_transition(gen_random_uuid(),current_setting('test.notice_contest')::uuid,'pause','Pause for notice test');
+reset role;
+select competition_v2_private.refresh_notices((current_setting('test.notice_day')::date+time '22:10') at time zone 'Asia/Gaza');
+do $$ begin
+ if exists(select 1 from public.notifications where source_key='contest_v2:'||current_setting('test.notice_contest')||':reminder:'||current_setting('test.notice_day') and push_status='pending') then raise exception 'Paused contest still has pending reminder'; end if;
+ if has_function_privilege('authenticated','competition_v2_private.refresh_notices(timestamptz)','EXECUTE') then raise exception 'Client can run notification scheduler'; end if;
+end $$;
+select 'notification reminder replay, current delegation and pause cancellation passed' as result;
