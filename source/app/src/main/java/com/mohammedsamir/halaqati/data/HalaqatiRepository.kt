@@ -3976,9 +3976,21 @@ class HalaqatiRepository(
         val key = "contest-v2:list"
         val raw = if (!online()) cache.get(owner, key) ?: "[]" else api.withExpectedAccount(owner) {
             val response = withAuthRetry { api.rpc("contest_v2_list") }
-            JSONArray(response)
+            val fresh = JSONArray(response)
+            val ids = (0 until fresh.length()).map { fresh.getJSONObject(it).getString("id") }.toSet()
             requireContestOwner(owner)
-            cache.put(owner, key, response)
+            synchronized(competitionSyncLock) {
+                offlineDb.runInTransaction(Runnable {
+                    val previous = cache.get(owner, key)?.let(::JSONArray) ?: JSONArray()
+                    (0 until previous.length()).map { previous.getJSONObject(it).getString("id") }
+                        .filterNot { it in ids }.forEach { removed ->
+                            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:$removed:")
+                            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:$removed:")
+                            offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:contest-v2:$removed:")
+                        }
+                    cache.put(owner, key, response)
+                })
+            }
             response
         }
         requireContestOwner(owner)
@@ -4121,6 +4133,7 @@ class HalaqatiRepository(
                 ?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.firstOrNull { it.optString("prayer") == prayer } }
                 ?: error("السجل خارج النطاق المحفوظ")
             check(row.has(if (kind == "fact") "fact_revision" else "override_revision") && row.optString("status") != "suspended") { "الرصد غير متاح" }
+            check(kind != "override" || row.optBoolean("can_override")) { "ليس لديك صلاحية اعتماد الأعذار" }
             check(row.getInt(if (kind == "fact") "fact_revision" else "override_revision") == expected) { "تغيّر السجل، حدّث الكشف" }
             check(offlineDb.outbox().countDedupePrefix(owner, dedupe) == 0) { "يوجد تعديل محفوظ لهذه الصلاة، زامن أولًا" }
             check(cache.get(owner, "contest-v2-ack:$dataset:$student:$prayer") == null) { "حدّث الكشف بعد الحفظ السابق" }
