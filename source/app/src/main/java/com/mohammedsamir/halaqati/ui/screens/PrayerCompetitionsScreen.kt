@@ -144,6 +144,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var managing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var bulkMode by remember { mutableStateOf(false) }
     var selectedCells by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -155,6 +156,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    if (managing) {
+        PrayerCompetitionManagementScreen(contest, onBack = { managing = false; tick++ })
+        return
+    }
     BackHandler(enabled = editing == null && progress == null && action == null && !bulkDialog, onBack = onBack)
     LaunchedEffect(day, tick, syncEpoch) {
         selectedCells = emptySet()
@@ -193,6 +198,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         AppTopBar(title = contest.optString("name"), onRefresh = { tick++ })
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("العودة إلى المسابقات") }
         Text(competitionState(state), modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary)
+        if ((contest.optBoolean("can_manage") || role == UserRole.SUPERVISOR) && state in setOf("active","upcoming","paused","in_review")) {
+            TextButton(onClick = { managing = true }, modifier = Modifier.padding(horizontal = 12.dp)) { Text("المشاركون والتصحيحات والتفويض") }
+        }
         val actions = buildList<Pair<String, String>> {
             if (contest.optBoolean("can_manage")) {
                 when (state) {
