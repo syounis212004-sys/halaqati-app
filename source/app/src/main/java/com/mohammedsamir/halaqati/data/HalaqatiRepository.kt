@@ -3946,6 +3946,7 @@ class HalaqatiRepository(
             offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:")
             offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:")
             offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:")
+            offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:")
             offlineDb.cache().deleteExact(owner, "contest-v2:list")
             offlineDb.cache().deleteExact(owner, "contest-v2:enabled")
         })
@@ -3987,6 +3988,7 @@ class HalaqatiRepository(
                             offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:$removed:")
                             offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:$removed:")
                             offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:contest-v2:$removed:")
+                            offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$removed:")
                         }
                     cache.put(owner, key, response)
                 })
@@ -4041,8 +4043,46 @@ class HalaqatiRepository(
         return contestV2OnlineRpc("contest_v2_get", JSONObject().put("p_contest", contest))
     }
 
-    fun contestV2Overview(contest: String): JSONObject =
-        contestV2OnlineRpc("contest_v2_overview", JSONObject().put("p_contest", contest))
+    fun contestV2OverviewCached(contest: String, offset: Int): JSONObject {
+        require(UUID.fromString(contest).toString() == contest && offset in 0..10000)
+        val owner = contestV2Owner()
+        val result = if (cache.get(owner, "contest-v2:enabled") == "true")
+            cache.get(owner, "contest-v2-overview:$contest:$offset")?.let(::JSONObject) else null
+        requireContestOwner(owner)
+        return (result ?: JSONObject().put("available", false)).put("offline_snapshot", true)
+    }
+
+    fun contestV2Overview(contest: String, offset: Int = 0): JSONObject {
+        require(UUID.fromString(contest).toString() == contest && offset in 0..10000)
+        val owner = contestV2Owner()
+        if (!online()) return contestV2OverviewCached(contest, offset)
+        // Clear all cached pages before a new first-page refresh; changed scope must never
+        // leave a previously authorized page available offline after a successful refresh.
+        synchronized(competitionSyncLock) {
+            requireContestOwner(owner)
+            if (offset == 0) offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$contest:")
+        }
+        val response = try {
+            contestV2OnlineRpc("contest_v2_overview", JSONObject().put("p_contest", contest)
+                .put("p_offset", offset).put("p_limit", 100), owner)
+        } catch (e: SupabaseException) {
+            if (e.status == 401 || e.status == 403 || RpcAvailability.isMissing(e.status, e.sqlState, e.message)) {
+                synchronized(competitionSyncLock) {
+                    offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$contest:")
+                }
+            }
+            throw e
+        }
+        synchronized(competitionSyncLock) {
+            requireContestOwner(owner)
+            if (!response.optBoolean("available")) {
+                offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$contest:")
+            } else {
+                cache.put(owner, "contest-v2-overview:$contest:$offset", response.toString())
+            }
+        }
+        return response.put("offline_snapshot", false)
+    }
 
     fun contestV2CopyRejected(contest: String): JSONObject {
         val owner = contestV2Owner()
