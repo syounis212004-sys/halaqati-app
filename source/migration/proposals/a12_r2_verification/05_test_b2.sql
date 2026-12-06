@@ -79,3 +79,4 @@ BEGIN
  THEN RAISE EXCEPTION 'B2 temporary grant escaped rollback'; END IF;
 END $test$;
 SELECT 'B2 CAP-1/CAP/CAP+1/RLS/STALE/ACL PASSED' AS result;
+\ir 06_v29140_activation_roundtrip.sql
