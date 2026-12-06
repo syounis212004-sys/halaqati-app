@@ -15,3 +15,10 @@
 12. [القرارات المفتوحة](10-open-decisions-ar.md)
 ## حدود
 المستودع عام؛ لا أسماء، ولا معرفات الطلاب، ولا صور أو PDF حقيقية أو سجلات إنتاج تفصيلية أو مفاتيح. الأمثلة اصطناعية. التشخيص الخاص يبقى في المحادثة وحزمة المراجعة المحلية. لا تعني موافقة المتطلبات أن التنفيذ أو الاختبارات نجحت. لا تسمح هذه الوثائق بتغيير نظام تكريم أو مسابقة أو خطة ذكية أو B1/B2 أو A12 دون مراجعة مستقلة. معايير الأداء والمكتبات المقترحة ليست قرارات نهائية.
+
+## r2 review amendment
+- [Review dispositions PLN-01..12](11-r2-review-disposition-ar.md)
+- [Pinned web baseline inspection](12-web-baseline-ar.md)
+- [Canonical hashing](contracts/canonical-hashing-ar.md), [semantic validation](contracts/validation-rules-ar.md)
+- [Actual QCF4-coordinate fixture](fixtures/qcf4-real-ayah-spans.json)
+- r2 is a planning correction only. G0 not approved; no runtime code, CI execution, production writes, or independent second verdict.

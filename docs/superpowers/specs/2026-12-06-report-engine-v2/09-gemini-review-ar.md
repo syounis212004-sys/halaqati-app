@@ -14,3 +14,6 @@
 4. Review architecture and library alternatives with primary references, no claims of benchmark success.
 5. Gate list with blocking items, revised plan suggestions and smallest safe next action. No production credentials, queries or private data needed.
 Return full Arabic Markdown. User will bring response back to ChatGPT, then both reviewers reconcile before implementation.
+
+## r2 follow-up
+Read 11-r2-review-disposition-ar.md, 12-web-baseline-ar.md, contracts/canonical-hashing-ar.md, contracts/validation-rules-ar.md, fixtures/qcf4-real-ayah-spans.json and updated plan. Review PLN-01..12 closure on paper vs actual test evidence. Critically inspect schema family coverage, content/envelope hash separation, actual pinned Quran oracle, scoped watermark, Storage RLS, cache policy, pure Kotlin OOXML and PdfRenderer. Return Plan Readiness separately; P0 remains blocked until independent verdict and owner approval of unresolved security/metric policy. No code or database writes.
