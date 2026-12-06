@@ -27,7 +27,7 @@ class MobileDeltaSyncCoordinatorTest {
             } else {
                 MobileDeltaCursor.Page(
                     "v3-fresh", true, false, false, 1, listOf(rowA), emptySet(),
-                    protocol = 3, commitAllowed = true, status = "ok", coverage = "complete", requiresVerifiedBaseline = false
+                    protocol = 3, commitAllowed = true, status = "ready", coverage = "dataset", requiresVerifiedBaseline = false
                 )
             }
         }
@@ -52,7 +52,7 @@ class MobileDeltaSyncCoordinatorTest {
             coordinator.invalidateGeneration()
             MobileDeltaCursor.Page(
                 "v3-1", true, false, false, 1, listOf(rowA), emptySet(),
-                protocol = 3, commitAllowed = true, status = "ok", coverage = "complete"
+                protocol = 3, commitAllowed = true, status = "ready", coverage = "dataset"
             )
         }
         assertEquals(MobileDeltaSyncCoordinator.Decision.StaleGeneration, decision)

@@ -56,6 +56,24 @@ class LocalCacheDeltaAtomicityTest {
         assertEquals(1, queue.all(owner).size)
     }
 
+    @Test fun jsonParserKeepsIntermediateB2PayloadForStaging() {
+        val raw = JSONObject()
+            .put("protocol", 3).put("dataset", "students")
+            .put("fallback_required", false).put("commit_allowed", false)
+            .put("status", "more").put("coverage", "incomplete").put("preserve_cache", true)
+            .put("preserve_outbox", true).put("cached_read_allowed", false)
+            .put("requires_verified_baseline", false).put("requires_scope_revalidation", true)
+            .put("snapshot", true).put("has_more", true).put("cursor", "mid")
+            .put("upserts", MobileDeltaJson.encode(listOf(row("s1")))).put("deletes", JSONArray())
+        val page = MobileDeltaJson.cursorPage(raw, expectedDataset = "students")
+        assertFalse(page.fallback)
+        assertFalse(page.commitAllowed)
+        assertTrue(page.more)
+        assertEquals("mid", page.cursor)
+        assertEquals(listOf("s1"), page.upserts.map { it.id })
+        assertThrows(IllegalArgumentException::class.java) { MobileDeltaJson.cursorPage(raw, expectedDataset = "plans") }
+    }
+
     @Test fun jsonParserExtractsCoverageAndPreserveOutboxFromB2Payload() {
         val raw = JSONObject()
             .put("protocol", 3)

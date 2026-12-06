@@ -40,15 +40,16 @@ internal class MobileDeltaSyncCoordinator {
         isMissingRpc: (Throwable) -> Boolean,
         fetchPage: (String?) -> MobileDeltaCursor.Page<T>,
     ): Decision<T> {
-        if (!shouldTryV3(nowMs())) return Decision.FallbackToV2
         if (!isOwnerValid() || !isCurrentGeneration(generation)) return Decision.StaleGeneration
+        if (!shouldTryV3(nowMs())) return Decision.FallbackToV2
+        var receivedV3Page = false
 
         fun collect(cursor: String?): MobileDeltaCursor.Outcome<T> =
             MobileDeltaCursor.collectV3(cursor, base) { token ->
                 if (!isOwnerValid() || !isCurrentGeneration(generation)) {
                     throw StaleSyncAbortException()
                 }
-                fetchPage(token)
+                fetchPage(token).also { receivedV3Page = true }
             }
 
         return try {
@@ -71,8 +72,11 @@ internal class MobileDeltaSyncCoordinator {
             }
         } catch (_: StaleSyncAbortException) {
             Decision.StaleGeneration
-        } catch (t: Throwable) {
+        } catch (t: Exception) {
+            if (!isOwnerValid() || !isCurrentGeneration(generation)) return Decision.StaleGeneration
             if (!isMissingRpc(t)) throw t
+            // A missing endpoint during an already-started chain cannot authorize downgrade.
+            if (receivedV3Page) return Decision.PreserveCache(null, true, "rpc_disappeared_mid_chain")
             v3MissingAt = nowMs()
             Decision.FallbackToV2
         }

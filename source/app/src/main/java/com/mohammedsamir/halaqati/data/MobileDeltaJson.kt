@@ -21,9 +21,13 @@ internal object MobileDeltaJson {
         rows.forEach { put(JSONObject().put("id", it.id).put("version", it.version).put("row", it.value)) }
     }
 
-    fun cursorPage(response: JSONObject): MobileDeltaCursor.Page<JSONObject> {
+    fun cursorPage(response: JSONObject, expectedDataset: String? = null): MobileDeltaCursor.Page<JSONObject> {
         val protocol = response.optInt("protocol", 2)
-        val fallback = response.optBoolean("fallback_required", false)
+        val fallback = response.getBoolean("fallback_required")
+        if (protocol == 3) {
+            require(expectedDataset == null || response.optString("dataset") == expectedDataset) { "Wrong V3 dataset" }
+            require(response.opt("commit_allowed") is Boolean && response.opt("fallback_required") is Boolean)
+        }
         val commitAllowed = if (protocol >= 3) response.optBoolean("commit_allowed", false) else !fallback
         val status = response.optString("status").takeIf { it.isNotBlank() }
         val coverage = response.optString("coverage").takeIf { it.isNotBlank() }
@@ -33,7 +37,8 @@ internal object MobileDeltaJson {
         val cachedReadAllowed = response.optBoolean("cached_read_allowed", false)
         val requiresVerifiedBaseline = response.optBoolean("requires_verified_baseline", false)
         val requiresScopeRevalidation = response.optBoolean("requires_scope_revalidation", false)
-        if (fallback || !commitAllowed) {
+        // B2 intermediate pages are valid staging pages, not permission to commit.
+        if (fallback) {
             return MobileDeltaCursor.Page(
                 cursor = null,
                 snapshot = false,

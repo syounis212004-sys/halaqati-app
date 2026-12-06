@@ -81,11 +81,13 @@ internal object MobileDeltaCursor {
                 "overflow" -> return Outcome.OverflowPreserveCache(page.ceiling, page.preserveOutbox)
                 "restart_snapshot" -> return Outcome.RestartSnapshot
             }
-            if (!page.commitAllowed || page.fallback) {
-                return Outcome.InvalidPage(page.status ?: "commit_not_allowed", page.preserveOutbox)
-            }
-            if (page.coverage == "incomplete") {
-                return Outcome.InvalidPage("incomplete_coverage", page.preserveOutbox)
+            if (page.fallback || !page.preserveOutbox) return Outcome.InvalidPage("unsafe_page")
+            if (page.more) {
+                if (page.commitAllowed || page.status != "more" || page.coverage != "incomplete" || !page.preserveCache)
+                    return Outcome.InvalidPage("invalid_staging_page")
+            } else {
+                if (!page.commitAllowed || page.status != "ready") return Outcome.InvalidPage("commit_not_allowed")
+                if (page.coverage !in setOf("dataset", "bounded_window")) return Outcome.InvalidPage("incomplete_coverage")
             }
             if (page.snapshot != snapshot) return Outcome.InvalidPage("snapshot_mismatch", page.preserveOutbox)
             if (snapshot && page.requiresVerifiedBaseline) return Outcome.InvalidPage("baseline_flag_mismatch", page.preserveOutbox)
@@ -105,7 +107,11 @@ internal object MobileDeltaCursor {
             if (!page.more) {
                 val count = page.count ?: return Outcome.InvalidPage("count_missing", page.preserveOutbox)
                 if (count !in 0..60000) return Outcome.InvalidPage("count_out_of_range", page.preserveOutbox)
-                val rows = MobileDeltaMerge.merge(if (snapshot) emptyList() else base(), upserts, deletes, count)
+                val rows = try {
+                    MobileDeltaMerge.merge(if (snapshot) emptyList() else base(), upserts, deletes, count)
+                } catch (_: IllegalArgumentException) {
+                    return Outcome.InvalidPage("count_or_merge_mismatch")
+                }
                 return Outcome.Success(Result(next, snapshot, rows, upserts, deletes))
             }
             cursor = next
