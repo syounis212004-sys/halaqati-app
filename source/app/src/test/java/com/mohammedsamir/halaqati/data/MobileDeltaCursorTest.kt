@@ -70,4 +70,58 @@ class MobileDeltaCursorTest {
         assertTrue(result.snapshot)
         assertEquals(listOf(a), result.rows)
     }
+
+    @Test fun v3HandlesOverflowRestartNotAuthorizedAndVerifiedSnapshot() {
+        val overflow = MobileDeltaCursor.collectV3<Int>("c1", { error("Overflow must preserve cache") }) {
+            MobileDeltaCursor.Page(
+                cursor = null, snapshot = false, fallback = true, more = false, count = null,
+                upserts = emptyList(), deletes = emptySet(), protocol = 3, commitAllowed = false,
+                status = "overflow", coverage = "incomplete", ceiling = 500, preserveCache = true
+            )
+        }
+        assertEquals(MobileDeltaCursor.Outcome.OverflowPreserveCache(500), overflow)
+
+        val restart = MobileDeltaCursor.collectV3<Int>("c1", { error("Restart must not read base") }) {
+            MobileDeltaCursor.Page(
+                cursor = null, snapshot = false, fallback = true, more = false, count = null,
+                upserts = emptyList(), deletes = emptySet(), protocol = 3, commitAllowed = false,
+                status = "restart_snapshot", preserveCache = true
+            )
+        }
+        assertEquals(MobileDeltaCursor.Outcome.RestartSnapshot, restart)
+
+        val denied = MobileDeltaCursor.collectV3<Int>("c1", { error("Denied must not read base") }) {
+            MobileDeltaCursor.Page(
+                cursor = null, snapshot = false, fallback = true, more = false, count = null,
+                upserts = emptyList(), deletes = emptySet(), protocol = 3, commitAllowed = false,
+                status = "not_authorized", cachedReadAllowed = false, requiresScopeRevalidation = true
+            )
+        }
+        assertEquals(MobileDeltaCursor.Outcome.NotAuthorizedRevalidate, denied)
+
+        val ok = MobileDeltaCursor.collectV3<Int>(null, { error("Snapshot must not read old rows") }) {
+            MobileDeltaCursor.Page(
+                cursor = "v3-1", snapshot = true, fallback = false, more = false, count = 1,
+                upserts = listOf(a), deletes = emptySet(), protocol = 3, commitAllowed = true,
+                status = "ok", coverage = "complete", requiresVerifiedBaseline = false
+            )
+        }
+        assertTrue(ok is MobileDeltaCursor.Outcome.Success)
+        assertEquals("v3-1", (ok as MobileDeltaCursor.Outcome.Success).result.cursor)
+    }
+
+    @Test fun v3RejectsMissingBaselineFlagOrWrongProtocol() {
+        val wrongProto = MobileDeltaCursor.collectV3<Int>(null, { emptyList() }) {
+            MobileDeltaCursor.Page("c", true, false, false, 1, listOf(a), emptySet(), protocol = 2, commitAllowed = true)
+        }
+        assertTrue(wrongProto is MobileDeltaCursor.Outcome.InvalidPage)
+
+        val missingBaseline = MobileDeltaCursor.collectV3<Int>("v3-1", { listOf(a) }) {
+            MobileDeltaCursor.Page(
+                "v3-2", false, false, false, 1, emptyList(), emptySet(),
+                protocol = 3, commitAllowed = true, status = "ok", requiresVerifiedBaseline = false
+            )
+        }
+        assertEquals(MobileDeltaCursor.Outcome.InvalidPage("missing_baseline_flag"), missingBaseline)
+    }
 }
