@@ -27,6 +27,24 @@ internal object MobileDeltaJson {
         if (protocol == 3) {
             require(expectedDataset == null || response.optString("dataset") == expectedDataset) { "Wrong V3 dataset" }
             require(response.opt("commit_allowed") is Boolean && response.opt("fallback_required") is Boolean)
+            if (!fallback) {
+                require(listOf("snapshot", "has_more", "preserve_cache", "preserve_outbox", "cached_read_allowed",
+                    "requires_verified_baseline", "requires_scope_revalidation").all { response.opt(it) is Boolean })
+                require(response.getBoolean("preserve_outbox") && !response.getBoolean("cached_read_allowed") &&
+                    response.getBoolean("requires_scope_revalidation")) { "Unsafe V3 flags" }
+                if (!response.getBoolean("has_more") && expectedDataset != null) {
+                    val expectedWindow = when (expectedDataset) {
+                        "sessions" -> "recent_300_non_cancelled_sessions"
+                        "dashboard_recitations" -> "recent_1200_recitations"
+                        "plan_recitations" -> "explicit_session_date_range"
+                        else -> null
+                    }
+                    require(if (expectedWindow == null) response.optString("coverage") == "dataset"
+                        else response.optString("coverage") == "bounded_window" && response.optString("window") == expectedWindow) {
+                        "Wrong V3 coverage/window"
+                    }
+                }
+            }
         }
         val commitAllowed = if (protocol >= 3) response.optBoolean("commit_allowed", false) else !fallback
         val status = response.optString("status").takeIf { it.isNotBlank() }

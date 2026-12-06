@@ -99,6 +99,31 @@ class MobileDeltaSyncCoordinatorTest {
         assertEquals(MobileDeltaSyncCoordinator.Decision.NotAuthorizedRevalidate, decision)
     }
 
+    @Test fun staleProjectionCannotReplaceNewerDatasetAndOtherDatasetsRemainIndependent() {
+        val coordinator = MobileDeltaSyncCoordinator()
+        val generation = coordinator.currentGeneration()
+        val old = coordinator.stamp("students", generation)
+        val sessions = coordinator.stamp("sessions", generation)
+        val fresh = coordinator.stamp("students", generation)
+        assertFalse(coordinator.isCurrentRead("students", old))
+        assertTrue(coordinator.isCurrentRead("students", fresh))
+        assertTrue(coordinator.isCurrentRead("sessions", sessions))
+        coordinator.invalidateGeneration()
+        assertFalse(coordinator.isCurrentRead("students", fresh))
+        assertFalse(coordinator.isCurrentRead("sessions", sessions))
+    }
+
+    @Test fun missingRpcAfterStagingNeverDowngrades() {
+        val coordinator = MobileDeltaSyncCoordinator()
+        val decision = coordinator.runV3<String>(null, coordinator.currentGeneration(), { 1000L }, { true },
+            { emptyList() }, { it is NoSuchMethodException }) { token ->
+            if (token == null) MobileDeltaCursor.Page("mid", true, false, true, null, listOf(rowA), emptySet(),
+                protocol = 3, commitAllowed = false, status = "more", coverage = "incomplete")
+            else throw NoSuchMethodException("PGRST202")
+        }
+        assertEquals(MobileDeltaSyncCoordinator.Decision.PreserveCache(null, true, "rpc_disappeared_mid_chain"), decision)
+    }
+
     @Test fun missingV3RpcFallsBackToV2AndRemembersCooldown() {
         val coordinator = MobileDeltaSyncCoordinator()
         var now = 10_000L

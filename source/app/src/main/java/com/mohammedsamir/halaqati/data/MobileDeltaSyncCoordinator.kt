@@ -9,6 +9,22 @@ import java.util.concurrent.atomic.AtomicLong
 internal class MobileDeltaSyncCoordinator {
     @Volatile private var v3MissingAt = 0L
     private val generation = AtomicLong(0L)
+    private val readSequence = AtomicLong(0L)
+    private val latestReads = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    data class ReadStamp(val generation: Long, val sequence: Long)
+
+    // The repository serializes each dataset and uses the same profile lock for
+    // publishing a stamp and validating it during projection writes.
+    fun stamp(dataset: String, expectedGeneration: Long): ReadStamp {
+        check(isCurrentGeneration(expectedGeneration)) { "Stale sync generation" }
+        val sequence = readSequence.incrementAndGet()
+        latestReads[dataset] = sequence
+        return ReadStamp(expectedGeneration, sequence)
+    }
+
+    fun isCurrentRead(dataset: String, stamp: ReadStamp): Boolean =
+        isCurrentGeneration(stamp.generation) && latestReads[dataset] == stamp.sequence
 
     sealed class Decision<out T> {
         data class Commit<T>(val result: MobileDeltaCursor.Result<T>, val protocol: Int) : Decision<T>()
@@ -73,7 +89,10 @@ internal class MobileDeltaSyncCoordinator {
         } catch (_: StaleSyncAbortException) {
             Decision.StaleGeneration
         } catch (t: Exception) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             if (!isOwnerValid() || !isCurrentGeneration(generation)) return Decision.StaleGeneration
+            if (t is IllegalArgumentException || t is org.json.JSONException)
+                return Decision.PreserveCache(null, true, "invalid_payload")
             if (!isMissingRpc(t)) throw t
             // A missing endpoint during an already-started chain cannot authorize downgrade.
             if (receivedV3Page) return Decision.PreserveCache(null, true, "rpc_disappeared_mid_chain")
