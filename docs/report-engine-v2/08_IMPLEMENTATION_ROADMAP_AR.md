@@ -1,0 +1,17 @@
+# خطة التنفيذ المرحلية (لا تنفيذ في هذا الفرع)
+كل مرحلة PR صغير، tests before change، review + evidence manifest + rollback; no release until all P0 and acceptance gates. الرقم القادم يحدده المالك بعد فحص أحدث branch، لا نفترض 2.91.41. 
+| المرحلة | العمل ومخرجاتها | بوابة الخروج |
+|---|---|---|
+| P0 baseline | تثبيت commit، مقارنة أي تطورات أحدث، inventory Android/Web actual paths، characterization old reports، synthetic fixture وpermission matrix، library spikes وADRs | Gemini architecture review + owner approval; baseline tests documented |
+| P1 safety shell | typed data result adapter، request identity/epoch، disable stale/partial export، known-empty، cancellation، cap detection | REP-13/14/24/CT-01 regression، no sync/security changes |
+| P2 analytics | historical/current roster evidence، activity taxonomy، HifzSpanRules shared contracts، frozen period matching، attendance per session، points scope، quality null، tie rank | numerical golden Kotlin/TS and November characterization; no hidden rounding |
+| P3 snapshot/cache | canonical fingerprint، source planner، immutable snapshot، manifest، scoped complete cache، lifecycle/progress | offline + auth + concurrent mutation tests |
+| P4 product | report center، catalog templates, filters, preview/studio, report types gradually; maintain legacy adapter behind flag | UI role/empty/multi-scope tests, no leaks |
+| P5 layout/PDF | measure and paginate، fonts/RTL، page context, totals, all paper sizes/densities | actual Android + web PDFs, no clipping/orphan, extracted text |
+| P6 exports | XLSX/DOCX/PNG/CSV/text/batch; secure sharing, parity | unzip/validate OOXML, per-format value/row coverage and device memory |
+| P7 archive | draft/approval/immutable revisions, hash, audit, retention, optional private links; if needed separate SQL | isolated migrations + RLS tests, restore/rollback |
+| P8 hardening | performance profiling on low-end and throttled network, CI gates, regression B1/B2 A12 plans contests honor | report evidence bundle, Gemini independent review |
+| P9 rollout | internal signed candidate no publish; owner test; canary flags by allowed cohort; staged rollout; monitor aggregate failures | explicit owner authorization; verified rollback |
+Dependency: P1 before P2/P3; P4 after ready snapshot; P5/P6 can parallel spike only; P7 after security review; P8 before P9. Use existing Actions/workflows patterns after reading trigger/path filters; do not modify production pipeline in planning. 
+PROPOSED performance budgets for baseline 44 students / 570 records, reference low-end 4GB RAM, Android target min API from repo, 300 KB/s shaped network: cached data-ready p95 <=2s, fresh p95 <=8s excluding existing mandatory login sync but measuring it separately, layout 44-row summary <=3s, matrix <=6s, UI no main-thread long task >100ms, peak additional heap <=96MB measured not assumed; archive/large reports separate measured budgets 1k/10k records, progress/cancel <=1s response. Collect p50/p95 >=20 runs cold/warm, request count/bytes, RSS/heap, font/cache. If baseline makes target unrealistic, revise with evidence and approval; no fabricated performance improvement. 
+Rollback: flags default off, canary only, legacy safe guard must not restore P0 stale export; revert code commit or disable new feature, preserve archive/version and schema compatibility; test old client with new dormant migration. No destructive schema rollback or release downgrade without explicit review.

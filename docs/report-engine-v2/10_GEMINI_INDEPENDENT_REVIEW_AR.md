@@ -1,0 +1,7 @@
+# تعليمات Gemini — مراجعة قبل التنفيذ
+اقرأ جميع ملفات هذا المجلد والـcommit الأساس b244d5f4678fc8017b74df54669769b61a2467bd. قارن القرارات 143 مع الخطة والتتبع. لا تعدّل أي ملف أو SQL، لا تنشر. افحص الكود الفعلي على ref المحدد لا main؛ إذا كانت أداة GitHub لا تعيد المتن صرّح بحدودك. لا ترفع عينات الطلاب أو تسحب أسماءهم.
+- راجع correctness: تاريخية roster، reverse ranges، frozen windows، workload/achievement، attendance/quality/points, rounding, ties، null vs zero. راجع أرقام نوفمبر، لا تنسب كل فرق السرد للعكس ولا تدّع صحة الحساب الشامل دون golden.
+- راجع contract state machine, scope authorization, snapshot consistency, cache revocation, offset drift, no partial official export, immutable archive، B1/B2/A12 no regressions.
+- راجع engine options and limitations, Arabic fonts/Bidi/pagination, real DOCX/XLSX, Android/Web offline, APK/heap. تحدد هل يلزم spike إضافي أو بديل أفضل.
+- راجع قابلية التنفيذ لكل مرحلة، قيود الويب الفعلية، migration necessity، test coverage, rollback. أرقام الأداء مقترحة لا مقاسة.
+Output: ACCEPT / ACCEPT_WITH_CHANGES / REJECT for architecture (not production). جدول ID/claim/verdict/evidence path:line/priority/smallest safe change/test. جدول coverage لـ143 وأي missing requirement; قائمة blockers وADR unresolved؛ لا تعطي موافقة نشر. اذكر ما قرأته فعليًا وما تعذر. اقتراحات لا تعيد فتح قرار منتج معتمد إلا بسبب تعارض مثبت؛ اعرض للمستخدم للحسم.

@@ -1,0 +1,64 @@
+{
+  "source": "Independent SELECT audits + PDF observation; aggregate reference only, not row fixture",
+  "period": [
+    "2026-11-01",
+    "2026-11-30"
+  ],
+  "sessions": 27,
+  "general": {
+    "activeStudents": 41,
+    "matrixStudents": 44,
+    "nonactive": {
+      "withdrawn": 2,
+      "suspended": 1,
+      "entries": 13,
+      "pages": "14.74",
+      "absences": 22
+    },
+    "entries": 570,
+    "activePresent": 820,
+    "activeLate": 2,
+    "activeAbsent": 205,
+    "activeExcused": 1,
+    "allAbsences": 228,
+    "rawHifzActive": "698.18",
+    "rawHifzAll": "712.92",
+    "rawSard": "613.25",
+    "rawTotal": "1326.17",
+    "legacySard": "303.00",
+    "legacyMatrix": "1015.92",
+    "pdfSummaryHifz": "667.39",
+    "pdfSummarySard": "534.96",
+    "pdfSummary": "1202.35",
+    "difference": "186.43",
+    "reverseSardEntries": 47,
+    "sardEntries": 81,
+    "sardStudents": 32,
+    "zeroedStudents": 10,
+    "zeroedRawPages": "121.19",
+    "frozenHifz": {
+      "students": 36,
+      "pages": "664.79"
+    },
+    "frozenSard": {
+      "students": 30,
+      "pages": "507.22"
+    }
+  },
+  "tathbit": {
+    "students": 3,
+    "entries": 31,
+    "pages": "134.41",
+    "present": 47,
+    "absences": 31,
+    "legacyDays": 24
+  },
+  "absenceDayDuplicates": 0,
+  "absenceRecitationOverlaps": 0,
+  "limitations": [
+    "No personal identifiers",
+    "Not normative expected achievement",
+    "No full replay of unfrozen sard ayah calculation",
+    "No synthetic row fixture yet; construct in P0"
+  ]
+}

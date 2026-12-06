@@ -1,0 +1,18 @@
+# محرك الإخراج — ADR مقترح، لا اختيار نهائي
+## PDF
+المرشح A: الإبقاء على HTML/CSS + Android WebView print adapter الموجود + measured explicit page wrappers، نفس semantic layout على الويب؛ أقل مخاطرة. Android docs https://developer.android.com/training/printing/html-docs وhttps://developer.android.com/reference/android/webkit/WebView تذكر قيود طباعة HTML؛ لا نفترض CSS page counters أو margin boxes تعمل. الترقيم من resolved pages بعد قياس فعلي، لا CSS افتراضًا. 
+المرشح B: Paged.js https://github.com/pagedjs/pagedjs وhttps://pagedjs.org/en/documentation/3-w3c-specifications-for-printing/ (polyfill paged media) كـ spike؛ قياس compatibility مع WebView وبصمة JS/ذاكرة؛ لا إدخال إلا إذا فاز. 
+المرشح C: Chromium headless server (Playwright/Puppeteer) اختياري online فقط؛ لا إرسال بيانات حقيقية إلى طرف ثالث؛ تكلفة واستضافة وصلاحيات، لا يلغي offline. بدائل native PDF Canvas لا تفي تلقائيًا بتشكيل العربية وToUnicode، لا PDF صوري.
+## خوارزمية التخطيط
+1 font readiness + assets bounded; page size mm/points، content box margins; style validation؛ measure RTL widths with actual fonts. 
+2 reserve header/footer/legend؛ fit table minimum widths ثم wrap؛ إذا columns لا تتسع بدّل landscape/group أو warn؛ لا قص/خط دون حد. PROPOSED min body 9pt، compact 8pt فقط بعد اختبار طباعة.
+3 measure actual row heights; keep-with-next للعنوان والترويسة والصف الأول؛ repeat table headers؛ keep row when fits؛ row أكبر من content box -> split at semantic lines + continuation marker؛ لا loop ولا صفحة فارغة.
+4 pack rows until budget, repeat context+legend; preserve totals across date blocks; compute N then stamp i/N؛ validate row/record coverage؛ empty meaningful report صفحة واحدة مع نص واضح، ليس blank.
+5 actual print PDF verify pages count/boxes/text/font embedding, fallback fail closed؛ no silent raster. PDF preview uses same final output or same page plan with parity checked؛ assets local no remote scripts.
+## صيغ أخرى
+XLSX: تقييم NativeReportExport الحالي أولًا؛ ExcelJS https://github.com/exceljs/exceljs يدعم RTL worksheet options (https://github.com/exceljs/exceljs/blob/master/index.d.ts)، browser streaming ليس مفترضًا؛ بديل OOXML writer محدود/streaming على Android. numeric cells + explicit formats; RTL/freeze/filter; metadata sheets; escape formula-injection في النصوص. حدود Excel sheets مع split وmanifest؛ لا truncation.
+DOCX: docx https://github.com/dolanmiu/docx وhttps://docx.js.org/api/index.html يدعم browser/Node. اختبار bidi paragraphs/runs/table bidiVisual وheadings، font substitutions، تكرار header، true OOXML; بديل native minimal OOXML أو Apache POI Android spike (https://github.com/centic9/poi-on-android، https://github.com/SUPERCILEX/poi-android) مع DEX/APK/heap/license. لا تعتمد bridge إلا مع isolation/local assets/no arbitrary JS. 
+PNG: rasterize resolved pages bounded resolution، واحدة/صفحة أو ZIP manifest، لا limit 120. CSV UTF-8 BOM اختياري، RFC4180 quoting، formula-safe text، numbers typed where format permits. text share minimal authorized fields only. 
+Batch: progress per file، cancel and cleanup، manifest with hashes/errors؛ عدم ادعاء نجاح الدفعة إذا جزئية. filenames sanitize slashes/control chars/name collision؛ لا أسماء شخصية افتراضيًا.
+## spike gates
+synthetic Arabic multi-surah/date bidi, long names, 1/3/44/1000 rows, A4/A3/A5/Letter، portrait/landscape، offline Android and Web، text extraction/embedded font/print output; spreadsheet opens Excel/LibreOffice and numeric; DOCX opens Word/LibreOffice editable; APK/bundle size, heap, latency, licenses/SBOM/CVE checks. Pin versions only after approval. Sources checked public docs, not benchmark results.

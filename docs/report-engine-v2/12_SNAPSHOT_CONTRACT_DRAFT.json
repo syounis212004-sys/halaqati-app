@@ -1,0 +1,78 @@
+{
+  "status": "PROPOSED_NOT_IMPLEMENTED",
+  "schemaVersion": 1,
+  "request": {
+    "type": "halaqa_summary",
+    "scope": {
+      "kind": "halaqa",
+      "ids": [
+        "synthetic-halaqa"
+      ]
+    },
+    "period": {
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "timezone": "Asia/Gaza"
+    },
+    "rosterMode": "historical",
+    "tracks": [
+      "general_hifz"
+    ],
+    "activities": [],
+    "studentIds": [],
+    "categoryIds": [],
+    "sessionTypes": [],
+    "membershipStatuses": []
+  },
+  "authorization": {
+    "owner": "synthetic-owner",
+    "scopeEpoch": "example",
+    "allowedFields": [
+      "student_alias",
+      "achievement",
+      "workload"
+    ]
+  },
+  "sourceManifest": [
+    {
+      "source": "recitations",
+      "state": "Fresh",
+      "complete": true,
+      "rowCount": 1,
+      "revision": "synthetic-revision",
+      "asOf": "2026-12-06T00:00:00Z"
+    }
+  ],
+  "calculationVersion": "draft",
+  "completeness": "complete",
+  "pendingMutations": false,
+  "rows": [
+    {
+      "studentId": "synthetic-student",
+      "metrics": {
+        "workload": {
+          "value": "1.53",
+          "unit": "pages",
+          "status": "known"
+        },
+        "achievement": {
+          "value": null,
+          "unit": "pages",
+          "status": "not_computed"
+        },
+        "target": {
+          "value": null,
+          "status": "no_plan"
+        }
+      }
+    }
+  ],
+  "warnings": [
+    "Synthetic illustration only; not an actual valid approved snapshot"
+  ],
+  "hash": {
+    "algorithm": "SHA-256",
+    "canonicalization": "TBD",
+    "value": null
+  }
+}
