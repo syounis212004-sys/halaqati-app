@@ -90,12 +90,13 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             }
         })
 
-    private fun cursorKey(dataset: String) = "mobile-delta:v2:$dataset:cursor"
+    internal fun cursorKey(dataset: String, protocol: Int = 2) = deltaCursorKey(dataset, protocol)
 
-    internal fun deltaCursor(owner: String, dataset: String, from: String?, to: String?): String? =
+    internal fun deltaCursor(owner: String, dataset: String, from: String?, to: String?, protocol: Int = 2): String? =
         db.runInTransaction(java.util.concurrent.Callable {
-            val meta = get(owner, cursorKey(dataset))?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            val meta = get(owner, cursorKey(dataset, protocol))?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
                 ?: return@Callable null
+            if (protocol >= 3 && meta.optInt("protocol", 2) != protocol) return@Callable null
             if (!meta.has("from") || !meta.has("to") ||
                 (if (meta.isNull("from")) null else meta.optString("from")) != from ||
                 (if (meta.isNull("to")) null else meta.optString("to")) != to ||
@@ -103,12 +104,26 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             meta.optString("cursor").takeIf { it.isNotBlank() && it.length <= 4096 }
         })
 
-    internal fun deltaCursorMetadata(owner: String, dataset: String): String? = get(owner, cursorKey(dataset))
+    internal fun deltaCursorMetadata(owner: String, dataset: String, protocol: Int = 2): String? =
+        get(owner, cursorKey(dataset, protocol))
 
-    internal fun clearDeltaCursor(owner: String, dataset: String) = db.cache().deleteExact(owner, cursorKey(dataset))
+    internal fun activeDeltaCursorMetadata(owner: String, dataset: String): String? =
+        get(owner, cursorKey(dataset, 3)) ?: get(owner, cursorKey(dataset, 2))
+
+    internal fun hasActiveDeltaCursor(owner: String, dataset: String, from: String?, to: String?): Boolean =
+        deltaCursor(owner, dataset, from, to, 3) != null || deltaCursor(owner, dataset, from, to, 2) != null
+
+    internal fun clearDeltaCursor(owner: String, dataset: String, protocol: Int? = null) {
+        if (protocol == null) {
+            db.cache().deleteExact(owner, cursorKey(dataset, 2))
+            db.cache().deleteExact(owner, cursorKey(dataset, 3))
+        } else {
+            db.cache().deleteExact(owner, cursorKey(dataset, protocol))
+        }
+    }
 
     internal fun commitDeltaEntries(owner: String, dataset: String, rows: List<VersionedRow<org.json.JSONObject>>, deletes: Set<String>,
-        cursor: String? = null, from: String? = null, to: String? = null, count: Int? = null, replaceAll: Boolean = false) {
+        cursor: String? = null, from: String? = null, to: String? = null, count: Int? = null, replaceAll: Boolean = false, protocol: Int = 2) {
         val prefix = "mobile-delta:v1:$dataset:row:"
         db.runInTransaction(Runnable {
             if (replaceAll) db.cache().deletePrefixExact(owner, prefix)
@@ -120,7 +135,9 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             if (cursor == null) clearDeltaCursor(owner, dataset)
             else {
                 check(count == db.cache().countPrefix(owner, prefix)) { "Incomplete cursor transaction" }
-                put(owner, cursorKey(dataset), org.json.JSONObject().put("cursor", cursor)
+                clearDeltaCursor(owner, dataset, if (protocol >= 3) 2 else 3)
+                put(owner, cursorKey(dataset, protocol), org.json.JSONObject().put("cursor", cursor)
+                    .put("protocol", protocol)
                     .put("from", from ?: org.json.JSONObject.NULL).put("to", to ?: org.json.JSONObject.NULL)
                     .put("count", count).toString())
             }
@@ -134,8 +151,8 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
             val range = get(owner, rangeKey)?.split('|') ?: return@Callable null
             if (range.size != 2 || range[0] > from || range[1] < to) return@Callable null
             get(owner, projectionKey)?.let { raw -> runCatching { org.json.JSONArray(raw) }.getOrNull()?.let { return@Callable it } }
-            val metadata = deltaCursorMetadata(owner, "plan_recitations") ?: return@Callable null
-            if (deltaCursor(owner, "plan_recitations", range[0], range[1]) == null) return@Callable null
+            val metadata = activeDeltaCursorMetadata(owner, "plan_recitations") ?: return@Callable null
+            if (!hasActiveDeltaCursor(owner, "plan_recitations", range[0], range[1])) return@Callable null
             val head = get(owner, headKey)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
                 ?: return@Callable null
             if (head.optString("scope").isBlank() ||
@@ -231,6 +248,8 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
 
     companion object {
         internal const val PLAN_ACK_PREFIX = "plan-evidence:ack:v1:"
+        fun deltaCursorKey(dataset: String, protocol: Int = 2): String =
+            if (protocol >= 3) "mobile-delta:v3:$dataset:cursor" else "mobile-delta:v2:$dataset:cursor"
         fun isValidScope(ownerUserId: String, key: String) = ownerUserId.isNotBlank() && key.isNotBlank()
         fun isUsable(savedAt: Instant, maxAge: Duration?, now: Instant = Instant.now()): Boolean {
             if (maxAge == null) return true

@@ -73,6 +73,7 @@ fun HalaqatiApp(
 ) {
     val auth by vm.auth.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
+    val observedProfile by com.mohammedsamir.halaqati.data.AppGraph.repo.observedProfile.collectAsStateWithLifecycle()
 
     LaunchedEffect(initialDeepLink, deepLinkEventId) {
         vm.handleDeepLink(initialDeepLink)
@@ -116,8 +117,18 @@ fun HalaqatiApp(
             onSubmit = vm::completePasswordRecovery,
             onCancel = vm::cancelPasswordRecovery,
         )
-        is AuthState.Ready -> androidx.compose.runtime.key(state.profile.id) {
-            MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink, deepLinkEventId, onDeepLinkConsumed)
+        is AuthState.Ready -> {
+            // The profile observer can revoke access before the ViewModel updates AuthState.
+            // Remove the operational composition immediately; never erase account Outbox rows.
+            val latest = observedProfile?.takeIf { it.id == state.profile.id }
+            when {
+                latest != null && latest.frozen -> FrozenAccountScreen(latest, vm::refreshApproval, vm::logout)
+                latest != null && !com.mohammedsamir.halaqati.data.AccountAccessPolicy.allowsOperational(latest) ->
+                    PendingApprovalScreen(latest, vm::refreshApproval, vm::logout)
+                else -> androidx.compose.runtime.key(state.profile.id) {
+                    MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink, deepLinkEventId, onDeepLinkConsumed)
+                }
+            }
         }
     }
     }

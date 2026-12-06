@@ -67,6 +67,20 @@ class AppViewModel : ViewModel() {
                 if (epoch > 0L) refreshSync()
             }
         }
+        // A worker may discover a freeze while the authenticated shell is open.
+        // Publish the same account's verified state without waiting for a screen reload.
+        viewModelScope.launch {
+            repo.observedProfile.collectLatest { p ->
+                val current = _auth.value
+                val owner = when (current) {
+                    is AuthState.Ready -> current.profile.id
+                    is AuthState.Frozen -> current.profile.id
+                    is AuthState.Pending -> current.profile.id
+                    else -> null
+                }
+                if (p != null && p.id == owner && repo.isCurrentSession(p.id)) _auth.value = authStateFor(p)
+            }
+        }
         // RC62: a locally edited profile (new account name) must show in the header and greeting immediately.
         viewModelScope.launch {
             repo.profileRevision.collectLatest { rev ->
@@ -86,14 +100,17 @@ class AppViewModel : ViewModel() {
         }
     }
 
-    private fun authStateFor(profile: Profile): AuthState =
-        if (profile.approvalStatus == "approved" && profile.active && profile.frozen && profile.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) AuthState.Frozen(profile)
+    private fun authStateFor(observed: Profile): AuthState {
+        val profile = repo.observedProfile.value?.takeIf { it.id == observed.id } ?: observed
+        if (!repo.isCurrentSession(profile.id)) return AuthState.Loading
+        return if (com.mohammedsamir.halaqati.data.AccountAccessPolicy.frozen(profile)) AuthState.Frozen(profile)
         else if (profile.approvalStatus == "approved" && profile.active &&
             !com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.hasOperationalHome(profile.role))
             AuthState.Error("لا توجد واجهة تشغيلية معتمدة لهذا الدور. راجع مسؤول النظام.")
         else if (profile.approvalStatus == "approved" && profile.active) AuthState.Ready(profile)
         else if (profile.approvalStatus == "pending" && !profile.onboarded) AuthState.NeedsSetup(profile)
         else AuthState.Pending(profile)
+    }
 
     fun bootstrap() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -304,7 +321,7 @@ class AppViewModel : ViewModel() {
     }
 
     fun sync() {
-        AppGraph.connectivity.requestImmediateSync()
+        if (_auth.value is AuthState.Ready) AppGraph.connectivity.requestImmediateSync()
         refreshSync()
     }
 

@@ -25,4 +25,10 @@ class MobileCoreHeadTest {
         assertTrue(MobileCoreHead.activePrefixCovered(200, 100))
         assertFalse(MobileCoreHead.activePrefixCovered(200, 99))
     }
+    @Test fun supportsProtocolTwoAndThreeOnly() {
+        assertFalse(MobileCoreHead.isSupportedProtocol(1))
+        assertTrue(MobileCoreHead.isSupportedProtocol(2))
+        assertTrue(MobileCoreHead.isSupportedProtocol(3))
+        assertFalse(MobileCoreHead.isSupportedProtocol(4))
+    }
 }
