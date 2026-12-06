@@ -24,7 +24,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           trap 'docker logs a12-http-rest 2>/dev/null || true; docker rm -f a12-http-rest a12-http-db 2>/dev/null || true; docker network rm a12-http-net 2>/dev/null || true' EXIT
-          docker network create --internal a12-http-net
+          docker network create a12-http-net
           docker run --rm -d --name a12-http-db --network a12-http-net -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=a12_fixture postgres:17.6
           for i in {1..60}; do docker exec a12-http-db pg_isready -h 127.0.0.1 -U postgres -d a12_fixture && break; sleep 1; done
           docker cp source/migration/proposals/a12_r2_verification a12-http-db:/fixture
@@ -37,5 +37,5 @@ jobs:
           SQL
           export FIXTURE_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
           echo "::add-mask::$FIXTURE_JWT_SECRET"
-          docker run --rm -d --name a12-http-rest --network a12-http-net -p 127.0.0.1:18080:3000 -e PGRST_DB_URI=postgres://authenticator@a12-http-db/a12_fixture -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$FIXTURE_JWT_SECRET" postgrest/postgrest:v12.2.12
+          docker run -d --name a12-http-rest --network a12-http-net -p 127.0.0.1:18080:3000 -e PGRST_DB_URI=postgres://authenticator@a12-http-db/a12_fixture -e PGRST_SERVER_HOST=0.0.0.0 -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$FIXTURE_JWT_SECRET" postgrest/postgrest:v12.2.12
           python3 source/scripts/a12-client-http-fixture.py
