@@ -1,0 +1,57 @@
+package com.mohammedsamir.halaqati.data
+
+import android.app.Application
+import androidx.room.Room
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class LocalCacheDeltaAtomicityTest {
+    private fun withDb(block: (LocalCache, OfflineQueue) -> Unit) {
+        val db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), HalaqatiOfflineDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try { block(LocalCache(db), OfflineQueue(db)) } finally { db.close() }
+    }
+
+    private fun row(id: String, v: Char = 'a') =
+        VersionedRow(id, v.toString().repeat(32), JSONObject().put("id", id).put("name", "row-$id"))
+
+    @Test fun v2ToV3TransitionIsolatesCursorsAndPreservesOutboxAndReceipts() = withDb { cache, queue ->
+        val owner = "teacher-1"
+        queue.add(owner, "POST", "/recitation_entries", "{\"id\":\"pending-1\"}", "rec:pending-1")
+        cache.storePlanAck(owner, "ack-1", JSONObject().put("id", "ack-1"))
+
+        // Legacy V2 baseline
+        cache.commitDeltaEntries(owner, "students", listOf(row("s1")), emptySet(), "v2-cur-1", null, null, 1, replaceAll = true, protocol = 2)
+        assertEquals("v2-cur-1", cache.deltaCursor(owner, "students", null, null, protocol = 2))
+        assertNull(cache.deltaCursor(owner, "students", null, null, protocol = 3))
+
+        // Upgrade to V3 snapshot clears V2 cursor atomically and keeps Outbox & receipts untouched
+        cache.commitDeltaEntries(owner, "students", listOf(row("s1"), row("s2")), emptySet(), "v3-cur-1", null, null, 2, replaceAll = true, protocol = 3)
+        assertNull(cache.deltaCursor(owner, "students", null, null, protocol = 2))
+        assertEquals("v3-cur-1", cache.deltaCursor(owner, "students", null, null, protocol = 3))
+        assertTrue(cache.hasActiveDeltaCursor(owner, "students", null, null))
+        assertEquals(1, queue.all(owner).size)
+        assertEquals(1, cache.planAckEntries(owner).size)
+    }
+
+    @Test fun incompleteCursorTransactionRollsBackAtomicallyWithoutCorruptingCacheOrOutbox() = withDb { cache, queue ->
+        val owner = "teacher-1"
+        queue.add(owner, "POST", "/attendance_records", "{}", "att:1")
+        cache.commitDeltaEntries(owner, "students", listOf(row("s1")), emptySet(), "v3-cur-1", null, null, 1, replaceAll = true, protocol = 3)
+
+        // Claiming count=99 when only 2 rows exist must roll back the entire Room transaction.
+        assertThrows(IllegalStateException::class.java) {
+            cache.commitDeltaEntries(owner, "students", listOf(row("s2")), emptySet(), "v3-cur-bad", null, null, 99, replaceAll = false, protocol = 3)
+        }
+        assertEquals("v3-cur-1", cache.deltaCursor(owner, "students", null, null, protocol = 3))
+        assertEquals(listOf("s1"), cache.deltaEntries(owner, "students").map { MobileDeltaJson.row(JSONObject(it.jsonValue)).id })
+        assertEquals(1, queue.all(owner).size)
+    }
+}

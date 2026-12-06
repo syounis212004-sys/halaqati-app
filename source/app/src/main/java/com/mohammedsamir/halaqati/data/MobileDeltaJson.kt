@@ -29,6 +29,7 @@ internal object MobileDeltaJson {
         val coverage = response.optString("coverage").takeIf { it.isNotBlank() }
         val ceiling = if (response.has("ceiling") && !response.isNull("ceiling")) response.optInt("ceiling") else null
         val preserveCache = response.optBoolean("preserve_cache", true)
+        val preserveOutbox = response.optBoolean("preserve_outbox", true)
         val cachedReadAllowed = response.optBoolean("cached_read_allowed", false)
         val requiresVerifiedBaseline = response.optBoolean("requires_verified_baseline", false)
         val requiresScopeRevalidation = response.optBoolean("requires_scope_revalidation", false)
@@ -47,6 +48,7 @@ internal object MobileDeltaJson {
                 coverage = coverage,
                 ceiling = ceiling,
                 preserveCache = preserveCache,
+                preserveOutbox = preserveOutbox,
                 cachedReadAllowed = cachedReadAllowed,
                 requiresVerifiedBaseline = requiresVerifiedBaseline,
                 requiresScopeRevalidation = requiresScopeRevalidation,
@@ -69,6 +71,7 @@ internal object MobileDeltaJson {
             coverage = coverage,
             ceiling = ceiling,
             preserveCache = preserveCache,
+            preserveOutbox = preserveOutbox,
             cachedReadAllowed = cachedReadAllowed,
             requiresVerifiedBaseline = requiresVerifiedBaseline,
             requiresScopeRevalidation = requiresScopeRevalidation,
