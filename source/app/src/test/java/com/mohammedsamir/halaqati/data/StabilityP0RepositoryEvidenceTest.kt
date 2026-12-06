@@ -21,7 +21,6 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
-import sun.misc.Unsafe
 
 /** Baseline observations, intentionally assert existing defects. Remove/convert to desired
  * assertions after P1 authorization. Real Room and repository; synthetic session only.
@@ -42,8 +41,12 @@ class StabilityP0RepositoryEvidenceTest {
         val ctx = RuntimeEnvironment.getApplication()
         val db = Room.inMemoryDatabaseBuilder(ctx, HalaqatiOfflineDatabase::class.java).allowMainThreadQueries().build()
         try {
-            val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-            val store = unsafe.allocateInstance(SecureSessionStore::class.java) as SecureSessionStore
+            // Android's compilation bootclasspath omits the JDK-only class. Resolve it
+            // reflectively at test runtime instead; no reference in shipped app code.
+            val allocatorClass = Class.forName("sun.misc.Unsafe")
+            val allocator = allocatorClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val store = allocatorClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(allocator, SecureSessionStore::class.java) as SecureSessionStore
             field(store, "prefs").set(store, ctx.getSharedPreferences("p0-fixture-"+UUID.randomUUID(), Context.MODE_PRIVATE))
             store.save(UserSession(accessToken="fixture",refreshToken="fixture",userId=owner,email="fixture@example.invalid"))
             val cache = LocalCache(db)

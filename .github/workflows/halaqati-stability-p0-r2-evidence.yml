@@ -146,6 +146,24 @@ jobs:
           jvm="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
           bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:testDebugUnitTest
           git diff --exit-code -- app/schemas
+      - name: Assemble baseline debug APK after Android tests (not a fixed release)
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: |
+          set -euo pipefail
+          jvm="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug
+          git diff --exit-code -- app/schemas
+          mkdir -p "$RUNNER_TEMP/stability-baseline-apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/stability-baseline-apk/Halaqati-P0-BASELINE-OFFLINE-FIXTURE.apk"
+          (cd "$RUNNER_TEMP/stability-baseline-apk" && sha256sum Halaqati-P0-BASELINE-OFFLINE-FIXTURE.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stability-p0-baseline-debug-apk-NOT-FOR-PRODUCTION
+          path: ${{ runner.temp }}/stability-baseline-apk/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
