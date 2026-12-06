@@ -22,15 +22,56 @@ internal object MobileDeltaJson {
     }
 
     fun cursorPage(response: JSONObject): MobileDeltaCursor.Page<JSONObject> {
-        if (response.getBoolean("fallback_required"))
-            return MobileDeltaCursor.Page(null, false, true, false, null, emptyList(), emptySet())
+        val protocol = response.optInt("protocol", 2)
+        val fallback = response.optBoolean("fallback_required", false)
+        val commitAllowed = if (protocol >= 3) response.optBoolean("commit_allowed", false) else !fallback
+        val status = response.optString("status").takeIf { it.isNotBlank() }
+        val coverage = response.optString("coverage").takeIf { it.isNotBlank() }
+        val ceiling = if (response.has("ceiling") && !response.isNull("ceiling")) response.optInt("ceiling") else null
+        val preserveCache = response.optBoolean("preserve_cache", true)
+        val cachedReadAllowed = response.optBoolean("cached_read_allowed", false)
+        val requiresVerifiedBaseline = response.optBoolean("requires_verified_baseline", false)
+        val requiresScopeRevalidation = response.optBoolean("requires_scope_revalidation", false)
+        if (fallback || !commitAllowed) {
+            return MobileDeltaCursor.Page(
+                cursor = null,
+                snapshot = false,
+                fallback = true,
+                more = false,
+                count = null,
+                upserts = emptyList(),
+                deletes = emptySet(),
+                protocol = protocol,
+                commitAllowed = false,
+                status = status,
+                coverage = coverage,
+                ceiling = ceiling,
+                preserveCache = preserveCache,
+                cachedReadAllowed = cachedReadAllowed,
+                requiresVerifiedBaseline = requiresVerifiedBaseline,
+                requiresScopeRevalidation = requiresScopeRevalidation,
+            )
+        }
         val deleted = response.getJSONArray("deletes")
         val ids = (0 until deleted.length()).map { deleted.getString(it) }
         require(ids.distinct().size == ids.size)
         return MobileDeltaCursor.Page(
-            response.getString("cursor"), response.getBoolean("snapshot"), false, response.getBoolean("has_more"),
-            if (response.has("count") && !response.isNull("count")) response.getInt("count") else null,
-            rows(response.getJSONArray("upserts")), ids.toSet(),
+            cursor = response.getString("cursor"),
+            snapshot = response.getBoolean("snapshot"),
+            fallback = false,
+            more = response.getBoolean("has_more"),
+            count = if (response.has("count") && !response.isNull("count")) response.getInt("count") else null,
+            upserts = rows(response.getJSONArray("upserts")),
+            deletes = ids.toSet(),
+            protocol = protocol,
+            commitAllowed = commitAllowed,
+            status = status,
+            coverage = coverage,
+            ceiling = ceiling,
+            preserveCache = preserveCache,
+            cachedReadAllowed = cachedReadAllowed,
+            requiresVerifiedBaseline = requiresVerifiedBaseline,
+            requiresScopeRevalidation = requiresScopeRevalidation,
         )
     }
 
