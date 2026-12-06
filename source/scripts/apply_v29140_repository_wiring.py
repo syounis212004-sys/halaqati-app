@@ -74,7 +74,14 @@ REPLACEMENTS = [
             val (v2, deltaProtocol) = when (v3Decision) {
                 is MobileDeltaSyncCoordinator.Decision.Commit -> v3Decision.result to v3Decision.protocol
                 is MobileDeltaSyncCoordinator.Decision.StaleGeneration -> error("Sync account changed")
-                is MobileDeltaSyncCoordinator.Decision.NotAuthorizedRevalidate -> error("تعذّر التحقق من صلاحية الحساب للمزامنة")
+                is MobileDeltaSyncCoordinator.Decision.NotAuthorizedRevalidate -> {
+                    // Revalidate own profile strictly so a newly frozen account transitions to
+                    // AuthState.Frozen without wiping local cache or pending Outbox work.
+                    if (!verifyOperationalSync(owner)) {
+                        throw kotlinx.coroutines.CancellationException("Account access suspended or changed")
+                    }
+                    error("تعذّر التحقق من صلاحية الحساب للمزامنة")
+                }
                 is MobileDeltaSyncCoordinator.Decision.PreserveCache -> {
                     val preserved = rawDeltaRows(owner, dataset)
                     if (preserved.isNotEmpty()) {
@@ -104,6 +111,11 @@ REPLACEMENTS = [
         "cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot, deltaProtocol)",
     ),
     (
+        "known_core_active_cursor",
+        "if (!completeCore || cache.deltaCursor(owner, dataset, null, null) == null) return null",
+        "if (!completeCore || !cache.hasActiveDeltaCursor(owner, dataset, null, null)) return null",
+    ),
+    (
         "head_protocol_2_3",
         'if (!result.has("fallback_required") || result.optInt("protocol", 0) != 2) return null',
         'if (!result.has("fallback_required") || !MobileCoreHead.isSupportedProtocol(result.optInt("protocol", 0))) return null',
@@ -112,6 +124,21 @@ REPLACEMENTS = [
         "core_local_stamp_active_cursor",
         "val cursors = MobileCoreHead.datasets.sorted().map { cache.deltaCursorMetadata(owner, it) ?: return null }",
         "val cursors = MobileCoreHead.datasets.sorted().map { cache.activeDeltaCursorMetadata(owner, it) ?: return null }",
+    ),
+    (
+        "small_core_tables_v3_bypass_batch_v2",
+        """        if (specs.size < 2 || !RpcAvailability.shouldTry(mobileBatchMissingAt, System.currentTimeMillis()) ||
+            !RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis())) {
+            individually()
+            return
+        }""",
+        """        if (specs.size < 2 || mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()) ||
+            specs.any { cache.deltaCursor(owner, it.dataset, null, null, protocol = 3) != null } ||
+            !RpcAvailability.shouldTry(mobileBatchMissingAt, System.currentTimeMillis()) ||
+            !RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis())) {
+            individually()
+            return
+        }""",
     ),
     (
         "core_complete_active_cursor",
