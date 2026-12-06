@@ -24,7 +24,8 @@
     "rows",
     "metrics",
     "payload",
-    "contentHash"
+    "contentHash",
+    "consistency"
   ],
   "properties": {
     "schemaVersion": {
@@ -240,11 +241,41 @@
           "items": {
             "$ref": "#/$defs/forecast"
           }
+        },
+        "assessments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assessment"
+          }
         }
       }
     },
     "contentHash": {
       "$ref": "#/$defs/hash"
+    },
+    "consistency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "method"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "verified",
+            "unverified",
+            "conflict"
+          ]
+        },
+        "method": {
+          "enum": [
+            "single_statement",
+            "scoped_dependency_revision",
+            "none"
+          ]
+        }
+      }
     }
   },
   "$defs": {
@@ -1239,6 +1270,47 @@
           ]
         }
       }
+    },
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assessmentKey",
+        "rowKey",
+        "kind",
+        "rubricVersion",
+        "metrics"
+      ],
+      "properties": {
+        "assessmentKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rowKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rubricVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -1696,7 +1768,8 @@
             "required": [
               "sessions",
               "recitationLog",
-              "outcomes"
+              "outcomes",
+              "assessments"
             ]
           }
         }
@@ -1720,7 +1793,9 @@
         "properties": {
           "payload": {
             "required": [
-              "outcomes"
+              "outcomes",
+              "sessions",
+              "assessments"
             ]
           }
         }
@@ -1746,6 +1821,35 @@
             "required": [
               "outcomes"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "consistency": {
+            "properties": {
+              "state": {
+                "const": "verified"
+              },
+              "method": {
+                "enum": [
+                  "single_statement",
+                  "scoped_dependency_revision"
+                ]
+              }
+            }
           }
         }
       }

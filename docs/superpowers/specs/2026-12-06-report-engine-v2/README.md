@@ -22,3 +22,6 @@
 - [Canonical hashing](contracts/canonical-hashing-ar.md), [semantic validation](contracts/validation-rules-ar.md)
 - [Actual QCF4-coordinate fixture](fixtures/qcf4-real-ayah-spans.json)
 - r2 is a planning correction only. G0 not approved; no runtime code, CI execution, production writes, or independent second verdict.
+
+- [Full requirement → test mapping](13-requirement-test-map-ar.md)
+- [R2 reconciliation verification](14-r2-reconciliation-ar.md)
