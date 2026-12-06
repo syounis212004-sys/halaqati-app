@@ -1,0 +1,41 @@
+name: A12 | isolated PostgREST HTTP contract
+on:
+  push:
+    branches: [test/a12-r2-postgres17]
+    paths:
+      - '.github/workflows/a12-http-staging.yml'
+      - 'source/scripts/a12-client-http-fixture.py'
+permissions:
+  contents: read
+jobs:
+  http-fixture:
+    if: github.ref == 'refs/heads/test/a12-r2-postgres17'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            source/migration/proposals/a12_r2_verification
+            source/scripts/a12-client-http-fixture.py
+      - name: Start isolated PostgreSQL and PostgREST
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'docker logs a12-http-rest 2>/dev/null || true; docker rm -f a12-http-rest a12-http-db 2>/dev/null || true; docker network rm a12-http-net 2>/dev/null || true' EXIT
+          docker network create --internal a12-http-net
+          docker run --rm -d --name a12-http-db --network a12-http-net -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=a12_fixture postgres:17.6
+          for i in {1..60}; do docker exec a12-http-db pg_isready -h 127.0.0.1 -U postgres -d a12_fixture && break; sleep 1; done
+          docker cp source/migration/proposals/a12_r2_verification a12-http-db:/fixture
+          docker exec a12-http-db psql -X -U postgres -d a12_fixture -v ON_ERROR_STOP=1 -f /fixture/00_schema_fixture.sql -f /fixture/01_seed_and_baseline.sql -f /fixture/Halaqati_Supabase_A12_R2_Reviewed_CANDIDATE.sql -f /fixture/Halaqati_Supabase_B1_Scoped_Sync_Shadow_CANDIDATE.sql -f /fixture/Halaqati_02_B2_Completeness_DORMANT_CANDIDATE.sql
+          # Only the disposable auth stub is adapted to the PostgREST JWT GUC.
+          docker exec -i a12-http-db psql -X -U postgres -d a12_fixture -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE authenticator LOGIN NOINHERIT;
+          GRANT authenticated, anon TO authenticator;
+          CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;
+          SQL
+          export FIXTURE_JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$FIXTURE_JWT_SECRET"
+          docker run --rm -d --name a12-http-rest --network a12-http-net -p 127.0.0.1:18080:3000 -e PGRST_DB_URI=postgres://authenticator@a12-http-db/a12_fixture -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$FIXTURE_JWT_SECRET" postgrest/postgrest:v12.2.12
+          python3 source/scripts/a12-client-http-fixture.py
