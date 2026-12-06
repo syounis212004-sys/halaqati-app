@@ -5,6 +5,8 @@ internal object MobileCoreHead {
     val datasets = setOf("students", "sessions", "halaqas_summary", "categories_summary", "memberships",
         "plans", "phases", "states", "events", "plan_recitations", "dashboard_recitations")
 
+    fun isSupportedProtocol(protocol: Int): Boolean = protocol == 2 || protocol == 3
+
     fun token(scope: String, versions: Map<String, String>, fallbackRequired: Boolean, day: String): String? {
         if (fallbackRequired || scope.isBlank() || day.isBlank() || versions.keys != datasets || versions.values.any { it.isBlank() }) return null
         val fields = listOf(scope, day) + versions.toSortedMap().flatMap { listOf(it.key, it.value) }
