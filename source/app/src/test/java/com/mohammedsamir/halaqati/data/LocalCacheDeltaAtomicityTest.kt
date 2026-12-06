@@ -2,6 +2,7 @@ package com.mohammedsamir.halaqati.data
 
 import android.app.Application
 import androidx.room.Room
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -53,5 +54,32 @@ class LocalCacheDeltaAtomicityTest {
         assertEquals("v3-cur-1", cache.deltaCursor(owner, "students", null, null, protocol = 3))
         assertEquals(listOf("s1"), cache.deltaEntries(owner, "students").map { MobileDeltaJson.row(JSONObject(it.jsonValue)).id })
         assertEquals(1, queue.all(owner).size)
+    }
+
+    @Test fun jsonParserExtractsCoverageAndPreserveOutboxFromB2Payload() {
+        val raw = JSONObject()
+            .put("protocol", 3)
+            .put("commit_allowed", false)
+            .put("fallback_required", true)
+            .put("status", "overflow")
+            .put("coverage", "incomplete")
+            .put("ceiling", 1200)
+            .put("preserve_cache", true)
+            .put("preserve_outbox", true)
+            .put("cached_read_allowed", false)
+            .put("requires_scope_revalidation", true)
+            .put("has_more", false)
+            .put("upserts", JSONArray())
+            .put("deletes", JSONArray())
+        val page = MobileDeltaJson.cursorPage(raw)
+        assertEquals(3, page.protocol)
+        assertFalse(page.commitAllowed)
+        assertEquals("overflow", page.status)
+        assertEquals("incomplete", page.coverage)
+        assertEquals(1200, page.ceiling)
+        assertTrue(page.preserveCache)
+        assertTrue(page.preserveOutbox)
+        assertFalse(page.cachedReadAllowed)
+        assertTrue(page.requiresScopeRevalidation)
     }
 }
