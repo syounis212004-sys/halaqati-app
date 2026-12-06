@@ -1,0 +1,60 @@
+CREATE OR REPLACE FUNCTION public.rc191_isolate_cross_month_phases(p_month_start date DEFAULT (date_trunc('month'::text, (CURRENT_DATE)::timestamp with time zone))::date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_month_start date := date_trunc('month',p_month_start)::date;
+  v_month_end date := (date_trunc('month',p_month_start)+interval '1 month - 1 day')::date;
+  r record;
+  v_count integer := 0;
+  v_base integer;
+begin
+  if auth.uid() is null then raise exception 'authentication required'; end if;
+
+  for r in
+    select distinct sp.id as plan_id
+    from public.smart_plans sp
+    where coalesce(sp.legacy,false)=false
+      and sp.scope_type='student'
+      and sp.plan_type<>'tathbit'
+      and sp.status<>'archived'
+      and sp.start_date<=v_month_end and sp.end_date>=v_month_start
+      and public.rc182_can_manage_halaqa(sp.halaqa_id)
+      and exists (
+        select 1
+        from public.smart_plan_phases ph
+        join public.recitation_entries re on re.phase_id=ph.id
+        join public.sessions se on se.id=re.session_id
+        where ph.plan_id=sp.id
+          and ph.status<>'archived'
+          and ph.phase_type in ('hifz','sard')
+          and se.status<>'cancelled'
+          and se.session_date < v_month_start
+      )
+  loop
+    -- RC43: archived phases get brand-new order numbers above every existing one. The old "+100" collided with the
+    -- (plan_id, phase_order) unique key as soon as a plan had been archived once before, so the monthly start failed.
+    select coalesce(max(phase_order),0) into v_base from public.smart_plan_phases where plan_id=r.plan_id;
+    with target as (
+      select id, row_number() over (order by phase_order, created_at) as rn
+      from public.smart_plan_phases
+      where plan_id=r.plan_id and phase_type in ('hifz','sard') and status<>'archived'
+    )
+    update public.smart_plan_phases ph
+       set status='archived',
+           phase_order=v_base+t.rn,
+           settings=coalesce(ph.settings,'{}'::jsonb)||jsonb_build_object(
+             'rc191_cross_month_archived',true,
+             'rc191_archived_for_month',v_month_start
+           ),
+           updated_at=now(),revision=ph.revision+1
+      from target t
+     where ph.id=t.id;
+    v_count:=v_count+1;
+  end loop;
+
+  return jsonb_build_object('month',v_month_start,'isolated_plans',v_count);
+end;
+$function$

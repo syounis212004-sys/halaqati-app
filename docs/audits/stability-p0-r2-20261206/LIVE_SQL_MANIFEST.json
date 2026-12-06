@@ -1,0 +1,67 @@
+{
+  "captured_date": "2026-12-06",
+  "source": "read-only pg_get_functiondef",
+  "warning": "Reference only; never apply to production. No user rows included.",
+  "functions": [
+    {
+      "proname": "aa_mushaf_marks_guard_v1",
+      "args": "",
+      "md5": "3569c24b78a0c702dbd904cb29e4780a"
+    },
+    {
+      "proname": "rc151_archive_foreign_phases",
+      "args": "",
+      "md5": "a0ca2c02e5f7d610a16e0591eda314aa"
+    },
+    {
+      "proname": "rc151_student_track_changed",
+      "args": "",
+      "md5": "ffd623e6f12f57c5cf52a6ab4d68bc83"
+    },
+    {
+      "proname": "rc152_roll_tathbit_months_core",
+      "args": "",
+      "md5": "fa889acb517165ffce03292db392613e"
+    },
+    {
+      "proname": "rc15_create_smart_plan_bundle",
+      "args": "p_plan jsonb, p_phases jsonb, p_states jsonb",
+      "md5": "c2d5881f2c438fb0d4468f56791157cd"
+    },
+    {
+      "proname": "rc15_guard_recitation_track",
+      "args": "",
+      "md5": "b56229fc6daf1ff8d0dd0acd17db27d8"
+    },
+    {
+      "proname": "rc182_start_month",
+      "args": "p_month_start date",
+      "md5": "b245fee279967aa6f4b64bd0e4139e7a"
+    },
+    {
+      "proname": "rc191_isolate_cross_month_phases",
+      "args": "p_month_start date",
+      "md5": "3aa084643d8c0f7e829a129dd82ae5f3"
+    },
+    {
+      "proname": "rc19_start_month",
+      "args": "p_month_start date",
+      "md5": "0a6ba29b1276849c4fb5961dd49bd711"
+    },
+    {
+      "proname": "rc19_start_month_pre_rc191",
+      "args": "p_month_start date",
+      "md5": "dc798871a782cf919c7115eed3fee700"
+    },
+    {
+      "proname": "rc_mobile_delta_v2",
+      "args": "p_dataset text, p_cursor text, p_from date, p_to date",
+      "md5": "47ab8a5f225e0822b7ecc1827e4c004a"
+    },
+    {
+      "proname": "rc_mobile_delta_v3",
+      "args": "p_dataset text, p_cursor text, p_from date, p_to date",
+      "md5": "5c27af2f1e393f0c27a0fa89bd1cd904"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+name: Stability P0 baseline evidence only (no release)
+on:
+  push:
+    branches: [audit/stability-p0-r2-20261206]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline-probes:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Observe structural baseline defects
+        run: |
+          set -euo pipefail
+          mkdir -p p0-evidence
+          python3 source/scripts/stability-p0-static-probes.py | tee p0-evidence/static.log
+      - name: Reproduce SQL defects on isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          mkdir -p p0-evidence
+          createdb mushaf_fixture
+          createdb track_fixture
+          psql -X -v ON_ERROR_STOP=1 -d mushaf_fixture -f source/migration/tests/stability_p0_mushaf_red.sql 2>&1 | tee p0-evidence/mushaf.log
+          psql -X -v ON_ERROR_STOP=1 -d track_fixture -f source/migration/tests/stability_p0_track_red.sql 2>&1 | tee p0-evidence/track.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-07' p0-evidence/mushaf.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-17 sparse' p0-evidence/mushaf.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-17 direction' p0-evidence/mushaf.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-05' p0-evidence/track.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stability-p0-baseline-evidence
+          path: p0-evidence/

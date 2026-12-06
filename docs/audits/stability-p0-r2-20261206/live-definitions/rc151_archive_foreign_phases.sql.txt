@@ -1,0 +1,12 @@
+CREATE OR REPLACE FUNCTION public.rc151_archive_foreign_phases()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.plan_type = 'tathbit' and (tg_op = 'INSERT' or old.plan_type is distinct from 'tathbit') then
+    update public.smart_plan_phases set status = 'archived'
+     where plan_id = new.id and status <> 'archived';
+  end if;
+  return new;
+end $function$

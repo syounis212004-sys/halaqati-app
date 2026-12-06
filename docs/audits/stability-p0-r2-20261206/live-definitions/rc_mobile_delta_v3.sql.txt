@@ -1,0 +1,8 @@
+CREATE OR REPLACE FUNCTION public.rc_mobile_delta_v3(p_dataset text, p_cursor text DEFAULT NULL::text, p_from date DEFAULT NULL::date, p_to date DEFAULT NULL::date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+  SELECT rc_internal.b2_mobile_delta_v3(p_dataset, p_cursor, p_from, p_to);
+$function$

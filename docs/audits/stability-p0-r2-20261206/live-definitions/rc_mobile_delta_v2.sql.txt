@@ -1,0 +1,13 @@
+CREATE OR REPLACE FUNCTION public.rc_mobile_delta_v2(p_dataset text, p_cursor text DEFAULT NULL::text, p_from date DEFAULT NULL::date, p_to date DEFAULT NULL::date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO ''
+AS $function$
+begin
+ if auth.uid() is null then raise exception 'sync authorization required' using errcode='42501'; end if;
+ -- Preserve oversized legacy cursor fallback without sending a large internal request.
+ if p_cursor is not null and length(p_cursor)>4096 then return '{"fallback_required":true}'::jsonb; end if;
+ return rc_internal.a12_mobile_dispatch_v2(jsonb_build_array(jsonb_build_object(
+ 'dataset',p_dataset,'cursor',p_cursor,'from',p_from,'to',p_to)))->p_dataset;
+end $function$
