@@ -40,8 +40,13 @@ jobs:
           mkdir -p p0-evidence
           createdb mushaf_fixture
           createdb track_fixture
+          createdb recitation_track_fixture
           psql -X -v ON_ERROR_STOP=1 -d mushaf_fixture -f source/migration/tests/stability_p0_mushaf_red.sql 2>&1 | tee p0-evidence/mushaf.log
           psql -X -v ON_ERROR_STOP=1 -d track_fixture -f source/migration/tests/stability_p0_track_red.sql 2>&1 | tee p0-evidence/track.log
+          psql -X -v ON_ERROR_STOP=1 -d recitation_track_fixture -f source/migration/tests/stability_p0_recitation_track_red.sql 2>&1 | tee p0-evidence/recitation-track.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-06 late' p0-evidence/recitation-track.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-06 historical' p0-evidence/recitation-track.log
+          grep -F 'OBSERVED_RUNTIME_CONTROL BUG-16' p0-evidence/recitation-track.log
           grep -F 'OBSERVED_RUNTIME_RED BUG-07' p0-evidence/mushaf.log
           grep -F 'OBSERVED_RUNTIME_RED BUG-17 sparse' p0-evidence/mushaf.log
           grep -F 'OBSERVED_RUNTIME_RED BUG-17 direction' p0-evidence/mushaf.log
@@ -51,3 +56,100 @@ jobs:
         with:
           name: stability-p0-baseline-evidence
           path: p0-evidence/
+  kotlin-baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Execute pure Kotlin production helpers and existing controls
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          kotlinc -version
+          mkdir -p p0-kotlin
+          bash source/scripts/run-kotlin-selftests.sh 2>&1 | tee p0-kotlin/selftests.log
+          grep -F 'OBSERVED_RUNTIME_RED BUG-03/09' p0-kotlin/selftests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stability-p0-kotlin-evidence
+          path: p0-kotlin/
+  android-baseline-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare isolated debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7
+          key: robolectric-api35-33c2d7cc4186
+      - name: Verify pinned Robolectric fixture
+        run: |
+          set -euo pipefail
+          version=15-robolectric-12650502-i7
+          relative="org/robolectric/android-all-instrumented/$version/android-all-instrumented-$version.jar"
+          jar="$HOME/.m2/repository/$relative"
+          digest=33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
+          if ! printf '%s  %s\n' "$digest" "$jar" | sha256sum --check --status; then
+            mkdir -p "$(dirname "$jar")"
+            curl -fsSL --retry 4 --max-time 160 "https://maven-central.storage-download.googleapis.com/maven2/$relative" -o "$jar.part"
+            printf '%s  %s\n' "$digest" "$jar.part" | sha256sum --check
+            mv "$jar.part" "$jar"
+          fi
+      - name: Full baseline unit tests (Room and Robolectric controls, no publish)
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          jvm="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:testDebugUnitTest
+          git diff --exit-code -- app/schemas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stability-p0-android-baseline
+          path: |
+            source/app/build/test-results/testDebugUnitTest/
+            source/app/build/reports/tests/

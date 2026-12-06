@@ -59,6 +59,7 @@ timeout 300s kotlinc \
   "$ROOT/scripts/kotlin-selftest/SmartPlanEngineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanCoreStateSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanActivityRulesSelfTest.kt" \
+  "$ROOT/scripts/kotlin-selftest/StabilityP0BaselineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanPhaseEngineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/ImportRulesSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/StudentTrackRulesSelfTest.kt" \
@@ -102,6 +103,7 @@ run_test SmartPlanHealthRulesSelfTestKt
 run_test SmartPlanEngineSelfTestKt
 run_test SmartPlanCoreStateSelfTestKt
 run_test SmartPlanActivityRulesSelfTestKt
+run_test StabilityP0BaselineSelfTestKt
 run_test SmartPlanPhaseEngineSelfTestKt
 run_test ImportRulesSelfTestKt
 run_test StudentTrackRulesSelfTestKt

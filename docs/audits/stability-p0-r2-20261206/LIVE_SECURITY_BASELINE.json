@@ -1,0 +1,407 @@
+{
+  "captured_date": "2026-12-06",
+  "read_only": true,
+  "rls": [
+    {
+      "rls": true,
+      "force": false,
+      "table": "recitation_entries",
+      "policy_count": 14
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "sessions",
+      "policy_count": 13
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "smart_plan_events",
+      "policy_count": 8
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "smart_plan_phase_states",
+      "policy_count": 8
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "smart_plan_phases",
+      "policy_count": 7
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "smart_plans",
+      "policy_count": 9
+    },
+    {
+      "rls": true,
+      "force": false,
+      "table": "students",
+      "policy_count": 15
+    }
+  ],
+  "triggers": [
+    {
+      "name": "aa_mushaf_marks_guard_v1",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER aa_mushaf_marks_guard_v1 BEFORE INSERT OR UPDATE ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION aa_mushaf_marks_guard_v1()"
+    },
+    {
+      "name": "b1_shadow_recitation_iud",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER b1_shadow_recitation_iud AFTER INSERT OR DELETE OR UPDATE ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION rc_internal.b1_capture_recitation_scope()"
+    },
+    {
+      "name": "rc15_guard_recitation_track",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc15_guard_recitation_track BEFORE INSERT OR UPDATE OF student_id, session_id, activity_type, plan_id, phase_id ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION rc15_guard_recitation_track()"
+    },
+    {
+      "name": "rc_log_change_trg",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_log_change_trg AFTER INSERT OR DELETE OR UPDATE ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION rc_internal.log_change('id')"
+    },
+    {
+      "name": "rc_mobile_truncate_trg",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_mobile_truncate_trg AFTER TRUNCATE ON public.recitation_entries FOR EACH STATEMENT EXECUTE FUNCTION rc_internal.log_change()"
+    },
+    {
+      "name": "recitation_mushaf_scoring_trigger",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER recitation_mushaf_scoring_trigger BEFORE UPDATE OF selection_data ON public.recitation_entries FOR EACH ROW WHEN ((((new.activity_type)::text <> 'tilawah'::text) AND ((old.selection_data ? 'mushaf_marks_v1'::text) OR (new.selection_data ? 'mushaf_marks_v1'::text)) AND (((old.selection_data -> 'over_limit_pages'::text) IS DISTINCT FROM (new.selection_data -> 'over_limit_pages'::text)) OR ((old.selection_data -> 'qcf_line_keys'::text) IS DISTINCT FROM (new.selection_data -> 'qcf_line_keys'::text))))) EXECUTE FUNCTION compute_recitation_scoring()"
+    },
+    {
+      "name": "recitation_scoring_trigger",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER recitation_scoring_trigger BEFORE INSERT OR UPDATE OF pages_count, mistakes, prompts ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION compute_recitation_scoring()"
+    },
+    {
+      "name": "zz_tilawah_score_guard_v2",
+      "table": "recitation_entries",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER zz_tilawah_score_guard_v2 BEFORE INSERT OR UPDATE ON public.recitation_entries FOR EACH ROW EXECUTE FUNCTION rc_tilawah_score_guard_v2()"
+    },
+    {
+      "name": "rc_log_change_trg",
+      "table": "smart_plan_phase_states",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_log_change_trg AFTER INSERT OR DELETE OR UPDATE ON public.smart_plan_phase_states FOR EACH ROW EXECUTE FUNCTION rc_internal.log_change('id')"
+    },
+    {
+      "name": "rc_mobile_truncate_trg",
+      "table": "smart_plan_phase_states",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_mobile_truncate_trg AFTER TRUNCATE ON public.smart_plan_phase_states FOR EACH STATEMENT EXECUTE FUNCTION rc_internal.log_change()"
+    },
+    {
+      "name": "trg_rc112_validate_phase_student_scope",
+      "table": "smart_plan_phase_states",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_rc112_validate_phase_student_scope BEFORE INSERT OR UPDATE ON public.smart_plan_phase_states FOR EACH ROW EXECUTE FUNCTION rc112_validate_phase_student_scope()"
+    },
+    {
+      "name": "zz_rc_phase_frozen_zero_guard",
+      "table": "smart_plan_phase_states",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER zz_rc_phase_frozen_zero_guard BEFORE INSERT OR UPDATE ON public.smart_plan_phase_states FOR EACH ROW EXECUTE FUNCTION rc_phase_frozen_zero_guard()"
+    },
+    {
+      "name": "rc15_guard_phase_type",
+      "table": "smart_plan_phases",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc15_guard_phase_type BEFORE INSERT OR UPDATE OF phase_type, plan_id, status ON public.smart_plan_phases FOR EACH ROW EXECUTE FUNCTION rc15_guard_phase_type()"
+    },
+    {
+      "name": "rc_log_change_trg",
+      "table": "smart_plan_phases",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_log_change_trg AFTER INSERT OR DELETE OR UPDATE ON public.smart_plan_phases FOR EACH ROW EXECUTE FUNCTION rc_internal.log_change('id')"
+    },
+    {
+      "name": "rc_mobile_truncate_trg",
+      "table": "smart_plan_phases",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_mobile_truncate_trg AFTER TRUNCATE ON public.smart_plan_phases FOR EACH STATEMENT EXECUTE FUNCTION rc_internal.log_change()"
+    },
+    {
+      "name": "trg_rc112_bump_phase_revision",
+      "table": "smart_plan_phases",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_rc112_bump_phase_revision BEFORE UPDATE ON public.smart_plan_phases FOR EACH ROW EXECUTE FUNCTION rc112_bump_phase_revision()"
+    },
+    {
+      "name": "trg_rc112_validate_phase_mutation",
+      "table": "smart_plan_phases",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_rc112_validate_phase_mutation BEFORE INSERT OR UPDATE ON public.smart_plan_phases FOR EACH ROW EXECUTE FUNCTION rc112_validate_phase_mutation()"
+    },
+    {
+      "name": "rc151_archive_foreign_phases",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc151_archive_foreign_phases AFTER INSERT OR UPDATE OF plan_type ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc151_archive_foreign_phases()"
+    },
+    {
+      "name": "rc15_normalize_smart_plan",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc15_normalize_smart_plan BEFORE INSERT OR UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc15_normalize_smart_plan()"
+    },
+    {
+      "name": "rc18_audit_smart_plans",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc18_audit_smart_plans AFTER INSERT OR DELETE OR UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc18_audit_management_mutation()"
+    },
+    {
+      "name": "rc202_snapshot_plan_before_month_rollover",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc202_snapshot_plan_before_month_rollover BEFORE UPDATE OF start_date, end_date, period_month ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc202_snapshot_plan_before_month_rollover()"
+    },
+    {
+      "name": "rc23_guard_smart_plan_consistency",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc23_guard_smart_plan_consistency BEFORE INSERT OR UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc23_guard_smart_plan_consistency()"
+    },
+    {
+      "name": "rc_log_change_trg",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_log_change_trg AFTER INSERT OR DELETE OR UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION rc_internal.log_change('id')"
+    },
+    {
+      "name": "rc_mobile_truncate_trg",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_mobile_truncate_trg AFTER TRUNCATE ON public.smart_plans FOR EACH STATEMENT EXECUTE FUNCTION rc_internal.log_change()"
+    },
+    {
+      "name": "smart_plans_set_updated_at",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER smart_plans_set_updated_at BEFORE UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION smart_plan_set_updated_at()"
+    },
+    {
+      "name": "trg_halaqati_normalize_smart_plan_scope_target",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER trg_halaqati_normalize_smart_plan_scope_target BEFORE INSERT OR UPDATE OF scope_type, student_id, category_id ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION halaqati_normalize_smart_plan_scope_target()"
+    },
+    {
+      "name": "zz_halaqati_guard_plan_program_scope",
+      "table": "smart_plans",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER zz_halaqati_guard_plan_program_scope BEFORE INSERT OR UPDATE OF halaqa_id ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION halaqati_repair_private.guard_plan_program_scope()"
+    },
+    {
+      "name": "link_student_guardian_and_teacher_trigger",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER link_student_guardian_and_teacher_trigger AFTER INSERT OR UPDATE OF guardian_email, primary_teacher_id, halaqa_id ON public.students FOR EACH ROW EXECUTE FUNCTION link_student_guardian_and_teacher()"
+    },
+    {
+      "name": "prevent_duplicate_active_student_trigger",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER prevent_duplicate_active_student_trigger BEFORE INSERT OR UPDATE OF full_name, halaqa_id, national_id, status ON public.students FOR EACH ROW EXECUTE FUNCTION prevent_duplicate_active_student()"
+    },
+    {
+      "name": "rc151_student_track_changed",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc151_student_track_changed AFTER UPDATE OF track_code ON public.students FOR EACH ROW EXECUTE FUNCTION rc151_student_track_changed()"
+    },
+    {
+      "name": "rc22_normalize_student_enrollment_date",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc22_normalize_student_enrollment_date BEFORE INSERT OR UPDATE OF enrollment_date ON public.students FOR EACH ROW EXECUTE FUNCTION rc22_normalize_student_enrollment_date()"
+    },
+    {
+      "name": "rc23_pause_plans_for_nonactive_student",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc23_pause_plans_for_nonactive_student AFTER UPDATE OF status ON public.students FOR EACH ROW EXECUTE FUNCTION rc23_pause_plans_for_nonactive_student()"
+    },
+    {
+      "name": "rc66_stamp_association",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc66_stamp_association BEFORE INSERT ON public.students FOR EACH ROW EXECUTE FUNCTION stamp_association()"
+    },
+    {
+      "name": "rc90_student_assoc",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc90_student_assoc BEFORE INSERT OR UPDATE OF halaqa_id ON public.students FOR EACH ROW EXECUTE FUNCTION rc90_student_assoc()"
+    },
+    {
+      "name": "rc_log_change_trg",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_log_change_trg AFTER INSERT OR DELETE OR UPDATE ON public.students FOR EACH ROW EXECUTE FUNCTION rc_internal.log_change('id')"
+    },
+    {
+      "name": "rc_mobile_truncate_trg",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER rc_mobile_truncate_trg AFTER TRUNCATE ON public.students FOR EACH STATEMENT EXECUTE FUNCTION rc_internal.log_change()"
+    },
+    {
+      "name": "students_set_updated_at",
+      "table": "students",
+      "enabled": "O",
+      "definition": "CREATE TRIGGER students_set_updated_at BEFORE UPDATE ON public.students FOR EACH ROW EXECUTE FUNCTION halaqati_set_updated_at()"
+    }
+  ],
+  "functions": [
+    {
+      "md5": "3569c24b78a0c702dbd904cb29e4780a",
+      "args": "",
+      "name": "aa_mushaf_marks_guard_v1",
+      "config": [
+        "search_path=\"\""
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": false
+    },
+    {
+      "md5": "a0ca2c02e5f7d610a16e0591eda314aa",
+      "args": "",
+      "name": "rc151_archive_foreign_phases",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": false
+    },
+    {
+      "md5": "ffd623e6f12f57c5cf52a6ab4d68bc83",
+      "args": "",
+      "name": "rc151_student_track_changed",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": false
+    },
+    {
+      "md5": "fa889acb517165ffce03292db392613e",
+      "args": "",
+      "name": "rc152_roll_tathbit_months_core",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": true,
+      "authenticated_execute": false
+    },
+    {
+      "md5": "c2d5881f2c438fb0d4468f56791157cd",
+      "args": "p_plan jsonb, p_phases jsonb, p_states jsonb",
+      "name": "rc15_create_smart_plan_bundle",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "b56229fc6daf1ff8d0dd0acd17db27d8",
+      "args": "",
+      "name": "rc15_guard_recitation_track",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": false
+    },
+    {
+      "md5": "b245fee279967aa6f4b64bd0e4139e7a",
+      "args": "p_month_start date",
+      "name": "rc182_start_month",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": true,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "3aa084643d8c0f7e829a129dd82ae5f3",
+      "args": "p_month_start date",
+      "name": "rc191_isolate_cross_month_phases",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": true,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "0a6ba29b1276849c4fb5961dd49bd711",
+      "args": "p_month_start date",
+      "name": "rc19_start_month",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": true,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "dc798871a782cf919c7115eed3fee700",
+      "args": "p_month_start date",
+      "name": "rc19_start_month_pre_rc191",
+      "config": [
+        "search_path=public"
+      ],
+      "anon_execute": false,
+      "security_definer": true,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "47ab8a5f225e0822b7ecc1827e4c004a",
+      "args": "p_dataset text, p_cursor text, p_from date, p_to date",
+      "name": "rc_mobile_delta_v2",
+      "config": [
+        "search_path=\"\""
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": true
+    },
+    {
+      "md5": "5c27af2f1e393f0c27a0fa89bd1cd904",
+      "args": "p_dataset text, p_cursor text, p_from date, p_to date",
+      "name": "rc_mobile_delta_v3",
+      "config": [
+        "search_path=pg_catalog, public"
+      ],
+      "anon_execute": false,
+      "security_definer": false,
+      "authenticated_execute": true
+    }
+  ],
+  "server_version": "17.6"
+}
