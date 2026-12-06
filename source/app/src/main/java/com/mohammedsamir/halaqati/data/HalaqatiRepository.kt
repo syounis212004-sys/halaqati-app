@@ -229,6 +229,51 @@ class HalaqatiRepository(
 
     @Volatile private var lastScheduleSyncAt = 0L
 
+    // Keep the last verified own-profile status account scoped. Serialize profile reads and
+    // cache updates so an older response cannot overwrite a newly observed freeze.
+    private val profileAccessLock = Any()
+    private val _observedProfile = MutableStateFlow<Profile?>(null)
+    val observedProfile = _observedProfile.asStateFlow()
+    private fun sessionAccountId(): String? = store.load()?.userId?.takeIf { it.isNotBlank() }
+    fun isCurrentSession(owner: String): Boolean = sessionAccountId() == owner
+
+    private fun rememberProfile(session: UserSession, json: JSONObject): Profile {
+        if (!isCurrentSession(session.userId)) throw kotlinx.coroutines.CancellationException("Sync account changed")
+        // Legacy fallback projections omit frozen/active state. They may not thaw
+        // a previously blocked account; only an explicit server response may do that.
+        val known = _observedProfile.value?.takeIf { it.id == session.userId }
+        if (known != null && !AccountAccessPolicy.allowsOperational(known) &&
+            (!json.has("frozen") || json.isNull("frozen"))) return known
+        val profile = profileFromJson(json, session)
+        check(profile.id == session.userId) { "Profile owner mismatch" }
+        // Publish denial before touching disk, so a storage failure cannot leave the shell open.
+        _observedProfile.value = profile
+        cache.put(session.userId, CACHE_PROFILE, json.toString())
+        return profile
+    }
+
+    /** A cached active row is not authorization to mutate the Outbox on reconnect. */
+    private fun verifyOperationalSync(owner: String): Boolean {
+        if (!isCurrentSession(owner) || !online()) return false
+        val profile = try { profileStrictRefresh() } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { return false }
+        return isCurrentSession(owner) && AccountAccessPolicy.allowsOperational(profile)
+    }
+
+    private fun requireVisibleOwner(owner: String?) {
+        if (owner != null && currentUserId() != owner)
+            throw kotlinx.coroutines.CancellationException("Account access suspended or changed")
+    }
+
+    private inline fun <T> withOperationalQueue(owner: String, action: () -> T): T = synchronized(profileAccessLock) {
+        requireVisibleOwner(owner)
+        check(_observedProfile.value?.let { it.id == owner && AccountAccessPolicy.allowsOperational(it) } == true) {
+            "تعذر التحقق من صلاحية الحساب"
+        }
+        action()
+    }
+
     fun loggedIn() = store.load() != null
 
     fun signOut() {
@@ -257,6 +302,7 @@ class HalaqatiRepository(
             runCatching { context.getSharedPreferences("halaqati_native_report_cache", Context.MODE_PRIVATE).edit().clear().apply() }
         }
         store.clear()
+        _observedProfile.value = null
         // the reminder belongs to the signed-in person: nothing is shown on a signed-out device
         runCatching { com.mohammedsamir.halaqati.reminders.ReminderPrefs.setRole(context, null); com.mohammedsamir.halaqati.reminders.ReminderScheduler.cancel(context) }
     }
@@ -279,10 +325,11 @@ class HalaqatiRepository(
             dedupe = "profile-name:$userId",
         )
         // RC62: the header and the greeting read the cached profile; update it right away instead of waiting for the next login.
-        runCatching {
+        runCatching { synchronized(profileAccessLock) {
             val cachedJson = cache.get(userId, CACHE_PROFILE, maxAge = null)?.let { JSONObject(it) }
-            if (cachedJson != null) cache.put(userId, CACHE_PROFILE, cachedJson.put("full_name", name).toString())
-        }
+            if (cachedJson != null && isCurrentSession(userId))
+                cache.put(userId, CACHE_PROFILE, cachedJson.put("full_name", name).toString())
+        } }
         profileRevision.value = profileRevision.value + 1
     }
 
@@ -290,10 +337,11 @@ class HalaqatiRepository(
     fun updateMyAvatar(dataUrl: String?) {
         val userId = store.load()?.userId ?: error("لا توجد جلسة مستخدم")
         patchConfirmed("profiles", "id=eq.$userId", JSONObject().put("avatar_path", dataUrl ?: JSONObject.NULL))
-        runCatching {
+        runCatching { synchronized(profileAccessLock) {
             val cachedJson = cache.get(userId, CACHE_PROFILE, maxAge = null)?.let { JSONObject(it) }
-            if (cachedJson != null) cache.put(userId, CACHE_PROFILE, cachedJson.put("avatar_path", dataUrl ?: JSONObject.NULL).toString())
-        }
+            if (cachedJson != null && isCurrentSession(userId))
+                cache.put(userId, CACHE_PROFILE, cachedJson.put("avatar_path", dataUrl ?: JSONObject.NULL).toString())
+        } }
         profileRevision.value = profileRevision.value + 1
     }
 
@@ -319,7 +367,7 @@ class HalaqatiRepository(
     fun requestPasswordReset(email: String) = api.requestPasswordReset(email)
 
     fun registerPushToken(token: String) {
-        if (store.load()?.userId.isNullOrBlank() || token.isBlank()) return
+        if (currentUserId().isNullOrBlank() || token.isBlank()) return
         if (!online()) return
         api.function(
             "halaqati-notify",
@@ -546,8 +594,10 @@ class HalaqatiRepository(
      */
     fun runSmartPlanAlerts(now: ZonedDateTime = ZonedDateTime.now(ZoneId.of("Asia/Gaza"))): Int {
         if (!loggedIn() || !online()) return 0
-        val profile = profileWithRefresh()
-        if (profile.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return 0
+        val owner = sessionAccountId() ?: return 0
+        if (!verifyOperationalSync(owner)) return 0
+        val profile = _observedProfile.value ?: return 0
+        if (profile.id != owner || profile.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return 0
 
         val today = now.toLocalDate()
         var delivered = 0
@@ -729,7 +779,7 @@ class HalaqatiRepository(
     // ---- RC27.42: multi-level account approval (see migration/20261020_v2642_rc27_42_approval_hierarchy.sql) ----
 
     private fun rpcObject(name: String, args: JSONObject): JSONObject {
-        val raw = withAuthRetry { api.rpc(name, args) }
+        val raw = withAuthRetry(allowRestricted = name == "rc_complete_signup") { api.rpc(name, args) }
         return runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("ok", false).put("error", "رد غير متوقع من الخادم") }
     }
 
@@ -767,7 +817,7 @@ class HalaqatiRepository(
 
     /** What a waiting account sees: a short Arabic status line, or null when the server has no such function yet. */
     fun mySignupStatusText(): String? = runCatching {
-        val raw = withAuthRetry { api.rpc("rc_my_signup_status", JSONObject()) }
+        val raw = withAuthRetry(allowRestricted = true) { api.rpc("rc_my_signup_status", JSONObject()) }
         JSONObject(raw).optString("text").takeIf { it.isNotBlank() }
     }.getOrNull()
 
@@ -811,24 +861,31 @@ class HalaqatiRepository(
 
     private fun invalidateAccountsCache() { currentUserId()?.let { cache.invalidate(it, CACHE_ACCOUNTS) } }
 
-    fun cachedProfile(): Profile? {
-        val session = store.load() ?: return null
+    fun cachedProfile(): Profile? = synchronized(profileAccessLock) {
+        val session = store.load() ?: return@synchronized null
         val cached = cache.get(session.userId, CACHE_PROFILE, maxAge = null)
-            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-        return profileFromJson(cached, session)
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@synchronized null
+        val profile = profileFromJson(cached, session)
+        val known = _observedProfile.value?.takeIf { it.id == session.userId }
+        if (known != null && !AccountAccessPolicy.allowsOperational(known) &&
+            AccountAccessPolicy.allowsOperational(profile)) return@synchronized known
+        if (isCurrentSession(session.userId)) _observedProfile.value = profile
+        profile
     }
 
-    fun profile(): Profile {
+    fun profile(): Profile = synchronized(profileAccessLock) {
         val session = store.load() ?: error("not signed in")
         val cached = cache.get(session.userId, CACHE_PROFILE, maxAge = null)
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (!online() && cached != null) return profileFromJson(cached, session)
+        if (!online() && cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable")
 
         val json = runCatching {
             selectOwnProfileRow(session.userId)
         }.getOrElse { error ->
-            cached ?: throw error
-        } ?: cached ?: JSONObject()
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            if (cached != null) return@synchronized cachedProfile() ?: throw error
+            throw error
+        } ?: if (cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable") else JSONObject()
             .put("id", session.userId)
             .put("full_name", session.email)
             .put("role", "guardian")
@@ -836,8 +893,7 @@ class HalaqatiRepository(
             .put("approval_status", "pending")
             .put("active", true)
 
-        cache.put(session.userId, CACHE_PROFILE, json.toString())
-        return profileFromJson(json, session)
+        rememberProfile(session, json)
     }
 
     fun profileWithRefresh(): Profile = try {
@@ -854,12 +910,15 @@ class HalaqatiRepository(
      * where an administrator approved a guardian but the client kept showing "بانتظار الاعتماد"
      * until an unrelated profile edit invalidated the cache.
      */
-    fun profileStrictRefresh(): Profile {
+    fun profileStrictRefresh(): Profile = synchronized(profileAccessLock) {
         val session = store.load() ?: error("not signed in")
         require(online()) { "تحديث حالة الاعتماد يحتاج اتصالًا بالخادم" }
-        val json = withAuthRetry { selectOwnProfileRow(session.userId) } ?: error("لم يعثر الخادم على ملف الحساب")
-        cache.put(session.userId, CACHE_PROFILE, json.toString())
-        return profileFromJson(json, session)
+        val json = withAuthRetry(allowRestricted = true) { selectOwnProfileRow(session.userId) }
+            ?: error("لم يعثر الخادم على ملف الحساب")
+        require(listOf("frozen", "active", "approval_status").all { json.has(it) && !json.isNull(it) }) {
+            "تعذر التحقق من صلاحية الحساب"
+        }
+        rememberProfile(session, json)
     }
 
     private val readCacheFreshness: Duration = Duration.ofMinutes(5)
@@ -1350,9 +1409,10 @@ class HalaqatiRepository(
 
     /** Retry the missing image payloads independently of the core head/cursor fast path. */
     fun backfillStudentPhotos(): Boolean {
-        val owner = currentUserId() ?: return true
+        val owner = sessionAccountId() ?: return true
         if (!online()) return false
-        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return true
+        if (!verifyOperationalSync(owner)) return true
+        if (_observedProfile.value?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return true
         if (!photoBackfillRunning.compareAndSet(false, true)) return true
         try {
             val state = photoStates(owner)
@@ -4450,6 +4510,7 @@ class HalaqatiRepository(
         requireContestOwner(owner)
         var saved = 0
         synchronized(competitionSyncLock) {
+            withOperationalQueue(owner) {
             offlineDb.runInTransaction(Runnable {
                 requireContestOwner(owner)
                 results.forEachIndexed { index, ack ->
@@ -4481,6 +4542,7 @@ class HalaqatiRepository(
                     }
                 }
             })
+            }
         }
         competitionMutationEpoch.value += 1
         return saved
@@ -5549,7 +5611,7 @@ class HalaqatiRepository(
             ?: fallback
     }
 
-    private fun queueOwnerId(): String = store.load()?.userId?.takeIf { it.isNotBlank() }
+    private fun queueOwnerId(): String = currentUserId()
         ?: error("لا يمكن حفظ عملية محلية دون جلسة مستخدم صالحة")
 
     private fun queued(
@@ -5587,19 +5649,25 @@ class HalaqatiRepository(
         else -> false
     }
 
-    private inline fun <T> withAuthRetry(block: () -> T): T {
-        val account = currentUserId()
+    private inline fun <T> withAuthRetry(allowRestricted: Boolean = false, block: () -> T): T {
+        val account = sessionAccountId()
+        if (!allowRestricted) requireVisibleOwner(account)
         val staleToken = api.currentAccessToken()
-        return try {
+        val result = try {
             block()
         } catch (e: SupabaseException) {
+            if (sessionAccountId() != account) throw kotlinx.coroutines.CancellationException("Sync account changed")
+            if (!allowRestricted) requireVisibleOwner(account)
             if (e.status != 401) throw e
-            if (currentUserId() != account) throw kotlinx.coroutines.CancellationException("Sync account changed")
             val refreshed = api.refresh(staleToken) ?: throw e
-            if (refreshed.userId != account || currentUserId() != account)
+            if (refreshed.userId != account || sessionAccountId() != account)
                 throw kotlinx.coroutines.CancellationException("Sync account changed")
+            if (!allowRestricted) requireVisibleOwner(account)
             block()
         }
+        if (sessionAccountId() != account) throw kotlinx.coroutines.CancellationException("Sync account changed")
+        if (!allowRestricted) requireVisibleOwner(account)
+        return result
     }
 
     private fun studentIdFromFilter(filter: String): String? =
@@ -5754,7 +5822,7 @@ class HalaqatiRepository(
                 val result = withAuthRetry { api.rpc(name, args) }
                 // A previous timeout may have left the exact same deterministic mutation
                 // in the Outbox. Once the server confirms success, remove that stale retry.
-                queue.discardDedupe(owner, dedupe)
+                withOperationalQueue(owner) { queue.discardDedupe(owner, dedupe) }
                 invalidatePlanSnapshotMemory()
                 signalLocalMutation()
                 result
@@ -8182,7 +8250,7 @@ class HalaqatiRepository(
         return discarded
     }
 
-    fun currentUserId(): String? = store.load()?.userId?.takeIf { it.isNotBlank() }
+    fun currentUserId(): String? = AccountAccessPolicy.visibleOwner(sessionAccountId(), _observedProfile.value)
 
     fun pendingQueueSize(): Int = currentUserId()?.let { queue.size(it) } ?: 0
     fun blockedQueueSize(): Int = currentUserId()?.let { queue.blockedSize(it) } ?: 0
@@ -8225,25 +8293,28 @@ class HalaqatiRepository(
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
 
-    fun retryBlockedQueueItem(id: Long) { currentUserId()?.let { queue.retryBlocked(id, it); signalLocalMutation() } }
-    fun discardQueueItem(id: Long) { currentUserId()?.let { queue.discard(id, it); signalLocalMutation() } }
+    fun retryBlockedQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() } } }
+    fun discardQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.discard(id, owner); signalLocalMutation() } } }
 
     fun retryAllBlockedQueueItems() {
         val owner = currentUserId() ?: return
-        queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict }.forEach { queue.retryBlocked(it.id, owner) }
+        withOperationalQueue(owner) {
+            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict }.forEach { queue.retryBlocked(it.id, owner) }
+        }
         signalLocalMutation()
         scheduleSync()
     }
 
     fun resolveConflictUseLocal(id: Long) {
         val owner = currentUserId() ?: return
-        queue.forceLocal(id, owner)
+        withOperationalQueue(owner) { queue.forceLocal(id, owner) }
         signalLocalMutation()
         scheduleSync()
     }
 
     fun resolveConflictUseServer(id: Long) {
         val owner = currentUserId() ?: return
+        withOperationalQueue(owner) {
         val item = queue.item(id, owner) ?: return
         val server = item.serverJson?.let { runCatching { JSONObject(it) }.getOrNull() }
         val entityId = item.entityId
@@ -8254,6 +8325,7 @@ class HalaqatiRepository(
         }
         queue.discard(id, owner)
         signalLocalMutation()
+        }
     }
 
     private fun fetchServerStudent(id: String): JSONObject? = withAuthRetry {
@@ -8265,11 +8337,13 @@ class HalaqatiRepository(
         val server = fetchServerStudent(item.entityId)
         val serverUpdated = server?.optString("updated_at")?.ifBlank { null }
         if (!ConflictRules.changedSinceBase(item.baseUpdatedAt, serverUpdated)) return false
-        queue.markConflict(
-            item.id, owner,
-            "تعارض: نسخة الخادم تغيّرت بعد بدء تعديلك. اختر اعتماد تعديلي أو اعتماد نسخة الخادم.",
-            server?.toString(),
-        )
+        withOperationalQueue(owner) {
+            queue.markConflict(
+                item.id, owner,
+                "تعارض: نسخة الخادم تغيّرت بعد بدء تعديلك. اختر اعتماد تعديلي أو اعتماد نسخة الخادم.",
+                server?.toString(),
+            )
+        }
         return true
     }
 
@@ -8381,14 +8455,17 @@ class HalaqatiRepository(
 
     fun flushQueue(): Int {
         if (!online()) return 0
-        val owner = currentUserId() ?: return 0
+        val owner = sessionAccountId() ?: return 0
+        if (!verifyOperationalSync(owner)) return 0
         return api.withExpectedAccount(owner) { flushQueueForOwner(owner) }
     }
 
     private fun flushQueueForOwner(owner: String): Int {
-        repairLegacyStudentSchemaQueue(owner)
-        repairLegacySmartPlanUuidQueue(owner)
-        compactLegacySessionDeletes(owner)
+        withOperationalQueue(owner) {
+            repairLegacyStudentSchemaQueue(owner)
+            repairLegacySmartPlanUuidQueue(owner)
+            compactLegacySessionDeletes(owner)
+        }
         var pushed = 0
         // RC15 parent/child gating: a phase is never sent when its plan failed, and a phase
         // state is never sent when its phase failed. Blocked parents from earlier runs count too.
@@ -8406,6 +8483,7 @@ class HalaqatiRepository(
                 throw e
             } catch (e: Exception) {
                 // Offline / expired session: stop and retry later. Anything else: let the server judge the write itself.
+                requireVisibleOwner(owner)
                 if (shouldQueue(e) || (e as? SupabaseException)?.status == 401) throw e
                 false
             }
@@ -8416,7 +8494,7 @@ class HalaqatiRepository(
             val orphan = (item.entityTable == "smart_plan_phases" && parentPlan != null && parentPlan in failedPlanIds) ||
                 (item.entityTable == "smart_plan_phase_states" && parentPhase != null && parentPhase in failedPhaseIds)
             if (orphan) {
-                queue.markBlocked(item.id, owner, SyncErrorRules.label(SyncErrorRules.Kind.PARENT_MISSING, null, "أصلح الخطة/المرحلة الأم أولًا ثم أعد المحاولة."))
+                withOperationalQueue(owner) { queue.markBlocked(item.id, owner, SyncErrorRules.label(SyncErrorRules.Kind.PARENT_MISSING, null, "أصلح الخطة/المرحلة الأم أولًا ثم أعد المحاولة.")) }
                 if (item.entityTable == "smart_plan_phases") item.entityId?.let { failedPhaseIds += it }
                 signalLocalMutation()
                 continue
@@ -8443,7 +8521,7 @@ class HalaqatiRepository(
                 if (sessionDeleteId != null) {
                     if (withAuthRetry { serverSessionHasData(sessionDeleteId) }) {
                         // Preserve the session and the reason in the sync centre.
-                        queue.markBlocked(item.id, owner, "لم تُحذف الجلسة من الخادم لأن فيها تسميعًا أو حضورًا أو ملاحظات محفوظة. أرشف الجلسة بدل حذفها، ثم تجاهل هذا العنصر.")
+                        withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "لم تُحذف الجلسة من الخادم لأن فيها تسميعًا أو حضورًا أو ملاحظات محفوظة. أرشف الجلسة بدل حذفها، ثم تجاهل هذا العنصر.") }
                         signalLocalMutation()
                         continue
                     }
@@ -8513,6 +8591,7 @@ class HalaqatiRepository(
                             .put("date", date).put("session_id", sid).put("row", row)
                     }
                 }
+                requireVisibleOwner(owner)
                 if (item.entityTable == "students" && !item.entityId.isNullOrBlank()) {
                     val server = try { fetchServerStudent(item.entityId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
                     if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
@@ -8521,27 +8600,33 @@ class HalaqatiRepository(
                     cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
                 }
                 // Commit the acknowledgement and outbox retirement in a single Room transaction.
-                offlineDb.runInTransaction(Runnable {
-                    if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
-                    recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
-                    queue.done(item.id, owner)
-                })
+                withOperationalQueue(owner) {
+                    offlineDb.runInTransaction(Runnable {
+                        requireVisibleOwner(owner)
+                        recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
+                        queue.done(item.id, owner)
+                    })
+                }
                 if (recitationAck != null) invalidatePlanSnapshotMemory()
                 signalLocalMutation()
                 pushed += 1
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                requireVisibleOwner(owner)
                 val status = (e as? SupabaseException)?.status ?: 0
                 val sqlState = (e as? SupabaseException)?.sqlState
                 val kind = if (e is SupabaseException) SyncErrorRules.classify(status, sqlState) else SyncErrorRules.Kind.TRANSIENT
+                // RLS denial can be an account freeze, not a bad write. Re-check own status
+                // before classifying or retiring any queued item; preserve it on uncertainty.
+                if (kind == SyncErrorRules.Kind.PERMISSION && !verifyOperationalSync(owner)) return pushed
                 if (sqlState == "PT409" && item.entityTable == "recitation_entries") {
-                    queue.markBlocked(item.id, owner, "تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.")
+                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.") }
                     signalLocalMutation()
                     continue
                 }
                 if (sqlState == "23503" && item.entityTable in sessionChildTables) {
-                    queue.markBlocked(item.id, owner, "تعذر العثور على جلسة السجل في الخادم. راجع الجلسة قبل إعادة المحاولة؛ بياناتك ما زالت محفوظة على الجهاز.")
+                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "تعذر العثور على جلسة السجل في الخادم. راجع الجلسة قبل إعادة المحاولة؛ بياناتك ما زالت محفوظة على الجهاز.") }
                     signalLocalMutation()
                     continue
                 }
@@ -8550,7 +8635,7 @@ class HalaqatiRepository(
                 when (kind) {
                     SyncErrorRules.Kind.INVALID_PAYLOAD, SyncErrorRules.Kind.PERMISSION, SyncErrorRules.Kind.OTHER -> {
                         // Deterministic failure: block once, do not replay the same body again and again.
-                        queue.markBlocked(item.id, owner, message)
+                        withOperationalQueue(owner) { queue.markBlocked(item.id, owner, message) }
                         if (item.entityTable == "smart_plans") item.entityId?.let { failedPlanIds += it }
                         if (item.entityTable == "smart_plan_phases") item.entityId?.let { failedPhaseIds += it }
                         continue
@@ -8560,10 +8645,10 @@ class HalaqatiRepository(
                         // must not freeze every later change. After 6 failed tries park it as blocked and go on.
                         val localFailure = e !is SupabaseException && e !is IOException
                         if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure) && item.attempts >= 6) {
-                            queue.markBlocked(item.id, owner, message)
+                            withOperationalQueue(owner) { queue.markBlocked(item.id, owner, message) }
                             continue
                         }
-                        queue.fail(item.id, owner, message)
+                        withOperationalQueue(owner) { queue.fail(item.id, owner, message) }
                         // RC31: only a lost connection or an expired session stops the whole flush. A server error on ONE
                         // request (HTTP 5xx / timeout) is retried later, while everything queued after it still goes up now.
                         if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure)) continue
@@ -8583,8 +8668,10 @@ class HalaqatiRepository(
      */
     fun syncNow() {
         if (!online()) return
-        val owner = currentUserId() ?: return
-        val pushed = synchronized(pushLock) { flushQueue() }
+        val owner = sessionAccountId() ?: return
+        if (!verifyOperationalSync(owner)) return
+        synchronized(pushLock) { api.withExpectedAccount(owner) { flushQueueForOwner(owner) } }
+        if (currentUserId() != owner) return
         scheduleStudentPhotoBackfill()
         // Foreground/manual sync is an Outbox flush. A full account reconciliation is opportunistic
         // and throttled, never part of the user's spinner path.
@@ -8729,9 +8816,9 @@ class HalaqatiRepository(
     }
 
     fun refreshMobileCoreNow() {
-        val owner = currentUserId() ?: return
-        if (!online() || !mobileDeltaAvailable()) return
-        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return
+        val owner = sessionAccountId() ?: return
+        if (!online() || !mobileDeltaAvailable() || !verifyOperationalSync(owner)) return
+        if (_observedProfile.value?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return
         synchronized(fullRefreshLock) {
             if (fullRefreshRunning || !coreDeltaRunning.compareAndSet(false, true)) return
         }
@@ -8840,8 +8927,10 @@ class HalaqatiRepository(
 
     fun fullRefreshNow() {
         if (!online()) return
-        val owner = currentUserId() ?: return
-        synchronized(pushLock) { flushQueue() }
+        val owner = sessionAccountId() ?: return
+        if (!verifyOperationalSync(owner)) return
+        synchronized(pushLock) { api.withExpectedAccount(owner) { flushQueueForOwner(owner) } }
+        if (currentUserId() != owner) return
         // RC27.34 (data usage): a full account pull downloads thousands of rows. Do it at most every 30 minutes;
         // screens still refresh their own data when opened (90 s cache), so this only warms the offline copy.
         val lastFull = cache.get(owner, CACHE_FULL_REFRESH_AT, maxAge = null)?.toLongOrNull() ?: 0L
@@ -8857,6 +8946,7 @@ class HalaqatiRepository(
             val results = linkedMapOf<FullRefreshPolicy.Step, Boolean>()
             fun step(step: FullRefreshPolicy.Step, block: () -> Unit) {
                 if (step !in wanted) return
+                requireVisibleOwner(owner)
                 results[step] = runCatching(block).onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
             }
             val today = LocalDate.now()
