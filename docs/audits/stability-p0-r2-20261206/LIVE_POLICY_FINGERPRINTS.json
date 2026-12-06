@@ -1,0 +1,935 @@
+{
+  "captured_date": "2026-12-06",
+  "read_only": true,
+  "warning": "Hashes of expressions, not proof of row authorization; no user records or policy expression literals.",
+  "policies": [
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "phase4_record_delete_scope",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "59d8919d7d629c90157433ffd4872962",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "phase4_record_insert_scope",
+      "command": "a",
+      "check_md5": "59d8919d7d629c90157433ffd4872962",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "phase4_record_read_scope",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "584452c79d5162218fa76e4acd6ee457",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "phase4_record_update_scope",
+      "command": "w",
+      "check_md5": "59d8919d7d629c90157433ffd4872962",
+      "using_md5": "59d8919d7d629c90157433ffd4872962",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "rc18_guardian_recitations_privacy",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "c9c56ddbecdbdd07378237738d8ffc21",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "f2cc6161dd1eb245bb5e983ea858505f",
+      "using_md5": "f2cc6161dd1eb245bb5e983ea858505f",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "f3a113bf122f101c956207eb337e6385",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "f3a113bf122f101c956207eb337e6385",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "f3a113bf122f101c956207eb337e6385",
+      "using_md5": "f3a113bf122f101c956207eb337e6385",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "recitation_delete",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "309f5abb65801caae7f5e63edd638007",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "recitation_insert",
+      "command": "a",
+      "check_md5": "104c74f46c2e2081888a906a85f3965b",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "recitation_select",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "3127464849060c8d0293bdcb21c83c17",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "recitation_entries",
+      "policy": "recitation_update",
+      "command": "w",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "309f5abb65801caae7f5e63edd638007",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "phase4_sessions_delete_scope",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "phase4_sessions_insert_scope",
+      "command": "a",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "phase4_sessions_read_scope",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "b5e50b00ae87a8ec585e0307b08aa8c2",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "phase4_sessions_write_scope",
+      "command": "w",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "816cf80e4ebff20595dcb38dd13390e3",
+      "using_md5": "816cf80e4ebff20595dcb38dd13390e3",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "be91622507f5d5958aaf8edb89d77cdc",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "be91622507f5d5958aaf8edb89d77cdc",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "be91622507f5d5958aaf8edb89d77cdc",
+      "using_md5": "be91622507f5d5958aaf8edb89d77cdc",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "sessions_delete",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "8e6a38e54f53be2655f3801e95d52ec1",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "sessions_insert",
+      "command": "a",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "sessions_select",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "7e3c780e9003f9201e89c58ce57ac64b",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "sessions",
+      "policy": "sessions_update",
+      "command": "w",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "rc18_guardian_plan_events_privacy",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "c9c56ddbecdbdd07378237738d8ffc21",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "ac8e54905d01dd69c381b83051d8b1dd",
+      "using_md5": "ac8e54905d01dd69c381b83051d8b1dd",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "7bb6f20205c69e973b1ee683aea0f27d",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "7bb6f20205c69e973b1ee683aea0f27d",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "7bb6f20205c69e973b1ee683aea0f27d",
+      "using_md5": "7bb6f20205c69e973b1ee683aea0f27d",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "smart_plan_events_insert_manage",
+      "command": "a",
+      "check_md5": "b79a55cb1ea28e77f3859a820214d422",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_events",
+      "policy": "smart_plan_events_select_access",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "7d427ac31e07cf1afb8f1c3810f869ed",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "rc18_guardian_phase_states_privacy",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "c9c56ddbecdbdd07378237738d8ffc21",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "e4f9955f2356c68bb17605ed132dacae",
+      "using_md5": "e4f9955f2356c68bb17605ed132dacae",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "a982f46274140d3e2f7b26a59f57c038",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "a982f46274140d3e2f7b26a59f57c038",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "a982f46274140d3e2f7b26a59f57c038",
+      "using_md5": "a982f46274140d3e2f7b26a59f57c038",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "smart_plan_phase_states_manage_access",
+      "command": "*",
+      "check_md5": "831e798c6e3034bf1f983d2772cb0cc7",
+      "using_md5": "831e798c6e3034bf1f983d2772cb0cc7",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phase_states",
+      "policy": "smart_plan_phase_states_select_access",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "d08e25e3f82f84d33fc9478c39cf819d",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "0b16e66af98d8913ce81350604444e0f",
+      "using_md5": "0b16e66af98d8913ce81350604444e0f",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "41562a15adcb3c4343dc2fe14963f1c8",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "41562a15adcb3c4343dc2fe14963f1c8",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "41562a15adcb3c4343dc2fe14963f1c8",
+      "using_md5": "41562a15adcb3c4343dc2fe14963f1c8",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "smart_plan_phases_manage_access",
+      "command": "*",
+      "check_md5": "e91b13611229cda960f1ef622febb4bf",
+      "using_md5": "e91b13611229cda960f1ef622febb4bf",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plan_phases",
+      "policy": "smart_plan_phases_select_access",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "134bcb663f67c95d5838e35f09636d74",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "6b02d71d538c8428ac3d4269be5c143c",
+      "using_md5": "6b02d71d538c8428ac3d4269be5c143c",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "f336162a2e72471275a970cc9310f025",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "f336162a2e72471275a970cc9310f025",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "f336162a2e72471275a970cc9310f025",
+      "using_md5": "f336162a2e72471275a970cc9310f025",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "smart_plans_delete_manage",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "d20275e2c4e7da1feae1f917ea14a011",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "smart_plans_insert_manage",
+      "command": "a",
+      "check_md5": "fe5d600ec5b6f5875fe0a912b06a67be",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "smart_plans_select_access",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "6e41f382b93420d08007698d530a216a",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "smart_plans",
+      "policy": "smart_plans_update_manage",
+      "command": "w",
+      "check_md5": "d20275e2c4e7da1feae1f917ea14a011",
+      "using_md5": "d20275e2c4e7da1feae1f917ea14a011",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "a12_operational_actor",
+      "command": "*",
+      "check_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "using_md5": "d86c41ee489c7bac8eab98cf2296f738",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "phase4_students_delete_scope",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "phase4_students_insert_scope",
+      "command": "a",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "phase4_students_read_scope",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "98282b9f734d2165f8351d77c4795c2a",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "phase4_students_update_scope",
+      "command": "w",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "rc18_guardian_students_privacy",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "487344be58af8157c731e1fb01f05faf",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "rc66_assoc_isolation",
+      "command": "*",
+      "check_md5": "acb49e21c5337e8a0f2d646258b48b5d",
+      "using_md5": "acb49e21c5337e8a0f2d646258b48b5d",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "rc66_assoc_write_del",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "59702d109998542978638bdeab64fa76",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "rc66_assoc_write_ins",
+      "command": "a",
+      "check_md5": "59702d109998542978638bdeab64fa76",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "rc66_assoc_write_upd",
+      "command": "w",
+      "check_md5": "59702d109998542978638bdeab64fa76",
+      "using_md5": "59702d109998542978638bdeab64fa76",
+      "permissive": false
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "students_delete",
+      "command": "d",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "eb8da1c8b786b1b2139ec11fd47f7d8f",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "students_insert",
+      "command": "a",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "students_secondary_membership_select",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "049280cb38f8618d7a090f4477e1efaf",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "students_select",
+      "command": "r",
+      "check_md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "using_md5": "f68f8d4007f0d5d40332fa878194d857",
+      "permissive": true
+    },
+    {
+      "roles": [
+        "authenticated"
+      ],
+      "table": "students",
+      "policy": "students_update",
+      "command": "w",
+      "check_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "using_md5": "0bd40e0a7a5574f4234f01664ce94a12",
+      "permissive": true
+    }
+  ],
+  "table_grants": [
+    {
+      "role": "anon",
+      "table": "recitation_entries",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "recitation_entries",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    },
+    {
+      "role": "anon",
+      "table": "sessions",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "sessions",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    },
+    {
+      "role": "anon",
+      "table": "smart_plan_events",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "smart_plan_events",
+      "delete": false,
+      "insert": true,
+      "select": true,
+      "update": false
+    },
+    {
+      "role": "anon",
+      "table": "smart_plan_phase_states",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "smart_plan_phase_states",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    },
+    {
+      "role": "anon",
+      "table": "smart_plan_phases",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "smart_plan_phases",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    },
+    {
+      "role": "anon",
+      "table": "smart_plans",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "smart_plans",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    },
+    {
+      "role": "anon",
+      "table": "students",
+      "delete": false,
+      "insert": false,
+      "select": false,
+      "update": false
+    },
+    {
+      "role": "authenticated",
+      "table": "students",
+      "delete": true,
+      "insert": true,
+      "select": true,
+      "update": true
+    }
+  ]
+}

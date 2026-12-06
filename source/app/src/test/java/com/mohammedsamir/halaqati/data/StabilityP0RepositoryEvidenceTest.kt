@@ -1,0 +1,142 @@
+package com.mohammedsamir.halaqati.data
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.room.Room
+import com.mohammedsamir.halaqati.model.PlanRow
+import com.mohammedsamir.halaqati.model.Student
+import com.mohammedsamir.halaqati.model.UserSession
+import com.mohammedsamir.halaqati.plans.SmartPlanEngine
+import com.mohammedsamir.halaqati.quran.QuranCore
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import sun.misc.Unsafe
+
+/** Baseline observations, intentionally assert existing defects. Remove/convert to desired
+ * assertions after P1 authorization. Real Room and repository; synthetic session only.
+ * Unsafe is confined to this JVM test to bypass AndroidKeyStore, which is not the subject.
+ * No production API access, WorkManager or production identifiers. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class StabilityP0RepositoryEvidenceTest {
+    private val owner = "fixture-owner"
+    private val day = LocalDate.parse("2026-12-06")
+    private fun field(target: Any, name: String) = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
+    private fun call(repo: HalaqatiRepository, name: String, vararg args: Any?): Any? {
+        val method = repo.javaClass.declaredMethods.single { it.name == name && it.parameterCount == args.size }
+        method.isAccessible = true
+        return method.invoke(repo, *args)
+    }
+    private fun withRepo(block: (HalaqatiRepository, LocalCache, OfflineQueue, HalaqatiOfflineDatabase) -> Unit) {
+        val ctx = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(ctx, HalaqatiOfflineDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
+            val store = unsafe.allocateInstance(SecureSessionStore::class.java) as SecureSessionStore
+            field(store, "prefs").set(store, ctx.getSharedPreferences("p0-fixture-"+UUID.randomUUID(), Context.MODE_PRIVATE))
+            store.save(UserSession(accessToken="fixture",refreshToken="fixture",userId=owner,email="fixture@example.invalid"))
+            val cache = LocalCache(db)
+            val queue = OfflineQueue(db)
+            val repo = HalaqatiRepository(ctx,SupabaseApi(store),store,queue,cache,db)
+            shadowOf(ctx.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
+            assertEquals(owner,repo.currentUserId())
+            assertFalse("Fixture must be offline before any mutation",repo.online())
+            // Prevent unrelated WorkManager startup; the durable queue is still exercised.
+            field(repo,"lastScheduleSyncAt").setLong(repo,System.currentTimeMillis())
+            block(repo,cache,queue,db)
+        } finally { db.close() }
+    }
+    private fun plan(id: String, student: String, end: String = "2026-12-31") = JSONObject()
+        .put("id",id).put("student_id",student).put("halaqa_id","fixture-halaqa")
+        .put("scope_type","student").put("plan_type","hifz").put("status","active")
+        .put("start_date","2026-12-01").put("end_date",end).put("target_pages",20)
+        .put("schedule_weekdays",JSONArray(listOf(0,1,2,3,4,5,6)))
+    private fun seed(cache: LocalCache, db: HalaqatiOfflineDatabase, plans: JSONArray) {
+        for (i in 1..4) db.students().upsert(StudentLocalEntity(owner,"student-$i","Fixture $i",halaqaId="fixture-halaqa",rawJson="{}"))
+        cache.put(owner,"students","[]")
+        cache.put(owner,"plans",plans.toString())
+        cache.put(owner,"plans:phases","[]")
+        cache.put(owner,"plans:phase-states","[]")
+        cache.put(owner,"plans:events","[]")
+        cache.put(owner,"plans:recitations","[]")
+        cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-31")
+        cache.put(owner,"plan-evidence:nov-dec-2026:v1","verified")
+        val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
+        cache.put(owner,"table:halaqas:${query.hashCode()}","[{\"id\":\"fixture-halaqa\",\"halaqa_type\":\"regular\"}]")
+    }
+    @Test fun actualLocalPlanInputsDisappearForAllWhenOnePlanExtendsIntoFuture() = withRepo { repo,cache,_,db ->
+        val initial=JSONArray()
+        for(i in 1..3) initial.put(plan("plan-$i","student-$i"))
+        seed(cache,db,initial)
+        assertNotNull("Positive control: initial certified local inputs",call(repo,"localPlanInputs",owner,day))
+        call(repo,"upsertPlanCache",owner,"plan-4",plan("plan-4","student-4","2027-01-06").put("start_date","2026-12-06"))
+        assertEquals(4,JSONArray(cache.get(owner,"plans")).length())
+        assertNull("Baseline: all local inputs rejected, not just new plan",call(repo,"localPlanInputs",owner,day))
+        assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
+        println("OBSERVED_RUNTIME_RED BUG-02/08/12 actual repository rejects all local inputs after one future plan")
+    }
+    @Test fun actualPlanCacheMutationDoesNotAdvanceSnapshotGeneration() = withRepo { repo,cache,_,db ->
+        seed(cache,db,JSONArray().put(plan("plan-1","student-1")))
+        val generation=field(repo,"planSnapshotGeneration").get(repo) as AtomicLong
+        val before=generation.get()
+        call(repo,"upsertPlanCache",owner,"plan-1",JSONObject().put("target_pages",30))
+        assertEquals(30,JSONArray(cache.get(owner,"plans")).getJSONObject(0).getInt("target_pages"))
+        assertEquals("Baseline mutation omitted generation invalidation",before,generation.get())
+        call(repo,"invalidatePlanSnapshotMemory")
+        assertTrue(generation.get()>before)
+        println("OBSERVED_RUNTIME_RED BUG-13 actual mutation fails to increment generation; concurrent publication still untested")
+    }
+    @Test fun actualOfflineBundleQueuesAllButCachesOnlyParent() = withRepo { repo,cache,queue,db ->
+        seed(cache,db,JSONArray())
+        val phases=JSONArray().put(JSONObject().put("id","phase-1").put("plan_id","plan-1").put("phase_type","hifz"))
+        val states=JSONArray().put(JSONObject().put("phase_id","phase-1").put("student_id","student-1"))
+        assertEquals("plan-1",repo.createSmartPlanBundle(plan("plan-1","student-1"),phases,states))
+        val op=queue.all(owner).single()
+        assertTrue(op.path.contains("rc15_create_smart_plan_bundle"))
+        val body=JSONObject(op.body)
+        assertEquals(1,body.getJSONArray("p_phases").length())
+        assertEquals(1,body.getJSONArray("p_states").length())
+        assertEquals(1,JSONArray(cache.get(owner,"plans")).length())
+        assertEquals(0,JSONArray(cache.get(owner,"plans:phases")).length())
+        assertEquals(0,JSONArray(cache.get(owner,"plans:phase-states")).length())
+        println("OBSERVED_RUNTIME_RED BUG-14 actual offline plan bundle caches no phases or states")
+    }
+    @Suppress("UNCHECKED_CAST")
+    @Test fun actualActivitySnapshotIgnoresManualStartAndUsesFutureAnchor() = withRepo { repo,_,_,_ ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        val json=plan("plan-1","student-1").put("range_start_surah",57).put("range_start_ayah",1)
+            .put("range_end_surah",57).put("range_end_ayah",29)
+            .put("range_start_page",523).put("range_end_page",528)
+            .put("settings",JSONObject().put("route_direction","reverse_surahs_forward_ayahs"))
+        val row=PlanRow.from(json)
+        val engine=call(repo,"toEnginePlan",row) as SmartPlanEngine.Plan
+        val student=Student("student-1","Fixture",halaqaId="fixture-halaqa")
+        val progress=SmartPlanEngine.calculateProgress(engine,student.id,today=day)
+        assertEquals("hifz",progress.assignment.kind)
+        assertTrue("Plan engine has a real manual-start duty",progress.assignment.lineKeys.isNotEmpty())
+        fun activity(records: List<SmartPlanEngine.Recitation>): PlanActivitySnapshot =
+            (call(repo,"activitySnapshotsForPlan",row,engine,student,records,progress,day,null,null,null) as List<PlanActivitySnapshot>).single{it.key=="hifz"}
+        assertNull("Baseline session activity ignores manual-start plan",activity(emptyList()).assignment)
+        println("OBSERVED_RUNTIME_RED BUG-04 actual activity snapshot missing duty with manual start")
+        val past=SmartPlanEngine.Recitation("past",student.id,"new_hifz",day.minusDays(1),endSurah=57,endAyah=9,pagesCount=1.0,evaluation="excellent")
+        val future=SmartPlanEngine.Recitation("future",student.id,"new_hifz",day.plusDays(1),endSurah=57,endAyah=15,pagesCount=1.0,evaluation="excellent")
+        val before=activity(listOf(past))
+        val after=activity(listOf(past,future))
+        assertNotNull(before.assignment)
+        assertNotNull(after.assignment)
+        assertEquals("past",after.lastRecitation?.id)
+        assertNotEquals(before.assignment?.lineKeys,after.assignment?.lineKeys)
+        println("OBSERVED_RUNTIME_RED BUG-11 actual session duty shifts with a future recitation while displayed last anchor stays past")
+    }
+}

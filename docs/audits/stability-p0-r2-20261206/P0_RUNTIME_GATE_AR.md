@@ -1,0 +1,7 @@
+# P0 — Evidence extension 3 (2026-12-06)
+Parent 20c1b9a48e04f229ef19a84ae3b09660a116e421. Run 47677289203: all three jobs succeeded, including :app:testDebugUnitTest (8m12s) and pure Kotlin route reproduction. PostgreSQL six defect observations and positive controls.
+## New artifacts
+- LIVE_POLICY_FINGERPRINTS.json: 74 policy-expression fingerprints, 14 table/role grant observations; no policy literals or records. This is a drift reference, not proof of authorized behavior.
+- StabilityP0RepositoryEvidenceTest: actual HalaqatiRepository + Room fixture tests for global coverage, generation invalidation, offline bundle, manual-start daily assignment and historical anchor leakage. Assertions intentionally reproduce defects, not fix them. Synthetic session bypasses AndroidKeyStore in test only; no production code seam, no network or real IDs. Full Compose and concurrent publication not proven.
+## Remaining gates
+G0 closed. G1 source baseline and pinned manifest identified, APK signature and endpoint evidence open. G2 definitions/ACL/policies/trigger inventory collected; full staging role matrix and migration rehearsal open. G3 new runtime tests submitted to CI; await verified results. G4 actual web write/track paths inspected, no runtime parity or deployed web proof. G5 independent review required. Do not apply P1–P7 before these are closed; product asked to continue without waiving gates.
