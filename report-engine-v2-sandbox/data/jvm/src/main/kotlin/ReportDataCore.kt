@@ -10,12 +10,13 @@ data class Authorization(
     val allowed:Boolean,val frozen:Boolean,val revoked:Boolean,val deviceProtected:Boolean,
     val expiresAtMs:Long,val requiredSources:Set<String>,val offlineAllowed:Boolean,val privileged:Boolean
 )
+data class CacheKey(val accountId:String,val scopeDigest:String,val permissionEpoch:String,val engineVersion:String,val requestKey:String)
 data class CacheEntry(val accountId:String,val savedAtMs:Long,val engineVersion:String,val snapshot:ReportSnapshotV2)
 data class ConsistentRead(val proof:String,val snapshot:ReportSnapshotV2)
 interface TrustedReportPort {
     suspend fun authorize(request:ReportRequestV2,offline:Boolean):Authorization?
     suspend fun readSingleStatement(request:ReportRequestV2,authorization:Authorization):ConsistentRead?
-    suspend fun readEncryptedCache(accountId:String,requestKey:String):CacheEntry?
+    suspend fun readEncryptedCache(key:CacheKey):CacheEntry?
 }
 sealed interface DataResult {
     data class Denied(val reason:String):DataResult
@@ -47,7 +48,7 @@ class ReportDataCore(private val port:TrustedReportPort,private val clock:()->Lo
     private fun matches(s:ReportSnapshotV2,r:ReportRequestV2,a:Authorization)=
         s.requestKey==ReportCanonicalHasherV2.canonicalRequestKey(r)&&s.scopeDigest==a.scopeDigest&&
         s.permissionEpoch==a.permissionEpoch&&s.reportType==r.reportType.wireName&&
-        s.metricVersion==r.metricVersion&&s.period==r.period&&s.engineVersion==a.engineVersion
+        s.metricVersion==r.metricVersion&&s.rosterMode==r.rosterMode&&s.sortSpec==r.sortSpec&&s.period==r.period&&s.engineVersion==a.engineVersion
     private fun complete(s:ReportSnapshotV2,a:Authorization)=ReportSemanticValidatorV2.validateSnapshot(s).valid&&
         s.consistency.state=="verified"&&!s.pendingLocalEdits&&
         s.sources.all{it.complete&&!it.truncated&&it.state in setOf("fresh","cached")}&&
@@ -61,7 +62,7 @@ class ReportDataCore(private val port:TrustedReportPort,private val clock:()->Lo
             if(!valid(a)||a==null||r.scopeDigest!=a.scopeDigest)return denied("AUTHORIZATION")
             if(offline){
                 if(!a.offlineAllowed||a.privileged)return denied("OFFLINE_POLICY")
-                val raw=port.readEncryptedCache(a.accountId,ReportCanonicalHasherV2.canonicalRequestKey(r))
+                val raw=port.readEncryptedCache(CacheKey(a.accountId,a.scopeDigest,a.permissionEpoch,a.engineVersion,ReportCanonicalHasherV2.canonicalRequestKey(r)))
                 val entry=raw?.copy(snapshot=copySnapshot(raw.snapshot))
                 if(seq!=sequence.get())return denied("SUPERSEDED")
                 val b=copyAuth(port.authorize(r,true))
