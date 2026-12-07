@@ -47,3 +47,5 @@ for(const args of [{pageHeightUm:0},{topUm:0.5},{bottomUm:297000}])assert.throws
 for(const tableHeaders of [null,42,[]])assert.throws(()=>paginate({...base,fragments:exact,tableHeaders}),/INVALID_TABLE_HEADER/);
 assert.throws(()=>paginate({...base,fragments:[f("a",1,{keepWithPrevious:true})]}),/DANGLING_KEEP_WITH_PREVIOUS/);
 console.log("PASS review regression: null headers, orphan blocks, chains, transitions and page budgets");
+
+await import("./verify-measured-plan.mjs");
