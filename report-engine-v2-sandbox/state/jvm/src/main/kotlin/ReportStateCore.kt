@@ -38,7 +38,7 @@ class ReportStateCore {
     private var export:Candidate?=null
     private var styleJson="{}"
     val view:StateView get()=StateView(phase,selection,preview,
-        preview!=null && (preview?.let(Identity::of)!=selection || phase!=Phase.READY),eligible())
+        preview!=null && (preview?.let { Identity.of(it) }!=selection || phase!=Phase.READY),eligible())
     private fun invalidate(){prepare=null;export=null}
     fun select(next:Identity){
         if(next==selection)return
