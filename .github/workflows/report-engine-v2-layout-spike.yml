@@ -20,3 +20,29 @@ jobs:
         with:
           node-version: '20'
       - run: node report-engine-v2-sandbox/layout/verify-planner.mjs
+
+  actual-pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned browser tooling and PDF validators
+        run: |
+          python -m pip install --no-cache-dir playwright==1.56.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Fetch existing repository-pinned Cairo font
+        run: python source/scripts/fetch-cairo-font.py
+      - name: Measure, paginate, render and verify real PDFs
+        run: python report-engine-v2-sandbox/layout/verify-rendered-pdf.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-v2-layout-pdf-evidence
+          path: out/layout-spike/
+          if-no-files-found: warn
