@@ -8,3 +8,9 @@ Golden test: same synthetic input + changed createdAt/savedAt/readAt/engine buil
 Primary reference: https://www.rfc-editor.org/rfc/rfc8785.html
 
 R2 verification addendum: include consistency.state (not operational method) in semantic projection; assessments sort by assessmentKey, each carries rowKey/rubricVersion/kind and metrics. Verify distinct assessmentKey and session/row references. Same verified content across read methods can hash identically. No change to R2 rounding proposal or other canonical rules.
+
+## P0 Addendum
+- **Restricted JCS numeric scope**: Safe integers only (`-9007199254740991` to `9007199254740991`, i.e., `±(2^53 - 1)`); binary IEEE-754 floats are prohibited; all fractional and decimal values must be serialized strictly as canonical decimal strings.
+- **Exact Quran line aggregation & rounding**: Aggregate exact integer Quran line counts first, divide by `15` once, then round `HALF_UP` to 12 fractional places before stripping trailing zeros (e.g., `2+2` lines -> `4/15` -> `"0.266666666667"`).
+- **Optional keys vs. explicit `null`**: Absent optional keys must be omitted, while explicit `null` is preserved only where permitted by the schema/spec; omitted keys and explicit `null` produce distinct JCS hashes.
+- **Schema P0 alignment**: Forecast uses `forecast.remainingScheduledSessions` (replacing `remainingDays`), and `rank` (in `row` and `outcome`) requires integer `rank >= 1` (or `null`).

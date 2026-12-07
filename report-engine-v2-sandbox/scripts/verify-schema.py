@@ -10,23 +10,6 @@ expected_hashes_path = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
 schema = json.loads(schema_path.read_text(encoding="utf-8"))
 vectors = json.loads(vectors_path.read_text(encoding="utf-8"))
 
-# Apply P0 schema refinements in-memory if validating against R2 base schema:
-# 1) forecast.remainingDays -> forecast.remainingScheduledSessions
-# 2) row.rank & outcome.rank integer minimum 0 -> 1
-forecast = schema["$defs"]["forecast"]
-if "remainingDays" in forecast.get("required", []):
-    forecast["required"] = [
-        "remainingScheduledSessions" if k == "remainingDays" else k
-        for k in forecast["required"]
-    ]
-if "remainingDays" in forecast.get("properties", {}):
-    forecast["properties"]["remainingScheduledSessions"] = forecast["properties"].pop("remainingDays")
-
-for def_name in ("row", "outcome"):
-    for branch in schema["$defs"][def_name]["properties"]["rank"]["anyOf"]:
-        if branch.get("type") == "integer" and branch.get("minimum", 1) < 1:
-            branch["minimum"] = 1
-
 Draft202012Validator.check_schema(schema)
 validator = Draft202012Validator(schema, format_checker=FormatChecker())
 
