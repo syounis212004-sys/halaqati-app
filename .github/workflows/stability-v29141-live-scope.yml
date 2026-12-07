@@ -1,0 +1,50 @@
+name: Stability actual-role rehearsal (no publish)
+on:
+  push:
+    branches: [audit/stability-v29141-live-scope]
+permissions:
+  contents: read
+jobs:
+  scope-rehearsal:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Real scope helper definitions on disposable data
+        run: |
+          set -euo pipefail
+          createdb actual_scope
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -f source/migration/tests/stability_v29141_actual_scope_fixture.sql
+      - name: Concurrent two-client identical request and lost-response replay
+        run: |
+          set -euo pipefail
+          cmd="SET ROLE authenticated; SELECT set_config('fixture.uid',public.fixture_uuid(10)::text,false); SELECT public.fixture_approve(4,504);"
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -c "$cmd" > /tmp/client-a.log &
+          a=$!
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -c "$cmd" > /tmp/client-b.log &
+          b=$!
+          wait "$a"; wait "$b"
+          cat /tmp/client-a.log /tmp/client-b.log
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -c "$cmd"
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope <<'SQL'
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM halaqati_stability_private.khatm_approvals WHERE student_id=fixture_uuid(4))<>1 OR (SELECT count(*) FROM smart_plans WHERE student_id=fixture_uuid(4) AND plan_type='tathbit')<>1 THEN
+              RAISE EXCEPTION 'concurrent duplicate';
+            END IF;
+            RAISE NOTICE 'REGRESSION_PASS two independent database connections plus replay created one approval and one plan';
+          END $$;
+          SQL
