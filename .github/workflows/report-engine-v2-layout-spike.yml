@@ -5,9 +5,17 @@ on:
     paths:
       - 'report-engine-v2-sandbox/layout/**'
       - '.github/workflows/report-engine-v2-layout-spike.yml'
+  pull_request:
+    branches: [feat/report-engine-v2-p0-sandbox]
+    paths:
+      - 'report-engine-v2-sandbox/layout/**'
+      - '.github/workflows/report-engine-v2-layout-spike.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: layout-spike-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   vertical-pagination:
     runs-on: ubuntu-24.04
@@ -20,6 +28,19 @@ jobs:
         with:
           node-version: '20'
       - run: node report-engine-v2-sandbox/layout/verify-planner.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install jsonschema==4.23.0
+          mkdir -p out/layout-models
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/layout-models/golden.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/layout-models/golden.json out/layout-models/models.json
+          python report-engine-v2-sandbox/layout/verify-model-schema.py out/layout-models/models.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-v2-draft-models
+          path: out/layout-models/models.json
 
   actual-pdf:
     runs-on: ubuntu-24.04
