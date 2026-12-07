@@ -8130,9 +8130,9 @@ class HalaqatiRepository(
             val previous = draft.clientId?.let { id -> recitationsForSession(draft.sessionId, allowNetwork = false)[draft.studentId].orEmpty().firstOrNull { it.id == id } }
             // Existing rows retain their recorded activity and plan linkage across track transitions.
             if (previous != null && previous.activityType == activity)
-                draft.copy(activityType = activity, smartPlanId = previous.smartPlanId ?: draft.smartPlanId,
-                    smartPlanPhaseId = previous.smartPlanPhaseId ?: draft.smartPlanPhaseId,
-                    smartPlanType = previous.smartPlanType ?: draft.smartPlanType, smartPlanDate = previous.smartPlanDate ?: draft.smartPlanDate)
+                draft.copy(activityType = activity, smartPlanId = previous.smartPlanId,
+                    smartPlanPhaseId = previous.smartPlanPhaseId,
+                    smartPlanType = previous.smartPlanType, smartPlanDate = previous.smartPlanDate)
             else draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), activity))
         }
         return normalized
@@ -8527,7 +8527,7 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: return false
         if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) return false
         val key = "stability:khatm:v1:enabled"
-        if (!online()) return cache.get(owner, key, maxAge = 24L * 60 * 60 * 1000) == "true"
+        if (!online()) return cache.get(owner, key, maxAge = Duration.ofHours(24)) == "true"
         return api.withExpectedAccount(owner) {
             val enabled = try {
                 val response = rpcObject(withAuthRetry { api.rpc("rc_stability_khatm_capabilities") })

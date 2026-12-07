@@ -4,6 +4,8 @@ on:
     branches: [fix/stability-v29141-candidate]
     paths:
       - '.github/workflows/halaqati-v29141-full-regression.yml'
+      - 'source/**'
+      - 'docs/audits/stability-p0-r2-20261206/candidate-sql/**'
   workflow_dispatch:
 permissions:
   contents: read

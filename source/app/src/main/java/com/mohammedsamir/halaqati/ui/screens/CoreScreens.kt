@@ -2951,6 +2951,11 @@ private fun SessionRosterScreen(
                                 }
 
                                 if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("مقرر هذه الخطة غير متاح: أدلة التسميع غير مكتملة", "info")
+                                if (!isProgramSession && !editable && session.status == "closed") {
+                                    // A legacy closed session has no certified frozen duty. Do not present
+                                    // a current recomputation as the original assignment.
+                                    StateNotice("التسميعات أدناه هي السجل المحفوظ. أي مقرر محسوب لتاريخ الجلسة ليس لقطة تاريخية معتمدة.", "info")
+                                }
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
@@ -2987,8 +2992,9 @@ private fun SessionRosterScreen(
                                             }
                                             if (editable && !transitioning) IconButton(
                                                 onClick = {
-                                                    val snapshot = planSnapshotsByStudent[student.id]?.firstOrNull { it.plan.id == rec.smartPlanId }
-                                                        ?: planSnapshotsByStudent[student.id]?.firstOrNull()
+                                                    val snapshot = rec.smartPlanId?.let { recordedPlan ->
+                                                        planSnapshotsByStudent[student.id]?.firstOrNull { it.plan.id == recordedPlan }
+                                                    }
                                                     selected = SessionRecitationTarget(student, rec.activityType, snapshot, rec)
                                                 },
                                                 modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
@@ -3348,10 +3354,10 @@ private fun SessionRosterScreen(
             prefillStartPage = existing?.startPage ?: assignment?.startPage,
             prefillEndPage = existing?.endPage ?: assignment?.endPage,
             prefillPages = existing?.pages ?: assignment?.pages,
-            smartPlanId = existing?.smartPlanId ?: if (target.activityType == "tilawah") null else snapshot?.plan?.id,
-            smartPlanPhaseId = existing?.smartPlanPhaseId ?: if (target.activityType == "tilawah") null else snapshot?.phase?.id,
-            smartPlanType = existing?.smartPlanType ?: if (target.activityType == "tilawah") null else snapshot?.plan?.type,
-            smartPlanDate = existing?.smartPlanDate ?: session.date,
+            smartPlanId = if (existing != null) existing.smartPlanId else if (target.activityType == "tilawah") null else snapshot?.plan?.id,
+            smartPlanPhaseId = if (existing != null) existing.smartPlanPhaseId else if (target.activityType == "tilawah") null else snapshot?.phase?.id,
+            smartPlanType = if (existing != null) existing.smartPlanType else if (target.activityType == "tilawah") null else snapshot?.plan?.type,
+            smartPlanDate = if (existing != null) existing.smartPlanDate else session.date,
             qcfLineKeys = existing?.qcfLineKeys ?: assignment?.lineKeys.orEmpty(),
             activityTypeOverride = existing?.activityType ?: target.activityType,
         )
