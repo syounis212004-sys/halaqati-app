@@ -96,7 +96,8 @@
       ],
       "expectedUniqueLines": 2,
       "expectedDisplayPages": "0.13",
-      "expectedWorkload": "0.266666666666"
+      "expectedWorkloadLines": 4,
+      "expectedWorkload": "0.266666666667"
     }
   ]
 }
