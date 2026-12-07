@@ -88,6 +88,14 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
         println("REGRESSION_PASS BUG-02/12 future plan preserves local evidence inputs")
     }
+    @Test fun backdatedPlanDoesNotHideCertifiedOtherStudent() = withRepo { repo,cache,_,db ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        seed(cache,db,JSONArray().put(plan("plan-1","student-1")).put(plan("plan-2","student-2").put("start_date","2026-11-01")))
+        val batch = repo.planSnapshotsForDisplay(day)
+        assertEquals(setOf("student-2"),batch.unavailableStudentIds)
+        assertEquals(setOf("student-1"),batch.snapshots.map { it.student.id }.toSet())
+        assertNull("Partial display must never become full-result cache",repo.cachedPlanSnapshots(day))
+    }
     @Test fun actualPlanCacheMutationDoesNotAdvanceSnapshotGeneration() = withRepo { repo,cache,_,db ->
         seed(cache,db,JSONArray().put(plan("plan-1","student-1")))
         val generation=field(repo,"planSnapshotGeneration").get(repo) as AtomicLong

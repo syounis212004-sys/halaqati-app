@@ -2277,6 +2277,8 @@ private data class SessionRosterLoad(
     val recitations: Map<String, List<RecitationRow>>,
     val queue: List<OfflineQueue.SnapshotItem>,
     val plans: Map<String, List<PlanSnapshot>>,
+    val incompletePlanStudents: Set<String> = emptySet(),
+    val plansUnavailable: Boolean = false,
 )
 
 @Composable
@@ -2317,6 +2319,7 @@ private fun SessionRosterScreen(
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
     var planSnapshotsByStudent by remember(session.id) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
+    var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var blockedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
     var track by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf("all") }
@@ -2350,14 +2353,12 @@ private fun SessionRosterScreen(
                 val a = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
-                val plans = if (includePlans) {
-                    val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
-                    runCatching { AppGraph.repo.planSnapshots(sessionDay, forceRefresh = false) }
-                        .getOrDefault(emptyList())
-                        .filter { !isProgramSession && it.plan.halaqaId == session.halaqaId }
-                        .groupBy { it.student.id }
-                } else emptyMap()
-                SessionRosterLoad(a, n, r, q.take(1000), plans)
+                val batch = if (includePlans && !isProgramSession) {
+                    val sessionDay = LocalDate.parse(session.date)
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay) }.getOrNull()
+                } else null
+                val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
+                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && batch == null)
             }
             val attendanceOverlay = result.attendance.toMutableMap()
             val notesOverlay = result.notes.toMutableMap()
@@ -2384,7 +2385,11 @@ private fun SessionRosterScreen(
             attendance = attendanceOverlay
             notes = notesOverlay
             recitations = result.recitations
-            if (includePlans) planSnapshotsByStudent = result.plans
+            if (includePlans) {
+                planSnapshotsByStudent = result.plans
+                incompletePlanStudents = result.incompletePlanStudents
+                planEvidenceUnavailable = result.plansUnavailable
+            }
             queuedStudents = queued
             blockedStudents = blocked
             message = null
@@ -2517,11 +2522,13 @@ private fun SessionRosterScreen(
                 val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
                 com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                     withContext(Dispatchers.IO) {
-                        AppGraph.repo.planSnapshots(sessionDay, forceRefresh = false)
-                            .filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
+                        AppGraph.repo.planSnapshotsForDisplay(sessionDay)
                     }
-                }.onSuccess { planSnapshotsByStudent = it; planEvidenceUnavailable = false }
-                    .onFailure { planSnapshotsByStudent = emptyMap(); planEvidenceUnavailable = true }
+                }.onSuccess {
+                    planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
+                    incompletePlanStudents = it.unavailableStudentIds
+                    planEvidenceUnavailable = false
+                }.onFailure { planSnapshotsByStudent = emptyMap(); incompletePlanStudents = emptySet(); planEvidenceUnavailable = true }
             }
         }
         launch { refreshRosterInBackground() }
@@ -2532,7 +2539,7 @@ private fun SessionRosterScreen(
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
             }.onFailure { message = "تعذر تحديث التسميع؛ تحقق من الاتصال والصلاحية" }
-            loadRosterLocal(includePlans = false)
+            loadRosterLocal(includePlans = !isProgramSession)
         }
     }
     val markChanges by AppGraph.repo.mushafSessionChanges.collectAsState()
@@ -2927,7 +2934,7 @@ private fun SessionRosterScreen(
                                     }
                                 }
 
-                                if (!isProgramSession && planEvidenceUnavailable) StateNotice("المقرر الحالي غير متاح: أدلة التسميع غير مكتملة", "info")
+                                if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("مقرر هذه الخطة غير متاح: أدلة التسميع غير مكتملة", "info")
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
@@ -4202,14 +4209,18 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         if (force && rows.isNotEmpty()) refreshingPlans = true
         try {
             online = withContext(Dispatchers.IO) { AppGraph.repo.online() }
-            val loadedSnapshots = withContext(Dispatchers.IO) { AppGraph.repo.planSnapshots(forceRefresh = force) }
+            val batch = withContext(Dispatchers.IO) { AppGraph.repo.planSnapshotsForDisplay(forceRefresh = force) }
+            val loadedSnapshots = batch.snapshots
             rows = if (profile.role == UserRole.GUARDIAN) {
                 // RC18 privacy: the UI is filtered by the authoritative guardian_children RPC even
                 // when the database migration has not yet been applied. Server RLS is a second layer.
                 val allowed = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = force).map { it.id }.toSet() }
                 loadedSnapshots.filter { it.student.id in allowed }
             } else loadedSnapshots
-            lastGood = emptyList()
+            val missing = batch.unavailableStudentIds
+            lastGood = if (canManage && missing.isNotEmpty()) withContext(Dispatchers.IO) {
+                AppGraph.repo.lastKnownPlanProgress().filter { p -> p.studentId in missing && rows.none { it.student.id == p.studentId && it.plan.id == p.planId } }
+            } else emptyList()
             if (canManage) {
                 // planSnapshots already attempted the base refresh above. Reuse its stored inputs, including a valid empty plan list.
                 allPlans = withContext(Dispatchers.IO) { AppGraph.repo.cachedPlans(profile.id) ?: AppGraph.repo.plans() }
@@ -4245,8 +4256,8 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     }.getOrDefault(monthArchives)
                 }
             }
-            message = null
-            messageKind = "info"
+            message = if (missing.isNotEmpty()) "بيانات بعض الخطط غير مكتملة؛ المعروض هو الخطط المؤكدة فقط." else null
+            messageKind = if (missing.isNotEmpty()) "error" else "info"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

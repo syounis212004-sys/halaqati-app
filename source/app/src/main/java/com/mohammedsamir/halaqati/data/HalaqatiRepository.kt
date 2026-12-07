@@ -80,6 +80,8 @@ data class PlanMonthlyLastKnown(
 
 private class IncompletePlanEvidenceException : IllegalStateException("بيانات التسميع المحلية غير مكتملة؛ تعذر تحديد المقرر والإنجاز الحالي")
 
+data class PlanDisplayBatch(val snapshots: List<PlanSnapshot>, val unavailableStudentIds: Set<String>)
+
 data class PlanSnapshot(
     val plan: PlanRow,
     val student: Student,
@@ -2643,6 +2645,7 @@ class HalaqatiRepository(
     private data class LocalPlanInputs(
         val students: List<Student>, val plans: List<PlanRow>, val phases: List<SmartPlanPhaseRow>,
         val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
+        val uncoveredPlanIds: Set<String> = emptySet(),
     )
 
     private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
@@ -2656,18 +2659,16 @@ class HalaqatiRepository(
         val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
-        if (enginePlans.isNotEmpty()) {
-            val from = minOf(today, enginePlans.minOf { it.startDate }.minusMonths(6)).toString()
-            val to = today.toString()
-            if (!evidenceCovers(owner, from, to)) return null
-        }
+        val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
+        if (bounds.size != 2 || bounds[0] > today.toString() || bounds[1] < today.toString()) return null
+        val uncovered = enginePlans.filter {
+            !evidenceCovers(owner, minOf(today, it.startDate.minusMonths(6)).toString(), today.toString())
+        }.map { it.id }.toSet()
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
         val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
         val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
-            ?: enginePlans.takeIf { it.isNotEmpty() }?.let { plans ->
-                cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
-                    minOf(today, plans.minOf { it.startDate }.minusMonths(6)).toString(), today.toString())
-            } ?: return null
+            ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
+                bounds[0], bounds[1]) ?: return null
         val events = cachedPlanEvents(owner) ?: return null
         val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
         val halaqas = cache.get(owner, "table:halaqas:${query.hashCode()}")?.let(::JSONArray) ?: return null
@@ -2675,7 +2676,7 @@ class HalaqatiRepository(
             (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }.map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } }
         )
         if (currentUserId() != owner) return null
-        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible)
+        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered)
     }
 
     /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
@@ -2737,9 +2738,33 @@ class HalaqatiRepository(
         if (planMemoryValid(today)) return@synchronized planSnapshotMemory
         val generation = planSnapshotGeneration.get()
         val inputs = localPlanInputs(owner, today) ?: return@synchronized null
+        if (inputs.uncoveredPlanIds.isNotEmpty()) return@synchronized null
         if (planSnapshotGeneration.get() != generation) return@synchronized null
         planSnapshotsImpl(today, false, false, inputs, generation)
             .takeIf { currentUserId() == owner && planSnapshotGeneration.get() == generation }
+    }
+
+    /** UI only: never pass partial snapshots to aggregates, reports, awards or the full-result cache. */
+    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
+        if (online()) return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet())
+        return synchronized(localPlanCalculationLock) {
+            val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
+            val generation = planSnapshotGeneration.get()
+            val inputs = localPlanInputs(owner, today) ?: throw IncompletePlanEvidenceException()
+            val effectivePlans = inputs.plans.filter { it.halaqaId !in inputs.ineligible }.mapNotNull { it.toEnginePlan() }
+            val missing = inputs.students.filter { student ->
+                student.halaqaId !in inputs.ineligible && SmartPlanEngine.effectivePlans(
+                    effectivePlans,
+                    SmartPlanEngine.Student(student.id, student.halaqaId.orEmpty(), student.categoryId, student.track),
+                    today,
+                ).any { it.id in inputs.uncoveredPlanIds }
+            }.map { it.id }.toSet()
+            // Evaluate selection before filtering: an uncovered individual override must not
+            // accidentally fall back to its lower-priority category/group plan.
+            val result = planSnapshotsImpl(today, false, false, inputs, generation)
+            if (currentUserId() != owner || planSnapshotGeneration.get() != generation) throw IncompletePlanEvidenceException()
+            PlanDisplayBatch(result, missing)
+        }
     }
 
     fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false,
@@ -2770,7 +2795,7 @@ class HalaqatiRepository(
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
         if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
-        if (!forceRefresh && !refreshEvidence && planMemoryValid(today)) {
+        if (!forceRefresh && !refreshEvidence && local?.uncoveredPlanIds.orEmpty().isEmpty() && planMemoryValid(today)) {
             if (local == null && online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
         }
@@ -2832,6 +2857,7 @@ class HalaqatiRepository(
                 val studentRecitations = recitationsByStudent[student.id].orEmpty().filter { it.date <= today }
                 SmartPlanEngine.effectivePlans(enginePlansById.values.toList(), engineStudent, today)
                     .forEach planLoop@ { enginePlan ->
+                        if (enginePlan.id in local?.uncoveredPlanIds.orEmpty()) return@planLoop
                         val row = rowsById[enginePlan.id] ?: return@planLoop
                         val candidatePhaseRows = phasesByPlan[enginePlan.id].orEmpty().filter { ph ->
                             // RC15.1: a tathbit plan never runs hifz/sard phases (legacy rows from a track switch).
@@ -3028,7 +3054,7 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+        if (local?.uncoveredPlanIds.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
             (local == null || generationAtCompute == planGenerationAtStart)) {
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
