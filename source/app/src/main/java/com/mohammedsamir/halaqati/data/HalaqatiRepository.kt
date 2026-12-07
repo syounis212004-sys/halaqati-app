@@ -8552,13 +8552,37 @@ class HalaqatiRepository(
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
 
-    fun retryBlockedQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() } } }
+    /** Marked recitations must retry the identical revision, never synthesize a new base. */
+    fun retryBlockedQueueItem(id: Long): String? {
+        val owner = currentUserId() ?: return "الجلسة غير صالحة"
+        return synchronized(pushLock) {
+            val item = queue.item(id, owner) ?: return@synchronized "العملية لم تعد موجودة"
+            if (item.entityTable == "recitation_entries" && MushafRetryRules.hasMarks(item.body)) {
+                if (!verifyOperationalSync(owner)) return@synchronized "تعذر التحقق من الحساب والاتصال؛ بقي التسميع محفوظًا"
+                val payload = runCatching { JSONObject(item.body.orEmpty()) }.getOrNull()
+                    ?: return@synchronized "بيانات التسميع غير قابلة للقراءة؛ بقيت محفوظة"
+                val rid = payload.optString("id").ifBlank { item.entityId.orEmpty() }
+                if (!runCatching { UUID.fromString(rid) }.isSuccess) return@synchronized "معرّف التسميع غير صالح؛ بقي محفوظًا"
+                val server = try {
+                    api.withExpectedAccount(owner) {
+                        withAuthRetry { api.select("recitation_entries", "select=id,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { return@synchronized "تعذر قراءة نسخة الخادم؛ بقي التسميع محفوظًا" }
+                val refusal = MushafRetryRules.refusal(payload, server, item.method)
+                if (refusal != null) return@synchronized refusal
+                if (queue.item(id, owner)?.body != item.body) return@synchronized "تغيرت العملية المحلية؛ راجعها مجددًا"
+            }
+            withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() }
+            null
+        }
+    }
     fun discardQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.discard(id, owner); signalLocalMutation() } } }
 
     fun retryAllBlockedQueueItems() {
         val owner = currentUserId() ?: return
         withOperationalQueue(owner) {
-            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict }.forEach { queue.retryBlocked(it.id, owner) }
+            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict && !(it.entityTable == "recitation_entries" && MushafRetryRules.hasMarks(it.body)) }.forEach { queue.retryBlocked(it.id, owner) }
         }
         signalLocalMutation()
         scheduleSync()

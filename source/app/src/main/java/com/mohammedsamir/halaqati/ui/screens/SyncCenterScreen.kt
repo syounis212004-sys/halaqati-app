@@ -176,7 +176,7 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
                     ) {
                         Icon(Icons.Default.Replay, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("إعادة محاولة كل العمليات المحجوبة")
+                        Text("إعادة محاولة العمليات غير المعلّمة المحجوبة")
                     }
                 }
             }
@@ -296,9 +296,10 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
                                         scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                AppGraph.repo.retryBlockedQueueItem(item.id)
-                                                AppGraph.repo.scheduleSync()
+                                            message = withContext(Dispatchers.IO) {
+                                                val refusal = AppGraph.repo.retryBlockedQueueItem(item.id)
+                                                if (refusal == null) AppGraph.repo.scheduleSync()
+                                                refusal
                                             }
                                             reload()
                                         }
