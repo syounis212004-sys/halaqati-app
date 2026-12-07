@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Draft LayoutPlan v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "0.1"
+    },
+    "documentModelHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "paper": {
+      "enum": [
+        "A4",
+        "A3",
+        "A5",
+        "Letter"
+      ]
+    },
+    "orientation": {
+      "enum": [
+        "portrait",
+        "landscape"
+      ]
+    },
+    "direction": {
+      "enum": [
+        "rtl",
+        "ltr"
+      ]
+    },
+    "widthUm": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "heightUm": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "margins": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bottomUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "startUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "endUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "topUm",
+        "bottomUm",
+        "startUm",
+        "endUm"
+      ]
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "pageCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "groupNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "placements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/placement"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "pageNumber",
+          "pageCount",
+          "groupNumber",
+          "placements"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "version",
+    "documentModelHash",
+    "paper",
+    "orientation",
+    "direction",
+    "widthUm",
+    "heightUm",
+    "margins",
+    "pages"
+  ],
+  "$defs": {
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "header",
+            "footer",
+            "tableHeader",
+            "fragment",
+            "continuation"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "xUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "yUm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "widthUm": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "heightUm": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "sectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "tableId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "rowId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "columnIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "fragmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "xUm",
+        "yUm",
+        "widthUm",
+        "heightUm"
+      ]
+    }
+  }
+}
