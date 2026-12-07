@@ -93,6 +93,11 @@ internal class MobileDeltaSyncCoordinator {
             if (!isOwnerValid() || !isCurrentGeneration(generation)) return Decision.StaleGeneration
             if (t is IllegalArgumentException || t is org.json.JSONException)
                 return Decision.PreserveCache(null, true, "invalid_payload")
+            if (t is SupabaseException && (t.status == 401 || t.status == 403 || t.sqlState == "42501"))
+                return Decision.NotAuthorizedRevalidate
+            if (t is java.io.IOException || t is SupabaseException &&
+                (t.status == 408 || t.status == 429 || t.status >= 500) && !isMissingRpc(t))
+                return Decision.PreserveCache(null, true, "transport_failure")
             if (!isMissingRpc(t)) throw t
             // A missing endpoint during an already-started chain cannot authorize downgrade.
             if (receivedV3Page) return Decision.PreserveCache(null, true, "rpc_disappeared_mid_chain")

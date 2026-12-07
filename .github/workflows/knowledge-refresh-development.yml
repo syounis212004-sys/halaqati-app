@@ -1,7 +1,7 @@
 name: Refresh development Graphify index
 on:
   push:
-    branches: [fix/v12-phase-one-ui, feature/competitions-engine-v29139]
+    branches: [fix/v12-phase-one-ui, feature/competitions-engine-v29139, fix/stability-v29141-integration]
     paths:
       - 'source/**'
       - 'docs/**'
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   refresh:
-    if: github.repository == 'syounis212004-sys/halaqati-app' && (github.ref == 'refs/heads/fix/v12-phase-one-ui' || github.ref == 'refs/heads/feature/competitions-engine-v29139')
+    if: github.repository == 'syounis212004-sys/halaqati-app' && (github.ref == 'refs/heads/fix/v12-phase-one-ui' || github.ref == 'refs/heads/feature/competitions-engine-v29139' || github.ref == 'refs/heads/fix/stability-v29141-integration')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           target="$GITHUB_REF"
           case "$target" in
-            refs/heads/fix/v12-phase-one-ui|refs/heads/feature/competitions-engine-v29139) ;;
+            refs/heads/fix/v12-phase-one-ui|refs/heads/feature/competitions-engine-v29139|refs/heads/fix/stability-v29141-integration) ;;
             *) echo "Ref is not an allowed development branch"; exit 1 ;;
           esac
           remote_sha="$(git ls-remote origin "$target" | cut -f1)"

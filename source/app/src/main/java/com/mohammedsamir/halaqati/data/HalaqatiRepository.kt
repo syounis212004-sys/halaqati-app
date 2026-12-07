@@ -8540,6 +8540,44 @@ class HalaqatiRepository(
         }
     }
 
+    /** Historical observations are server-confirmed and never used to create a scoring assignment. */
+    fun sessionDutyObservations(session: SessionRow, snapshots: List<PlanSnapshot> = emptyList()): List<SessionDutyObservation> {
+        val owner = currentUserId() ?: return emptyList()
+        if (!online() || session.archived || session.type !in setOf("tasmee", "review", "sard", "test") ||
+            cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return emptyList()
+        return api.withExpectedAccount(owner) {
+            val capability = try {
+                rpcObject(withAuthRetry { api.rpc("rc_stability_session_duty_capabilities") })
+            } catch (e: SupabaseException) {
+                if (RpcAvailability.isMissing(e.status, e.sqlState, e.message)) JSONObject() else throw e
+            }
+            if (capability.optInt("version") != 1 || !capability.optBoolean("enabled")) return@withExpectedAccount emptyList()
+            if (session.status == "open" && session.date == LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) {
+                val rows = snapshots.filter { it.plan.halaqaId == session.halaqaId && it.plan.status == "active" &&
+                    it.evidenceState == PlanEvidenceState.Complete && it.plan.updatedAt.isNotBlank() }.flatMap { snapshot ->
+                    val allowed = SessionWorkflowRules.planKeysForStudent(session.type, TrackActivityPolicy.isTathbit(snapshot.student.track), false)
+                    snapshot.activities.mapNotNull { activity ->
+                        val duty = activity.assignment ?: return@mapNotNull null
+                        if (!activity.scheduledToday || activity.key !in allowed ||
+                            !SessionDutyObservation.valid(activity.key, duty.kind, duty.pages, duty.lineKeys)) return@mapNotNull null
+                        JSONObject().put("student_id", snapshot.student.id).put("plan_id", snapshot.plan.id)
+                            .put("activity_key", activity.key).put("plan_updated_at", snapshot.plan.updatedAt)
+                            .put("duty", JSONObject().put("kind", duty.kind).put("pages", duty.pages).put("line_keys", JSONArray(duty.lineKeys)))
+                    }
+                }
+                rows.chunked(16).forEach { batch ->
+                    requireVisibleOwner(owner)
+                    withAuthRetry { api.rpc("rc_stability_capture_session_duties",
+                        JSONObject().put("p_session_id", session.id).put("p_rows", JSONArray(batch))) }
+                }
+            }
+            requireVisibleOwner(owner)
+            val result = rpcObject(withAuthRetry { api.rpc("rc_stability_session_duties", JSONObject().put("p_session_id", session.id)) })
+            requireVisibleOwner(owner)
+            SessionDutyObservation.decode(session.id, result)
+        }
+    }
+
     /** Never change the local track before the server's idempotent approval is acknowledged. */
     fun requestKhatmApproval(studentId: String, requestId: String, expectedTrack: String,
         surah: Int, ayah: Int, route: String, pages: Double, continuous: Boolean,

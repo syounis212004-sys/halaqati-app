@@ -1,4 +1,5 @@
 \set ON_ERROR_STOP on
+SET TIME ZONE 'Asia/Gaza';
 -- Extend the already isolated actual-scope fixture to match the historical duty fields.
 ALTER TABLE students ADD COLUMN category_id uuid;
 ALTER TABLE smart_plans ADD COLUMN category_id uuid, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
@@ -6,7 +7,7 @@ ALTER TABLE smart_plans ADD COLUMN category_id uuid, ADD COLUMN updated_at times
 ALTER TABLE sessions ALTER COLUMN id TYPE uuid USING fixture_uuid(id);
 ALTER TABLE sessions ADD COLUMN status text DEFAULT 'open',ADD COLUMN session_type text DEFAULT 'tasmee',ADD COLUMN activity_data jsonb DEFAULT '{}'::jsonb;
 ALTER TABLE recitation_entries ALTER COLUMN session_id TYPE uuid USING fixture_uuid(session_id);
-INSERT INTO sessions(id,halaqa_id,session_date,status) VALUES(fixture_uuid(700),fixture_uuid(100),current_date,'open'),(fixture_uuid(701),fixture_uuid(100),current_date-1,'closed');
+INSERT INTO sessions(id,halaqa_id,session_date,status) VALUES(fixture_uuid(700),fixture_uuid(100),current_date,'open'),(fixture_uuid(701),fixture_uuid(100),current_date-1,'closed'),(fixture_uuid(702),fixture_uuid(100),current_date-1,'open');
 INSERT INTO smart_plans(id,student_id,scope_type,halaqa_id,plan_type,review_tier,status,start_date,end_date,updated_at)
 VALUES(fixture_uuid(800),fixture_uuid(5),'student',fixture_uuid(100),'hifz','none','active',current_date-2,current_date+10,'2026-12-01T00:00:00Z'),
 (fixture_uuid(801),fixture_uuid(6),'student',fixture_uuid(100),'hifz','none','active',current_date-2,current_date+10,'2026-12-01T00:00:00Z');
@@ -31,8 +32,14 @@ BEGIN
  IF jsonb_array_length(public.rc_stability_session_duties(fixture_uuid(701))->'rows')<>0 THEN RAISE EXCEPTION 'legacy snapshot fabricated'; END IF;
  denied:=false; BEGIN PERFORM public.rc_stability_capture_session_duties(fixture_uuid(701),fixture_duty(5,800)); EXCEPTION WHEN SQLSTATE 'PT409' THEN denied:=true; END;
  IF NOT denied THEN RAISE EXCEPTION 'closed session accepted capture'; END IF;
+ denied:=false; BEGIN PERFORM public.rc_stability_capture_session_duties(fixture_uuid(702),fixture_duty(5,800)); EXCEPTION WHEN SQLSTATE 'PT409' THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'backdated session accepted new observation'; END IF;
  denied:=false; BEGIN PERFORM public.rc_stability_capture_session_duties(fixture_uuid(700),fixture_duty(6,801,'["523:1","523:1"]')); EXCEPTION WHEN SQLSTATE '22023' THEN denied:=true; END;
  IF NOT denied THEN RAISE EXCEPTION 'duplicate keys accepted'; END IF;
+ denied:=false; BEGIN PERFORM public.rc_stability_capture_session_duties(fixture_uuid(700),jsonb_set(fixture_duty(6,801),'{0,duty,kind}','"review"')); EXCEPTION WHEN SQLSTATE '22023' THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'mismatched activity kind accepted'; END IF;
+ denied:=false; BEGIN PERFORM public.rc_stability_capture_session_duties(fixture_uuid(700),fixture_duty(6,801)#-'{0,duty,kind}'); EXCEPTION WHEN SQLSTATE '22023' THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'missing activity kind accepted'; END IF;
  PERFORM set_config('fixture.uid',fixture_uuid(14)::text,true);
  denied:=false; BEGIN PERFORM public.rc_stability_session_duties(fixture_uuid(700)); EXCEPTION WHEN insufficient_privilege THEN denied:=true; END;
  IF NOT denied THEN RAISE EXCEPTION 'guardian can read staff-only scope'; END IF;

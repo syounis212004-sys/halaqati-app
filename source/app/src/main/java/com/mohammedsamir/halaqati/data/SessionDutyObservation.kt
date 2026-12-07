@@ -1,0 +1,38 @@
+package com.mohammedsamir.halaqati.data
+
+import org.json.JSONObject
+import kotlin.math.abs
+
+/** Historical observation, not a reconstructed plan or a scoring input. */
+data class SessionDutyObservation(
+    val studentId: String, val planId: String, val activity: String,
+    val pages: Double, val lineKeys: List<String>,
+) {
+    companion object {
+        private val lineKey = Regex("[1-9][0-9]{0,2}:([1-9]|1[0-5])")
+        fun valid(activity: String, kind: String, pages: Double, keys: List<String>): Boolean =
+            activity in setOf("hifz", "review", "sard", "tathbit") && activity == kind &&
+                pages.isFinite() && pages > 0 && pages <= 604 && keys.size in 1..9060 &&
+                abs(pages - keys.size / 15.0) <= 0.01 && keys.distinct().size == keys.size &&
+                keys.all { lineKey.matches(it) && it.substringBefore(':').toInt() in 1..604 }
+
+        fun decode(sessionId: String, response: JSONObject): List<SessionDutyObservation> {
+            if (response.optInt("version") != 1 || response.optString("session_id") != sessionId ||
+                response.optString("source") != "observed_before_recitation") return emptyList()
+            val rows = response.optJSONArray("rows") ?: return emptyList()
+            return (0 until rows.length()).mapNotNull { i ->
+                val row = rows.optJSONObject(i) ?: return@mapNotNull null
+                val duty = row.optJSONObject("duty") ?: return@mapNotNull null
+                val keys = duty.optJSONArray("line_keys") ?: return@mapNotNull null
+                val lines = (0 until keys.length()).map { keys.opt(it) as? String ?: return@mapNotNull null }
+                val student = row.optString("student_id")
+                val plan = row.optString("plan_id")
+                val activity = row.optString("activity_key")
+                val pages = duty.optDouble("pages")
+                if (student.isBlank() || plan.isBlank() || !valid(activity, duty.optString("kind"), pages, lines))
+                    return@mapNotNull null
+                SessionDutyObservation(student, plan, activity, pages, lines)
+            }
+        }
+    }
+}

@@ -124,6 +124,45 @@ class MobileDeltaSyncCoordinatorTest {
         assertEquals(MobileDeltaSyncCoordinator.Decision.PreserveCache(null, true, "rpc_disappeared_mid_chain"), decision)
     }
 
+    @Test fun transportFailureAtAnyPagePreservesVerifiedRowsAndOutbox() {
+        for (midChain in listOf(false, true)) {
+            val coordinator = MobileDeltaSyncCoordinator()
+            val decision = coordinator.runV3<String>(null, coordinator.currentGeneration(), { 1000L }, { true },
+                { error("failed reads must not merge") }, { false }) { token ->
+                if (midChain && token == null) MobileDeltaCursor.Page("mid", true, false, true, null, listOf(rowA), emptySet(),
+                    protocol = 3, commitAllowed = false, status = "more", coverage = "incomplete")
+                else throw java.net.SocketTimeoutException("network")
+            }
+            assertEquals(MobileDeltaSyncCoordinator.Decision.PreserveCache(null, true, "transport_failure"), decision)
+            assertTrue(coordinator.shouldTryV3(1000L))
+        }
+    }
+
+    @Test fun httpRetryableFailuresPreserveCacheAndPermissionFailuresRevalidate() {
+        for (status in listOf(408, 429, 500, 503, 401, 403)) {
+            val coordinator = MobileDeltaSyncCoordinator()
+            val result = coordinator.runV3<String>(null, coordinator.currentGeneration(), { 1000L }, { true },
+                { error("failed reads must not merge") }, { false }) { throw SupabaseException("HTTP", status) }
+            if (status == 401 || status == 403) {
+                assertEquals(MobileDeltaSyncCoordinator.Decision.NotAuthorizedRevalidate, result)
+            } else {
+                assertEquals(MobileDeltaSyncCoordinator.Decision.PreserveCache(null, true, "transport_failure"), result)
+            }
+        }
+    }
+
+    @Test fun realCancellationStillPropagates() {
+        val coordinator = MobileDeltaSyncCoordinator()
+        val cancelled = kotlinx.coroutines.CancellationException("cancelled")
+        try {
+            coordinator.runV3<String>(null, coordinator.currentGeneration(), { 1000L }, { true },
+                { emptyList() }, { false }) { throw cancelled }
+            fail("Cancellation must propagate")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertSame(cancelled, e)
+        }
+    }
+
     @Test fun missingV3RpcFallsBackToV2AndRemembersCooldown() {
         val coordinator = MobileDeltaSyncCoordinator()
         var now = 10_000L

@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.PlanSnapshot
+import com.mohammedsamir.halaqati.data.SessionDutyObservation
 import com.mohammedsamir.halaqati.data.PlanMonthlyLastKnown
 import com.mohammedsamir.halaqati.data.SafetyScoring
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
@@ -2334,6 +2335,7 @@ private fun SessionRosterScreen(
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
     var planSnapshotsByStudent by remember(session.id) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
+    var observedDuties by remember(session.id, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2545,6 +2547,12 @@ private fun SessionRosterScreen(
                     incompletePlanStudents = it.unavailableStudentIds
                     planEvidenceUnavailable = false
                 }.onFailure { planSnapshotsByStudent = emptyMap(); incompletePlanStudents = emptySet(); planEvidenceUnavailable = true }
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten())
+                    }
+                }.onSuccess { observedDuties = it.groupBy { duty -> duty.studentId } }
+                    .onFailure { observedDuties = emptyMap() }
             }
         }
         launch { refreshRosterInBackground() }
@@ -2952,9 +2960,17 @@ private fun SessionRosterScreen(
 
                                 if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("مقرر هذه الخطة غير متاح: أدلة التسميع غير مكتملة", "info")
                                 if (!isProgramSession && !editable && session.status == "closed") {
-                                    // A legacy closed session has no certified frozen duty. Do not present
-                                    // a current recomputation as the original assignment.
-                                    StateNotice("التسميعات أدناه هي السجل المحفوظ. أي مقرر محسوب لتاريخ الجلسة ليس لقطة تاريخية معتمدة.", "info")
+                                    val observations = observedDuties[student.id].orEmpty()
+                                    if (observations.isEmpty()) {
+                                        StateNotice("لا توجد لقطة تاريخية مؤكدة للمقرر؛ التسميعات أدناه هي السجل المحفوظ.", "info")
+                                    } else {
+                                        observations.forEach { duty ->
+                                            val label = when (duty.activity) {
+                                                "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت"
+                                            }
+                                            StateNotice("المقرر المرصود ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.first()} ← ${duty.lineKeys.last()}", "info")
+                                        }
+                                    }
                                 }
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)

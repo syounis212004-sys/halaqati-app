@@ -50,7 +50,7 @@ BEGIN
  IF NOT FOUND OR NOT coalesce(public.can_manage_halaqa(v_session.halaqa_id),false) THEN RAISE EXCEPTION 'الجلسة خارج النطاق' USING ERRCODE='42501'; END IF;
  SELECT * INTO v_halaqa FROM public.halaqas WHERE id=v_session.halaqa_id;
  IF NOT FOUND OR NOT coalesce(public.assoc_ok(v_halaqa.association_id),false) OR NOT coalesce(public.assoc_writable(v_halaqa.association_id),false) THEN RAISE EXCEPTION 'الجمعية خارج النطاق' USING ERRCODE='42501'; END IF;
- IF v_session.status<>'open' OR coalesce((v_session.activity_data->>'archived')::boolean,false) OR v_session.session_type::text NOT IN ('tasmee','sard','review','test') OR coalesce(v_halaqa.halaqa_type,'regular')<>'regular' THEN
+ IF v_session.status<>'open' OR v_session.session_date IS DISTINCT FROM (clock_timestamp() AT TIME ZONE 'Asia/Gaza')::date OR coalesce((v_session.activity_data->>'archived')::boolean,false) OR v_session.session_type::text NOT IN ('tasmee','sard','review','test') OR coalesce(v_halaqa.halaqa_type,'regular')<>'regular' THEN
   RAISE EXCEPTION 'لا يمكن إنشاء لقطة جديدة لجلسة مغلقة أو غير مؤهلة' USING ERRCODE='PT409';
  END IF;
  FOR v_row IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
@@ -74,7 +74,7 @@ BEGIN
   v_keys:=v_duty->'line_keys'; v_pages:=(v_duty->>'pages')::numeric;
   -- Only exact QCF evidence is frozen; missing line keys do not become an invented assignment.
   IF jsonb_typeof(v_keys) IS DISTINCT FROM 'array' OR v_pages IS NULL OR NOT(v_pages>0 AND v_pages<=604)
-    OR v_duty->>'kind' NOT IN ('hifz','review','sard','tathbit') THEN RAISE EXCEPTION 'نطاق المقرر غير صالح' USING ERRCODE='22023'; END IF;
+    OR (v_duty->>'kind') IS DISTINCT FROM v_key THEN RAISE EXCEPTION 'نطاق المقرر غير صالح' USING ERRCODE='22023'; END IF;
   IF jsonb_array_length(v_keys) NOT BETWEEN 1 AND 9060 OR abs(v_pages-jsonb_array_length(v_keys)::numeric/15)>0.01
      OR EXISTS(SELECT 1 FROM jsonb_array_elements(v_keys) j WHERE jsonb_typeof(j) IS DISTINCT FROM 'string' OR
         CASE WHEN j#>>'{}' ~ '^[1-9][0-9]{0,2}:([1-9]|1[0-5])$' THEN split_part(j#>>'{}',':',1)::int NOT BETWEEN 1 AND 604 ELSE true END)

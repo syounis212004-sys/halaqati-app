@@ -1,7 +1,7 @@
 name: Stability actual-role rehearsal (no publish)
 on:
   push:
-    branches: [audit/stability-v29141-live-scope]
+    branches: [audit/stability-v29141-live-scope, fix/stability-v29141-integration]
 permissions:
   contents: read
 jobs:

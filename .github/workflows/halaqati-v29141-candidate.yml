@@ -1,7 +1,7 @@
 name: Halaqati 2.91.41 candidate regression and Android build (no release)
 on:
   push:
-    branches: [fix/stability-v29141-candidate]
+    branches: [fix/stability-v29141-candidate, fix/stability-v29141-integration]
   workflow_dispatch:
 permissions:
   contents: read
