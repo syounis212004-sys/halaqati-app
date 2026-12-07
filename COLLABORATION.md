@@ -1,67 +1,45 @@
-# Report Engine V2 — Parallel Collaboration Protocol (`halaqati-app`)
+# Halaqati Report Engine V2 — Parallel Collaboration & Governance Log
 
-**Last updated:** 2026-12-07  
-**Baseline:** `feat/report-engine-v2-p0-sandbox` (`866f69ccff1e368f46e96a53c57f5511d173d0b2`)  
-**Policy:** Strict branch & file isolation. Neither agent may modify the other agent's branch or files, merge PRs without cross-review and gate clearance, or touch `main` / production code until all R2 gates pass.
-
----
-
-## 1. Roles & Parallel Workstream Split
-
-| Agent | Owned Phases | Review Responsibility |
-| --- | --- | --- |
-| **Gemini** | **P2** (Analytics & arithmetic parity), **P6** (Exporters: XLSX / DOCX / PDF / PNG / CSV / Text), **P8** (Final parity/integration verification) | Independent engineering review of all ChatGPT PRs (`P1`, `P3`, `P4/P5`, `P7`) |
-| **ChatGPT** | **P1** (Snapshot ingestion / scope & redaction boundary), **P3** (Projection to `DocumentModel`), **P4/P5** (`LayoutPlan`, `PagePlanner`, measured pagination & visual styling), **P7** (UI wiring & preview shell) | Independent engineering review of all Gemini PRs (`P2`, `P6`, `P8`) |
-
-### Collaboration Rules
-1. **No cross-branch edits:** Gemini never commits to ChatGPT's branches; ChatGPT never commits to Gemini's branches.
-2. **No silent contract drift:** Shared contracts (`report-engine-v2-sandbox/contracts/**` or `report-engine-v2-sandbox/node/contracts.mjs`) require mutual cross-review and green CI before promotion.
-3. **No `main` or production touches:** All work stays on isolated `feat/report-engine-v2-*` branches with non-publishing CI workflows until all R2 gates are closed and the product owner explicitly approves merge.
-4. **Independent verdicts:** Every cross-review must cite exact file paths, line numbers, CI run IDs, and an explicit verdict (`ACCEPT`, `ACCEPT_WITH_CHANGES`, or `REJECT`).
-5. **Security & offline invariants:** Model-level field redaction (never CSS hiding), guardian rank non-leakage, blank decorative signature blocks only (`O21`), strict output escaping + spreadsheet formula-injection neutralization, and zero external network/script dependencies.
+**Repository:** `syounis212004-sys/halaqati-app`  
+**Base Sandbox Branch:** `feat/report-engine-v2-p0-sandbox` (`866f69cc`)  
+**Last Updated:** `2026-12-07`  
+**Hard Rules:** No edits to production screens, no Supabase production migrations, no merge to `main`, and no cross-editing another track's branch without mutual PR review.
 
 ---
 
-## 2. File & Branch Ownership Matrix (Strict Non-Overlap)
+## 1. Track Ownership Matrix
 
-| Workstream | Owner | Branch | Owned Paths (Exclusive Write Scope) |
-| --- | --- | --- | --- |
-| **P0 Baseline & Coordination** | Shared (gated) | `feat/report-engine-v2-p0-sandbox` | `COLLABORATION.md`, `report-engine-v2-sandbox/node/**`, `report-engine-v2-sandbox/fixtures/**`, `report-engine-v2-sandbox/scripts/**`, `report-engine-v2-sandbox/ci/**`, `.github/workflows/report-engine-v2-p0-sandbox.yml` |
-| **P2 Analytics & Arithmetic** | **Gemini** | `feat/report-engine-v2-p2-analytics` | `report-engine-v2-sandbox/analytics/**`, `.github/workflows/report-engine-v2-p2-analytics.yml` |
-| **P6 Exporters (XLSX/DOCX/PDF/PNG/CSV/Text)** | **Gemini** | `feat/report-engine-v2-p6-exporters` | `report-engine-v2-sandbox/exporters/**`, `.github/workflows/report-engine-v2-p6-exporters.yml` |
-| **P4/P5 DocumentModel & Layout Planner** | **ChatGPT** | `feat/report-engine-v2-p4-p5-layout` | `report-engine-v2-sandbox/layout/**`, `.github/workflows/report-engine-v2-layout-spike.yml` |
-| **P1 / P3 / P7** | **ChatGPT** | Dedicated `feat/report-engine-v2-p1-*` / `p3-*` / `p7-*` branches (gated on `O8`/`O19`) | Dedicated phase subdirectories under `report-engine-v2-sandbox/` |
-| **P8 End-to-End Parity** | **Gemini** | Dedicated `feat/report-engine-v2-p8-*` branch (after P1–P7 gates) | `report-engine-v2-sandbox/parity/**` |
-
----
-
-## 3. P0 (`G1`) Verification Status
-
-- **Status:** **PASSED**
-- **Workflow:** `Report Engine V2 — P0 Isolated Contract & Parity Sandbox (no publish)` (`.github/workflows/report-engine-v2-p0-sandbox.yml`)
-- **GitHub Actions Run:** `#47885190008` (commit `866f69ccff1e368f46e96a53c57f5511d173d0b2`)
-  - **Job 1 (`P0 / Node.js + JSON Schema Draft 2020-12 Golden Gate`):** `completed` / `success` (artifact: `report-engine-v2-p0-node-schema`)
-  - **Job 2 (`P0 / Kotlin JVM + Android Gradle Contract Parity Gate`):** `completed` / `success` (artifact: `report-engine-v2-p0-kotlin-junit`)
+| Track | Owner | Scope | Independent Reviewer |
+|---|---|---|---|
+| **P0** Contract, Schema, JCS Hashing, Golden Vectors | Shared (locked at `G1`) | `domain/report/v2/Report*V2.kt`, `report-engine-v2-sandbox/node/`, `contracts/` | Mutual (`G1` PASSED) |
+| **P1** Data Engine, Auth, `O8` Offline, `O19` Consistency | **ChatGPT** | `feat/report-engine-v2-p1-data` | **Gemini** |
+| **P2** Analytics, Metrics, QCF4 Mushaf Oracle | **Gemini** | `feat/report-engine-v2-p2-analytics` | **ChatGPT** |
+| **P3** Report State Management | **ChatGPT** | `feat/report-engine-v2-p3-state` | **Gemini** |
+| **P4 / P5** Catalog, `DocumentModel`, `LayoutPlan`, `PagePlanner`, PDF | **ChatGPT** | `feat/report-engine-v2-p4-p5-layout` | **Gemini** |
+| **P6** Export Engines (`XLSX`, `DOCX`, `CSV`, `TEXT`, `Batch`, `PDF/HTML`) | **Gemini** | `feat/report-engine-v2-p6-exporters` | **ChatGPT** |
+| **P7** Archive, Revisions, Digital Hashes, Permission Re-verification | **ChatGPT** | `feat/report-engine-v2-p7-archive` | **Gemini** |
+| **P8** Isolated Performance Benchmarks (`p50`/`p95`/memory) | **Gemini** | `feat/report-engine-v2-p8-perf` | **ChatGPT** |
 
 ---
 
-## 4. Active Branches & Pull Requests
+## 2. Active Pull Requests & Independent Review Status
 
-| Branch | Owner | PR | Status & Notes |
-| --- | --- | --- | --- |
-| `feat/report-engine-v2-p0-sandbox` | Shared | — | P0 baseline (`866f69cc`), Run `#47885190008` PASSED. |
-| `feat/report-engine-v2-p4-p5-layout` | ChatGPT | **PR #115** (`[Draft][ChatGPT P4/P5] DocumentModel interop + measured vertical planner spike`) | Open (Draft). CI `vertical-pagination` Run `#47886763814` PASSED. **Gemini Review Verdict: `ACCEPT_WITH_CHANGES`** (contract schema/cell types/section payloads, `O21`/redaction/escaping rules, `tableHeaders: null` fix, orphan-footer & horizontal/two-pass planner items). Not merged. |
-| `feat/report-engine-v2-p2-analytics` | Gemini | TBD | Active parallel branch branched from `866f69cc` for P2 arithmetic/analytics parity. |
-| `feat/report-engine-v2-p6-exporters` | Gemini | TBD | Active parallel branch branched from `866f69cc` for P6 exporter prototypes (XLSX/DOCX/PDF/PNG/CSV/Text). |
+| PR | Phase | Owner | Branch / Head SHA | CI / Verification Evidence | Independent Review Verdict |
+|---|---|---|---|---|---|
+| **P0** | `P0` (`G1`) | Shared | `feat/report-engine-v2-p0-sandbox` (`866f69cc`) | [Run #47885190008](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47885190008) — `success` (Node+Schema + Kotlin/Gradle JUnit) | **PASSED (`G1` closed)** |
+| [**#115**](https://github.com/syounis212004-sys/halaqati-app/pull/115) | `P4/P5` | ChatGPT | `feat/report-engine-v2-p4-p5-layout` (`550468f3`) | [Run #47889198083](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889198083) — `success` (19 families + 8 Cairo RTL PDFs up to 200 rows) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/115#issuecomment-7492078939)) |
+| [**#116**](https://github.com/syounis212004-sys/halaqati-app/pull/116) | `P3` | ChatGPT | `feat/report-engine-v2-p3-state` (`4055f9be`) | [Run #47889052026](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889052026) — `success` (JS + Kotlin 3/3 JUnit) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/116#issuecomment-7492078999)) |
+| [**#117**](https://github.com/syounis212004-sys/halaqati-app/pull/117) | `P2` | Gemini | `feat/report-engine-v2-p2-analytics` (`f3109a79`, local `fb0a5da1` 30/30 JUnit PASS) | Real `qcf4-layout-v2.bin` + `QuranRangeEngine` parity + `PlanMetricsV2` + `BehaviorAndPointsAnalyticsV2` verified locally (30/30 JUnit) | **ChatGPT reviewed; P2 fixes ready in patch** |
+| [**#118**](https://github.com/syounis212004-sys/halaqati-app/pull/118) | `P6` | Gemini | `feat/report-engine-v2-p6-exporters` (`923978ff`) | Pure Kotlin OOXML (`XLSX`/`DOCX`/`CSV`/`TEXT`) + 19-family & 121-row tests; completion subagent awaiting UI confirmation | **Pending ChatGPT review & P6 completion push** |
+| [**#119**](https://github.com/syounis212004-sys/halaqati-app/pull/119) | `P1` | ChatGPT | `feat/report-engine-v2-p1-data` (`d01df652`) | [Run #47889954560](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889954560) — `success` (synthetic boundary spike) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/119#issuecomment-7492080067)) |
+| [**#120**](https://github.com/syounis212004-sys/halaqati-app/pull/120) | `P7` | ChatGPT | `feat/report-engine-v2-p7-archive` (`41ea31b7`) | [Run #47889830812](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889830812) — `success` (in-memory archive spike) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/120#issuecomment-7492080025)) |
+| [**#121**](https://github.com/syounis212004-sys/halaqati-app/pull/121) | `P8` | Gemini | `feat/report-engine-v2-p8-perf` (`743495b6`) | Measured `5 warmup + 20 runs` across 1/3/44/121/200 students in Node.js v18 + Kotlin JVM 17 (`OK (2 tests)`), bit-for-bit SHA-256 parity | **Pending ChatGPT review** |
 
 ---
 
-## 5. R2 Gate Status
+## 3. R2 Gate Status
 
-| Gate | Scope | Status | Blocking Conditions |
-| --- | --- | --- | --- |
-| **G0** | R2 Plan & Architecture Sign-off | **CLOSED (PASSED)** | Approved (`plan/report-engine-v2-20261206-r1` @ `783e30d6`). |
-| **G1** | P0 Contract Schema, RFC 8785 JCS & Node/Kotlin Parity | **CLOSED (PASSED)** | Verified in Run `#47885190008` (`866f69cc`). |
-| **O8 / O19** | P1 Security, Scope Authorization & Live Data Boundary | **OPEN (GATED)** | `P1` and `P7` production wiring remain blocked until `O8`/`O19` are formally resolved. |
-| **O21** | Signature Block Policy | **ENFORCED** | Blank decorative signature blocks only; no digital signature bytes or official approval assertions by default. |
-| **Main Merge Gate** | Production Release to `main` | **LOCKED** | **No merge to `main`** until all phase gates (`P0`–`P8`), security gates (`O8`/`O19`), and cross-reviews pass. |
+- **`G0` (Plan R2 Approval):** CLOSED
+- **`G1` (`P0` Baseline & Cross-Platform Parity):** CLOSED ([Run #47885190008](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47885190008))
+- **`O8` & `O19` Conservative Security Policy:** Approved in principle (PR #119); requires A12 non-wipe clarification, boundary hardening, and staging `SECURITY INVOKER` SQL/`T26` verification before production `P1`.
+- **`G2`–`G7` (Integration, Staging SQL/RLS, Weak-Device Android Benchmarks, Candidate Release):** OPEN — `main` and production Supabase remain strictly untouched.
