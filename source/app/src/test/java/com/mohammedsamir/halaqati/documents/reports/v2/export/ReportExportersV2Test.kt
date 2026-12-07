@@ -15,6 +15,11 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -537,12 +542,15 @@ class ReportExportersV2Test {
 
     @Test
     fun coverageManifestComputesIncludesAllRowsDynamically() {
+        val expectedIds = (1..10).map { "row-$it" }
         val incomplete = ExportCoverageManifestV2(
             reportType = ReportTypeV2.ATTENDANCE.wireName,
             tableId = "t1",
             columnCount = 5,
             expectedRowCount = 10,
             exportedRowCount = 9,
+            expectedRowIds = expectedIds,
+            exportedRowIds = expectedIds.take(9),
         )
         assertFalse("includesAllRows must be false when exportedRowCount != expectedRowCount", incomplete.includesAllRows)
         assertEquals(9, incomplete.rowCount)
@@ -553,8 +561,136 @@ class ReportExportersV2Test {
             columnCount = 5,
             expectedRowCount = 10,
             exportedRowCount = 10,
+            expectedRowIds = expectedIds,
+            exportedRowIds = expectedIds,
         )
-        assertTrue("includesAllRows must be true when exportedRowCount == expectedRowCount", complete.includesAllRows)
+        assertTrue("includesAllRows must be true when counts and stable row IDs match", complete.includesAllRows)
+        assertEquals(ExportCoverageManifestV2.computeRowIdsDigest(expectedIds), complete.rowIdsDigest)
+    }
+
+    @Test
+    fun coverageManifestRejectsDuplicateSwappedAndMissingRowIdsWithSameCount() {
+        val expected = listOf("row-1", "row-2", "row-3")
+
+        // Duplicate exported row ID with same count (3 == 3)
+        val duplicateExported = ExportCoverageManifestV2(
+            reportType = ReportTypeV2.ATTENDANCE.wireName,
+            tableId = "t1",
+            columnCount = 4,
+            expectedRowCount = 3,
+            exportedRowCount = 3,
+            expectedRowIds = expected,
+            exportedRowIds = listOf("row-1", "row-1", "row-3"),
+        )
+        assertFalse("Duplicate exported row IDs must fail includesAllRows", duplicateExported.includesAllRows)
+        assertFalse(duplicateExported.hasUniqueExportedRowIds)
+
+        // Swapped / missing expected row ID with same count (3 == 3)
+        val swappedExported = ExportCoverageManifestV2(
+            reportType = ReportTypeV2.ATTENDANCE.wireName,
+            tableId = "t1",
+            columnCount = 4,
+            expectedRowCount = 3,
+            exportedRowCount = 3,
+            expectedRowIds = expected,
+            exportedRowIds = listOf("row-1", "row-2", "row-999"),
+        )
+        assertFalse("Swapped/missing row IDs with same count must fail includesAllRows", swappedExported.includesAllRows)
+        assertFalse(swappedExported.rowIdsDigest == ExportCoverageManifestV2.computeRowIdsDigest(expected))
+
+        // Omitted row IDs with non-zero count must not spoof coverage
+        val missingIds = ExportCoverageManifestV2(
+            reportType = ReportTypeV2.ATTENDANCE.wireName,
+            tableId = "t1",
+            columnCount = 4,
+            expectedRowCount = 3,
+            exportedRowCount = 3,
+        )
+        assertFalse("Empty row IDs with non-zero count must fail includesAllRows", missingIds.includesAllRows)
+
+        // Tampered rowIdsDigest must fail includesAllRows
+        val tamperedDigest = ExportCoverageManifestV2(
+            reportType = ReportTypeV2.ATTENDANCE.wireName,
+            tableId = "t1",
+            columnCount = 4,
+            expectedRowCount = 3,
+            exportedRowCount = 3,
+            expectedRowIds = expected,
+            exportedRowIds = expected,
+            rowIdsDigest = "0".repeat(64),
+        )
+        assertFalse("Tampered rowIdsDigest must fail includesAllRows", tamperedDigest.includesAllRows)
+    }
+
+    @Test
+    fun concurrentImmutableWritePreventsClobberAndPreservesFirstArtifact() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "halaqati-p6-race-${UUID.randomUUID()}")
+        assertTrue(tempDir.mkdirs())
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val tableA = buildFamilyTable(reportType = ReportTypeV2.ATTENDANCE, rowCount = 25)
+            val tableB = buildFamilyTable(reportType = ReportTypeV2.ATTENDANCE, rowCount = 40)
+            val artifactA = CsvWriterV2.export(tableA)
+            val artifactB = CsvWriterV2.export(tableB)
+            // Force both artifacts to target the exact same immutable filename
+            val collidingB = artifactB.copy(fileName = artifactA.fileName)
+            assertFalse("Payloads must differ so corruption/clobber is detectable", artifactA.artifactHash == collidingB.artifactHash)
+
+            repeat(5) { round ->
+                val roundDir = File(tempDir, "round-$round").apply { assertTrue(mkdirs()) }
+                val ready = CountDownLatch(2)
+                val go = CountDownLatch(1)
+                val successCount = AtomicInteger(0)
+                val ioErrorCount = AtomicInteger(0)
+                val winnerHash = AtomicReference<String?>(null)
+                val winnerBytes = AtomicReference<ByteArray?>(null)
+                val unexpectedError = AtomicReference<Throwable?>(null)
+
+                val tasks = listOf(artifactA, collidingB).map { artifact ->
+                    Runnable {
+                        ready.countDown()
+                        go.await(5, TimeUnit.SECONDS)
+                        try {
+                            ExportFileWriterV2.writeAtomically(
+                                targetDirectory = roundDir,
+                                result = artifact,
+                                allowOverwrite = false,
+                            )
+                            successCount.incrementAndGet()
+                            winnerHash.set(artifact.artifactHash)
+                            winnerBytes.set(artifact.bytes)
+                        } catch (_: IOException) {
+                            ioErrorCount.incrementAndGet()
+                        } catch (t: Throwable) {
+                            unexpectedError.set(t)
+                        }
+                    }
+                }
+
+                val futures = tasks.map { executor.submit(it) }
+                assertTrue(ready.await(5, TimeUnit.SECONDS))
+                go.countDown()
+                futures.forEach { it.get(10, TimeUnit.SECONDS) }
+
+                assertEquals("Unexpected non-IOException on round $round", null, unexpectedError.get())
+                assertEquals("Exactly 1 concurrent writer must succeed on round $round", 1, successCount.get())
+                assertEquals("Exactly 1 concurrent writer must fail with IOException on round $round", 1, ioErrorCount.get())
+
+                val finalFile = File(roundDir, artifactA.fileName)
+                assertTrue(finalFile.isFile)
+                val onDiskBytes = finalFile.readBytes()
+                assertTrue("Winner bytes must remain intact", winnerBytes.get()!!.contentEquals(onDiskBytes))
+                assertEquals("Winner SHA-256 must match on-disk file", winnerHash.get(), sha256Hex(onDiskBytes))
+
+                val leftoverTempOrLock = roundDir.listFiles().orEmpty().filter {
+                    it.name.endsWith(".tmp") || it.name.endsWith(".lock")
+                }
+                assertTrue("No .tmp or .lock files may leak: $leftoverTempOrLock", leftoverTempOrLock.isEmpty())
+            }
+        } finally {
+            executor.shutdownNow()
+            tempDir.deleteRecursively()
+        }
     }
 
     @Test
