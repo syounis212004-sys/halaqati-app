@@ -9,7 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from verify_rendered_pdf import ROOT
+ROOT = Path(__file__).resolve().parents[2]
 
 E=lambda v:html.escape(str(v),quote=True)
 def display(c):
