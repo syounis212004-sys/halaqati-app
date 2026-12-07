@@ -34,3 +34,16 @@ assert.throws(()=>paginate({...base,fragments:[f("a",1,{tableId:"toString"})]}),
 console.log("PASS vertical pagination spike: 5 roster sizes, exact fit, keep group, oversize and invalid inputs");
 
 await import("./verify-column-groups.mjs");
+
+const trailing=[f("fill",240000),f("row",18000),f("signature",16000,{keepWithPrevious:true})];
+const tp=paginate({...base,fragments:trailing});check(tp,trailing);assert.deepEqual(ids([tp.at(-1)]),["row","signature"]);
+const transitions=[f("a",1,{tableId:"A"}),f("p",1),f("b",1,{tableId:"B"}),f("a2",1,{tableId:"A"})];
+const tr=paginate({...base,fragments:transitions,tableHeaders:{A:100,B:200}});
+assert.deepEqual(tr[0].placements.filter(x=>x.kind==="tableHeader").map(x=>x.tableId),["A","B","A"]);
+const chain=[f("a",80000,{keepWithNext:true}),f("b",80000,{keepWithNext:true}),f("c",80000)];
+check(paginate({...base,fragments:chain}),chain);
+assert.throws(()=>paginate({...base,fragments:[...chain.slice(0,2),f("c",110000)]}),/UNBREAKABLE_OVERSIZE/);
+for(const args of [{pageHeightUm:0},{topUm:0.5},{bottomUm:297000}])assert.throws(()=>paginate({...base,...args,fragments:exact}),/INVALID_PAGE_BUDGET/);
+for(const tableHeaders of [null,42,[]])assert.throws(()=>paginate({...base,fragments:exact,tableHeaders}),/INVALID_TABLE_HEADER/);
+assert.throws(()=>paginate({...base,fragments:[f("a",1,{keepWithPrevious:true})]}),/DANGLING_KEEP_WITH_PREVIOUS/);
+console.log("PASS review regression: null headers, orphan blocks, chains, transitions and page budgets");
