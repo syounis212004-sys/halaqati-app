@@ -37,3 +37,11 @@ const archived=archive.create({}, {snapshot:s,accountId:"A",artifacts:[artifact]
 const cached={...s,state:"cached",sources:s.sources.map(x=>({...x,state:"cached"}))};
 assert.equal(archive.create({}, {snapshot:cached,accountId:"A",artifacts:[artifact]}),null);
 console.log("PASS synthetic P1/P3/P4/P7 integration: fresh/cached lanes, watermark, lease expiry, freeze preservation, same-scope account switch, stale read and archive denial");
+
+const versioned=new SyntheticReportCoordinator(port,()=>now);
+a=auth;read=async()=>({proof:"single_statement",snapshot:s});
+versioned.switchSession(auth);assert.equal(await versioned.prepare(req),"fresh");
+a={...auth,engineVersion:"new-engine"};assert.equal(await versioned.preview(),null);
+a=auth;versioned.switchSession(auth);assert.equal(await versioned.prepare(req,{offline:true}),"draft");
+a={...auth,engineVersion:"new-engine"};assert.equal(await versioned.preview(),null);
+console.log("PASS integration preview revokes on engine version drift");
