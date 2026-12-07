@@ -82,5 +82,19 @@ class ReportDataCoreTest {
         p.a=a;p.onRead={core.cancel()}
         assertEquals(DataResult.Denied("SUPERSEDED"),runImmediate{core.prepare(r)})
     }
-}
 
+    @Test fun expectedSessionAndMinimumLease(){
+        val (p,r)=setup();val core=ReportDataCore(p){1000};val a=p.a
+        val expected=ExpectedSession(a.accountId,a.scopeDigest,a.permissionEpoch)
+        p.a=a.copy(accountId="B")
+        assertEquals(DataResult.Denied("AUTHORIZATION"),runImmediate{core.prepare(r,expectedSession=expected)})
+        assertEquals(0,p.calls)
+        p.a=a;p.onRead={p.a=a.copy(expiresAtMs=1050)}
+        val fresh=runImmediate{core.prepare(r,expectedSession=expected)} as DataResult.Fresh
+        assertEquals(1050L,fresh.accessExpiresAtMs)
+        p.a=a;p.onRead={p.a=a.copy(accountId="B")}
+        assertEquals(DataResult.Denied("AUTHORIZATION_CHANGED"),runImmediate{core.prepare(r,expectedSession=expected)})
+        p.a=a;val draft=runImmediate{core.prepare(r,true,expected)} as DataResult.Draft
+        assertEquals(a.expiresAtMs,draft.accessExpiresAtMs)
+    }
+}
