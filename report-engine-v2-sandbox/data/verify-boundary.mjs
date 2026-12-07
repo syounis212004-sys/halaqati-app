@@ -15,7 +15,7 @@ const port={authorize:async()=>a,readSingleStatement:async()=>{read++;return rep
 const engine=new ReportDataBoundary(port,()=>now);
 assert.equal((await engine.prepare(req)).kind,"fresh");
 assert.equal((await engine.prepare(req,{offline:true})).kind,"draft");
-assert.equal((await engine.prepare(req,{offline:true})).official,false);
+const draft=await engine.prepare(req,{offline:true});assert.equal(draft.official,false);assert.equal(draft.snapshot.state,"cached");assert.equal(draft.snapshot.contentHash,fresh.contentHash);assert.ok(draft.snapshot.sources.every(x=>x.state==="cached"));
 a={...auth,frozen:true};let before=read;assert.equal((await engine.prepare(req)).kind,"denied");assert.equal(read,before);
 a={...auth,expiresAtMs:now};before=cache;assert.equal((await engine.prepare(req,{offline:true})).kind,"denied");assert.equal(cache,before);
 a={...auth,privileged:true};assert.equal((await engine.prepare(req,{offline:true})).reason,"OFFLINE_POLICY");
