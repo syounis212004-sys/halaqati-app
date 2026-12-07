@@ -32,3 +32,5 @@ assert.throws(()=>paginate({...base,fragments:[]}),/EMPTY_CONTENT/);
 assert.throws(()=>paginate({...base,fragments:[f("a",1),f("a",2)]}),/INVALID_FRAGMENT/);
 assert.throws(()=>paginate({...base,fragments:[f("a",1,{tableId:"toString"})]}),/INVALID_TABLE_HEADER/);
 console.log("PASS vertical pagination spike: 5 roster sizes, exact fit, keep group, oversize and invalid inputs");
+
+await import("./verify-column-groups.mjs");
