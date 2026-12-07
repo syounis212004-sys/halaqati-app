@@ -3045,7 +3045,7 @@ class HalaqatiRepository(
                                 phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         )
-                        val qualified = snapshot.copy(evidenceState = if (online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete)
+                        val qualified = snapshot.copy(evidenceState = if (local == null && online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete)
                         add(qualified)
                         nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                         if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
@@ -8820,7 +8820,9 @@ class HalaqatiRepository(
                     check(ack.optBoolean("ok") && ack.optString("request_id")==request && ack.optString("plan_id")==request) { "لم يؤكد الخادم اعتماد الختم" }
                     val sid = parsed.getString("p_student_id")
                     val actual = fetchServerStudent(sid) ?: error("تعذر استلام مسار الطالب المعتمد")
-                    val plan = withAuthRetry { api.select("smart_plans","select=*&id=eq.$request&limit=1") }.optJSONObject(0)
+                    val actualPlans = withAuthRetry { api.select("smart_plans","select=*&student_id=eq.$sid&scope_type=eq.student&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") }
+                    check(actualPlans.length() < PLAN_ROWS_CEILING) { "تعذر تأكيد اكتمال خطط الطالب" }
+                    val plan = (0 until actualPlans.length()).mapNotNull { actualPlans.optJSONObject(it) }.firstOrNull { it.optString("id")==request }
                         ?: error("تعذر استلام خطة التثبيت المعتمدة")
                     check(actual.optString("track_code")=="tathbit" && plan.optString("student_id")==sid && plan.optString("plan_type")=="tathbit")
                     withOperationalQueue(owner) {
@@ -8828,9 +8830,21 @@ class HalaqatiRepository(
                             requireVisibleOwner(owner)
                             upsertStudentLocal(owner,actual,dirty=false)
                             cache.put(owner,CACHE_STUDENTS,localStudentsJson(owner).toString())
-                            // A partial plan response cannot certify the complete projection: force a verified refresh.
-                            cache.invalidate(owner,CACHE_PLANS)
-                            cache.invalidate(owner,CACHE_PLAN_EVIDENCE_REPAIRED)
+                            // Retain other students' certified projection. Merge only this student's
+                            // returned plans, and do not overwrite newer unsent local plan edits.
+                            if (cache.get(owner,CACHE_PLANS) != null) {
+                                val pendingPlans = queue.snapshot(owner,1501)
+                                check(pendingPlans.size <= 1500) { "تعذر تأكيد التغييرات المحلية المعلقة" }
+                                for (index in 0 until actualPlans.length()) {
+                                    val p = actualPlans.getJSONObject(index)
+                                    val planId = p.getString("id")
+                                    val pending = pendingPlans.any { op ->
+                                        op.entityTable=="smart_plans" && op.entityId==planId ||
+                                            op.dedupe=="smart-plan-bundle:$planId"
+                                    }
+                                    if (!pending) upsertPlanCache(owner,planId,p)
+                                }
+                            }
                             queue.done(item.id,owner)
                         })
                     }

@@ -493,7 +493,7 @@ internal fun RecitationDialog(
                 if (restoredDraft) Text("تمت استعادة نموذج التقييم المحلي ونطاق القراءة.", style = MaterialTheme.typography.bodySmall)
                 Text("نوع التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
 
-                val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, activityTypeAr(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
+                val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, recordedActivityLabel(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
                     Triple("tathbit", "تثبيت", Icons.Default.Replay), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
                 ) else listOf(
                     Triple("new_hifz", "حفظ", Icons.Default.MenuBook), Triple("review_near", "مراجعة", Icons.Default.Replay),
@@ -1106,4 +1106,15 @@ internal fun CompactTilawahCounter(label: String, value: Int, canDecrease: Boole
             }
         }
     }
+}
+
+private fun recordedActivityLabel(value: String): String = when (value) {
+    "tathbit" -> "تثبيت"
+    "new_hifz" -> "حفظ جديد"
+    "review_near" -> "مراجعة قريبة"
+    "review_far" -> "مراجعة بعيدة"
+    "sard" -> "سرد"
+    "tilawah" -> "تلاوة"
+    "test" -> "اختبار"
+    else -> value
 }
