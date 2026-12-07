@@ -17,9 +17,9 @@ export class SyntheticReportCoordinator{
  }
  revoke(){this.#clear();this.#session=undefined;}
  async prepare(request,{offline=false}={}){
-  const seq=++this.#sequence;this.#draft=undefined;this.#receipt=undefined;this.#request=undefined;
+  this.#data.cancel();const seq=++this.#sequence;this.#draft=undefined;this.#receipt=undefined;this.#request=undefined;
   const session=this.#session;
-  if(!session||request.scopeDigest!==session.scopeDigest){this.#state.revoke();return "denied";}
+  if(!session||request.scopeDigest!==session.scopeDigest){this.#clear();return "denied";}
   const req=structuredClone(request);this.#request=req;
   this.#state.select(identity(req,session.permissionEpoch));const ticket=this.#state.begin();
   try{
@@ -54,12 +54,15 @@ export class SyntheticReportCoordinator{
    if(!usable(current,this.#clock())||!match(session,current)||receipt.expiresAtMs<=this.#clock()||
       (receipt.offline&&(current.offlineAllowed!==true||current.privileged!==false))){this.#clear();return null;}
    const snapshot=receipt.offline?this.#draft?.snapshot:this.#state.view.preview;
-   if(!snapshot)return null;
+   if(!snapshot||current.engineVersion!==snapshot.engineVersion){this.#clear();return null;}
    const model=projectSynthetic(snapshot);
    if(receipt.offline){
     model.provenance.watermarkText="مسودة مخزنة — غير معتمدة";
-    model.sections[0].message=model.provenance.watermarkText;
-    model.sections[1].fields.push({label:"وقت حفظ النسخة (UTC)",cell:{kind:"datetime",iso:new Date(this.#draft.asOfMs).toISOString(),display:new Date(this.#draft.asOfMs).toISOString(),timezone:"UTC"}});
+    const notice=model.sections.find(s=>s.kind==="notice"&&s.severity==="draft_watermark");
+    const context=model.sections.find(s=>s.kind==="identity"&&s.id==="context");
+    if(!notice||!context){this.#clear();return null;}
+    notice.message=model.provenance.watermarkText;
+    context.fields.push({label:"وقت حفظ النسخة (UTC)",cell:{kind:"datetime",iso:new Date(this.#draft.asOfMs).toISOString(),display:new Date(this.#draft.asOfMs).toISOString(),timezone:"UTC"}});
    }
    return {model,documentModelHash:documentModelHash(model),official:false};
   }catch{if(seq===this.#sequence)this.#clear();return null;}
