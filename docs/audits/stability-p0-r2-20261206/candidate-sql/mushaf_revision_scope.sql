@@ -43,7 +43,7 @@ begin
   if old_m->>'version' is distinct from '1' then raise exception 'unsupported existing mushaf marks' using errcode='PT409'; end if;
   if old_m->>'revision'=m->>'revision' then
    if changed or old_m is distinct from m or old.selection_data->'over_limit_pages' is distinct from new.selection_data->'over_limit_pages'
-       or old.teacher_note is distinct from new.teacher_note then
+       then
     raise exception 'mushaf revision reused with different content' using errcode='PT409';
    end if;
    return new;

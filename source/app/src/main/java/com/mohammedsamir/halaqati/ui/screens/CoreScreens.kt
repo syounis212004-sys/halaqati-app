@@ -633,6 +633,10 @@ private fun StudentDetailSheet(
     var showGuardianLink by remember(student.id) { mutableStateOf(false) }
     var showArchiveConfirm by remember(student.id) { mutableStateOf(false) }
     var showKhatmApproval by remember(student.id) { mutableStateOf(false) }
+    var khatmAvailable by remember(student.id, AppGraph.repo.currentUserId()) { mutableStateOf(false) }
+    LaunchedEffect(student.id, canEditPrimary, programScope) {
+        khatmAvailable = canEditPrimary && !programScope && withContext(Dispatchers.IO) { AppGraph.repo.khatmApprovalAvailable() }
+    }
     var khatmNotice by remember(student.id) { mutableStateOf<String?>(null) }
 
     suspend fun reloadDetail() {
@@ -908,7 +912,7 @@ private fun StudentDetailSheet(
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("تعديل سريع", style = MaterialTheme.typography.titleMedium)
                                 khatmNotice?.let { StateNotice(it, "info") }
-                                if (status == "active" && (raw?.optString("track_code").orEmpty().ifBlank { student.track }) == "general_hifz") {
+                                if (khatmAvailable && status == "active" && (raw?.optString("track_code").orEmpty().ifBlank { student.track }) == "general_hifz") {
                                     OutlinedButton(onClick = { showKhatmApproval = true }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("اعتماد ختم القرآن وبدء التثبيت") }
                                 }
                                 ResponsiveChipGrid(items = listOf("general_hifz" to "الحفظ العام", "tathbit" to "التثبيت"), minItemWidth = 130.dp, maxColumns = 2) { pair, itemModifier ->
@@ -964,7 +968,7 @@ private fun StudentDetailSheet(
         }
     }
 
-    if (showKhatmApproval && canEditPrimary && !programScope) {
+    if (showKhatmApproval && khatmAvailable && canEditPrimary && !programScope) {
         KhatmApprovalDialog(student, onDismiss = { showKhatmApproval = false }, onQueued = {
             showKhatmApproval = false
             khatmNotice = "حُفظ طلب اعتماد الختم في المزامنة. يبقى المسار الحالي حتى يؤكد الخادم الاعتماد."

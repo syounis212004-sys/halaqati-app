@@ -1,4 +1,26 @@
 -- CANDIDATE ONLY: install track_history.sql first. Explicit approval, not inferred Quran coverage.
+CREATE TABLE IF NOT EXISTS halaqati_stability_private.khatm_rollout (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+ enabled boolean NOT NULL DEFAULT false
+);
+ALTER TABLE halaqati_stability_private.khatm_rollout ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON halaqati_stability_private.khatm_rollout FROM PUBLIC,anon,authenticated;
+INSERT INTO halaqati_stability_private.khatm_rollout(singleton,enabled) VALUES(true,false) ON CONFLICT(singleton) DO NOTHING;
+CREATE OR REPLACE FUNCTION halaqati_stability_private.khatm_enabled()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $cap$
+ SELECT auth.uid() IS NOT NULL AND coalesce(public."current_role"()::text IN ('admin','teacher','supervisor'),false)
+ AND coalesce((SELECT enabled FROM halaqati_stability_private.khatm_rollout WHERE singleton),false)
+$cap$;
+REVOKE ALL ON FUNCTION halaqati_stability_private.khatm_enabled() FROM PUBLIC,anon,authenticated;
+GRANT USAGE ON SCHEMA halaqati_stability_private TO authenticated;
+GRANT EXECUTE ON FUNCTION halaqati_stability_private.khatm_enabled() TO authenticated;
+CREATE OR REPLACE FUNCTION public.rc_stability_khatm_capabilities()
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $cap$
+ SELECT jsonb_build_object('version',1,'enabled',halaqati_stability_private.khatm_enabled())
+$cap$;
+REVOKE ALL ON FUNCTION public.rc_stability_khatm_capabilities() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.rc_stability_khatm_capabilities() TO authenticated;
+
 CREATE TABLE IF NOT EXISTS halaqati_stability_private.khatm_approvals (
  request_id uuid PRIMARY KEY,
  student_id uuid NOT NULL,
@@ -24,6 +46,7 @@ DECLARE
  v_args jsonb;
  v_previous halaqati_stability_private.khatm_approvals%rowtype;
 BEGIN
+ IF NOT halaqati_stability_private.khatm_enabled() THEN RAISE EXCEPTION 'اعتماد الختم غير مفعّل أو غير مخول' USING ERRCODE='42501'; END IF;
  v_role:=public."current_role"()::text;
  IF v_actor IS NULL OR v_role IS NULL OR v_role NOT IN ('admin','teacher','supervisor') THEN
   RAISE EXCEPTION 'صلاحية اعتماد الختم غير متاحة' USING ERRCODE='42501';

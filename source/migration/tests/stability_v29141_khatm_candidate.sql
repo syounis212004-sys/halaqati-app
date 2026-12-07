@@ -23,6 +23,10 @@ BEGIN;
 \ir ../../../docs/audits/stability-p0-r2-20261206/candidate-sql/track_history.sql
 \ir ../../../docs/audits/stability-p0-r2-20261206/candidate-sql/khatm_approval.sql
 SET LOCAL ROLE authenticated;
+DO $gate$ BEGIN IF (public.rc_stability_khatm_capabilities()->>'enabled')::boolean THEN RAISE EXCEPTION 'dormant capability exposed'; END IF; END $gate$;
+RESET ROLE;
+UPDATE halaqati_stability_private.khatm_rollout SET enabled=true WHERE singleton;
+SET LOCAL ROLE authenticated;
 DO $test$
 DECLARE a jsonb;b jsonb;denied boolean;
  sid constant uuid:='00000000-0000-4000-8000-000000000001'; rid constant uuid:='00000000-0000-4000-8000-000000000099';

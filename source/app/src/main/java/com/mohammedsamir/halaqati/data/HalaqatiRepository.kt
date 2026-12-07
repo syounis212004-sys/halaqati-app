@@ -8521,11 +8521,31 @@ class HalaqatiRepository(
         return planId
     }
 
+    /** Fail closed until the server explicitly advertises the exact approval contract.
+     * Keep the last successful check account-bound for offline use, not a permanent client flag. */
+    fun khatmApprovalAvailable(): Boolean {
+        val owner = currentUserId() ?: return false
+        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) return false
+        val key = "stability:khatm:v1:enabled"
+        if (!online()) return cache.get(owner, key, maxAge = 24L * 60 * 60 * 1000) == "true"
+        return api.withExpectedAccount(owner) {
+            val enabled = try {
+                val response = rpcObject(withAuthRetry { api.rpc("rc_stability_khatm_capabilities") })
+                response.optInt("version") == 1 && response.optBoolean("enabled")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { false }
+            requireVisibleOwner(owner)
+            cache.put(owner, key, enabled.toString())
+            enabled
+        }
+    }
+
     /** Never change the local track before the server's idempotent approval is acknowledged. */
     fun requestKhatmApproval(studentId: String, requestId: String, expectedTrack: String,
         surah: Int, ayah: Int, route: String, pages: Double, continuous: Boolean,
         reason: String, weekdays: Set<Int>) {
         val owner = queueOwnerId()
+        require(khatmApprovalAvailable()) { "اعتماد الختم غير مفعّل على الخادم بعد" }
         require(cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) { "صلاحية اعتماد الختم غير متاحة" }
         require(expectedTrack in setOf("general_hifz", "tathbit") && studentTrackOf(studentId) == expectedTrack) { "تغير مسار الطالب؛ حدّث البيانات" }
         require(UUID.fromString(requestId).toString() == requestId && UUID.fromString(studentId).toString() == studentId)
