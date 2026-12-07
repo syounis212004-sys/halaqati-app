@@ -1,0 +1,53 @@
+name: Report V2 isolated cross-phase gate
+on:
+  push:
+    branches: [feat/report-engine-v2-chatgpt-integration]
+    paths:
+      - 'report-engine-v2-sandbox/integration/**'
+      - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
+  pull_request:
+    branches: [feat/report-engine-v2-p0-sandbox]
+    paths:
+      - 'report-engine-v2-sandbox/integration/**'
+      - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
+permissions:
+  contents: read
+jobs:
+  cross-phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 95a9c2aae5e5b1da0307bebf33f55e13ea6e8cdc
+          path: pinned-p1
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 1a07110f60369e225c8bb5c3433226bb5586a7eb
+          path: pinned-p3
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ff660cfe988b11233ce9431229ed2560da26690d
+          path: pinned-p7
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          cp -r pinned-p1/report-engine-v2-sandbox/data report-engine-v2-sandbox/
+          cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          cp -r pinned-p7/report-engine-v2-sandbox/archive report-engine-v2-sandbox/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
