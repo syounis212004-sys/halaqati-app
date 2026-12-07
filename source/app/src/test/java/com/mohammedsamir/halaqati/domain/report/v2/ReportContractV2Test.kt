@@ -10,17 +10,69 @@ import java.io.File
 
 class ReportContractV2Test {
 
+    companion object {
+        @Volatile
+        private var cachedGoldenVectorsFile: File? = null
+    }
+
     private fun locateGoldenVectorsFile(): File {
-        val relative = "docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json"
-        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        cachedGoldenVectorsFile?.takeIf { it.isFile && it.length() > 0L }?.let { return it }
+
+        val candidateRelatives = listOf(
+            "docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json",
+            "out/p0-sandbox/p0-golden-vectors.json",
+        )
+        val startDir = File(System.getProperty("user.dir") ?: ".").absoluteFile
+
+        // 1. Check for a pre-generated golden vectors file on disk
+        var dir: File? = startDir
         repeat(6) {
             if (dir != null) {
-                val candidate = File(dir, relative)
-                if (candidate.isFile) return candidate
+                for (rel in candidateRelatives) {
+                    val candidate = File(dir, rel)
+                    if (candidate.isFile && candidate.length() > 0L) {
+                        cachedGoldenVectorsFile = candidate
+                        return candidate
+                    }
+                }
                 dir = dir?.parentFile
             }
         }
-        error("Could not locate $relative from ${System.getProperty("user.dir")}")
+
+        // 2. Automatic Node.js fallback: generate golden vectors via verify-p0.mjs into a temp file
+        var scriptDir: File? = startDir
+        var verifyScript: File? = null
+        var repoRoot: File? = null
+        repeat(6) {
+            if (scriptDir != null && verifyScript == null) {
+                val candidate = File(scriptDir, "report-engine-v2-sandbox/node/verify-p0.mjs")
+                if (candidate.isFile) {
+                    verifyScript = candidate
+                    repoRoot = scriptDir
+                }
+                scriptDir = scriptDir?.parentFile
+            }
+        }
+
+        val script = verifyScript ?: error(
+            "Could not locate p0-golden-vectors.json or report-engine-v2-sandbox/node/verify-p0.mjs from ${System.getProperty("user.dir")}"
+        )
+
+        val tmpFile = File.createTempFile("p0-golden-vectors-", ".json").apply {
+            deleteOnExit()
+        }
+        val proc = ProcessBuilder("node", script.absolutePath, tmpFile.absolutePath)
+            .directory(repoRoot)
+            .redirectErrorStream(true)
+            .start()
+        val output = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val exitCode = proc.waitFor()
+        check(exitCode == 0 && tmpFile.isFile && tmpFile.length() > 0L) {
+            "Node.js fallback `node ${script.absolutePath} ${tmpFile.absolutePath}` failed (exit=$exitCode): $output"
+        }
+
+        cachedGoldenVectorsFile = tmpFile
+        return tmpFile
     }
 
     @Suppress("UNCHECKED_CAST")

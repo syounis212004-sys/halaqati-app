@@ -4,15 +4,20 @@
  *
  * Follows R2 `08-verification-release-ar.md`:
  *   - 5 warmup runs + 20 timed runs per benchmark case
- *   - Reports p50, p95, max latency (ms) and RSS / HeapUsed delta (MiB)
+ *   - Reports p50, p95, max latency (ms) and explicit RSS / heapUsed sampling (MiB)
  *   - Synthetic student scales: 1, 3, 44, 121, 200 students with realistic Arabic
- *     names, 12 monthly sessions, matrixCells, and recitationLog entries
+ *     names, 12 monthly sessions, matrixCells, and recitationLog entries using
+ *     100% valid Hafs/Madinah Quran surah/ayah coordinates (verified against
+ *     QuranMetadata.kt ayahCounts)
+ *   - Emits FULL 64-character lowercase hex SHA-256 digests for bit-for-bit
+ *     cross-runtime parity verification against Kotlin JVM
  *
  * Scope boundary (R2 O10):
  *   Measures pure contract validation, RFC 8785 JCS canonicalization + SHA-256,
- *   canonicalRequestKey throughput, and all-19-family contract sweeps in Node.js.
- *   Android device, WebView HTML-to-PDF, and PdfRenderer benchmarks are deferred
- *   until integration per R2 O10.
+ *   canonicalRequestKey throughput, and all-19-family contract validation sweeps
+ *   in Node.js. Actual XLSX/DOCX/PDF export timing, low-memory Android device
+ *   (minSdk 23 & Android 16) ART profiling, and throttled network (300 KB/s,
+ *   200 ms RTT) benchmarks remain deferred until cross-track integration (O10).
  *
  * Usage:
  *   node report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs [--json out.json]
@@ -59,6 +64,40 @@ const SESSION_DATES = [
   "2026-11-19", "2026-11-22", "2026-11-24", "2026-11-26",
 ];
 
+/**
+ * Strictly valid Hafs/Madinah surah ayah counts verified against
+ * `source/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranMetadata.kt`.
+ * Every synthetic recitation range satisfies 1 <= start.ayah <= end.ayah <= maxAyah.
+ * Note: `pages` values in this contract-level benchmark are synthetic canonical
+ * decimals (not computed by a P2 Mushaf page-range oracle).
+ */
+const VALID_SURAH_POOL = [
+  { surah: 2, maxAyah: 286 },   // البقرة
+  { surah: 18, maxAyah: 110 },  // الكهف
+  { surah: 36, maxAyah: 83 },   // يس
+  { surah: 67, maxAyah: 30 },   // الملك
+  { surah: 78, maxAyah: 40 },   // النبأ
+  { surah: 79, maxAyah: 46 },   // النازعات
+  { surah: 80, maxAyah: 42 },   // عبس
+  { surah: 87, maxAyah: 19 },   // الأعلى
+  { surah: 89, maxAyah: 30 },   // الفجر
+  { surah: 96, maxAyah: 19 },   // العلق
+  { surah: 112, maxAyah: 4 },   // الإخلاص
+  { surah: 113, maxAyah: 5 },   // الفلق
+  { surah: 114, maxAyah: 6 },   // الناس
+];
+
+const SINGLE_STUDENT_FAMILIES = new Set(["guardian", "individual"]);
+
+// Pinned full 64-char SHA-256 digests verified bit-for-bit against Kotlin JVM ReportPerformanceV2BenchmarkTest
+const EXPECTED_MATRIX_SHA256 = {
+  1: "ae4f974ff993c5f4f11b198d21ebef176b6f9b9cf8aefba7dcd6f204c080033e",
+  3: "9ead8c87f86cd7a1906548885f299cf8ed68db0c86f0124bc56650665bb1a9ed",
+  44: "ec71051675ce449e512321c1e2cf8b3e72ac3e3869b6baf60f98aafd6719e449",
+  121: "e1de474c5861fabc0056539e1f69d98d825c8d87f3fa534b87eb3601f17eaf9f",
+  200: "4ed9f510d6b70be5bb978ff717204e4cd519126ac1d775b925c3d9023489e03c",
+};
+
 const SCOPE_HASH = sha256Hex("scope:p8-perf:circle:c-synth-01");
 const COV_HASH = sha256Hex("cov:p8-perf:v2");
 
@@ -67,6 +106,18 @@ function arabicName(index) {
   const m = FATHER_NAMES[Math.floor(index / FIRST_NAMES.length) % FATHER_NAMES.length];
   const l = FAMILY_NAMES[Math.floor(index / 7) % FAMILY_NAMES.length];
   return `${f} ${m} ${l} (${index + 1})`;
+}
+
+function buildValidQuranRange(sIdx, mIdx, k) {
+  const spec = VALID_SURAH_POOL[(sIdx + mIdx + k) % VALID_SURAH_POOL.length];
+  const span = Math.min(4 + (k % 3), spec.maxAyah);
+  const maxStart = spec.maxAyah - span + 1;
+  const startAyah = 1 + ((sIdx * 3 + mIdx) % maxStart);
+  const endAyah = startAyah + span - 1;
+  if (startAyah < 1 || endAyah < startAyah || endAyah > spec.maxAyah) {
+    throw new Error(`Invalid Quran range generated: ${spec.surah}:${startAyah}-${endAyah} (max=${spec.maxAyah})`);
+  }
+  return { surah: spec.surah, startAyah, endAyah };
 }
 
 function buildSessions() {
@@ -153,21 +204,21 @@ function buildPayloadFor(reportType, studentCount, sessions) {
 
         if (!absent && needRecitations) {
           // 1 recitation per attended session, plus a second review recitation every 3rd session
-          // (~13.7 recitations per student/month => ~600 recitations at 44 students, matching R2 08 spec)
+          // (~14.5 recitations per student/month => 640 recitations at 44 students, matching R2 08 spec)
           const entriesThisSession = mIdx % 3 === 0 ? 2 : 1;
           for (let k = 0; k < entriesThisSession; k++) {
             entryCounter++;
             const entryKey = `E${String(entryCounter).padStart(5, "0")}`;
             entryKeys.push(entryKey);
             const lines = 5 + ((sIdx + mIdx + k) % 15);
-            const surah = 114 - ((sIdx + mIdx + k) % 37);
+            const quranRange = buildValidQuranRange(sIdx, mIdx, k);
             recitationLog.push({
               entryKey,
               rowKey,
               sessionKey,
               activity: k === 0 ? "new_hifz" : "review",
-              start: { surah, ayah: 1 },
-              end: { surah, ayah: 5 + (k % 3) },
+              start: { surah: quranRange.surah, ayah: quranRange.startAyah },
+              end: { surah: quranRange.surah, ayah: quranRange.endAyah },
               route: "forward_surahs_forward_ayahs",
               pages: {
                 state: "known",
@@ -328,11 +379,15 @@ function buildPayloadFor(reportType, studentCount, sessions) {
 }
 
 function buildSyntheticSnapshot(reportType, studentCount) {
+  // Guardian and individual families are strictly single-student scoped without cohort metrics.
+  const isSingleStudent = SINGLE_STUDENT_FAMILIES.has(reportType);
+  const effectiveStudentCount = isSingleStudent ? 1 : studentCount;
+
   const period = { from: "2026-11-01", to: "2026-11-30", timezone: "Asia/Gaza" };
   const sortSpec = { metricId: "achievement_rate", direction: "desc", tiePolicy: "competition" };
   const sessions = buildSessions();
-  const rows = buildRows(studentCount, reportType);
-  const payload = buildPayloadFor(reportType, studentCount, sessions);
+  const rows = buildRows(effectiveStudentCount, reportType);
+  const payload = buildPayloadFor(reportType, effectiveStudentCount, sessions);
 
   const requestKey = canonicalRequestKey({
     reportType,
@@ -342,6 +397,31 @@ function buildSyntheticSnapshot(reportType, studentCount) {
     sortSpec,
     metricVersion: "v2.0",
   });
+
+  const snapshotMetrics = isSingleStudent
+    ? {
+        held_sessions: { state: "known", unit: "count", value: String(sessions.length) },
+        attendance_rate: {
+          state: "known",
+          unit: "percent",
+          value: "91.67",
+          denominator: String(sessions.length),
+          sampleCount: sessions.length,
+          evaluatedCount: sessions.length,
+        },
+      }
+    : {
+        student_count: { state: "known", unit: "count", value: String(effectiveStudentCount) },
+        held_sessions: { state: "known", unit: "count", value: String(sessions.length) },
+        attendance_rate: {
+          state: "known",
+          unit: "percent",
+          value: "90.9",
+          denominator: String(effectiveStudentCount * sessions.length),
+          sampleCount: effectiveStudentCount * sessions.length,
+          evaluatedCount: effectiveStudentCount * sessions.length,
+        },
+      };
 
   const snapshot = {
     schemaVersion: 2,
@@ -379,7 +459,7 @@ function buildSyntheticSnapshot(reportType, studentCount) {
         complete: true,
         knownEmpty: false,
         truncated: false,
-        rowCount: studentCount,
+        rowCount: effectiveStudentCount,
         coverageDigest: COV_HASH,
         reasonCode: null,
         savedAt: "2026-12-07T17:59:00Z",
@@ -405,18 +485,7 @@ function buildSyntheticSnapshot(reportType, studentCount) {
     pendingLocalEdits: false,
     warnings: [],
     rows,
-    metrics: {
-      student_count: { state: "known", unit: "count", value: String(studentCount) },
-      held_sessions: { state: "known", unit: "count", value: String(sessions.length) },
-      attendance_rate: {
-        state: "known",
-        unit: "percent",
-        value: "90.9",
-        denominator: String(studentCount * sessions.length),
-        sampleCount: studentCount * sessions.length,
-        evaluatedCount: studentCount * sessions.length,
-      },
-    },
+    metrics: snapshotMetrics,
     payload,
     consistency: { state: "verified", method: "single_statement" },
     contentHash: "0".repeat(64),
@@ -426,7 +495,7 @@ function buildSyntheticSnapshot(reportType, studentCount) {
   const check = validateSnapshot(snapshot);
   if (!check.valid) {
     throw new Error(
-      `Synthetic snapshot invalid (${reportType}, n=${studentCount}): ${check.errors.slice(0, 5).join("; ")}`
+      `Synthetic snapshot invalid (${reportType}, n=${effectiveStudentCount}): ${check.errors.slice(0, 5).join("; ")}`
     );
   }
   return snapshot;
@@ -448,6 +517,13 @@ function toMiB(bytes) {
   return round3(bytes / (1024 * 1024));
 }
 
+/**
+ * Measures latency and explicit Node.js RSS + V8 heapUsed high-water marks
+ * sampled before and after every timed iteration.
+ * Note: V8 GC may reclaim transient allocations mid-iteration, so peakRssMiB and
+ * peakHeapUsedMiB represent observed Node.js process/heap high-water marks (not
+ * Android PSS/RSS).
+ */
 function measureBenchmark(name, fn) {
   for (let i = 0; i < WARMUP_RUNS; i++) {
     fn();
@@ -459,16 +535,24 @@ function measureBenchmark(name, fn) {
   const durations = [];
 
   for (let i = 0; i < TIMED_RUNS; i++) {
+    const pre = process.memoryUsage();
+    if (pre.rss > peakRss) peakRss = pre.rss;
+    if (pre.heapUsed > peakHeapUsed) peakHeapUsed = pre.heapUsed;
+
     const t0 = performance.now();
     fn();
     const dt = performance.now() - t0;
     durations.push(dt);
-    const cur = process.memoryUsage();
-    if (cur.rss > peakRss) peakRss = cur.rss;
-    if (cur.heapUsed > peakHeapUsed) peakHeapUsed = cur.heapUsed;
+
+    const post = process.memoryUsage();
+    if (post.rss > peakRss) peakRss = post.rss;
+    if (post.heapUsed > peakHeapUsed) peakHeapUsed = post.heapUsed;
   }
 
   const memAfter = process.memoryUsage();
+  if (memAfter.rss > peakRss) peakRss = memAfter.rss;
+  if (memAfter.heapUsed > peakHeapUsed) peakHeapUsed = memAfter.heapUsed;
+
   const sorted = [...durations].sort((a, b) => a - b);
   const mean = durations.reduce((a, b) => a + b, 0) / durations.length;
 
@@ -481,10 +565,14 @@ function measureBenchmark(name, fn) {
     maxMs: round3(sorted[sorted.length - 1]),
     minMs: round3(sorted[0]),
     meanMs: round3(mean),
-    rssDeltaMiB: toMiB(memAfter.rss - memBefore.rss),
-    peakRssDeltaMiB: toMiB(peakRss - memBefore.rss),
-    heapUsedDeltaMiB: toMiB(memAfter.heapUsed - memBefore.heapUsed),
-    peakHeapUsedDeltaMiB: toMiB(peakHeapUsed - memBefore.heapUsed),
+    rawDurationsMs: durations.map(round3),
+    rssBeforeMiB: toMiB(memBefore.rss),
+    rssAfterMiB: toMiB(memAfter.rss),
+    peakRssMiB: toMiB(peakRss),
+    heapUsedBeforeMiB: toMiB(memBefore.heapUsed),
+    heapUsedAfterMiB: toMiB(memAfter.heapUsed),
+    peakHeapUsedMiB: toMiB(peakHeapUsed),
+    peakHeapAboveStartMiB: toMiB(Math.max(0, peakHeapUsed - memBefore.heapUsed)),
   };
 }
 
@@ -511,12 +599,14 @@ function main() {
       timedRuns: TIMED_RUNS,
       studentScales: STUDENT_SCALES,
       sessionsPerMonth: SESSIONS_PER_MONTH,
-      deferredScope: "Android device, WebView HTML-to-PDF, and PdfRenderer benchmarks deferred until integration per R2 O10.",
+      quranCoordinatePolicy: "100% valid Hafs/Madinah surah/ayah ranges verified against QuranMetadata.kt; pages values are synthetic canonical decimals (P2 page-range oracle not measured here).",
+      memoryMethodology: "Explicit process.memoryUsage() rss + heapUsed sampling before and after each timed iteration (desktop V8 high-water marks; distinct from Android ART PSS/RSS budget <= 64 MiB).",
+      deferredScope: "Actual XLSX/DOCX/PDF export timing, low-memory Android device (minSdk 23 & Android 16) ART profiling, throttled network (300 KB/s, 200 ms RTT), WebView HTML-to-PDF, PdfRenderer, and 10k-row bounded reject integration tests remain deferred until cross-track integration per R2 O10.",
     },
     benchmark1_validateSnapshot: [],
     benchmark2_hashSnapshot: [],
     benchmark3_canonicalRequestKey: null,
-    benchmark4_all19FamiliesSweep: [],
+    benchmark4_all19FamiliesValidateSweep: [],
   };
 
   // Pre-build recitation_matrix snapshots for Benchmarks 1 & 2
@@ -533,7 +623,7 @@ function main() {
     });
   }
 
-  // Benchmark 1: ReportSnapshot semantic validation (validateSnapshot)
+  // Benchmark 1: ReportSnapshot semantic validation (validateSnapshot — includes internal hashSnapshot)
   for (const n of STUDENT_SCALES) {
     const entry = matrixSnapshots.get(n);
     let lastValid = false;
@@ -548,6 +638,7 @@ function main() {
       matrixCells: entry.matrixCellCount,
       recitations: entry.recitationCount,
       jsonBytes: entry.payloadBytes,
+      contentHash: entry.snap.contentHash,
       valid: lastValid,
       ...stats,
     });
@@ -559,8 +650,9 @@ function main() {
     let lastHash = "";
     const stats = measureBenchmark(`hashSnapshot(n=${n})`, () => {
       lastHash = hashSnapshot(entry.snap);
-      if (lastHash !== entry.snap.contentHash) {
-        throw new Error(`Hash drift detected at n=${n}`);
+      const pinned = EXPECTED_MATRIX_SHA256[n];
+      if (lastHash.length !== 64 || lastHash !== entry.snap.contentHash || (pinned && lastHash !== pinned)) {
+        throw new Error(`Full 64-char SHA-256 parity drift at n=${n}: got ${lastHash}, expected ${pinned ?? entry.snap.contentHash}`);
       }
     });
     results.benchmark2_hashSnapshot.push({
@@ -569,7 +661,7 @@ function main() {
       matrixCells: entry.matrixCellCount,
       recitations: entry.recitationCount,
       jsonBytes: entry.payloadBytes,
-      contentHashPrefix: lastHash.slice(0, 12),
+      contentHash: lastHash,
       ...stats,
     });
   }
@@ -602,29 +694,31 @@ function main() {
     p95OpsPerSec: Math.round((REQUEST_KEY_BATCH_SIZE / reqStats.p95Ms) * 1000),
     p50UsPerOp: round3((reqStats.p50Ms * 1000) / REQUEST_KEY_BATCH_SIZE),
     p95UsPerOp: round3((reqStats.p95Ms * 1000) / REQUEST_KEY_BATCH_SIZE),
-    sampleKeyPrefix: lastReqKey.slice(0, 12),
+    sampleRequestKey: lastReqKey,
     ...reqStats,
   };
 
-  // Benchmark 4: All-19-family full contract validation + hashing sweep
+  // Benchmark 4: All-19-family full contract validation sweep (validateSnapshot includes internal hashSnapshot;
+  // guardian and individual use single-student authorized fixtures with no cohort metrics)
   for (const n of STUDENT_SCALES) {
     const familySnapshots = REPORT_TYPES.map((rt) => buildSyntheticSnapshot(rt, n));
     const totalJsonBytes = familySnapshots.reduce(
       (acc, s) => acc + Buffer.byteLength(JSON.stringify(s), "utf8"),
       0
     );
-    const stats = measureBenchmark(`all19Sweep(n=${n})`, () => {
+    const familyHashes = Object.fromEntries(familySnapshots.map((s) => [s.reportType, s.contentHash]));
+    const stats = measureBenchmark(`all19ValidateSweep(n=${n})`, () => {
       for (const snap of familySnapshots) {
-        const h = hashSnapshot(snap);
-        if (h !== snap.contentHash) throw new Error(`Sweep hash mismatch on ${snap.reportType}`);
         const v = validateSnapshot(snap);
         if (!v.valid) throw new Error(`Sweep validation failed on ${snap.reportType}: ${v.errors[0]}`);
       }
     });
-    results.benchmark4_all19FamiliesSweep.push({
+    results.benchmark4_all19FamiliesValidateSweep.push({
       students: n,
       families: familySnapshots.length,
+      singleStudentScopedFamilies: [...SINGLE_STUDENT_FAMILIES],
       totalJsonBytes,
+      familyHashes,
       ...stats,
     });
   }
@@ -641,7 +735,7 @@ function main() {
   console.log(`Protocol: ${WARMUP_RUNS} warmup + ${TIMED_RUNS} timed runs (nearest-rank p50/p95)`);
   console.log("");
 
-  console.log("--- Benchmark 1: ReportSnapshot Semantic Validation (validateSnapshot) ---");
+  console.log("--- Benchmark 1: ReportSnapshot Semantic Validation (validateSnapshot, includes internal hashSnapshot) ---");
   console.table(
     results.benchmark1_validateSnapshot.map((r) => ({
       students: r.students,
@@ -651,8 +745,8 @@ function main() {
       p50_ms: r.p50Ms,
       p95_ms: r.p95Ms,
       max_ms: r.maxMs,
-      rssDelta_MiB: r.rssDeltaMiB,
-      peakHeapDelta_MiB: r.peakHeapUsedDeltaMiB,
+      peakRss_MiB: r.peakRssMiB,
+      peakHeap_MiB: r.peakHeapUsedMiB,
     }))
   );
 
@@ -665,10 +759,16 @@ function main() {
       p50_ms: r.p50Ms,
       p95_ms: r.p95Ms,
       max_ms: r.maxMs,
-      rssDelta_MiB: r.rssDeltaMiB,
-      peakHeapDelta_MiB: r.peakHeapUsedDeltaMiB,
+      peakRss_MiB: r.peakRssMiB,
+      peakHeap_MiB: r.peakHeapUsedMiB,
     }))
   );
+
+  console.log("--- Full 64-char SHA-256 Digests (recitation_matrix) ---");
+  for (const r of results.benchmark2_hashSnapshot) {
+    console.log(`P8_NODE_SHA256 | students=${r.students} | sha256=${r.contentHash}`);
+  }
+  console.log("");
 
   console.log("--- Benchmark 3: canonicalRequestKey Throughput (1,000 ops/run) ---");
   console.table([
@@ -680,22 +780,22 @@ function main() {
       p50_ops_sec: results.benchmark3_canonicalRequestKey.p50OpsPerSec,
       p95_ops_sec: results.benchmark3_canonicalRequestKey.p95OpsPerSec,
       p50_us_op: results.benchmark3_canonicalRequestKey.p50UsPerOp,
-      rssDelta_MiB: results.benchmark3_canonicalRequestKey.rssDeltaMiB,
-      peakHeapDelta_MiB: results.benchmark3_canonicalRequestKey.peakHeapUsedDeltaMiB,
+      peakRss_MiB: results.benchmark3_canonicalRequestKey.peakRssMiB,
+      peakHeap_MiB: results.benchmark3_canonicalRequestKey.peakHeapUsedMiB,
     },
   ]);
 
-  console.log("--- Benchmark 4: All-19-Family Full Contract Validation + Hashing Sweep ---");
+  console.log("--- Benchmark 4: All-19-Family Contract Validation Sweep (validateSnapshot; guardian & individual single-student scoped) ---");
   console.table(
-    results.benchmark4_all19FamiliesSweep.map((r) => ({
+    results.benchmark4_all19FamiliesValidateSweep.map((r) => ({
       students: r.students,
       families: r.families,
       totalJsonKiB: round3(r.totalJsonBytes / 1024),
       p50_ms: r.p50Ms,
       p95_ms: r.p95Ms,
       max_ms: r.maxMs,
-      rssDelta_MiB: r.rssDeltaMiB,
-      peakHeapDelta_MiB: r.peakHeapUsedDeltaMiB,
+      peakRss_MiB: r.peakRssMiB,
+      peakHeap_MiB: r.peakHeapUsedMiB,
     }))
   );
 }

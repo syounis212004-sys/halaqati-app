@@ -10,9 +10,12 @@ import com.mohammedsamir.halaqati.domain.report.v2.ReportSnapshotV2
 import com.mohammedsamir.halaqati.domain.report.v2.ReportSortSpecV2
 import com.mohammedsamir.halaqati.domain.report.v2.ReportSourceV2
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.quran.QuranMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
+import java.lang.management.MemoryType
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -22,14 +25,22 @@ import kotlin.math.ceil
  * Follows R2 `08-verification-release-ar.md`:
  *   - 5 warmup runs + 20 timed runs per scale
  *   - Synthetic student scales: 1, 3, 44, 121, 200 students (12 monthly sessions,
- *     realistic Arabic names, matrixCells, and recitationLog entries)
- *   - Prints exact p50 / p95 / max (ms) and JVM heap delta (MiB)
+ *     realistic Arabic names, matrixCells, and recitationLog entries with 100%
+ *     valid Hafs/Madinah surah/ayah coordinates verified against QuranMetadata)
+ *   - Reports exact p50 / p95 / max (ms), full 64-character SHA-256 digests, and
+ *     honest JVM heap-pool peak usage via ManagementFactory.getMemoryPoolMXBeans()
+ *     (calling resetPeakUsage() before each benchmark and reading peakUsage.used after)
  *   - Enforces generous non-flaky CI sanity ceilings
  *
- * Android device, WebView HTML-to-PDF, and PdfRenderer benchmarks are deferred
- * until integration per R2 O10.
+ * Scope boundary (R2 O10):
+ *   Desktop OpenJDK heap-pool peak metrics are distinct from the Android ART
+ *   PSS/RSS budget (<= 64 MiB). Actual XLSX/DOCX/PDF export timing, low-memory
+ *   Android device (minSdk 23 & Android 16) profiling, and throttled network
+ *   (300 KB/s, 200 ms RTT) benchmarks remain deferred until integration per R2 O10.
  */
 class ReportPerformanceV2BenchmarkTest {
+
+    private data class SurahSpec(val surah: Int, val maxAyah: Int)
 
     private data class BenchStats(
         val label: String,
@@ -37,8 +48,9 @@ class ReportPerformanceV2BenchmarkTest {
         val p95Ms: Double,
         val maxMs: Double,
         val meanMs: Double,
-        val heapDeltaMiB: Double,
-        val peakHeapDeltaMiB: Double,
+        val heapBeforeMiB: Double,
+        val heapAfterMiB: Double,
+        val peakHeapPoolsMiB: Double,
     )
 
     companion object {
@@ -66,8 +78,37 @@ class ReportPerformanceV2BenchmarkTest {
             "2026-11-19", "2026-11-22", "2026-11-24", "2026-11-26",
         )
 
+        /**
+         * Strictly valid Hafs/Madinah surah ayah counts verified against QuranMetadata.
+         * Mirrors VALID_SURAH_POOL in `report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs`.
+         */
+        private val VALID_SURAH_POOL = listOf(
+            SurahSpec(2, 286),   // البقرة
+            SurahSpec(18, 110),  // الكهف
+            SurahSpec(36, 83),   // يس
+            SurahSpec(67, 30),   // الملك
+            SurahSpec(78, 40),   // النبأ
+            SurahSpec(79, 46),   // النازعات
+            SurahSpec(80, 42),   // عبس
+            SurahSpec(87, 19),   // الأعلى
+            SurahSpec(89, 30),   // الفجر
+            SurahSpec(96, 19),   // العلق
+            SurahSpec(112, 4),   // الإخلاص
+            SurahSpec(113, 5),   // الفلق
+            SurahSpec(114, 6),   // الناس
+        )
+
         private val SCOPE_HASH = ReportCanonicalHasherV2.sha256Hex("scope:p8-perf:circle:c-synth-01")
         private val COV_HASH = ReportCanonicalHasherV2.sha256Hex("cov:p8-perf:v2")
+
+        // Pinned full 64-char SHA-256 digests verified bit-for-bit against Node.js run-p8-benchmarks.mjs
+        private val EXPECTED_NODE_SHA256 = mapOf(
+            1 to "ae4f974ff993c5f4f11b198d21ebef176b6f9b9cf8aefba7dcd6f204c080033e",
+            3 to "9ead8c87f86cd7a1906548885f299cf8ed68db0c86f0124bc56650665bb1a9ed",
+            44 to "ec71051675ce449e512321c1e2cf8b3e72ac3e3869b6baf60f98aafd6719e449",
+            121 to "e1de474c5861fabc0056539e1f69d98d825c8d87f3fa534b87eb3601f17eaf9f",
+            200 to "4ed9f510d6b70be5bb978ff717204e4cd519126ac1d775b925c3d9023489e03c",
+        )
     }
 
     private fun arabicName(index: Int): String {
@@ -78,6 +119,21 @@ class ReportPerformanceV2BenchmarkTest {
     }
 
     private fun pad(n: Int, width: Int): String = n.toString().padStart(width, '0')
+
+    private fun buildValidQuranRange(sIdx: Int, mIdx: Int, k: Int): Triple<Int, Int, Int> {
+        val spec = VALID_SURAH_POOL[(sIdx + mIdx + k) % VALID_SURAH_POOL.size]
+        val span = minOf(4 + (k % 3), spec.maxAyah)
+        val maxStart = spec.maxAyah - span + 1
+        val startAyah = 1 + ((sIdx * 3 + mIdx) % maxStart)
+        val endAyah = startAyah + span - 1
+        val metadataMax = QuranMetadata.maxAyah(spec.surah)
+        assertEquals("Surah ${spec.surah} maxAyah mismatch with QuranMetadata", metadataMax, spec.maxAyah)
+        assertTrue(
+            "Out-of-bounds Quran range ${spec.surah}:$startAyah-$endAyah (max=$metadataMax)",
+            startAyah in 1..metadataMax && endAyah in startAyah..metadataMax,
+        )
+        return Triple(spec.surah, startAyah, endAyah)
+    }
 
     private fun buildSyntheticMatrixSnapshot(studentCount: Int): ReportSnapshotV2 {
         val period = ReportPeriodV2(from = "2026-11-01", to = "2026-11-30", timezone = "Asia/Gaza")
@@ -165,15 +221,15 @@ class ReportPerformanceV2BenchmarkTest {
                         val entryKey = "E${pad(entryCounter, 5)}"
                         entryKeys.add(entryKey)
                         val lines = 5L + ((sIdx + mIdx + k) % 15).toLong()
-                        val surah = 114L - ((sIdx + mIdx + k) % 37).toLong()
+                        val (surah, startAyah, endAyah) = buildValidQuranRange(sIdx, mIdx, k)
                         recitationLog.add(
                             linkedMapOf(
                                 "entryKey" to entryKey,
                                 "rowKey" to rowKey,
                                 "sessionKey" to sessionKey,
                                 "activity" to if (k == 0) "new_hifz" else "review",
-                                "start" to linkedMapOf("surah" to surah, "ayah" to 1L),
-                                "end" to linkedMapOf("surah" to surah, "ayah" to (5L + (k % 3))),
+                                "start" to linkedMapOf("surah" to surah.toLong(), "ayah" to startAyah.toLong()),
+                                "end" to linkedMapOf("surah" to surah.toLong(), "ayah" to endAyah.toLong()),
                                 "route" to "forward_surahs_forward_ayahs",
                                 "pages" to linkedMapOf(
                                     "state" to "known",
@@ -307,16 +363,23 @@ class ReportPerformanceV2BenchmarkTest {
         return sorted[idx]
     }
 
-    private fun usedHeapBytes(): Long {
-        val rt = Runtime.getRuntime()
-        return rt.totalMemory() - rt.freeMemory()
-    }
-
+    /**
+     * Measures latency and true JVM heap-pool peak usage using
+     * `ManagementFactory.getMemoryPoolMXBeans()`:
+     * calls `resetPeakUsage()` on all HEAP memory pools before the timed runs,
+     * then sums `peakUsage.used` across HEAP pools afterward.
+     */
     private fun measure(label: String, block: () -> Unit): BenchStats {
         repeat(WARMUP_RUNS) { block() }
 
-        val heapBefore = usedHeapBytes()
-        var peakHeap = heapBefore
+        val heapPools = ManagementFactory.getMemoryPoolMXBeans()
+            .filter { it.type == MemoryType.HEAP }
+        val memBean = ManagementFactory.getMemoryMXBean()
+
+        for (pool in heapPools) {
+            pool.resetPeakUsage()
+        }
+        val heapBeforeBytes = memBean.heapMemoryUsage.used
         val samplesMs = ArrayList<Double>(TIMED_RUNS)
 
         repeat(TIMED_RUNS) {
@@ -324,11 +387,10 @@ class ReportPerformanceV2BenchmarkTest {
             block()
             val dtMs = (System.nanoTime() - t0) / 1_000_000.0
             samplesMs.add(dtMs)
-            val cur = usedHeapBytes()
-            if (cur > peakHeap) peakHeap = cur
         }
 
-        val heapAfter = usedHeapBytes()
+        val heapAfterBytes = memBean.heapMemoryUsage.used
+        val peakHeapPoolsBytes = heapPools.sumOf { it.peakUsage?.used?.coerceAtLeast(0L) ?: 0L }
         val sorted = samplesMs.sorted()
         val mib = 1024.0 * 1024.0
 
@@ -338,8 +400,9 @@ class ReportPerformanceV2BenchmarkTest {
             p95Ms = percentile(sorted, 0.95),
             maxMs = sorted.last(),
             meanMs = samplesMs.average(),
-            heapDeltaMiB = (heapAfter - heapBefore) / mib,
-            peakHeapDeltaMiB = (peakHeap - heapBefore) / mib,
+            heapBeforeMiB = heapBeforeBytes / mib,
+            heapAfterMiB = heapAfterBytes / mib,
+            peakHeapPoolsMiB = peakHeapPoolsBytes / mib,
         )
     }
 
@@ -355,6 +418,12 @@ class ReportPerformanceV2BenchmarkTest {
 
         for (n in STUDENT_SCALES) {
             val snap = buildSyntheticMatrixSnapshot(n)
+            assertEquals("Expected full 64-char SHA-256 hex digest", 64, snap.contentHash.length)
+            assertEquals(
+                "Full 64-char Kotlin vs Node.js SHA-256 parity mismatch at n=$n",
+                EXPECTED_NODE_SHA256.getValue(n),
+                snap.contentHash,
+            )
             val recCount = (snap.payload["recitationLog"] as List<*>).size
             val cellCount = (snap.payload["matrixCells"] as List<*>).size
 
@@ -365,8 +434,8 @@ class ReportPerformanceV2BenchmarkTest {
             println(
                 "P8_KOTLIN_HASH | students=$n | recitations=$recCount | matrixCells=$cellCount | " +
                     "p50=${fmt(hashStats.p50Ms)}ms | p95=${fmt(hashStats.p95Ms)}ms | max=${fmt(hashStats.maxMs)}ms | " +
-                    "heapDelta=${fmt(hashStats.heapDeltaMiB)}MiB | peakHeapDelta=${fmt(hashStats.peakHeapDeltaMiB)}MiB | " +
-                    "hash=${snap.contentHash.take(12)}"
+                    "heapBefore=${fmt(hashStats.heapBeforeMiB)}MiB | heapAfter=${fmt(hashStats.heapAfterMiB)}MiB | " +
+                    "peakHeapPools=${fmt(hashStats.peakHeapPoolsMiB)}MiB | sha256=${snap.contentHash}"
             )
             val hashCeiling = ciCeilingsHashMs.getValue(n)
             assertTrue(
@@ -381,7 +450,8 @@ class ReportPerformanceV2BenchmarkTest {
             println(
                 "P8_KOTLIN_VALIDATE | students=$n | recitations=$recCount | matrixCells=$cellCount | " +
                     "p50=${fmt(valStats.p50Ms)}ms | p95=${fmt(valStats.p95Ms)}ms | max=${fmt(valStats.maxMs)}ms | " +
-                    "heapDelta=${fmt(valStats.heapDeltaMiB)}MiB | peakHeapDelta=${fmt(valStats.peakHeapDeltaMiB)}MiB"
+                    "heapBefore=${fmt(valStats.heapBeforeMiB)}MiB | heapAfter=${fmt(valStats.heapAfterMiB)}MiB | " +
+                    "peakHeapPools=${fmt(valStats.peakHeapPoolsMiB)}MiB"
             )
             val valCeiling = ciCeilingsValidateMs.getValue(n)
             assertTrue(
@@ -423,7 +493,7 @@ class ReportPerformanceV2BenchmarkTest {
         println(
             "P8_KOTLIN_REQUEST_KEY | opsPerRun=$REQUEST_KEY_BATCH | " +
                 "p50=${fmt(stats.p50Ms)}ms (${p50OpsSec} ops/s) | p95=${fmt(stats.p95Ms)}ms (${p95OpsSec} ops/s) | " +
-                "max=${fmt(stats.maxMs)}ms | peakHeapDelta=${fmt(stats.peakHeapDeltaMiB)}MiB"
+                "max=${fmt(stats.maxMs)}ms | peakHeapPools=${fmt(stats.peakHeapPoolsMiB)}MiB"
         )
         assertTrue(
             "Kotlin canonicalRequestKey($REQUEST_KEY_BATCH ops) p95=${fmt(stats.p95Ms)}ms exceeded CI sanity ceiling 1000.0ms",
