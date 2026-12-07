@@ -32,3 +32,13 @@ p.validate(plan)
 plan["pages"][0]["placements"][0]["xUm"]=-1
 assert not p.is_valid(plan)
 print("PASS Draft 2020-12: 19 models, plan shape and malformed/signature/unsafe-integer rejection")
+
+plans=json.loads(Path("out/layout-models/measured-plans.json").read_text())
+for plan in plans:
+    p.validate(plan)
+    for i,page in enumerate(plan["pages"],1):
+        assert page["pageNumber"]==i and page["pageCount"]==len(plan["pages"])
+        for box in page["placements"]:
+            assert box["xUm"]+box["widthUm"]<=plan["widthUm"]
+            assert box["yUm"]+box["heightUm"]<=plan["heightUm"]
+print("PASS real measured 2D and combined matrix schema validation")
