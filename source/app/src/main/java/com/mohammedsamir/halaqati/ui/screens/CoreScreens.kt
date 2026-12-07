@@ -632,6 +632,8 @@ private fun StudentDetailSheet(
     var showFullEdit by remember(student.id) { mutableStateOf(false) }
     var showGuardianLink by remember(student.id) { mutableStateOf(false) }
     var showArchiveConfirm by remember(student.id) { mutableStateOf(false) }
+    var showKhatmApproval by remember(student.id) { mutableStateOf(false) }
+    var khatmNotice by remember(student.id) { mutableStateOf<String?>(null) }
 
     suspend fun reloadDetail() {
         loading = true
@@ -905,6 +907,10 @@ private fun StudentDetailSheet(
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("تعديل سريع", style = MaterialTheme.typography.titleMedium)
+                                khatmNotice?.let { StateNotice(it, "info") }
+                                if (status == "active" && (raw?.optString("track_code").orEmpty().ifBlank { student.track }) == "general_hifz") {
+                                    OutlinedButton(onClick = { showKhatmApproval = true }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("اعتماد ختم القرآن وبدء التثبيت") }
+                                }
                                 ResponsiveChipGrid(items = listOf("general_hifz" to "الحفظ العام", "tathbit" to "التثبيت"), minItemWidth = 130.dp, maxColumns = 2) { pair, itemModifier ->
                                     ProFilterChip(track == pair.first, { track = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
                                 }
@@ -958,6 +964,12 @@ private fun StudentDetailSheet(
         }
     }
 
+    if (showKhatmApproval && canEditPrimary && !programScope) {
+        KhatmApprovalDialog(student, onDismiss = { showKhatmApproval = false }, onQueued = {
+            showKhatmApproval = false
+            khatmNotice = "حُفظ طلب اعتماد الختم في المزامنة. يبقى المسار الحالي حتى يؤكد الخادم الاعتماد."
+        })
+    }
     if (showFullEdit && canEditPrimary) {
         StudentFullEditDialog(
             student = student,

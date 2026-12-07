@@ -78,6 +78,7 @@ data class PlanMonthlyLastKnown(
     val completed: Double, val target: Double, val observedOn: String,
 )
 
+private class PreservedDeltaCacheException(message: String) : kotlinx.coroutines.CancellationException(message)
 private class IncompletePlanEvidenceException : IllegalStateException("بيانات التسميع المحلية غير مكتملة؛ تعذر تحديد المقرر والإنجاز الحالي")
 
 data class PlanDisplayBatch(val snapshots: List<PlanSnapshot>, val unavailableStudentIds: Set<String>)
@@ -196,13 +197,14 @@ class HalaqatiRepository(
     @Volatile private var planSnapshotMemoryOwner: String? = null
     @Volatile private var planSnapshotMemoryDate: LocalDate? = null
     @Volatile private var planSnapshotMemoryAt = 0L
+    @Volatile private var planSnapshotMemoryGeneration = -1L
     @Volatile private var planRecDeltaAt = 0L
     @Volatile private var planEvidenceRefreshedOwner: String? = null
     @Volatile private var rankingTailAt = 0L
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
     private fun planMemoryValid(today: LocalDate) =
         planSnapshotMemoryOwner != null && planSnapshotMemoryOwner == currentUserId() &&
-            planSnapshotMemoryDate == today && planSnapshotMemory.isNotEmpty() &&
+            planSnapshotMemoryDate == today && planSnapshotMemoryGeneration == planSnapshotGeneration.get() && planSnapshotMemory.isNotEmpty() &&
             (!online() || System.currentTimeMillis() - planSnapshotMemoryAt < 60_000L)
     @Volatile private var planSnapshotMemory: List<PlanSnapshot> = emptyList()
     private val pushLock = Any()
@@ -1295,7 +1297,7 @@ class HalaqatiRepository(
                 is MobileDeltaSyncCoordinator.Decision.PreserveCache -> {
                     // B2 never authorizes a cache read on a failed chain. Keep the durable
                     // cache and Outbox unchanged; do not pass old raw rows as a new snapshot.
-                    throw kotlinx.coroutines.CancellationException("V3 synchronization incomplete: ${v3Decision.reason}")
+                    throw PreservedDeltaCacheException("V3 synchronization incomplete: ${v3Decision.reason}")
                 }
                 is MobileDeltaSyncCoordinator.Decision.FallbackToV2 ->
                     PerfLog.time("delta v2: $dataset") { readDeltaV2(owner, dataset, from, to, v2FirstPage) } to 2
@@ -2746,7 +2748,10 @@ class HalaqatiRepository(
 
     /** UI only: never pass partial snapshots to aggregates, reports, awards or the full-result cache. */
     fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
-        if (online()) return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet())
+        if (online()) {
+            try { return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet()) }
+            catch (_: PreservedDeltaCacheException) { /* only certified local fallback, never a false remote success */ }
+        }
         return synchronized(localPlanCalculationLock) {
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
             val generation = planSnapshotGeneration.get()
@@ -3060,8 +3065,9 @@ class HalaqatiRepository(
             planSnapshotMemoryAt = System.currentTimeMillis()
             planMemo = nextMemo
             planSnapshotMemory = result
+            planSnapshotMemoryGeneration = generationAtCompute
             planSnapshotMemoryDate = today
-            if (owner != null && currentUserId() == owner) runCatching {
+            if (owner != null && currentUserId() == owner && planSnapshotGeneration.get() == generationAtCompute) runCatching {
                 cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
                 // Independent of the day/hash-bound PlanSnapshotCodec. Never save a daily duty here.
                 if (local != null || listOf(CACHE_STUDENTS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
@@ -3070,6 +3076,8 @@ class HalaqatiRepository(
                 }
             }
         }
+        if (currentUserId() != owner || planSnapshotGeneration.get() != generationAtCompute || localMutationEpoch.value != mutationAtStart ||
+            (local != null && planGenerationAtStart != generationAtCompute)) throw IncompletePlanEvidenceException()
         return result
     }
 
@@ -8119,7 +8127,13 @@ class HalaqatiRepository(
         val normalized = if (program || activity == "tilawah") {
             draft.copy(activityType = activity, smartPlanId = null, smartPlanPhaseId = null, smartPlanType = null, smartPlanDate = null)
         } else {
-            draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), activity))
+            val previous = draft.clientId?.let { id -> recitationsForSession(draft.sessionId, allowNetwork = false)[draft.studentId].orEmpty().firstOrNull { it.id == id } }
+            // Existing rows retain their recorded activity and plan linkage across track transitions.
+            if (previous != null && previous.activityType == activity)
+                draft.copy(activityType = activity, smartPlanId = previous.smartPlanId ?: draft.smartPlanId,
+                    smartPlanPhaseId = previous.smartPlanPhaseId ?: draft.smartPlanPhaseId,
+                    smartPlanType = previous.smartPlanType ?: draft.smartPlanType, smartPlanDate = previous.smartPlanDate ?: draft.smartPlanDate)
+            else draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), activity))
         }
         return normalized
     }
@@ -8507,6 +8521,34 @@ class HalaqatiRepository(
         return planId
     }
 
+    /** Never change the local track before the server's idempotent approval is acknowledged. */
+    fun requestKhatmApproval(studentId: String, requestId: String, expectedTrack: String,
+        surah: Int, ayah: Int, route: String, pages: Double, continuous: Boolean,
+        reason: String, weekdays: Set<Int>) {
+        val owner = queueOwnerId()
+        require(cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) { "صلاحية اعتماد الختم غير متاحة" }
+        require(expectedTrack in setOf("general_hifz", "tathbit") && studentTrackOf(studentId) == expectedTrack) { "تغير مسار الطالب؛ حدّث البيانات" }
+        require(UUID.fromString(requestId).toString() == requestId && UUID.fromString(studentId).toString() == studentId)
+        QuranMetadata.globalAyah(surah, ayah)
+        require(route in setOf("forward_surahs_forward_ayahs","reverse_surahs_forward_ayahs") && pages.isFinite() && pages > 0 && pages <= 604)
+        require(reason.isNotBlank() && reason.length <= 1000 && weekdays.isNotEmpty() && weekdays.all { it in 0..6 })
+        val args = JSONObject().put("p_student_id",studentId).put("p_request_id",requestId)
+            .put("p_expected_track",expectedTrack).put("p_start_surah",surah).put("p_start_ayah",ayah)
+            .put("p_route",route).put("p_target_pages",pages).put("p_continuous",continuous)
+            .put("p_reason",reason.trim()).put("p_schedule",JSONArray(weekdays.sorted()))
+        synchronized(pushLock) {
+            withOperationalQueue(owner) {
+                val dedupe = "khatm:$studentId"
+                val existing = offlineDb.outbox().byDedupe(owner,dedupe)
+                check(existing == null || existing.body == args.toString()) { "يوجد طلب ختم محفوظ؛ راجعه في مركز المزامنة" }
+                if (existing == null) queue.add(owner,"POST","/rest/v1/rpc/rc_stability_approve_khatm",args.toString(),dedupe,preserveExisting=true)
+            }
+        }
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
+    }
+
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
 
@@ -8772,6 +8814,31 @@ class HalaqatiRepository(
                             }
                         }
                     })
+                } else if (item.path == "/rest/v1/rpc/rc_stability_approve_khatm" && parsed != null) {
+                    val ack = rpcObject(withAuthRetry { api.raw(item.method,item.path,body) })
+                    val request = parsed.getString("p_request_id")
+                    check(ack.optBoolean("ok") && ack.optString("request_id")==request && ack.optString("plan_id")==request) { "لم يؤكد الخادم اعتماد الختم" }
+                    val sid = parsed.getString("p_student_id")
+                    val actual = fetchServerStudent(sid) ?: error("تعذر استلام مسار الطالب المعتمد")
+                    val plan = withAuthRetry { api.select("smart_plans","select=*&id=eq.$request&limit=1") }.optJSONObject(0)
+                        ?: error("تعذر استلام خطة التثبيت المعتمدة")
+                    check(actual.optString("track_code")=="tathbit" && plan.optString("student_id")==sid && plan.optString("plan_type")=="tathbit")
+                    withOperationalQueue(owner) {
+                        offlineDb.runInTransaction(Runnable {
+                            requireVisibleOwner(owner)
+                            upsertStudentLocal(owner,actual,dirty=false)
+                            cache.put(owner,CACHE_STUDENTS,localStudentsJson(owner).toString())
+                            // A partial plan response cannot certify the complete projection: force a verified refresh.
+                            cache.invalidate(owner,CACHE_PLANS)
+                            cache.invalidate(owner,CACHE_PLAN_EVIDENCE_REPAIRED)
+                            queue.done(item.id,owner)
+                        })
+                    }
+                    invalidatePlanSnapshotMemory()
+                    planEvidenceRefreshedOwner = null
+                    signalLocalMutation()
+                    pushed += 1
+                    continue
                 } else if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
                     val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
                     val actual = ack.optInt("score")

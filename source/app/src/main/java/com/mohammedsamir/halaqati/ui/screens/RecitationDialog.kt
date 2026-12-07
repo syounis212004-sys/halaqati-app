@@ -493,7 +493,7 @@ internal fun RecitationDialog(
                 if (restoredDraft) Text("تمت استعادة نموذج التقييم المحلي ونطاق القراءة.", style = MaterialTheme.typography.bodySmall)
                 Text("نوع التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
 
-                val recitationTypes = (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
+                val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, activityTypeAr(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
                     Triple("tathbit", "تثبيت", Icons.Default.Replay), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
                 ) else listOf(
                     Triple("new_hifz", "حفظ", Icons.Default.MenuBook), Triple("review_near", "مراجعة", Icons.Default.Replay),
@@ -744,8 +744,7 @@ internal fun RecitationDialog(
                                             surahsCount = authoritativeQuranRange?.surahCount ?: existing?.surahsCount?.takeIf { preservingOriginal } ?: 0,
                                             selectedSurahs = authoritativeQuranRange?.selectedSurahs ?: existing?.selectedSurahs?.takeIf { preservingOriginal }.orEmpty(),
                                             selectedJuz = authoritativeQuranRange?.selectedJuz ?: existing?.selectedJuz?.takeIf { preservingOriginal }.orEmpty(),
-                                            traversalDirection = authoritativeQuranRange?.resolvedTraversal?.name ?: existing?.traversalDirection?.takeIf { preservingOriginal }
-                                                ?: "EXPLICIT_SEGMENTS".takeIf { authoritativeQcfLineKeys.isNotEmpty() },
+                                            traversalDirection = authoritativeQuranRange?.resolvedTraversal?.name ?: if (preservingOriginal) existing?.traversalDirection else "EXPLICIT_SEGMENTS".takeIf { authoritativeQcfLineKeys.isNotEmpty() },
                                             quranSegments = authoritativeQuranRange?.orderedSegments?.map { it.compactKey() } ?: existing?.quranSegments?.takeIf { preservingOriginal }.orEmpty(),
                                             tilawahAssessment = if (isTilawah && legacyTilawah) JSONObject(existingTilawah?.toString() ?: "{}")
                                                 .put("version", 1)
@@ -1078,7 +1077,7 @@ private fun initialRecitationRange(existing: RecitationRow?, student: Student): 
 }
 
 private fun initialRecitationActivity(existing: RecitationRow?, student: Student, session: SessionRow, activityTypeOverride: String?): String =
-    existing?.activityType?.let { old -> runCatching { com.mohammedsamir.halaqati.data.TrackActivityPolicy.recitationActivityFor(student.track, old) }.getOrDefault(old) }
+    existing?.activityType
     ?: activityTypeOverride?.let { runCatching { com.mohammedsamir.halaqati.data.TrackActivityPolicy.recitationActivityFor(student.track, it) }.getOrNull() }
     ?: when (session.type) {
     "sard" -> if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) "tathbit" else "sard"
