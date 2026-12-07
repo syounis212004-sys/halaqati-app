@@ -26,20 +26,20 @@ export class SyntheticReportCoordinator{
    const before=await this.#port.authorize(req,{offline});
    if(seq!==this.#sequence)return "superseded";
    if(!usable(before,this.#clock())||!match(session,before)){this.#clear();return "denied";}
-   const result=await this.#data.prepare(req,{offline});
+   const result=await this.#data.prepare(req,{offline,expectedSession:session});
    if(seq!==this.#sequence)return "superseded";
    const after=await this.#port.authorize(req,{offline});
    if(seq!==this.#sequence)return "superseded";
    if(!usable(after,this.#clock())||!match(session,after)){this.#clear();return "denied";}
    if(result.kind==="fresh"&&!offline){
     if(!this.#state.accept(ticket,result.snapshot)){this.#clear();return "denied";}
-    this.#receipt={offline:false,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs)};
+    this.#receipt={offline:false,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)};
     return "fresh";
    }
    if(result.kind==="draft"&&offline&&before.offlineAllowed===true&&after.offlineAllowed===true&&before.privileged===false&&after.privileged===false){
     // Separate draft preview lane. P3's ordinary accept continues rejecting cached snapshots.
     this.#state.revoke();this.#draft={snapshot:result.snapshot,asOfMs:result.asOfMs};
-    this.#receipt={offline:true,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs)};
+    this.#receipt={offline:true,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)};
     return "draft";
    }
    this.#clear();return result.kind==="diagnostic"?"diagnostic":"denied";
