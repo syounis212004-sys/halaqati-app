@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 2f7036f7b0c09e0e4084e14e1910dbfc26192abb
+          ref: 455e809cba452c4eba7432442801403c8ba15b60
           path: pinned-p1
           persist-credentials: false
       - uses: actions/checkout@v6
@@ -51,3 +51,43 @@ jobs:
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
+
+  cross-phase-jvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 455e809cba452c4eba7432442801403c8ba15b60
+          path: pinned-p1
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 1a07110f60369e225c8bb5c3433226bb5586a7eb
+          path: pinned-p3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - run: |
+          cp -r pinned-p1/report-engine-v2-sandbox/data report-engine-v2-sandbox/
+          cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-phase-kotlin-junit
+          path: report-engine-v2-sandbox/integration/jvm/build/test-results/test/
+          if-no-files-found: warn
