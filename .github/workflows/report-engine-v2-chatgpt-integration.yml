@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 95a9c2aae5e5b1da0307bebf33f55e13ea6e8cdc
+          ref: 2f7036f7b0c09e0e4084e14e1910dbfc26192abb
           path: pinned-p1
           persist-credentials: false
       - uses: actions/checkout@v6
