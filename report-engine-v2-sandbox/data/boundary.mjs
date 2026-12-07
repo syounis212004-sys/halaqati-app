@@ -11,7 +11,7 @@ const valid=(a,now)=>a&&typeof a.accountId==="string"&&a.accountId.length>0&&
  a.requiredSources.length>0&&a.requiredSources.every(x=>typeof x==="string"&&x.length>0)&&
  new Set(a.requiredSources).size===a.requiredSources.length;
 const same=(a,b)=>a.accountId===b.accountId&&a.scopeDigest===b.scopeDigest&&a.permissionEpoch===b.permissionEpoch&&
- a.requiredSources.slice().sort().join("\u0000")===b.requiredSources.slice().sort().join("\u0000");
+ a.requiredSources.length===b.requiredSources.length&&a.requiredSources.every(k=>b.requiredSources.includes(k));
 const identityMatches=(s,req,a)=>s.requestKey===canonicalRequestKey(req)&&s.scopeDigest===a.scopeDigest&&
  s.permissionEpoch===a.permissionEpoch&&s.reportType===req.reportType&&s.metricVersion===req.metricVersion&&
  s.period.from===req.period.from&&s.period.to===req.period.to&&s.period.timezone===req.period.timezone;
@@ -43,7 +43,10 @@ export class ReportDataBoundary {
        !entry.snapshot||entry.snapshot.engineVersion!==b.engineVersion||
        !["fresh","cached"].includes(entry.snapshot.state)||!identityMatches(entry.snapshot,req,b)||!complete(entry.snapshot,b))
       return denied("CACHE_UNVERIFIED");
-    return clone({kind:"draft",asOfMs:entry.savedAtMs,official:false,snapshot:entry.snapshot});
+    // Preserve semantic hash while explicitly demoting operational freshness for downstream gates.
+    const cached={...entry.snapshot,state:"cached",sources:entry.snapshot.sources.map(s=>({...s,state:"cached"}))};
+    if(!validateSnapshot(cached).valid)return denied("CACHE_UNVERIFIED");
+    return clone({kind:"draft",asOfMs:entry.savedAtMs,official:false,snapshot:cached});
    }
    const response=clone(await this.port.readSingleStatement(req,a));
    if(seq!==this.#sequence)return denied("SUPERSEDED");
