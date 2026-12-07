@@ -38,6 +38,9 @@ object SessionWorkflowRules {
         }
     }
 
+    fun historicalDutyOnly(status: String, date: String, today: java.time.LocalDate): Boolean =
+        status == "closed" || (runCatching { java.time.LocalDate.parse(date) }.getOrNull()?.isBefore(today) ?: true)
+
     fun canRecord(status: String, archived: Boolean, date: String, today: java.time.LocalDate): Boolean =
         !archived && status in setOf("open", "closed") &&
             runCatching { !java.time.LocalDate.parse(date).isAfter(today) }.getOrDefault(false)

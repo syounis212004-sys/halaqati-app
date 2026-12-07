@@ -597,7 +597,7 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "guardian_competition"->GuardianCompetitionNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
         "guardian_achievements"->GuardianAchievementsNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
         "importexport"->ImportExportScreen(profile,sync.pending,onSync)
-        "sync_center"->SyncCenterScreen(sync,onSync)
+        "sync_center"->SyncCenterScreen(sync,onSync, onOpenSessions = if (RoleNavigationPolicy.canOpen(profile.role, AppDestination.Sessions)) ({ navigate("sessions") }) else null)
         "supervision"->StaffMonitorScreen(profile,sync.pending,onSync,navigate)
         "visits"->SupervisorVisitsScreen(profile,sync.pending,onSync)
         "users"->AccountsAndApprovalsScreen(profile,sync.pending,onSync)

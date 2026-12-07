@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.OfflineQueue
+import com.mohammedsamir.halaqati.data.HalaqatiRepository
+import com.mohammedsamir.halaqati.data.MushafRetryRules
 import com.mohammedsamir.halaqati.model.SyncState
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.EmptyState
@@ -32,8 +34,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
+fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() -> Unit)? = null) {
     var discardId by remember { mutableStateOf<Long?>(null) }
+    var preview by remember { mutableStateOf<HalaqatiRepository.BlockedRecitationPreview?>(null) }
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<OfflineQueue.SnapshotItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -176,7 +179,7 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
                     ) {
                         Icon(Icons.Default.Replay, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("إعادة محاولة العمليات غير المعلّمة المحجوبة")
+                        Text("إعادة محاولة العمليات التي لا تحتاج مراجعة فردية")
                     }
                 }
             }
@@ -272,6 +275,20 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
                                     )
                                 }
                             }
+                            if (item.blocked && item.entityTable == "recitation_entries" &&
+                                MushafRetryRules.requiresIndividualReview(item.body, item.lastError)) {
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        try {
+                                            preview = withContext(Dispatchers.IO) { AppGraph.repo.blockedRecitationPreview(item.id) }
+                                            if (preview == null) message = "تعذر قراءة المعاينة؛ بقي التعديل محفوظًا"
+                                        } catch (e: Exception) {
+                                            if (e is kotlinx.coroutines.CancellationException) throw e
+                                            message = "تعذر معاينة التسميع؛ بقي التعديل محفوظًا"
+                                        }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("معاينة الاسترداد") }
+                            }
                             if (item.conflict) {
                                 Text(
                                     "تم العثور على تعديل أحدث في الخادم. اختر صراحة أي نسخة تريد اعتمادها؛ لن يحذف RC7 أي نسخة تلقائيًا.",
@@ -318,6 +335,28 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit) {
                 }
             }
         }
+    }
+    preview?.let { info ->
+        HalaqatiAlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text("مراجعة التسميع المحفوظ") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(info.reason)
+                    Text("الجلسة: ${info.sessionLabel ?: info.sessionId}\nالطالب: ${info.studentName ?: info.studentId}")
+                    SelectionContainer {
+                        Text("المراجعة المحلية: ${info.localRevision ?: "غير متاحة"}\nالمراجعة الأساسية: ${info.baseRevision ?: "غير متاحة"}\nمراجعة الخادم: ${info.serverRevision ?: "غير متاحة"}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("هذه معاينة فقط. لم تُحذف البيانات ولم تُعد عملية الرفع. راجع الجلسة المحددة والطالب قبل أي قرار.")
+                }
+            },
+            confirmButton = {
+                if (onOpenSessions != null && info.sessionLabel != null) TextButton(onClick = { preview = null; onOpenSessions() }) { Text("فتح قائمة الجلسات") }
+                else TextButton(onClick = { preview = null }) { Text("إغلاق") }
+            },
+            dismissButton = { TextButton(onClick = { preview = null }) { Text("عودة") } },
+        )
     }
     discardId?.let { id ->
         HalaqatiAlertDialog(

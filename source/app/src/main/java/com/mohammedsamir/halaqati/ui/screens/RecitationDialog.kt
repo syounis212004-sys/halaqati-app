@@ -65,6 +65,7 @@ import kotlinx.coroutines.sync.withLock
 import com.mohammedsamir.halaqati.quran.QuranRangeRequest
 import com.mohammedsamir.halaqati.quran.QuranRangeResult
 import com.mohammedsamir.halaqati.quran.QuranSelection
+import com.mohammedsamir.halaqati.quran.QuranSegment
 import com.mohammedsamir.halaqati.quran.QuranTraversalDirection
 import com.mohammedsamir.halaqati.quran.RecitationParityRules
 import com.mohammedsamir.halaqati.plans.SmartPlanEngine
@@ -150,7 +151,8 @@ internal fun RecitationDialog(
     // Do not silently convert old assessments to the new scoring contract during an edit.
     val legacyTilawah = existing != null && (existingTilawah?.optInt("version", 1) ?: 1) < 2
     var tilawahMarkOriginal by remember(student.id, session.id, recordKey) { mutableStateOf(existingTilawah?.optJSONArray("marks")) }
-    var tilawahMarks by remember(student.id, session.id, recordKey) { mutableStateOf(TilawahMarkJson.decode(tilawahMarkOriginal)) }
+    val initialTilawahMarks = remember(student.id, session.id, recordKey) { TilawahMarkJson.decode(tilawahMarkOriginal) }
+    var tilawahMarks by remember(student.id, session.id, recordKey) { mutableStateOf(initialTilawahMarks) }
     val draftOwner = remember(student.id, session.id, recordKey) { AppGraph.repo.currentUserId() }
     var tilawahClientId by remember(student.id, session.id, recordKey) { mutableStateOf(existing?.id ?: java.util.UUID.randomUUID().toString()) }
     fun initialManual(key: String, category: TilawahCategory): Int {
@@ -263,9 +265,19 @@ internal fun RecitationDialog(
     // One durable form per account/session/student/record. The exact range lives in the same payload.
     val markRange = selectedQuranRange ?: manualPageRange
     val markKeys = remember(markRange, effectiveQcfLineKeys) { (markRange?.qcfLineKeys ?: effectiveQcfLineKeys).toSet() }
+    val storedSegments = remember(existing?.quranSegments) { existing?.quranSegments.orEmpty().mapNotNull { QuranSegment.parseCompact(it) } }
+    val markSegments = markRange?.orderedSegments ?: storedSegments.takeIf {
+        existing?.qcfLineKeys == effectiveQcfLineKeys && storedSegments.size == existing?.quranSegments.orEmpty().size
+    }.orEmpty()
     fun insideMushafRange(s: Int, a: Int, pg: Int): Boolean = runCatching {
-        QuranCore.engine().containsMarkedAyah(s, a, pg, markKeys, markRange?.orderedSegments.orEmpty())
+        QuranCore.engine().containsMarkedAyah(s, a, pg, markKeys, markSegments)
     }.getOrDefault(false)
+    fun insideMarkedWord(id: String, pg: Int): Boolean = runCatching {
+        QuranCore.engine().containsMarkedWord(id, pg, markKeys, markSegments)
+    }.getOrDefault(false)
+    val retainingOriginalScope = existing != null && mushafEpoch == 0 && resolvedActivityType == existing.activityType &&
+        start == existing.startPage?.toString().orEmpty() && end == existing.endPage?.toString().orEmpty() &&
+        effectiveQcfLineKeys == existing.qcfLineKeys
     val markStart = markRange?.start ?: prefillEndpoints?.first
     val markEnd = markRange?.end ?: prefillEndpoints?.second
     val tilawahDraftKey = if (isTilawah && !legacyTilawah)
@@ -279,21 +291,6 @@ internal fun RecitationDialog(
     val draftMutex = remember(student.id, session.id, recordKey) { kotlinx.coroutines.sync.Mutex() }
     val formReady = tilawahDraftKey != null && tilawahDraftKey == loadedDraftKey && draftReadError == null
     val draftReady = formReady && pageValue > 0.0 && markStart != null && markEnd != null
-
-    fun insideTilawahRange(surah: Int, ayah: Int, page: Int): Boolean {
-        val pgStart = mushafRangeStartPage ?: return false
-        val pgEnd = markRange?.endPage ?: end.toIntOrNull() ?: return false
-        if (page !in minOf(pgStart, pgEnd)..maxOf(pgStart, pgEnd)) return false
-        val id = runCatching { QuranMetadata.globalAyah(surah, ayah) }.getOrNull() ?: return false
-        fun contains(a: com.mohammedsamir.halaqati.quran.QuranLocation, b: com.mohammedsamir.halaqati.quran.QuranLocation): Boolean {
-            val x = QuranMetadata.globalAyah(a.surah, a.ayah)
-            val y = QuranMetadata.globalAyah(b.surah, b.ayah)
-            return id in minOf(x, y)..maxOf(x, y)
-        }
-        val segments = markRange?.orderedSegments.orEmpty()
-        if (segments.isNotEmpty()) return segments.any { contains(it.start, it.end) }
-        return markStart != null && markEnd != null && contains(markStart, markEnd)
-    }
 
     fun formPayload(marks: List<TilawahMark> = tilawahMarks): JSONObject = JSONObject()
         .put("client_id", tilawahClientId).put("base_revision", baseTilawahRevision ?: JSONObject.NULL)
@@ -708,14 +705,14 @@ internal fun RecitationDialog(
                                 val preservingOriginal = existing != null && authoritativeQuranRange == null && existing.qcfLineKeys == authoritativeQcfLineKeys
                                 if (!isTilawah && (marksTouched || mushafSession.marksSnapshot() != initialMarks || existing == null)) {
                                     require(mushafSession.marksSnapshot().all { mark ->
-                                        com.mohammedsamir.halaqati.quran.MushafEngine.parseWordId(mark.id)?.let { insideMushafRange(it.first, it.second, mark.page) } == true
+                                        (retainingOriginalScope && mark in initialMarks) || insideMarkedWord(mark.id, mark.page)
                                     }) { "توجد علامات خارج المقرر؛ راجع العلامات دون حذف التسميع" }
                                 }
                                 val authoritativePages = if (authoritativeQcfLineKeys.isNotEmpty()) authoritativeQcfLineKeys.distinct().size.toDouble() / 15.0 else pageValue
                                 val savedId = draftMutex.withLock { withContext(Dispatchers.IO) {
                                     if (isTilawah && !legacyTilawah) {
                                         check(draftReady && AppGraph.repo.currentUserId() == draftOwner) { "تعذر تأكيد الحساب أو المسودة" }
-                                        require(tilawahMarks.all { mark -> com.mohammedsamir.halaqati.quran.MushafEngine.parseWordId(mark.wordId)?.let { insideTilawahRange(it.first, it.second, mark.page) } == true }) { "توجد علامات خارج المقرر" }
+                                        require(tilawahMarks.all { mark -> (retainingOriginalScope && mark in initialTilawahMarks) || insideMarkedWord(mark.wordId, mark.page) }) { "توجد علامات خارج المقرر" }
                                     }
                                     val id = AppGraph.repo.saveRecitationForSession(
                                         RecitationDraft(
@@ -880,7 +877,7 @@ internal fun RecitationDialog(
             counters = { if (isTilawah) majorErrors to markedMinorCount else mistakeValue to promptValue },
             score = { MushafScore(effectiveSafety, recitationEvaluationAr(effectiveEvaluation), pageValue) },
             inRange = { s, a, pg ->
-                if (isTilawah) insideTilawahRange(s, a, pg) else insideMushafRange(s, a, pg)
+                insideMushafRange(s, a, pg)
             },
             onMark = { dm, dp ->
                 mistakes = ((mistakes.toIntOrNull() ?: 0) + dm).coerceAtLeast(0).toString()

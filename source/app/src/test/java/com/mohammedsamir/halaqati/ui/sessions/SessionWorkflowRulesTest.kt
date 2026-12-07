@@ -151,4 +151,11 @@ class SessionWorkflowRulesTest {
         org.junit.Assert.assertFalse(SessionWorkflowRules.eligibleLatest("sard", "new_hifz", day, day))
         org.junit.Assert.assertFalse(SessionWorkflowRules.eligibleLatest("sard", "sard", day, null))
     }
+    @Test fun historicalDutyNeverRecomputedAfterReopen() {
+        val today = java.time.LocalDate.parse("2026-12-07")
+        assertTrue(SessionWorkflowRules.historicalDutyOnly("closed", "2026-12-07", today))
+        assertTrue(SessionWorkflowRules.historicalDutyOnly("open", "2026-12-06", today))
+        assertTrue(SessionWorkflowRules.historicalDutyOnly("open", "invalid", today))
+        assertFalse(SessionWorkflowRules.historicalDutyOnly("open", "2026-12-07", today))
+    }
 }

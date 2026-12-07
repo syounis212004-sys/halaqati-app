@@ -9,10 +9,12 @@ INSERT INTO halaqati_stability_private.session_duty_rollout VALUES(true,false) O
 CREATE TABLE IF NOT EXISTS halaqati_stability_private.session_duty_observations (
  session_id uuid NOT NULL, student_id uuid NOT NULL, plan_id uuid NOT NULL,
  activity_key text NOT NULL CHECK(activity_key IN ('hifz','sard','review','tathbit')),
- session_date date NOT NULL, plan_updated_at timestamptz NOT NULL, student_track text,
+ session_date date NOT NULL, session_halaqa_id uuid NOT NULL, plan_updated_at timestamptz NOT NULL, student_track text,
  actor_id uuid NOT NULL, captured_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  duty jsonb NOT NULL, PRIMARY KEY(session_id,student_id,plan_id,activity_key)
 );
+-- Older dormant installations have no trustworthy scope provenance; those rows remain excluded.
+ALTER TABLE halaqati_stability_private.session_duty_observations ADD COLUMN IF NOT EXISTS session_halaqa_id uuid;
 ALTER TABLE halaqati_stability_private.session_duty_rollout ENABLE ROW LEVEL SECURITY;
 ALTER TABLE halaqati_stability_private.session_duty_observations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON halaqati_stability_private.session_duty_rollout, halaqati_stability_private.session_duty_observations FROM PUBLIC,anon,authenticated;
@@ -34,7 +36,7 @@ BEGIN
   'source','observed_before_recitation','rows',coalesce((SELECT jsonb_agg(jsonb_build_object(
     'student_id',o.student_id,'plan_id',o.plan_id,'activity_key',o.activity_key,'plan_updated_at',o.plan_updated_at,
     'student_track',o.student_track,'captured_at',o.captured_at,'duty',o.duty)
-    ORDER BY o.student_id,o.plan_id,o.activity_key) FROM halaqati_stability_private.session_duty_observations o WHERE o.session_id=p_session_id),'[]'::jsonb));
+    ORDER BY o.student_id,o.plan_id,o.activity_key) FROM halaqati_stability_private.session_duty_observations o WHERE o.session_id=p_session_id AND o.session_date=v_session.session_date AND o.session_halaqa_id=v_session.halaqa_id),'[]'::jsonb));
 END $fn$;
 CREATE OR REPLACE FUNCTION halaqati_stability_private.capture_session_duty(p_session_id uuid,p_rows jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
@@ -81,8 +83,8 @@ BEGIN
      OR jsonb_array_length(v_keys)<>(SELECT count(DISTINCT x) FROM jsonb_array_elements_text(v_keys) x)
     THEN RAISE EXCEPTION 'مفاتيح QCF غير صالحة' USING ERRCODE='22023'; END IF;
   -- Rebuild a minimal payload; never store arbitrary client notes, names or hidden fields.
-  INSERT INTO halaqati_stability_private.session_duty_observations(session_id,student_id,plan_id,activity_key,session_date,plan_updated_at,student_track,actor_id,duty)
-  VALUES(p_session_id,v_sid,v_pid,v_key,v_session.session_date,v_revision,v_student.track_code,auth.uid(),
+  INSERT INTO halaqati_stability_private.session_duty_observations(session_id,student_id,plan_id,activity_key,session_date,session_halaqa_id,plan_updated_at,student_track,actor_id,duty)
+  VALUES(p_session_id,v_sid,v_pid,v_key,v_session.session_date,v_session.halaqa_id,v_revision,v_student.track_code,auth.uid(),
     jsonb_build_object('kind',v_duty->>'kind','pages',v_pages,'line_keys',v_keys))
   ON CONFLICT DO NOTHING;
   GET DIAGNOSTICS v_n=ROW_COUNT; v_inserted:=v_inserted+v_n;

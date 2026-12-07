@@ -37,9 +37,9 @@ class KnowledgeTests(unittest.TestCase):
     def test_real_graph_queries_and_paths(self):
         for args in [("query", "HalaqatiMigrations", "--budget", "900"),
                      ("query", "source_migration_20261117_v2910_rc100_security_hardening_public_protect_profile_security_fields", "--budget", "900"),
-                     ("explain", "HalaqatiRepository"),
+                     ("explain", "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt::HalaqatiRepository"),
                      ("path", "DashboardViewModel", "HalaqatiOfflineDatabase"),
-                     ("path", "HalaqatiRepository", "SupabaseApi")]:
+                     ("path", "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt::HalaqatiRepository", "SupabaseApi")]:
             result = run("graphify", *args, cwd=ROOT)
             self.assertTrue(result.stdout.strip())
             if args[0] == "path":

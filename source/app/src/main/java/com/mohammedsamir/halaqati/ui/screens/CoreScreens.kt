@@ -2317,6 +2317,7 @@ private fun SessionRosterScreen(
     val today = LocalDate.now(GazaTime.zone)
     val displayStatus = SessionWorkflowRules.displayStatus(session.status, session.date, session.archived, today)
     val editable = SessionWorkflowRules.canRecord(session.status, session.archived, session.date, today)
+    val historicalDuty = SessionWorkflowRules.historicalDutyOnly(session.status, session.date, today)
     val activityDoneLabel = if (educational) "تم تقييمه" else if (isProgramSession) "نشاط مسجل" else "سُمّع"
     val activityMissingLabel = if (educational) "بانتظار التقييم" else if (isProgramSession) "لم يسجل نشاطًا" else "لم يُسمّع"
     val scope = rememberCoroutineScope()
@@ -2334,8 +2335,8 @@ private fun SessionRosterScreen(
     var bulkEducationScore by remember(session.id) { mutableStateOf<Int?>(null) }
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
-    var planSnapshotsByStudent by remember(session.id) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
-    var observedDuties by remember(session.id, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
+    var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
+    var observedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2371,12 +2372,12 @@ private fun SessionRosterScreen(
                 val a = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
-                val batch = if (includePlans && !isProgramSession && editable) {
+                val batch = if (includePlans && !isProgramSession && editable && !historicalDuty) {
                     val sessionDay = LocalDate.parse(session.date)
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay) }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
-                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
+                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && !historicalDuty && batch == null)
             }
             val attendanceOverlay = result.attendance.toMutableMap()
             val notesOverlay = result.notes.toMutableMap()
@@ -2533,11 +2534,11 @@ private fun SessionRosterScreen(
 
     val rosterSyncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     var rosterLastEpoch by remember(session.id) { mutableStateOf(rosterSyncEpoch) }
-    LaunchedEffect(session.id, session.status) {
+    LaunchedEffect(session.id, session.status, session.date, session.halaqaId) {
         loadRosterLocal(includePlans = false)
         launch {
             if (!isProgramSession) {
-                if (editable) {
+                if (editable && !historicalDuty) {
                     val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                         withContext(Dispatchers.IO) {
@@ -2569,7 +2570,7 @@ private fun SessionRosterScreen(
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
             }.onFailure { message = "تعذر تحديث التسميع؛ تحقق من الاتصال والصلاحية" }
-            loadRosterLocal(includePlans = !isProgramSession && editable)
+            loadRosterLocal(includePlans = !isProgramSession && editable && !historicalDuty)
         }
     }
     val markChanges by AppGraph.repo.mushafSessionChanges.collectAsState()
@@ -2965,7 +2966,7 @@ private fun SessionRosterScreen(
                                 }
 
                                 if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("مقرر هذه الخطة غير متاح: أدلة التسميع غير مكتملة", "info")
-                                if (!isProgramSession && !editable && session.status == "closed") {
+                                if (!isProgramSession && historicalDuty) {
                                     val observations = observedDuties[student.id].orEmpty()
                                     if (observations.isEmpty()) {
                                         StateNotice("لا توجد لقطة تاريخية مؤكدة للمقرر؛ التسميعات أدناه هي السجل المحفوظ.", "info")
@@ -2974,13 +2975,13 @@ private fun SessionRosterScreen(
                                             val label = when (duty.activity) {
                                                 "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت"
                                             }
-                                            StateNotice("المقرر المرصود ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.first()} ← ${duty.lineKeys.last()}", "info")
+                                            StateNotice("المقرر المرصود ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.take(12).joinToString("، ")}${if (duty.lineKeys.size > 12) " … (+${duty.lineKeys.size - 12})" else ""}", "info")
                                         }
                                     }
                                 }
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
-                                    if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
+                                    if (!isProgramSession && editable && !historicalDuty && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
                                         SessionSmartPlanCard(snapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
                                             selected = SessionRecitationTarget(student, activity, snapshot)
                                         }

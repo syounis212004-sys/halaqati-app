@@ -26,6 +26,7 @@ timeout 300s kotlinc \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/RuntimeStabilityRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranMetadata.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranRangeEngine.kt" \
+  "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafEngine.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/RecitationParityRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanTagRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanHealthRules.kt" \

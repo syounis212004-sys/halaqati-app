@@ -1,10 +1,16 @@
 package com.mohammedsamir.halaqati.data
 
+import android.app.Application
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class SessionDutyObservationTest {
     private fun row(kind: String = "hifz", keys: List<String> = listOf("523:1", "523:2")) =
         JSONObject().put("student_id", "student").put("plan_id", "plan")
@@ -12,11 +18,11 @@ class SessionDutyObservationTest {
             .put("duty", JSONObject().put("kind", kind).put("pages", 0.13).put("line_keys", JSONArray(keys)))
 
     private fun response(vararg rows: JSONObject) = JSONObject().put("version", 1)
-        .put("session_id", "session").put("source", "observed_before_recitation")
+        .put("session_id", "session").put("session_date", "2026-12-07").put("source", "observed_before_recitation")
         .put("rows", JSONArray(rows.toList()))
 
     @Test fun exactObservedDutyRetainsSparseLinesAndFraction() {
-        val result = SessionDutyObservation.decode("session", response(row(keys = listOf("523:1", "525:2"))))
+        val result = SessionDutyObservation.decode("session", "2026-12-07", response(row(keys = listOf("523:1", "525:2"))))
         assertEquals(1, result.size)
         assertEquals(listOf("523:1", "525:2"), result.single().lineKeys)
         assertEquals(0.13, result.single().pages, 0.0)
@@ -24,8 +30,9 @@ class SessionDutyObservationTest {
     }
 
     @Test fun malformedOrForeignEvidenceIsNotDisplayed() {
-        assertTrue(SessionDutyObservation.decode("other", response(row())).isEmpty())
-        assertTrue(SessionDutyObservation.decode("session", response(row("review"), row(keys = listOf("523:1", "523:1")))).isEmpty())
-        assertTrue(SessionDutyObservation.decode("session", response()).isEmpty())
+        assertTrue(SessionDutyObservation.decode("session", "2026-12-06", response(row())).isEmpty())
+        assertTrue(SessionDutyObservation.decode("other", "2026-12-07", response(row())).isEmpty())
+        assertTrue(SessionDutyObservation.decode("session", "2026-12-07", response(row("review"), row(keys = listOf("523:1", "523:1")))).isEmpty())
+        assertTrue(SessionDutyObservation.decode("session", "2026-12-07", response()).isEmpty())
     }
 }

@@ -58,4 +58,18 @@ BEGIN
  RAISE NOTICE 'REGRESSION_PASS immutable first confirmed observed duty, closed legacy unknown, exact QCF, post-recitation capture skipped and scoped read';
 END $test$;
 RESET ROLE;
+UPDATE sessions SET session_date=current_date-1 WHERE id=fixture_uuid(700);
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid',fixture_uuid(10)::text,true);
+DO $$ BEGIN
+ IF jsonb_array_length(public.rc_stability_session_duties(fixture_uuid(700))->'rows')<>0 THEN RAISE EXCEPTION 'date-edited session relabelled historical observation'; END IF;
+END $$;
+RESET ROLE;
+UPDATE sessions SET session_date=current_date,halaqa_id=fixture_uuid(102) WHERE id=fixture_uuid(700);
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid',fixture_uuid(13)::text,true);
+DO $$ BEGIN
+ IF jsonb_array_length(public.rc_stability_session_duties(fixture_uuid(700))->'rows')<>0 THEN RAISE EXCEPTION 'scope-edited session leaked old observation'; END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;

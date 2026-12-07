@@ -16,8 +16,8 @@ data class SessionDutyObservation(
                 abs(pages - keys.size / 15.0) <= 0.01 && keys.distinct().size == keys.size &&
                 keys.all { lineKey.matches(it) && it.substringBefore(':').toInt() in 1..604 }
 
-        fun decode(sessionId: String, response: JSONObject): List<SessionDutyObservation> {
-            if (response.optInt("version") != 1 || response.optString("session_id") != sessionId ||
+        fun decode(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> {
+            if (response.optInt("version") != 1 || response.optString("session_id") != sessionId || response.optString("session_date") != sessionDate ||
                 response.optString("source") != "observed_before_recitation") return emptyList()
             val rows = response.optJSONArray("rows") ?: return emptyList()
             return (0 until rows.length()).mapNotNull { i ->

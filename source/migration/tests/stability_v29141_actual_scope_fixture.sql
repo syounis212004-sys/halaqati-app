@@ -1,7 +1,6 @@
 \set ON_ERROR_STOP on
 -- Disposable PostgreSQL; real scope helper source, minimal synthetic schema, no production data.
-CREATE ROLE anon;
-CREATE ROLE authenticated;
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; END $$;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('fixture.uid',true),'')::uuid $$;
 GRANT USAGE ON SCHEMA auth TO authenticated;

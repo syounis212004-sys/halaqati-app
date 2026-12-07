@@ -96,6 +96,38 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(setOf("student-1"),batch.snapshots.map { it.student.id }.toSet())
         assertNull("Partial display must never become full-result cache",repo.cachedPlanSnapshots(day))
     }
+    @Test fun backdatedStudentPhaseOverrideDoesNotHideOtherSharedPlanStudents() = withRepo { repo,cache,_,db ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        val shared = plan("shared", "student-1").put("scope_type", "halaqa").put("student_id", JSONObject.NULL)
+        seed(cache, db, JSONArray().put(shared))
+        cache.put(owner, "plans:phases", JSONArray().put(JSONObject().put("id", "phase-1")
+            .put("plan_id", "shared").put("phase_type", "hifz").put("start_date", "2026-12-01")
+            .put("end_date", "2026-12-31").put("status", "active").put("target_pages", 20)).toString())
+        cache.put(owner, "plans:phase-states", JSONArray().put(JSONObject().put("phase_id", "phase-1")
+            .put("student_id", "student-2").put("start_date_override", "2026-11-01")).toString())
+        val batch = repo.planSnapshotsForDisplay(day)
+        assertEquals(setOf("student-2"), batch.unavailableStudentIds)
+        assertEquals(setOf("student-1", "student-3", "student-4"), batch.snapshots.map { it.student.id }.toSet())
+        assertNull(repo.cachedPlanSnapshots(day))
+    }
+    @Test fun offlineBlockedRecitationPreviewDoesNotChangeDurableItem() = withRepo { repo,cache,queue,db ->
+        seed(cache, db, JSONArray())
+        cache.put(owner, "sessions", "[{\"id\":\"fixture-session\",\"session_date\":\"2026-12-06\",\"title\":\"Fixture Session\"}]")
+        val mark = com.mohammedsamir.halaqati.quran.MushafMarkJson.encode(emptyList(), null)
+        val payload = JSONObject().put("id", UUID.randomUUID().toString()).put("session_id", "fixture-session")
+            .put("student_id", "student-1").put("selection_data", JSONObject().put("mushaf_marks_v1", mark))
+        queue.add(owner, "POST", "/rest/v1/recitation_entries?on_conflict=id", payload.toString(), "fixture-recitation",
+            entityTable = "recitation_entries", entityId = payload.getString("id"))
+        val id = queue.all(owner).single().id
+        queue.markBlocked(id, owner, "[22023] invalid marks")
+        val before = queue.item(id, owner)
+        val preview = requireNotNull(repo.blockedRecitationPreview(id))
+        assertEquals("fixture-session", preview.sessionId)
+        assertEquals("student-1", preview.studentId)
+        assertEquals(mark.getString("revision"), preview.localRevision)
+        assertNull(preview.serverRevision)
+        assertEquals(before, queue.item(id, owner))
+    }
     @Test fun actualPlanCacheMutationDoesNotAdvanceSnapshotGeneration() = withRepo { repo,cache,_,db ->
         seed(cache,db,JSONArray().put(plan("plan-1","student-1")))
         val generation=field(repo,"planSnapshotGeneration").get(repo) as AtomicLong

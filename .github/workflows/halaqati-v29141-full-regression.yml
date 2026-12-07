@@ -1,7 +1,7 @@
 name: Halaqati 2.91.41 — Full regression and signed candidate (no publish)
 on:
   push:
-    branches: [fix/stability-v29141-candidate]
+    branches: [fix/stability-v29141-candidate, fix/stability-v29141-integration]
     paths:
       - '.github/workflows/halaqati-v29141-full-regression.yml'
       - 'source/**'
@@ -42,6 +42,7 @@ jobs:
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
           python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
           python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
           python3 source/scripts/fetch-cairo-font.py
           cat > source/app/google-services.json <<'JSON'
@@ -131,6 +132,7 @@ jobs:
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
           python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
           python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
           python3 source/scripts/fetch-cairo-font.py
           cat > source/app/google-services.json <<'JSON'
@@ -712,6 +714,7 @@ jobs:
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
           python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
           python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
           python3 source/scripts/fetch-cairo-font.py
           cat > source/app/google-services.json <<'JSON'
@@ -809,6 +812,7 @@ jobs:
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
           python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
           python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
           python3 source/scripts/fetch-cairo-font.py
           cat > source/app/google-services.json <<'JSON'
@@ -896,7 +900,7 @@ jobs:
 
   signed:
     needs: [report, room-delta, exact-installer, stability-sql, stability-kotlin]
-    if: github.ref == 'refs/heads/fix/stability-v29141-candidate'
+    if: github.ref == 'refs/heads/fix/stability-v29141-candidate' || github.ref == 'refs/heads/fix/stability-v29141-integration'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -932,6 +936,7 @@ jobs:
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
           python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
           python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
           python3 source/scripts/fetch-cairo-font.py
       - name: Restore existing signing identity and Firebase configuration
@@ -1089,6 +1094,20 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d track_candidate -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; END \$\$;"
           psql -X -v ON_ERROR_STOP=1 -d track_candidate -f source/migration/tests/stability_v29141_track_candidate.sql
           psql -X -v ON_ERROR_STOP=1 -d khatm_candidate -f source/migration/tests/stability_v29141_khatm_candidate.sql
+          createdb actual_scope
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -f source/migration/tests/stability_v29141_actual_scope_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -d actual_scope -f source/migration/tests/stability_v29141_session_duty_observations.sql
+          bash source/scripts/run-stability-postgrest.sh actual_scope
+      - name: Verify the one-file guarded migration is generated from tested sources
+        run: |
+          python3 source/scripts/build-stability-migration.py --output "$RUNNER_TEMP/v29141_stability_install_candidate.sql"
+          cmp "$RUNNER_TEMP/v29141_stability_install_candidate.sql" source/migration/proposals/v29141_stability_install_candidate.sql
+          sha256sum source/migration/proposals/v29141_stability_install_candidate.sql
+      - uses: actions/upload-artifact@v6
+        with:
+          name: halaqati-v29141-guarded-sql-candidate
+          path: source/migration/proposals/v29141_stability_install_candidate.sql
+          if-no-files-found: error
 
   stability-kotlin:
     runs-on: ubuntu-24.04

@@ -33,6 +33,22 @@ data class QuranSegment(
         }
 
     fun compactKey(): String = "${start.surah}:${start.ayah}-${end.surah}:${end.ayah}:${ayahDirection.name.lowercase()}"
+
+    companion object {
+        fun parseCompact(key: String): QuranSegment? {
+            val parts = Regex("^([1-9][0-9]{0,2}):([1-9][0-9]{0,2})-([1-9][0-9]{0,2}):([1-9][0-9]{0,2}):(ascending|descending)$")
+                .matchEntire(key)?.groupValues ?: return null
+            return runCatching {
+                val start = QuranLocation(parts[1].toInt(), parts[2].toInt())
+                val end = QuranLocation(parts[3].toInt(), parts[4].toInt())
+                val a = QuranMetadata.globalAyah(start.surah, start.ayah)
+                val b = QuranMetadata.globalAyah(end.surah, end.ayah)
+                val direction = if (parts[5] == "ascending") QuranAyahDirection.ASCENDING else QuranAyahDirection.DESCENDING
+                require(if (direction == QuranAyahDirection.ASCENDING) a <= b else start.surah == end.surah && a >= b)
+                QuranSegment(start, end, direction)
+            }.getOrNull()
+        }
+    }
 }
 
 sealed interface QuranSelection {
@@ -125,7 +141,20 @@ class PackedQcf4LineLayout(private val packed: ByteArray) : QuranLineLayout {
  * reports, certificates and analytics. It never normalizes input with min/max before
  * the track/activity policy has decided what the order means.
  */
-class QuranRangeEngine(private val layout: QuranLineLayout) {
+class QuranRangeEngine(
+    private val layout: QuranLineLayout,
+    private val markWordCounts: ByteArray? = null,
+) {
+    init { require(markWordCounts == null || markWordCounts.size == QuranMetadata.AYAH_COUNT) }
+
+    fun containsMarkedWord(id: String, page: Int, keys: Set<String>,
+        segments: List<QuranSegment> = emptyList()): Boolean {
+        val (surah, ayah, word) = MushafEngine.parseWordId(id) ?: return false
+        val global = runCatching { QuranMetadata.globalAyah(surah, ayah) }.getOrNull() ?: return false
+        val count = markWordCounts?.get(global - 1)?.toInt()?.and(0xff) ?: return false
+        return word in 1..count && containsMarkedAyah(surah, ayah, page, keys, segments)
+    }
+
     fun calculate(request: QuranRangeRequest): QuranRangeResult = when (val selection = request.selection) {
         is QuranSelection.Ayahs -> calculateAyahs(request, selection.start, selection.end)
         is QuranSelection.Pages -> calculatePages(request, selection.startPage, selection.endPage)

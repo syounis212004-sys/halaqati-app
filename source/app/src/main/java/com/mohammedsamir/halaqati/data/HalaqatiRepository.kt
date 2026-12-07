@@ -1670,10 +1670,14 @@ class HalaqatiRepository(
             check(!requireRemote) { "Remote refresh requires connectivity" }
             return stale
         }
+        if (cache.hasBlockingCoreWrites(owner, "plans")) {
+            check(!requireRemote) { "Local edits awaiting plan sync" }
+            return stale
+        }
         val read = runCatching { mobileDeltaRows("plans") { withAuthRetry { api.select("smart_plans", "select=*&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") } } }
             .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
         return publishDeltaRead(read) { arr ->
-            if (cache.putCoreProjection(owner, CACHE_PLANS, arr.toString(), requireRemote && coreDeltaRunning.get(), dataset = "plans")) invalidatePlanSnapshotMemory()
+            if (cache.putCoreProjection(owner, CACHE_PLANS, arr.toString(), true, dataset = "plans")) invalidatePlanSnapshotMemory()
             plansFromJson(arr.toString())
         }
     }
@@ -1962,14 +1966,16 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: return emptyList()
         val rawCached = cache.get(owner, CACHE_PLAN_PHASES, maxAge = null)
         val cached = rawCached?.let(::phasesFromJson).orEmpty()
-        val all = if (!forceRefresh && rawCached != null) {
+        val blocked = cache.hasBlockingCoreWrites(owner, "phases")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        val all = if (blocked || !forceRefresh && rawCached != null) {
             if (online()) scheduleSync()
             cached
         } else if (!online()) cached else {
             runCatching {
                 val read = mobileDeltaRows("phases") { withAuthRetry { api.select("smart_plan_phases", "select=*&order=plan_id.asc,phase_order.asc&limit=$PLAN_ROWS_CEILING") } }
                 publishDeltaRead(read) { arr ->
-                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASES, arr.toString(), requireRemote && coreDeltaRunning.get(), dataset = "phases")) invalidatePlanSnapshotMemory()
+                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASES, arr.toString(), true, dataset = "phases")) invalidatePlanSnapshotMemory()
                     phasesFromJson(arr.toString())
                 }
             }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
@@ -1982,14 +1988,16 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: return emptyList()
         val rawCached = cache.get(owner, CACHE_PLAN_PHASE_STATES, maxAge = null)
         val cached = rawCached?.let(::phaseStatesFromJson).orEmpty()
-        val all = if (!forceRefresh && rawCached != null) {
+        val blocked = cache.hasBlockingCoreWrites(owner, "states")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        val all = if (blocked || !forceRefresh && rawCached != null) {
             if (online()) scheduleSync()
             cached
         } else if (!online()) cached else {
             runCatching {
                 val read = mobileDeltaRows("states") { withAuthRetry { api.select("smart_plan_phase_states", "select=*&order=updated_at.desc&limit=5000") } }
                 publishDeltaRead(read) { arr ->
-                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASE_STATES, arr.toString(), requireRemote && coreDeltaRunning.get(), dataset = "states")) invalidatePlanSnapshotMemory()
+                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASE_STATES, arr.toString(), true, dataset = "states")) invalidatePlanSnapshotMemory()
                     phaseStatesFromJson(arr.toString())
                 }
             }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
@@ -2647,12 +2655,27 @@ class HalaqatiRepository(
     private data class LocalPlanInputs(
         val students: List<Student>, val plans: List<PlanRow>, val phases: List<SmartPlanPhaseRow>,
         val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
-        val uncoveredPlanIds: Set<String> = emptySet(),
+        val uncoveredStudentPlans: Set<Pair<String, String>> = emptySet(),
     )
 
     private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return false
         return bounds.size == 2 && bounds[0] <= from && bounds[1] >= to
+    }
+
+    // Phase dates (including student overrides) can precede the parent plan's window.
+    private fun planEvidenceStart(today: LocalDate, plans: List<SmartPlanEngine.Plan>,
+        phases: List<SmartPlanPhaseRow>, states: List<SmartPlanPhaseStateRow>): String {
+        val planTypes = plans.associate { it.id to it.planType }
+        val relevant = phases.filter { phase -> phase.status != "archived" && planTypes[phase.planId]?.let {
+            (it == "tathbit") == (phase.phaseType == "tathbit")
+        } == true }
+        val phaseIds = relevant.map { it.id }.toSet()
+        val dates = plans.map { it.startDate } + relevant.mapNotNull { runCatching { LocalDate.parse(it.startDate) }.getOrNull() } +
+            states.filter { it.phaseId in phaseIds }.mapNotNull { state ->
+                state.startDateOverride?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            }
+        return (dates.minOrNull()?.let { minOf(today, it.minusMonths(6)) } ?: today).toString()
     }
 
     private fun localPlanInputs(owner: String, today: LocalDate): LocalPlanInputs? {
@@ -2663,9 +2686,6 @@ class HalaqatiRepository(
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
         if (bounds.size != 2 || bounds[0] > today.toString() || bounds[1] < today.toString()) return null
-        val uncovered = enginePlans.filter {
-            !evidenceCovers(owner, minOf(today, it.startDate.minusMonths(6)).toString(), today.toString())
-        }.map { it.id }.toSet()
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
         val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
         val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -2677,6 +2697,20 @@ class HalaqatiRepository(
         val ineligible = com.mohammedsamir.halaqati.plans.SmartPlanEligibility.ineligibleHalaqaIds(
             (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }.map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } }
         )
+        val eligiblePlans = enginePlans.filter { it.halaqaId !in ineligible }
+        val phasesByPlan = phases.groupBy { it.planId }
+        val statesByStudent = states.groupBy { it.studentId }
+        val uncovered = buildSet {
+            students.filter { it.halaqaId !in ineligible }.forEach { student ->
+                val engineStudent = SmartPlanEngine.Student(student.id, student.halaqaId.orEmpty(), student.categoryId, student.track)
+                SmartPlanEngine.effectivePlans(eligiblePlans, engineStudent, today).forEach { plan ->
+                    val planPhases = phasesByPlan[plan.id].orEmpty()
+                    val planStates = statesByStudent[student.id].orEmpty()
+                    if (bounds[0] > planEvidenceStart(today, listOf(plan), planPhases, planStates))
+                        add(student.id to plan.id)
+                }
+            }
+        }
         if (currentUserId() != owner) return null
         return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered)
     }
@@ -2737,10 +2771,10 @@ class HalaqatiRepository(
     /** No network and no rollover RPC. A null result means the local evidence is incomplete. */
     fun cachedPlanSnapshots(today: LocalDate = LocalDate.now()): List<PlanSnapshot>? = synchronized(localPlanCalculationLock) {
         val owner = currentUserId() ?: return@synchronized null
-        if (planMemoryValid(today)) return@synchronized planSnapshotMemory
+        if (planMemoryValid(today)) return@synchronized planSnapshotMemory.map { it.copy(evidenceState = PlanEvidenceState.StaleComplete) }
         val generation = planSnapshotGeneration.get()
         val inputs = localPlanInputs(owner, today) ?: return@synchronized null
-        if (inputs.uncoveredPlanIds.isNotEmpty()) return@synchronized null
+        if (inputs.uncoveredStudentPlans.isNotEmpty()) return@synchronized null
         if (planSnapshotGeneration.get() != generation) return@synchronized null
         planSnapshotsImpl(today, false, false, inputs, generation)
             .takeIf { currentUserId() == owner && planSnapshotGeneration.get() == generation }
@@ -2750,20 +2784,16 @@ class HalaqatiRepository(
     fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
         if (online()) {
             try { return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet()) }
-            catch (_: PreservedDeltaCacheException) { /* only certified local fallback, never a false remote success */ }
+            catch (e: Exception) {
+                // Only certified local display fallback; other failures and cancellations propagate.
+                if (e !is PreservedDeltaCacheException && e !is IncompletePlanEvidenceException) throw e
+            }
         }
         return synchronized(localPlanCalculationLock) {
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
             val generation = planSnapshotGeneration.get()
             val inputs = localPlanInputs(owner, today) ?: throw IncompletePlanEvidenceException()
-            val effectivePlans = inputs.plans.filter { it.halaqaId !in inputs.ineligible }.mapNotNull { it.toEnginePlan() }
-            val missing = inputs.students.filter { student ->
-                student.halaqaId !in inputs.ineligible && SmartPlanEngine.effectivePlans(
-                    effectivePlans,
-                    SmartPlanEngine.Student(student.id, student.halaqaId.orEmpty(), student.categoryId, student.track),
-                    today,
-                ).any { it.id in inputs.uncoveredPlanIds }
-            }.map { it.id }.toSet()
+            val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
             // Evaluate selection before filtering: an uncovered individual override must not
             // accidentally fall back to its lower-priority category/group plan.
             val result = planSnapshotsImpl(today, false, false, inputs, generation)
@@ -2779,6 +2809,8 @@ class HalaqatiRepository(
             if (online()) { scheduleSync(); scheduleMobileCoreRefresh() }
             return it
         }
+        if (!online() || listOf("plans", "phases", "states", "events").any { cache.hasBlockingCoreWrites(owner, it) })
+            return cachedPlanSnapshots(today) ?: throw IncompletePlanEvidenceException()
         val requestedAt = System.nanoTime()
         return planSnapshotLoadGate.load(owner, today, forceRefresh, { planMemoryValid(today) && currentUserId() == owner }) { refresh ->
             PerfLog.record("plans: shared-load wait", (System.nanoTime() - requestedAt) / 1_000_000L)
@@ -2800,14 +2832,15 @@ class HalaqatiRepository(
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
         if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
-        if (!forceRefresh && !refreshEvidence && local?.uncoveredPlanIds.orEmpty().isEmpty() && planMemoryValid(today)) {
+        if (!forceRefresh && !refreshEvidence && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
             if (local == null && online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
+                .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
         }
         val rolled = local == null && rollTathbitMonthsOncePerDay(today)
         val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh)).filter { it.halaqaId !in ineligible }
         val planRows = PerfLog.time("plans: base rows") {
-            local?.plans ?: plans(forceRefresh = refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled)
+            local?.plans ?: if (refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled) refreshPlans(requireRemote = true) else plans()
         }.filter { it.halaqaId !in ineligible }
             .map { row ->
                 // Older servers copied the previous month's range at a Quran boundary. Normalize the
@@ -2824,9 +2857,13 @@ class HalaqatiRepository(
                         settings = settings.copy(memorizationLineKeys = emptyList())) else row
                 } else row
             }
+        if (local == null && owner != null && listOf(CACHE_STUDENTS, CACHE_PLANS).any { cache.savedAt(owner, it) == null })
+            throw IncompletePlanEvidenceException()
         if (students.isEmpty() || planRows.isEmpty()) return emptyList()
-        val phaseRows = PerfLog.time("plans: phases") { local?.phases ?: planPhases(forceRefresh = forceRefresh || refreshEvidence) }
-        val phaseStates = PerfLog.time("plans: states") { local?.states ?: planPhaseStates(forceRefresh = forceRefresh || refreshEvidence) }
+        val phaseRows = PerfLog.time("plans: phases") { local?.phases ?: planPhases(forceRefresh = forceRefresh || refreshEvidence, requireRemote = forceRefresh || refreshEvidence) }
+        val phaseStates = PerfLog.time("plans: states") { local?.states ?: planPhaseStates(forceRefresh = forceRefresh || refreshEvidence, requireRemote = forceRefresh || refreshEvidence) }
+        if (local == null && owner != null && listOf(CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES).any { cache.savedAt(owner, it) == null })
+            throw IncompletePlanEvidenceException()
         val phasesByPlan = phaseRows.groupBy { it.planId }
         val phaseStatesByStudent = phaseStates.groupBy { it.studentId }
 
@@ -2835,7 +2872,7 @@ class HalaqatiRepository(
 
         // RC11 needs the previous Sard anchor even when it belongs to the prior monthly plan.
         // Pull a bounded six-month history, then strictly scope progress to the active plan/phase below.
-        val start = minOf(today, enginePlansById.values.minOf { it.startDate }.minusMonths(6)).toString()
+        val start = planEvidenceStart(today, enginePlansById.values.toList(), phaseRows, phaseStates)
         val end = today.toString()
         val recitations = PerfLog.time("plans: recitation evidence") {
             planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted, cachedOnlyRows = local?.recitations, requireCompleteEvidence = true)
@@ -2843,10 +2880,13 @@ class HalaqatiRepository(
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
         val recitationsByStudent = recitations.groupBy { it.studentId }
-        val events = PerfLog.time("plans: events") { planEvents(forceRefresh && !eventsFresh, local?.events) }
+        val events = PerfLog.time("plans: events") { planEvents(forceRefresh && !eventsFresh || refreshEvidence, local?.events, requireRemote = local == null && (forceRefresh && !eventsFresh || refreshEvidence)) }
+        if (local == null && owner != null && cache.savedAt(owner, CACHE_PLAN_EVENTS) == null)
+            throw IncompletePlanEvidenceException()
         val rowsById = planRows.associateBy { it.id }
         val generationAtCompute = planSnapshotGeneration.get()
         val previousMemo = planMemo
+        val evidenceState = if (local == null && online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete
         val nextMemo = linkedMapOf<Pair<String, String>, PlanMemoValue>()
         val diskMemoKeys = linkedSetOf<String>()
         val diskMemoWrites = linkedMapOf<String, String>()
@@ -2862,7 +2902,7 @@ class HalaqatiRepository(
                 val studentRecitations = recitationsByStudent[student.id].orEmpty().filter { it.date <= today }
                 SmartPlanEngine.effectivePlans(enginePlansById.values.toList(), engineStudent, today)
                     .forEach planLoop@ { enginePlan ->
-                        if (enginePlan.id in local?.uncoveredPlanIds.orEmpty()) return@planLoop
+                        if ((student.id to enginePlan.id) in local?.uncoveredStudentPlans.orEmpty()) return@planLoop
                         val row = rowsById[enginePlan.id] ?: return@planLoop
                         val candidatePhaseRows = phasesByPlan[enginePlan.id].orEmpty().filter { ph ->
                             // RC15.1: a tathbit plan never runs hifz/sard phases (legacy rows from a track switch).
@@ -2880,8 +2920,9 @@ class HalaqatiRepository(
                         diskMemoKeys.add(diskKey)
                         val existing = previousMemo[memoId]
                         if (existing != null && existing.key == memoKey) {
-                            add(existing.snapshot)
-                            nextMemo[memoId] = existing
+                            val qualified = existing.snapshot.copy(evidenceState = evidenceState)
+                            add(qualified)
+                            nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
                         }
                         val inputHash = owner?.let { account -> runCatching {
@@ -2891,8 +2932,9 @@ class HalaqatiRepository(
                             PlanSnapshotCodec.read(cache.get(owner, diskKey), inputHash, today, student, enginePlan.id, candidatePhaseRows, studentPhaseStates)
                         }.getOrNull() else null
                         if (disk != null) {
-                            add(disk)
-                            nextMemo[memoId] = PlanMemoValue(memoKey, disk)
+                            val qualified = disk.copy(evidenceState = evidenceState)
+                            add(qualified)
+                            nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
                         }
                         val enginePhaseStates = studentPhaseStates.map { state ->
@@ -3045,7 +3087,7 @@ class HalaqatiRepository(
                                 phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         )
-                        val qualified = snapshot.copy(evidenceState = if (local == null && online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete)
+                        val qualified = snapshot.copy(evidenceState = evidenceState)
                         add(qualified)
                         nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                         if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
@@ -3059,7 +3101,7 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (local?.uncoveredPlanIds.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+        if (local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
             (local == null || generationAtCompute == planGenerationAtStart)) {
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
@@ -3343,7 +3385,9 @@ class HalaqatiRepository(
         val owner = currentUserId()
         val cached = cachedOnlyRows ?: owner?.let(::cachedPlanEvents)
         var arr = cached ?: JSONArray()
-        if (cachedOnlyRows == null && (forceRefresh || cached == null) && online()) {
+        val blocked = owner != null && cache.hasBlockingCoreWrites(owner, "events")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        if (!blocked && cachedOnlyRows == null && (forceRefresh || cached == null) && online()) {
             runCatching {
                 mobileDeltaRows("events") { withAuthRetry {
                     api.select(
@@ -3354,7 +3398,7 @@ class HalaqatiRepository(
             }.onSuccess { read ->
                 publishDeltaRead(read) { remote ->
                     arr = remote
-                    if (cache.putCoreProjection(read.owner, CACHE_PLAN_EVENTS, remote.toString(), requireRemote && coreDeltaRunning.get(), dataset = "events")) invalidatePlanSnapshotMemory()
+                    if (cache.putCoreProjection(read.owner, CACHE_PLAN_EVENTS, remote.toString(), true, dataset = "events")) invalidatePlanSnapshotMemory()
                 }
             }.onFailure { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it }
         }
@@ -8574,7 +8618,7 @@ class HalaqatiRepository(
             requireVisibleOwner(owner)
             val result = rpcObject(withAuthRetry { api.rpc("rc_stability_session_duties", JSONObject().put("p_session_id", session.id)) })
             requireVisibleOwner(owner)
-            SessionDutyObservation.decode(session.id, result)
+            SessionDutyObservation.decode(session.id, session.date, result)
         }
     }
 
@@ -8610,12 +8654,62 @@ class HalaqatiRepository(
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
 
+    internal data class BlockedRecitationPreview(
+        val sessionId: String, val studentId: String, val sessionLabel: String?, val studentName: String?,
+        val localRevision: String?, val baseRevision: String?, val serverRevision: String?, val reason: String,
+    )
+
+    /** Read-only review for the exact account and durable item; never rebase or discard it. */
+    internal fun blockedRecitationPreview(id: Long): BlockedRecitationPreview? {
+        val owner = currentUserId() ?: return null
+        val item = queue.item(id, owner) ?: return null
+        if (item.state != OutboxState.BLOCKED || item.entityTable != "recitation_entries" ||
+            !MushafRetryRules.requiresIndividualReview(item.body, item.lastError)) return null
+        val payload = runCatching { JSONObject(item.body.orEmpty()) }.getOrNull() ?: return null
+        val rid = payload.optString("id").ifBlank { item.entityId.orEmpty() }
+        val sessionId = payload.optString("session_id")
+        val studentId = payload.optString("student_id")
+        val session = cachedSessions(owner, includeArchived = true)?.firstOrNull { it.id == sessionId }
+        val studentName = offlineDb.students().all(owner).firstOrNull { it.id == studentId }?.fullName
+        val localSelection = payload.optJSONObject("selection_data")
+        val local = localSelection?.optJSONObject("mushaf_marks_v1") ?: localSelection?.optJSONObject("tilawah_assessment")
+        val server = if (online() && runCatching { UUID.fromString(rid) }.isSuccess && verifyOperationalSync(owner)) {
+            try {
+                api.withExpectedAccount(owner) {
+                    withAuthRetry { api.select("recitation_entries", "select=id,student_id,session_id,activity_type,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+        } else null
+        if (currentUserId() != owner || queue.item(id, owner) != item) return null
+        val sameScope = server?.optString("student_id") == studentId && server?.optString("session_id") == sessionId
+        val remoteSelection = server?.takeIf { sameScope }?.optJSONObject("selection_data")
+        val remote = remoteSelection?.optJSONObject("mushaf_marks_v1") ?: remoteSelection?.optJSONObject("tilawah_assessment")
+        fun rev(value: JSONObject?, key: String) = value?.optString(key)?.takeIf { it.isNotBlank() && it != "null" }
+        val reason = when {
+            !sameScope -> "تعذر التحقق من نفس السجل في الخادم؛ لا يمكن استبداله أو إعادة إنشائه بأمان."
+            MushafRetryRules.hasMarks(item.body) -> MushafRetryRules.refusal(payload, server, item.method)
+                ?: "تطابق أساس المراجعة؛ إعادة المحاولة اليدوية سترسل نفس البيانات دون تغيير. إذا رفض الخادم المحتوى فستبقى محفوظة."
+            else -> "يحتاج التقييم إلى مراجعة يدوية؛ لن يُعاد رفعه تلقائيًا."
+        }
+        val errorReason = when {
+            item.lastError.orEmpty().contains("22023") -> "رفض الخادم محتوى التسميع (22023). "
+            item.lastError.orEmpty().contains("PT409") -> "تعارض نسخة التسميع (PT409). "
+            else -> ""
+        }
+        return BlockedRecitationPreview(sessionId, studentId, session?.let { "${it.date} · ${it.title.ifBlank { it.type }}" },
+            studentName, rev(local, "revision"), rev(local, "base_revision"), rev(remote, "revision"), errorReason + reason)
+    }
+
     /** Marked recitations must retry the identical revision, never synthesize a new base. */
     fun retryBlockedQueueItem(id: Long): String? {
         val owner = currentUserId() ?: return "الجلسة غير صالحة"
         return synchronized(pushLock) {
             val item = queue.item(id, owner) ?: return@synchronized "العملية لم تعد موجودة"
-            if (item.entityTable == "recitation_entries" && MushafRetryRules.hasMarks(item.body)) {
+            if (item.state != OutboxState.BLOCKED) return@synchronized "لم تعد العملية متوقفة؛ راجع حالتها الحالية"
+            if (item.entityTable == "recitation_entries" && MushafRetryRules.requiresIndividualReview(item.body, item.lastError)) {
+                if (!MushafRetryRules.hasMarks(item.body))
+                    return@synchronized "تحتاج نسخة التسميع أو التقييم إلى مراجعة يدوية؛ بقيت العملية الأصلية محفوظة"
                 if (!verifyOperationalSync(owner)) return@synchronized "تعذر التحقق من الحساب والاتصال؛ بقي التسميع محفوظًا"
                 val payload = runCatching { JSONObject(item.body.orEmpty()) }.getOrNull()
                     ?: return@synchronized "بيانات التسميع غير قابلة للقراءة؛ بقيت محفوظة"
@@ -8623,13 +8717,13 @@ class HalaqatiRepository(
                 if (!runCatching { UUID.fromString(rid) }.isSuccess) return@synchronized "معرّف التسميع غير صالح؛ بقي محفوظًا"
                 val server = try {
                     api.withExpectedAccount(owner) {
-                        withAuthRetry { api.select("recitation_entries", "select=id,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
+                        withAuthRetry { api.select("recitation_entries", "select=id,student_id,session_id,activity_type,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { return@synchronized "تعذر قراءة نسخة الخادم؛ بقي التسميع محفوظًا" }
                 val refusal = MushafRetryRules.refusal(payload, server, item.method)
                 if (refusal != null) return@synchronized refusal
-                if (queue.item(id, owner)?.body != item.body) return@synchronized "تغيرت العملية المحلية؛ راجعها مجددًا"
+                if (queue.item(id, owner) != item) return@synchronized "تغيرت العملية المحلية؛ راجعها مجددًا"
             }
             withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() }
             null
@@ -8640,7 +8734,7 @@ class HalaqatiRepository(
     fun retryAllBlockedQueueItems() {
         val owner = currentUserId() ?: return
         withOperationalQueue(owner) {
-            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict && !(it.entityTable == "recitation_entries" && MushafRetryRules.hasMarks(it.body)) }.forEach { queue.retryBlocked(it.id, owner) }
+            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict && !(it.entityTable == "recitation_entries" && MushafRetryRules.requiresIndividualReview(it.body, it.lastError)) }.forEach { queue.retryBlocked(it.id, owner) }
         }
         signalLocalMutation()
         scheduleSync()
@@ -9001,7 +9095,7 @@ class HalaqatiRepository(
                 // before classifying or retiring any queued item; preserve it on uncertainty.
                 if (kind == SyncErrorRules.Kind.PERMISSION && !verifyOperationalSync(owner)) return pushed
                 if (sqlState == "PT409" && item.entityTable == "recitation_entries") {
-                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.") }
+                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "[PT409] تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.") }
                     signalLocalMutation()
                     continue
                 }
@@ -9267,12 +9361,14 @@ class HalaqatiRepository(
             val rolled = planDefinitionsAllowed && rollTathbitMonthsOncePerDay(today, requireRemote = head != null)
             val plans = if ((rolled || needs("plans")) && allowed("plans")) refreshPlans(requireRemote = true)
                 else cachedPlans(owner).orEmpty()
-            if ((rolled || needs("phases")) && allowed("phases")) planPhases(forceRefresh = true, requireRemote = true)
-            if ((rolled || needs("states")) && allowed("states")) planPhaseStates(forceRefresh = true, requireRemote = true)
+            val phases = if ((rolled || needs("phases")) && allowed("phases")) planPhases(forceRefresh = true, requireRemote = true)
+                else cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson).orEmpty()
+            val states = if ((rolled || needs("states")) && allowed("states")) planPhaseStates(forceRefresh = true, requireRemote = true)
+                else cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson).orEmpty()
             if ((rolled || needs("events")) && allowed("events")) planEvents(forceRefresh = true, requireRemote = true)
             val enginePlans = plans.mapNotNull { it.toEnginePlan() }
             if (enginePlans.isNotEmpty()) {
-                val from = minOf(today, enginePlans.minOf { it.startDate }.minusMonths(6)).toString()
+                val from = planEvidenceStart(today, enginePlans, phases, states)
                 val to = today.toString()
                 if (rolled || needs("plan_recitations") || needs("plans") || !evidenceCovers(owner, from, to)) {
                     // Raw and projected evidence are published atomically inside the delta lock;
