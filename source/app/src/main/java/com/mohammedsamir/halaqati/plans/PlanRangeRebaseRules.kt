@@ -54,7 +54,7 @@ object PlanRangeRebaseRules {
     fun expectedStart(recitations: List<SmartPlanEngine.Recitation>, planStart: LocalDate, route: String): QuranLocation? {
         val ends = hifzEnds(recitations)
         latest(ends.filter { it.date < planStart })?.let { prev ->
-            return SmartPlanActivityRules.nextLocation(QuranLocation(prev.endSurah!!, prev.endAyah!!), route)
+            return SmartPlanActivityRules.nextFiniteActivityLocation(QuranLocation(prev.endSurah!!, prev.endAyah!!), "hifz", route)
         }
         val first = ends.filter { it.date >= planStart }
             .minWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })

@@ -22,8 +22,7 @@ import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
-/** Baseline observations, intentionally assert existing defects. Remove/convert to desired
- * assertions after P1 authorization. Real Room and repository; synthetic session only.
+/** Regression assertions for the bounded Android candidate. Real Room and repository; synthetic session only.
  * Unsafe is confined to this JVM test to bypass AndroidKeyStore, which is not the subject.
  * No production API access, WorkManager or production identifiers. */
 @RunWith(RobolectricTestRunner::class)
@@ -85,9 +84,9 @@ class StabilityP0RepositoryEvidenceTest {
         assertNotNull("Positive control: initial certified local inputs",call(repo,"localPlanInputs",owner,day))
         call(repo,"upsertPlanCache",owner,"plan-4",plan("plan-4","student-4","2027-01-06").put("start_date","2026-12-06"))
         assertEquals(4,JSONArray(cache.get(owner,"plans")).length())
-        assertNull("Baseline: all local inputs rejected, not just new plan",call(repo,"localPlanInputs",owner,day))
+        assertNotNull("Future plan end must not require evidence from the future",call(repo,"localPlanInputs",owner,day))
         assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
-        println("OBSERVED_RUNTIME_RED BUG-02/08/12 actual repository rejects all local inputs after one future plan")
+        println("REGRESSION_PASS BUG-02/12 future plan preserves local evidence inputs")
     }
     @Test fun actualPlanCacheMutationDoesNotAdvanceSnapshotGeneration() = withRepo { repo,cache,_,db ->
         seed(cache,db,JSONArray().put(plan("plan-1","student-1")))
@@ -95,10 +94,10 @@ class StabilityP0RepositoryEvidenceTest {
         val before=generation.get()
         call(repo,"upsertPlanCache",owner,"plan-1",JSONObject().put("target_pages",30))
         assertEquals(30,JSONArray(cache.get(owner,"plans")).getJSONObject(0).getInt("target_pages"))
-        assertEquals("Baseline mutation omitted generation invalidation",before,generation.get())
+        assertTrue("Plan mutation advances snapshot generation",generation.get()>before)
         call(repo,"invalidatePlanSnapshotMemory")
         assertTrue(generation.get()>before)
-        println("OBSERVED_RUNTIME_RED BUG-13 actual mutation fails to increment generation; concurrent publication still untested")
+        println("REGRESSION_PASS BUG-13 mutation advances generation; concurrent publication still untested")
     }
     @Test fun actualOfflineBundleQueuesAllButCachesOnlyParent() = withRepo { repo,cache,queue,db ->
         seed(cache,db,JSONArray())
@@ -111,9 +110,9 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(1,body.getJSONArray("p_phases").length())
         assertEquals(1,body.getJSONArray("p_states").length())
         assertEquals(1,JSONArray(cache.get(owner,"plans")).length())
-        assertEquals(0,JSONArray(cache.get(owner,"plans:phases")).length())
-        assertEquals(0,JSONArray(cache.get(owner,"plans:phase-states")).length())
-        println("OBSERVED_RUNTIME_RED BUG-14 actual offline plan bundle caches no phases or states")
+        assertEquals(1,JSONArray(cache.get(owner,"plans:phases")).length())
+        assertEquals(1,JSONArray(cache.get(owner,"plans:phase-states")).length())
+        println("REGRESSION_PASS BUG-14 offline bundle caches phases and states with outbox")
     }
     @Suppress("UNCHECKED_CAST")
     @Test fun actualActivitySnapshotIgnoresManualStartAndUsesFutureAnchor() = withRepo { repo,_,_,_ ->
@@ -130,8 +129,8 @@ class StabilityP0RepositoryEvidenceTest {
         assertTrue("Plan engine has a real manual-start duty",progress.assignment.lineKeys.isNotEmpty())
         fun activity(records: List<SmartPlanEngine.Recitation>): PlanActivitySnapshot =
             (call(repo,"activitySnapshotsForPlan",row,engine,student,records,progress,day,null,null,null) as List<PlanActivitySnapshot>).single{it.key=="hifz"}
-        assertNull("Baseline session activity ignores manual-start plan",activity(emptyList()).assignment)
-        println("OBSERVED_RUNTIME_RED BUG-04 actual activity snapshot missing duty with manual start")
+        assertEquals(progress.assignment.lineKeys,activity(emptyList()).assignment?.lineKeys)
+        println("REGRESSION_PASS BUG-04 first duty matches plan")
         val past=SmartPlanEngine.Recitation("past",student.id,"new_hifz",day.minusDays(1),endSurah=57,endAyah=9,pagesCount=1.0,evaluation="excellent")
         val future=SmartPlanEngine.Recitation("future",student.id,"new_hifz",day.plusDays(1),endSurah=57,endAyah=15,pagesCount=1.0,evaluation="excellent")
         val before=activity(listOf(past))
@@ -139,7 +138,7 @@ class StabilityP0RepositoryEvidenceTest {
         assertNotNull(before.assignment)
         assertNotNull(after.assignment)
         assertEquals("past",after.lastRecitation?.id)
-        assertNotEquals(before.assignment?.lineKeys,after.assignment?.lineKeys)
-        println("OBSERVED_RUNTIME_RED BUG-11 actual session duty shifts with a future recitation while displayed last anchor stays past")
+        assertEquals(before.assignment?.lineKeys,after.assignment?.lineKeys)
+        println("REGRESSION_PASS BUG-11 future recitation does not shift session duty")
     }
 }

@@ -288,8 +288,7 @@ class HalaqatiRepository(
         try {
         reportSummaryMemo.clear()
         // RC18 privacy: never keep role-specific in-memory plan snapshots across an account switch.
-        planSnapshotMemoryDate = null
-        planSnapshotMemory = emptyList()
+        invalidatePlanSnapshotMemory()
         planEvidenceRefreshedOwner = null
         planSnapshotMemoryOwner = null
         planMemo = emptyMap()
@@ -2370,7 +2369,7 @@ class HalaqatiRepository(
                 QuranLocation(surah, ayah)
             } ?: return null
             (if (activity == "tathbit") SmartPlanActivityRules.nextTathbitLocation(anchor, route, row.settings.tathbitContinuousCycle)
-                else SmartPlanActivityRules.nextLocation(anchor, route)) ?: return null
+                else SmartPlanActivityRules.nextFiniteActivityLocation(anchor, activity, route)) ?: return null
         }
         val reverse = route == "reverse_surahs_forward_ayahs"
         // Both Hifz and Sard in the general-hifz reverse route are defined as Nas -> Baqarah.
@@ -2455,7 +2454,7 @@ class HalaqatiRepository(
         phaseProgress: SmartPlanPhaseEngine.Progress? = null,
     ): List<PlanActivitySnapshot> {
         val enabled = SmartPlanActivityRules.enabledActivities(row.type, row.settings.enabledActivities)
-        val passingRecitations = recitations.filter { SmartPlanEngine.isPassing(it, plan) && (row.type != "tathbit" || it.date <= today) }
+        val passingRecitations = recitations.filter { it.date <= today && SmartPlanEngine.isPassing(it, plan) }
         val schedule = SmartPlanEngine.planDates(plan)
         val nextDate = schedule.firstOrNull { it > today }
         val activeToday = today in schedule || primaryProgress.assignment.isCatchUp || primaryProgress.assignment.blockedByRetry
@@ -2497,6 +2496,13 @@ class HalaqatiRepository(
                 if (row.rangeStartSurah != null && row.rangeStartAyah != null) QuranLocation(row.rangeStartSurah, row.rangeStartAyah)
                 else row.rangeStartPage?.let(QuranMetadata::pageStart)
             } else null
+            // For a student's first hifz, the plan's explicit range is authoritative.
+            // Never reset a learner with an accepted activity anchor; retry remains higher priority.
+            val hifzStart = if (activity == "hifz" && assignmentLast == null) {
+                if (row.rangeStartSurah != null && row.rangeStartAyah != null) QuranLocation(row.rangeStartSurah, row.rangeStartAyah)
+                else row.rangeStartPage?.let(QuranMetadata::pageStart)
+            } else null
+            val activityStart = explicitPhaseStart ?: tathbitStart ?: hifzStart
             val target = when {
                 activity == "sard" && activePhase?.phaseType == "sard" -> phaseProgress?.targetPages ?: 0.0
                 activity == "sard" -> row.settings.sardTargetPages.takeIf { it > 0.0 } ?: 0.0
@@ -2532,7 +2538,8 @@ class HalaqatiRepository(
             val daily = if (activity == "hifz" && dailyComputed <= 0.001 && plannedDaily > 0.001) plannedDaily else dailyComputed
             val assignment = when {
                 !activeToday -> null
-                activity == "hifz" && primaryProgress.assignment.kind != "hifz" -> primaryProgress.assignment
+                activity == "hifz" && (primaryProgress.assignment.kind != "hifz" || primaryProgress.assignment.blockedByRetry) -> primaryProgress.assignment
+                activity == "hifz" && assignmentLast == null && hifzStart != null && primaryProgress.assignment.kind == "hifz" && primaryProgress.assignment.lineKeys.isNotEmpty() -> primaryProgress.assignment
                 activity == "sard" && phaseProgress?.goalComplete == true && !continueSurplus -> null
                 activity == "sard" && assignmentLast == null && explicitPhaseStart == null -> null
                 daily <= 0.001 -> null
@@ -2542,7 +2549,7 @@ class HalaqatiRepository(
                     recitations = assignmentAnchorRecitations,
                     activity = activity,
                     requestedPages = daily,
-                    startOverride = explicitPhaseStart ?: tathbitStart,
+                    startOverride = activityStart,
                 )
             }
             // RC27.9: students may recite on days the plan does not schedule: offer the usual daily amount from
@@ -2559,7 +2566,7 @@ class HalaqatiRepository(
                             recitations = assignmentAnchorRecitations,
                             activity = activity,
                             requestedPages = pages,
-                            startOverride = explicitPhaseStart ?: tathbitStart,
+                            startOverride = activityStart,
                         )
                     }.getOrNull()
                 }
@@ -2650,8 +2657,8 @@ class HalaqatiRepository(
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         if (enginePlans.isNotEmpty()) {
-            val from = enginePlans.minOf { it.startDate }.minusMonths(6).toString()
-            val to = maxOf(today, enginePlans.maxOf { it.endDate }).toString()
+            val from = minOf(today, enginePlans.minOf { it.startDate }.minusMonths(6)).toString()
+            val to = today.toString()
             if (!evidenceCovers(owner, from, to)) return null
         }
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
@@ -2659,7 +2666,7 @@ class HalaqatiRepository(
         val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
             ?: enginePlans.takeIf { it.isNotEmpty() }?.let { plans ->
                 cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
-                    plans.minOf { it.startDate }.minusMonths(6).toString(), maxOf(today, plans.maxOf { it.endDate }).toString())
+                    minOf(today, plans.minOf { it.startDate }.minusMonths(6)).toString(), today.toString())
             } ?: return null
         val events = cachedPlanEvents(owner) ?: return null
         val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
@@ -2798,8 +2805,8 @@ class HalaqatiRepository(
 
         // RC11 needs the previous Sard anchor even when it belongs to the prior monthly plan.
         // Pull a bounded six-month history, then strictly scope progress to the active plan/phase below.
-        val start = enginePlansById.values.minOf { it.startDate }.minusMonths(6).toString()
-        val end = maxOf(today, enginePlansById.values.maxOf { it.endDate }).toString()
+        val start = minOf(today, enginePlansById.values.minOf { it.startDate }.minusMonths(6)).toString()
+        val end = today.toString()
         val recitations = PerfLog.time("plans: recitation evidence") {
             planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted, cachedOnlyRows = local?.recitations, requireCompleteEvidence = true)
         }
@@ -2822,7 +2829,7 @@ class HalaqatiRepository(
                     categoryId = student.categoryId,
                     track = student.track,
                 )
-                val studentRecitations = recitationsByStudent[student.id].orEmpty()
+                val studentRecitations = recitationsByStudent[student.id].orEmpty().filter { it.date <= today }
                 SmartPlanEngine.effectivePlans(enginePlansById.values.toList(), engineStudent, today)
                     .forEach planLoop@ { enginePlan ->
                         val row = rowsById[enginePlan.id] ?: return@planLoop
@@ -2833,7 +2840,7 @@ class HalaqatiRepository(
                         val candidatePhases = candidatePhaseRows.mapNotNull { it.toEnginePhase() }
                         val studentPhaseStates = phaseStatesByStudent[student.id].orEmpty()
                             .filter { state -> candidatePhaseRows.any { it.id == state.phaseId } }
-                        val planEvents = events[enginePlan.id].orEmpty()
+                        val planEvents = events[enginePlan.id].orEmpty().filter { it.date == null || it.date <= today }
                         val memoId = student.id to enginePlan.id
                         val memoKey = PlanMemoKey(owner.orEmpty(), today, student, row,
                             candidatePhaseRows.map { it.toString() }, studentPhaseStates.map { it.toString() },
@@ -2937,6 +2944,19 @@ class HalaqatiRepository(
                                 else rawProgress.copy(assignment = rawProgress.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
                             }
                             else -> rawProgress
+                        }.let { p ->
+                            // Do not let a stale raw plan manufacture another hifz duty after a
+                            // passing terminal anchor. This is route completion, not khatm approval.
+                            val last = hifzActivity?.lastRecitation
+                            val anchor = if (last?.endSurah != null && last.endAyah != null)
+                                QuranLocation(last.endSurah, last.endAyah) else null
+                            val route = SmartPlanActivityRules.routeFor("hifz", normalizedRow.type,
+                                normalizedRow.settings.routeDirection, normalizedRow.settings.sardRouteDirection)
+                            if (phaseAwareEnginePlan.planType == "hifz" && p.assignment.kind == "hifz" &&
+                                !p.assignment.blockedByRetry && anchor != null &&
+                                SmartPlanActivityRules.reachedActivityEnd(anchor, "hifz", route)) {
+                                p.copy(assignment = p.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                            } else p
                         }.let { p ->
                             // RC52: today's ward must never start at or before the last passing recitation's end
                             // (Rabah recited 21:90-99 yet the ward read 21:91-101).
@@ -5747,8 +5767,7 @@ class HalaqatiRepository(
     ) {
         queue.add(queueOwnerId(), method, path, obj?.toString(), dedupe, baseUpdatedAt, entityTable, entityId, preserveExisting)
         if (entityTable in setOf("smart_plans", "smart_plan_events", "smart_plan_phases", "smart_plan_phase_states", "recitation_entries", "sessions")) {
-            planSnapshotMemoryDate = null
-            planSnapshotMemory = emptyList()
+            invalidatePlanSnapshotMemory()
         }
         // RC27.23: only a queued DELETE drops the derived caches. Inserts/updates are merged into the caches by their own
         // writers; dropping them here wiped the counters and the plan progress right after every save (the rows were still
@@ -5814,8 +5833,7 @@ class HalaqatiRepository(
             output.put(created)
         }
         cache.put(owner, CACHE_PLANS, output.toString())
-        planSnapshotMemoryDate = null
-        planSnapshotMemory = emptyList()
+        invalidatePlanSnapshotMemory()
     }
 
     private fun mergeStudentPatch(owner: String, id: String, patch: JSONObject): String? {
@@ -8402,12 +8420,64 @@ class HalaqatiRepository(
     fun createSmartPlanBundle(plan: JSONObject, phases: JSONArray, states: JSONArray = JSONArray()): String {
         val clean = SyncErrorRules.sanitizeSmartPlan(plan) { studentTrackOf(it) }
         val planId = clean.optString("id").ifBlank { UUID.randomUUID().toString().also { clean.put("id", it) } }
-        rpcWrite(
-            "rc15_create_smart_plan_bundle",
-            JSONObject().put("p_plan", clean).put("p_phases", phases).put("p_states", states),
-            dedupe = "smart-plan-bundle:$planId",
-        )
-        upsertPlanCache(queueOwnerId(), planId, clean)
+        val owner = queueOwnerId()
+        val normalizedPhases = JSONArray()
+        val phaseIds = mutableSetOf<String>()
+        for (index in 0 until phases.length()) {
+            val phase = JSONObject(phases.getJSONObject(index).toString()).put("plan_id", planId)
+            val id = phase.optString("id")
+            require(id.isNotBlank() && phaseIds.add(id)) { "معرف مرحلة الخطة مفقود أو مكرر" }
+            normalizedPhases.put(phase)
+        }
+        val normalizedStates = JSONArray()
+        val stateKeys = mutableSetOf<Pair<String, String>>()
+        for (index in 0 until states.length()) {
+            val state = JSONObject(states.getJSONObject(index).toString())
+            val phaseId = state.optString("phase_id")
+            val studentId = state.optString("student_id")
+            require(phaseId in phaseIds && studentId.isNotBlank() && stateKeys.add(phaseId to studentId)) { "حالة مرحلة غير صالحة" }
+            normalizedStates.put(state)
+        }
+        val args = JSONObject().put("p_plan", clean).put("p_phases", normalizedPhases).put("p_states", normalizedStates)
+        // Preserve the same durable server RPC. No network I/O under a Room transaction.
+        // If a projection was never fetched, leave it missing rather than claiming complete evidence.
+        synchronized(pushLock) {
+            offlineDb.runInTransaction(Runnable {
+                check(currentUserId() == owner) { "تغير حساب المستخدم" }
+                val dedupe = "smart-plan-bundle:$planId"
+                val existing = queue.snapshot(owner, 1501)
+                check(existing.size <= 1500) { "توجد عمليات محلية كثيرة لم تكتمل" }
+                val pending = existing.firstOrNull { it.dedupe == dedupe }
+                if (pending != null) {
+                    check(!pending.blocked && !pending.conflict && pending.body == args.toString()) { "توجد عملية خطة محفوظة تتطلب المراجعة" }
+                } else queue.add(owner, "POST", "/rest/v1/rpc/rc15_create_smart_plan_bundle", args.toString(), dedupe)
+                if (cache.get(owner, CACHE_PLANS) != null) upsertPlanCache(owner, planId, clean)
+                if (cache.get(owner, CACHE_PLAN_PHASES) != null) {
+                    for (index in 0 until normalizedPhases.length()) upsertJsonArrayCache(owner, CACHE_PLAN_PHASES, normalizedPhases.getJSONObject(index))
+                }
+                if (cache.get(owner, CACHE_PLAN_PHASE_STATES) != null) {
+                    cache.update(owner, CACHE_PLAN_PHASE_STATES) { raw ->
+                        val merged = linkedMapOf<Pair<String, String>, JSONObject>()
+                        val current = JSONArray(requireNotNull(raw))
+                        for (index in 0 until current.length()) {
+                            val row = current.getJSONObject(index)
+                            merged[row.optString("phase_id") to row.optString("student_id")] = row
+                        }
+                        for (index in 0 until normalizedStates.length()) {
+                            val state = normalizedStates.getJSONObject(index)
+                            val key = state.optString("phase_id") to state.optString("student_id")
+                            if (key !in merged) merged[key] = state
+                        }
+                        JSONArray().apply { merged.values.forEach { put(it) } }.toString()
+                    }
+                }
+                check(currentUserId() == owner) { "تغير حساب المستخدم" }
+            })
+        }
+        invalidatePlanSnapshotMemory()
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
         return planId
     }
 
@@ -9013,8 +9083,8 @@ class HalaqatiRepository(
             if ((rolled || needs("events")) && allowed("events")) planEvents(forceRefresh = true, requireRemote = true)
             val enginePlans = plans.mapNotNull { it.toEnginePlan() }
             if (enginePlans.isNotEmpty()) {
-                val from = enginePlans.minOf { it.startDate }.minusMonths(6).toString()
-                val to = maxOf(today, enginePlans.maxOf { it.endDate }).toString()
+                val from = minOf(today, enginePlans.minOf { it.startDate }.minusMonths(6)).toString()
+                val to = today.toString()
                 if (rolled || needs("plan_recitations") || needs("plans") || !evidenceCovers(owner, from, to)) {
                     // Raw and projected evidence are published atomically inside the delta lock;
                     // pending recitations and acknowledged writes are overlaid at read time.
