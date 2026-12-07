@@ -13,7 +13,7 @@ data class Identity(val requestKey:String,val scopeDigest:String,val permissionE
 enum class Phase { DRAFT, PREPARING, READY, PARTIAL, FAILED, CACHED_BLOCKED, REVOKED }
 data class Proof(val identity:Identity,val contentHash:String,val online:Boolean,val authorized:Boolean)
 class Preparation internal constructor(val identity:Identity)
-class Candidate internal constructor(val snapshot:ReportSnapshotV2,val styleJson:String)
+class Candidate internal constructor(val snapshot:ReportSnapshotV2,val styleJson:String,val generation:Long,val styleHash:String)
 data class StateView(val phase:Phase,val selection:Identity?,val preview:ReportSnapshotV2?,val previous:Boolean,val canRequestOfficialCheck:Boolean)
 
 private fun immutableValue(v:Any?):Any?=when(v){
@@ -37,20 +37,25 @@ class ReportStateCore {
     private var prepare:Preparation?=null
     private var export:Candidate?=null
     private var styleJson="{}"
-    val view:StateView get()=StateView(phase,selection,preview,
+    private var generation=0L
+    val view:StateView @Synchronized get()=StateView(phase,selection,preview,
         preview!=null && (preview?.let { Identity.of(it) }!=selection || phase!=Phase.READY),eligible())
-    private fun invalidate(){prepare=null;export=null}
+    private fun invalidate(){generation++;prepare=null;export=null}
+    @Synchronized
     fun select(next:Identity){
         if(next==selection)return
-        if(next.scopeDigest!=selection?.scopeDigest || next.permissionEpoch!=selection?.permissionEpoch)preview=null
+        if(next.scopeDigest!=selection?.scopeDigest || next.permissionEpoch!=selection?.permissionEpoch){preview=null;styleJson="{}"}
         selection=next;invalidate();phase=Phase.DRAFT
     }
-    fun revoke(){invalidate();selection=null;preview=null;phase=Phase.REVOKED}
+    @Synchronized
+    fun revoke(){invalidate();selection=null;preview=null;styleJson="{}";phase=Phase.REVOKED}
+    @Synchronized
     fun begin():Preparation{
         val selected=checkNotNull(selection)
         invalidate();phase=Phase.PREPARING
         return Preparation(selected).also{prepare=it}
     }
+    @Synchronized
     fun accept(ticket:Preparation,snapshot:ReportSnapshotV2):Boolean{
         if(ticket!==prepare)return false
         prepare=null
@@ -66,10 +71,22 @@ class ReportStateCore {
         }
         return true
     }
+    @Synchronized
     fun fail(ticket:Preparation):Boolean{
         if(ticket!==prepare)return false
         prepare=null;phase=Phase.FAILED;return true
     }
+    @Synchronized
+    fun cancelPreparation(ticket:Preparation):Boolean{
+        if(ticket!==prepare)return false
+        invalidate();phase=Phase.DRAFT;return true
+    }
+    @Synchronized
+    fun cancelCandidate(ticket:Candidate):Boolean{
+        if(ticket!==export)return false
+        export=null;return true
+    }
+    @Synchronized
     fun style(value:Map<String,Any?>){
         val next=ReportCanonicalHasherV2.canonicalizeJcs(immutableMap(value))
         if(next!=styleJson){styleJson=next;export=null}
@@ -81,10 +98,12 @@ class ReportStateCore {
             p.sources.all {it.complete && !it.truncated && it.state=="fresh"}
     }
     private fun matches(p:Proof)=p.online && p.authorized && p.identity==selection && p.contentHash==preview?.contentHash
+    @Synchronized
     fun beginCandidate(p:Proof):Candidate?{
         if(!eligible()||!matches(p))return null
-        return Candidate(checkNotNull(preview),styleJson).also{export=it}
+        return Candidate(checkNotNull(preview),styleJson,generation,java.security.MessageDigest.getInstance("SHA-256").digest(styleJson.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}).also{export=it}
     }
+    @Synchronized
     fun finishCandidate(ticket:Candidate,p:Proof):Boolean{
         if(ticket!==export)return false
         export=null
