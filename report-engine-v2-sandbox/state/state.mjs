@@ -6,7 +6,7 @@ const sameAuth=(a,b)=>!!a&&!!b&&a.scopeDigest===b.scopeDigest&&a.permissionEpoch
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 const copy=x=>freeze(structuredClone(x));
 function identity(x){
-  if(!x||fields.some(k=>typeof x[k]!=="string"||!x[k]))throw Error("INVALID_IDENTITY");
+  if(!x||fields.some(k=>typeof x[k]!=="string"||!x[k].trim()))throw Error("INVALID_IDENTITY");
   return Object.freeze(Object.fromEntries(fields.map(k=>[k,x[k]])));
 }
 export class ReportStateSpike{
@@ -17,11 +17,11 @@ export class ReportStateSpike{
   select(next){
     const target=identity(next);
     if(same(target,this.#selection))return;
-    if(!sameAuth(target,this.#selection))this.#preview=undefined;
+    if(!sameAuth(target,this.#selection)){this.#preview=undefined;this.#style=Object.freeze({});}
     this.#selection=target;this.#invalidate();this.#phase="draft";
   }
   #invalidate(){this.#generation++;this.#prepare=undefined;this.#export=undefined;}
-  revoke(){this.#invalidate();this.#selection=undefined;this.#preview=undefined;this.#phase="revoked";}
+  revoke(){this.#invalidate();this.#selection=undefined;this.#preview=undefined;this.#style=Object.freeze({});this.#phase="revoked";}
   begin(){
     if(!this.#selection)throw Error("NO_AUTHORIZED_SELECTION");
     this.#invalidate();this.#phase="preparing";
@@ -45,6 +45,14 @@ export class ReportStateSpike{
   fail(ticket){
     if(!ticket||ticket!==this.#prepare)return false;
     this.#prepare=undefined;this.#phase="failed";return true;
+  }
+  cancelPreparation(ticket){
+    if(!ticket||ticket!==this.#prepare)return false;
+    this.#invalidate();this.#phase="draft";return true;
+  }
+  cancelCandidate(ticket){
+    if(!ticket||ticket!==this.#export)return false;
+    this.#export=undefined;return true;
   }
   style(next){
     const style=copy(next);
