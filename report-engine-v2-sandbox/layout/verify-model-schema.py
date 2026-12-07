@@ -42,3 +42,16 @@ for plan in plans:
             assert box["xUm"]+box["widthUm"]<=plan["widthUm"]
             assert box["yUm"]+box["heightUm"]<=plan["heightUm"]
 print("PASS real measured 2D and combined matrix schema validation")
+
+# Validate explicit, precomputed summary rows without fabricating aggregates from student rows.
+summary=copy.deepcopy(models["summary_compact"])
+table=next(s for s in summary["sections"] if s["kind"]=="table")
+table["summaryRows"]=[{"id":"precomputed-fixture","cells":{c["id"]:{"kind":"missing","reason":"not_applicable"} for c in table["columns"]}}]
+v.validate(summary)
+for m in models.values():
+    for s in m["sections"]:
+        if s["kind"]=="chart":
+            assert all(len(series["values"])==len(s["categories"]) for series in s["series"])
+            for r in s["fallbackTable"]["rows"]:
+                assert set(r["cells"])=={c["id"] for c in s["fallbackTable"]["columns"]}
+print("PASS typed chart, range/date/datetime, explicit summaryRows schema coverage")
