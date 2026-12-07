@@ -33,6 +33,7 @@ object XlsxStreamingWriterV2 {
         val exportedRowCount: Int,
         val exportedSummaryRowCount: Int,
         val losslessTextFallbackCount: Int,
+        val exportedRowIds: List<String> = emptyList(),
     )
 
     fun export(
@@ -56,6 +57,8 @@ object XlsxStreamingWriterV2 {
             sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = stats.losslessTextFallbackCount,
             draftWatermarked = table.provenance.requiresDraftWatermark,
+            expectedRowIds = table.rows.map { it.id },
+            exportedRowIds = stats.exportedRowIds,
         )
         return ExportArtifactResultV2(
             fileName = fileName,
@@ -86,7 +89,7 @@ object XlsxStreamingWriterV2 {
     ): StreamStats {
         cancellationToken.throwIfCancelled()
         lateinit var stats: StreamStats
-        ZipOutputStream(outputStream, StandardCharsets.UTF_8).use { zip ->
+        ZipOutputStream(outputStream).use { zip ->
             writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml())
             writeStaticEntry(zip, "_rels/.rels", rootRelsXml())
             writeStaticEntry(zip, "xl/workbook.xml", workbookXml())
@@ -121,6 +124,7 @@ object XlsxStreamingWriterV2 {
         var exportedRows = 0
         var exportedSummaryRows = 0
         var losslessFallbacks = 0
+        val exportedRowIds = ArrayList<String>(table.rows.size)
         zip.putNextEntry(newDeterministicEntry("xl/worksheets/sheet1.xml"))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
         val rtlFlag = if (table.provenance.direction.equals("ltr", ignoreCase = true)) "0" else "1"
@@ -167,6 +171,7 @@ object XlsxStreamingWriterV2 {
                 losslessFallbacks += writeCell(writer, ref, cell, textStyle)
             }
             writer.write("</row>")
+            exportedRowIds.add(row.id)
             exportedRows++
         }
 
@@ -193,6 +198,7 @@ object XlsxStreamingWriterV2 {
             exportedRowCount = exportedRows,
             exportedSummaryRowCount = exportedSummaryRows,
             losslessTextFallbackCount = losslessFallbacks,
+            exportedRowIds = exportedRowIds,
         )
     }
 
@@ -263,6 +269,12 @@ object XlsxStreamingWriterV2 {
         cancellationToken: ExportCancellationToken,
     ) {
         val p = table.provenance
+        val expectedRowIds = table.rows.map { it.id }
+        val rowIdsDigest = ExportCoverageManifestV2.computeRowIdsDigest(stats.exportedRowIds)
+        val includesAllRows = stats.exportedRowCount == table.rows.size &&
+            stats.exportedRowIds.size == table.rows.size &&
+            stats.exportedRowIds.distinct().size == stats.exportedRowIds.size &&
+            stats.exportedRowIds.toSet() == expectedRowIds.toSet()
         val rows = mutableListOf(
             "reportType" to p.reportType,
             "contentHash" to p.contentHash,
@@ -281,7 +293,8 @@ object XlsxStreamingWriterV2 {
             "redactedFieldCodes" to p.redactedFieldCodes.joinToString(", "),
             "expectedRowCount" to table.rows.size.toString(),
             "exportedRowCount" to stats.exportedRowCount.toString(),
-            "includesAllRows" to (stats.exportedRowCount == table.rows.size).toString(),
+            "includesAllRows" to includesAllRows.toString(),
+            "rowIdsDigest" to rowIdsDigest,
             "summaryRowCount" to stats.exportedSummaryRowCount.toString(),
             "sectionCount" to (1 + table.additionalSections.size).toString(),
             "columnCount" to table.columns.size.toString(),

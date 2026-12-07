@@ -28,9 +28,9 @@ object DocxStreamingWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            exportedRows = writeToStream(table, out, cancellationToken)
+            exportedRowIds = writeToStreamWithRowIds(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.DOCX)
@@ -39,11 +39,13 @@ object DocxStreamingWriterV2 {
             tableId = table.id,
             columnCount = table.columns.size,
             expectedRowCount = table.rows.size,
-            exportedRowCount = exportedRows,
+            exportedRowCount = exportedRowIds.size,
             summaryRowCount = table.summaryRows.size,
             sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
             draftWatermarked = table.provenance.requiresDraftWatermark,
+            expectedRowIds = table.rows.map { it.id },
+            exportedRowIds = exportedRowIds,
         )
         return ExportArtifactResultV2(
             fileName = fileName,
@@ -51,7 +53,7 @@ object DocxStreamingWriterV2 {
             format = ExportFormatV2.DOCX,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = exportedRows,
+            rowCount = exportedRowIds.size,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -61,19 +63,25 @@ object DocxStreamingWriterV2 {
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Int {
+    ): Int = writeToStreamWithRowIds(table, outputStream, cancellationToken).size
+
+    internal fun writeToStreamWithRowIds(
+        table: ExportTableV2,
+        outputStream: OutputStream,
+        cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+    ): List<String> {
         cancellationToken.throwIfCancelled()
-        var exportedRows = 0
-        ZipOutputStream(outputStream, StandardCharsets.UTF_8).use { zip ->
+        var exportedRowIds: List<String> = emptyList()
+        ZipOutputStream(outputStream).use { zip ->
             writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml())
             writeStaticEntry(zip, "_rels/.rels", rootRelsXml())
             writeStaticEntry(zip, "word/_rels/document.xml.rels", documentRelsXml())
             writeStaticEntry(zip, "word/styles.xml", stylesXml())
 
             cancellationToken.throwIfCancelled()
-            exportedRows = writeDocumentXmlEntry(zip, table, cancellationToken)
+            exportedRowIds = writeDocumentXmlEntry(zip, table, cancellationToken)
         }
-        return exportedRows
+        return exportedRowIds
     }
 
     private fun newDeterministicEntry(name: String): ZipEntry =
@@ -91,10 +99,10 @@ object DocxStreamingWriterV2 {
         zip: ZipOutputStream,
         table: ExportTableV2,
         cancellationToken: ExportCancellationToken,
-    ): Int {
+    ): List<String> {
         val p = table.provenance
         val isRtl = !p.direction.equals("ltr", ignoreCase = true)
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
 
         zip.putNextEntry(newDeterministicEntry("word/document.xml"))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
@@ -170,7 +178,7 @@ object DocxStreamingWriterV2 {
         }
 
         // Primary Data Table (native WordprocessingML table with repeating header & RTL visual order)
-        exportedRows = writeDataTable(
+        exportedRowIds = writeDataTable(
             writer = writer,
             columns = table.columns,
             rows = table.rows,
@@ -184,11 +192,15 @@ object DocxStreamingWriterV2 {
             cancellationToken.throwIfCancelled()
             when (section) {
                 is ExportSectionV2.IdentitySection -> {
-                    writeParagraph(writer, section.title, "KpiLine", isRtl, bold = true, colorHex = "1B5E20")
-                    val line = section.fields.joinToString("  |  ") {
-                        "${it.label}: ${ExportWriterSupportV2.formatCellDisplay(it.cell)}"
+                    writeParagraph(writer = writer, text = section.title, styleId = "KpiLine", isRtl = isRtl, bold = true)
+                    for (field in section.fields) {
+                        writeParagraph(
+                            writer = writer,
+                            text = "${field.label}: ${ExportWriterSupportV2.formatCellDisplay(field.cell)}",
+                            styleId = "MetaLine",
+                            isRtl = isRtl,
+                        )
                     }
-                    writeParagraph(writer, line, "MetaLine", isRtl)
                 }
                 is ExportSectionV2.NoticeSection -> {
                     writeParagraph(
@@ -197,11 +209,11 @@ object DocxStreamingWriterV2 {
                         styleId = "NoticeBanner",
                         isRtl = isRtl,
                         bold = true,
-                        colorHex = if (section.severity == "info") "1F2937" else "B91C1C",
+                        colorHex = "B91C1C",
                     )
                 }
                 is ExportSectionV2.TableSection -> {
-                    writeParagraph(writer, section.title, "KpiLine", isRtl, bold = true, colorHex = "1B5E20")
+                    writeParagraph(writer = writer, text = section.title, styleId = "KpiLine", isRtl = isRtl, bold = true)
                     writeDataTable(
                         writer = writer,
                         columns = section.columns,
@@ -278,7 +290,7 @@ object DocxStreamingWriterV2 {
         writer.write("</w:document>")
         writer.flush()
         zip.closeEntry()
-        return exportedRows
+        return exportedRowIds
     }
 
     private fun writeDataTable(
@@ -288,8 +300,8 @@ object DocxStreamingWriterV2 {
         summaryRows: List<ExportRowV2>,
         isRtl: Boolean,
         cancellationToken: ExportCancellationToken,
-    ): Int {
-        var exportedRows = 0
+    ): List<String> {
+        val exportedRowIds = ArrayList<String>(rows.size)
         writer.write("<w:tbl>")
         writer.write("<w:tblPr>")
         if (isRtl) writer.write("<w:bidiVisual/>")
@@ -348,7 +360,7 @@ object DocxStreamingWriterV2 {
                 )
             }
             writer.write("</w:tr>")
-            exportedRows++
+            exportedRowIds.add(row.id)
         }
 
         // Summary rows
@@ -371,7 +383,7 @@ object DocxStreamingWriterV2 {
             writer.write("</w:tr>")
         }
         writer.write("</w:tbl>")
-        return exportedRows
+        return exportedRowIds
     }
 
     private fun writeParagraph(

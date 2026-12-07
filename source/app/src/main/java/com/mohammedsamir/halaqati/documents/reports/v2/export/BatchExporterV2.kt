@@ -1,7 +1,6 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.export
 
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -24,8 +23,14 @@ data class BatchExportResultV2(
     val allRowsIncluded: Boolean
         get() = totalExportedRows == totalExpectedRows && artifacts.all { it.manifest.includesAllRows }
 
-    fun toArtifactResult(batchReportType: String = "batch"): ExportArtifactResultV2 =
-        ExportArtifactResultV2(
+    fun toArtifactResult(batchReportType: String = "batch"): ExportArtifactResultV2 {
+        val batchExpectedRowIds = artifacts.flatMap { artifact ->
+            artifact.manifest.expectedRowIds.map { "${artifact.fileName}#$it" }
+        }
+        val batchExportedRowIds = artifacts.flatMap { artifact ->
+            artifact.manifest.exportedRowIds.map { "${artifact.fileName}#$it" }
+        }
+        return ExportArtifactResultV2(
             fileName = fileName,
             mimeType = mimeType,
             format = ExportFormatV2.BATCH_ZIP,
@@ -42,8 +47,11 @@ data class BatchExportResultV2(
                 sectionCount = artifacts.size,
                 losslessTextFallbackCount = artifacts.sumOf { it.manifest.losslessTextFallbackCount },
                 draftWatermarked = artifacts.any { it.manifest.draftWatermarked },
+                expectedRowIds = batchExpectedRowIds,
+                exportedRowIds = batchExportedRowIds,
             ),
         )
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -136,7 +144,7 @@ object BatchExporterV2 {
         )
 
         val zipBytes = ExportWriterSupportV2.buildByteArray { out ->
-            ZipOutputStream(out, StandardCharsets.UTF_8).use { zip ->
+            ZipOutputStream(out).use { zip ->
                 val manifestEntry = ZipEntry("manifest.json").apply {
                     time = ExportWriterSupportV2.DETERMINISTIC_ZIP_TIME_MS
                 }
@@ -239,6 +247,7 @@ object BatchExporterV2 {
             sb.append("      \"includesAllRows\": ${a.manifest.includesAllRows},\n")
             sb.append("      \"losslessTextFallbackCount\": ${a.manifest.losslessTextFallbackCount},\n")
             sb.append("      \"draftWatermarked\": ${a.manifest.draftWatermarked},\n")
+            sb.append("      \"rowIdsDigest\": \"${escapeJson(a.manifest.rowIdsDigest)}\",\n")
             sb.append("      \"artifactHash\": \"${escapeJson(a.artifactHash)}\"\n")
             sb.append(if (idx + 1 < artifacts.size) "    },\n" else "    }\n")
         }
