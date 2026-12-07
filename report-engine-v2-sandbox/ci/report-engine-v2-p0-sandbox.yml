@@ -1,0 +1,134 @@
+name: Report Engine V2 — P0 Isolated Contract & Parity Sandbox (no publish)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/report-engine-v2-p0-sandbox
+    paths:
+      - '.github/workflows/report-engine-v2-p0-sandbox.yml'
+      - 'docs/superpowers/specs/2026-12-06-report-engine-v2/**'
+      - 'report-engine-v2-sandbox/**'
+      - 'source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/**'
+      - 'source/app/src/test/java/com/mohammedsamir/halaqati/domain/report/v2/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: report-engine-v2-p0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-schema-golden:
+    name: P0 / Node.js + JSON Schema Draft 2020-12 Golden Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install jsonschema validator
+        run: python3 -m pip install --no-cache-dir jsonschema==4.23.0
+
+      - name: Generate & verify Node.js 19-family P0 golden vectors
+        run: |
+          set -euo pipefail
+          mkdir -p out/p0-sandbox
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/p0-sandbox/p0-golden-vectors.json | tee out/p0-sandbox/node-summary.json
+
+      - name: Validate all 19 positive & negative fixtures against Draft 2020-12 JSON Schema and pinned hashes
+        run: |
+          set -euo pipefail
+          python3 report-engine-v2-sandbox/scripts/verify-schema.py \
+            docs/superpowers/specs/2026-12-06-report-engine-v2/contracts/report-snapshot.schema.json \
+            out/p0-sandbox/p0-golden-vectors.json \
+            report-engine-v2-sandbox/fixtures/p0-expected-hashes.json \
+            | tee out/p0-sandbox/schema-summary.json
+
+      - name: Upload P0 Node & Schema verification artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-engine-v2-p0-node-schema
+          path: |
+            out/p0-sandbox/
+            report-engine-v2-sandbox/fixtures/p0-expected-hashes.json
+
+  kotlin-gradle-parity:
+    name: P0 / Kotlin JVM + Android Gradle Contract Parity Gate
+    needs: node-schema-golden
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+
+      - name: Generate golden vectors for Kotlin parity test & prepare minimal Gradle fixtures
+        run: |
+          set -euo pipefail
+          node report-engine-v2-sandbox/node/verify-p0.mjs \
+            docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-p0-sandbox-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+
+      - name: Run isolated P0 Kotlin JUnit 4 parity tests
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          gradle --no-daemon --max-workers=1 --console=plain \
+            "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            --init-script "$RUNNER_TEMP/central-mirror.gradle" \
+            :app:testDebugUnitTest \
+            --tests "com.mohammedsamir.halaqati.domain.report.v2.ReportContractV2Test"
+
+      - name: Upload P0 Kotlin JUnit test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-engine-v2-p0-kotlin-junit
+          path: |
+            source/app/build/test-results/testDebugUnitTest/TEST-com.mohammedsamir.halaqati.domain.report.v2.*
+            source/app/build/reports/tests/testDebugUnitTest/
