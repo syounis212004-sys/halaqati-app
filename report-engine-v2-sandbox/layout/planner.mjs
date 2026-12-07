@@ -16,6 +16,7 @@ export function paginate({pageHeightUm, topUm, bottomUm, fragments, tableHeaders
       throw new Error("INVALID_KEEP_FLAG");
     if (f.keepWithPrevious !== undefined && typeof f.keepWithPrevious !== "boolean") throw new Error("INVALID_KEEP_FLAG");
     if (f === fragments[0] && f.keepWithPrevious) throw new Error("DANGLING_KEEP_WITH_PREVIOUS");
+    if(f.continuationHeightUm!==undefined && !valid(f.continuationHeightUm,0)) throw Error("INVALID_CONTINUATION");
     seen.add(f.id);
     if (f.tableId !== undefined && (typeof f.tableId !== "string" || !f.tableId ||
         !Object.hasOwn(tableHeaders,f.tableId) || !valid(tableHeaders[f.tableId],1)))
@@ -26,16 +27,18 @@ export function paginate({pageHeightUm, topUm, bottomUm, fragments, tableHeaders
   let page = {placements:[],usedUm:0}, previousTable;
   function placeGroup(group, startTable, startUsed, output) {
     let table = startTable, used = startUsed;
-    for (const f of group) {
+    const beginsPage = startUsed===0;
+    for (const [index,f] of group.entries()) {
       if (f.tableId !== undefined && f.tableId !== table) {
         const heightUm = tableHeaders[f.tableId];
         if (heightUm > capacity - used) return null;
         output.push({kind:"tableHeader",tableId:f.tableId,yUm:topUm+used,heightUm});
         used += heightUm;
       }
-      if (f.heightUm > capacity - used) return null;
-      output.push({kind:"fragment",id:f.id,yUm:topUm+used,heightUm:f.heightUm});
-      used += f.heightUm;
+      const marker=beginsPage&&index===0?(f.continuationHeightUm??0):0;
+      if (marker > capacity-used || f.heightUm > capacity-used-marker) return null;
+      output.push({kind:"fragment",id:f.id,yUm:topUm+used,heightUm:f.heightUm+marker,...(marker?{continuationHeightUm:marker}:{})});
+      used += f.heightUm+marker;
       table = f.tableId;
     }
     return {used,table};
