@@ -7,9 +7,9 @@ import java.io.File
 
 @Suppress("UNCHECKED_CAST")
 class ReportStateCoreTest {
-    private fun snapshot():ReportSnapshotV2 {
+    private fun snapshot(family:String="recitation_matrix"):ReportSnapshotV2 {
         val bundle=MinimalJsonParser(File(checkNotNull(System.getenv("P3_GOLDEN"))).readText()).parse() as Map<String,Any?>
-        val s=(bundle["positiveSnapshots"] as Map<String,Map<String,Any?>>).getValue("recitation_matrix")
+        val s=(bundle["positiveSnapshots"] as Map<String,Map<String,Any?>>).getValue(family)
         val p=s["period"] as Map<String,String>
         val sort=s["sortSpec"] as Map<String,String>
         val c=s["consistency"] as Map<String,String>
@@ -23,7 +23,7 @@ class ReportStateCoreTest {
             s["permissionEpoch"] as String,s["requestKey"] as String,s["scopeDigest"] as String,s["createdAt"] as String,
             ReportPeriodV2(p.getValue("from"),p.getValue("to"),p.getValue("timezone")),s["rosterMode"] as String,
             ReportSortSpecV2(sort.getValue("metricId"),sort.getValue("direction"),sort.getValue("tiePolicy")),sources,s["state"] as String,
-            s["pendingLocalEdits"] as Boolean,emptyList(),s["rows"] as List<Map<String,Any?>>,s["metrics"] as Map<String,Any?>,
+            s["pendingLocalEdits"] as Boolean,(s["warnings"] as List<Map<String,Any?>>).map { w -> ReportWarningV2(w["code"] as String,w["severity"] as String,w["source"] as? String,w.containsKey("source"),w["rowKey"] as? String,w.containsKey("rowKey"),w["sessionKey"] as? String,w.containsKey("sessionKey")) },s["rows"] as List<Map<String,Any?>>,s["metrics"] as Map<String,Any?>,
             s["payload"] as Map<String,Any?>,ReportConsistencyV2(c.getValue("state"),c.getValue("method")),s["contentHash"] as String)
     }
     private fun rehash(s:ReportSnapshotV2)=s.copy(contentHash=ReportCanonicalHasherV2.hashSnapshot(s))
@@ -57,5 +57,19 @@ class ReportStateCoreTest {
         val rows=s.rows.toMutableList()
         assertTrue(m.accept(m.begin(),s.copy(rows=rows)));rows.clear()
         assertEquals(s.rows.size,m.view.preview!!.rows.size)
+    }
+
+    @Test fun allFamiliesAndCancellation(){
+        for(type in ReportTypeV2.entries){
+            val s=snapshot(type.wireName);val m=ReportStateCore();val id=Identity.of(s);val p=Proof(id,s.contentHash,true,true)
+            m.select(id);val old=m.begin();assertTrue(m.cancelPreparation(old));assertFalse(m.fail(old));assertEquals(Phase.DRAFT,m.view.phase)
+            assertTrue(type.wireName,m.accept(m.begin(),s))
+            m.style(mapOf("density" to "compact"))
+            val t=checkNotNull(m.beginCandidate(p));assertTrue(m.cancelCandidate(t));assertFalse(m.finishCandidate(t,p))
+            m.revoke();m.select(id);assertTrue(m.accept(m.begin(),s))
+            val clean=checkNotNull(m.beginCandidate(p));assertEquals("{}",clean.styleJson)
+            assertTrue(clean.styleHash.matches(Regex("[a-f0-9]{64}")))
+            assertTrue(m.finishCandidate(clean,p));assertFalse(m.finishCandidate(clean,p))
+        }
     }
 }
