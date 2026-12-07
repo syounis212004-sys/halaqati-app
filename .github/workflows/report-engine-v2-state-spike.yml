@@ -1,0 +1,25 @@
+name: Report V2 P3 isolated state spike
+on:
+  push:
+    branches: [feat/report-engine-v2-p3-state]
+    paths:
+      - 'report-engine-v2-sandbox/state/**'
+      - '.github/workflows/report-engine-v2-state-spike.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  state:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          mkdir -p out/p3
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/p3/golden.json
+          node report-engine-v2-sandbox/state/verify-state.mjs out/p3/golden.json
