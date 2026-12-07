@@ -27,6 +27,10 @@ c.switchSession(a);assert.equal(await c.prepare(req,{offline:true}),"denied");
 a=auth;c.switchSession(auth);
 let release;const pending=new Promise(r=>release=r);read=()=>pending;
 const task=c.prepare(req);await Promise.resolve();await Promise.resolve();c.revoke();release({proof:"single_statement",snapshot:s});assert.equal(await task,"superseded");assert.equal(await c.preview(),null);
+// Deliberate A→B→A authorization sequence; inner read must never execute.
+let authCalls=0,readCalls=0;
+const race=new SyntheticReportCoordinator({...port,authorize:async()=> (++authCalls===2?{...auth,accountId:"B"}:auth),readSingleStatement:async()=>{readCalls++;return {proof:"single_statement",snapshot:s};}},()=>now);
+race.switchSession(auth);assert.equal(await race.prepare(req),"denied");assert.equal(readCalls,0);assert.equal(await race.preview(),null);
 const archive=new DraftArchiveSpike(()=>({...auth,online:true}),()=>now);
 const artifact={format:"text",mime:"text/plain",bytes:Buffer.from(JSON.stringify(preview.model))};
 const archived=archive.create({}, {snapshot:s,accountId:"A",artifacts:[artifact]});assert.ok(archived);
