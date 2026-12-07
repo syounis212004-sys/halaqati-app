@@ -100,6 +100,11 @@
               "$ref": "#/$defs/placement"
             },
             "minItems": 1
+          },
+          "groupCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
