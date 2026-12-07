@@ -427,7 +427,8 @@ data class ExportTableV2(
 
 /**
  * Independently verified coverage manifest returned alongside every exported artifact.
- * `includesAllRows` is ALWAYS computed dynamically from `exportedRowCount == expectedRowCount`.
+ * `includesAllRows` verifies BOTH count equality AND stable row-ID set integrity
+ * (no duplicate row IDs, no missing/swapped expected row IDs, and matching SHA-256 `rowIdsDigest`).
  */
 data class ExportCoverageManifestV2(
     val reportType: String,
@@ -439,12 +440,35 @@ data class ExportCoverageManifestV2(
     val sectionCount: Int = 1,
     val losslessTextFallbackCount: Int = 0,
     val draftWatermarked: Boolean = false,
+    val expectedRowIds: List<String> = emptyList(),
+    val exportedRowIds: List<String> = emptyList(),
+    val rowIdsDigest: String = computeRowIdsDigest(exportedRowIds),
 ) {
     val rowCount: Int
         get() = exportedRowCount
 
+    val hasUniqueExpectedRowIds: Boolean
+        get() = expectedRowIds.size == expectedRowIds.distinct().size
+
+    val hasUniqueExportedRowIds: Boolean
+        get() = exportedRowIds.size == exportedRowIds.distinct().size
+
     val includesAllRows: Boolean
-        get() = exportedRowCount == expectedRowCount
+        get() {
+            if (exportedRowCount != expectedRowCount) return false
+            if (expectedRowIds.size != expectedRowCount) return false
+            if (exportedRowIds.size != exportedRowCount) return false
+            if (!hasUniqueExpectedRowIds || !hasUniqueExportedRowIds) return false
+            if (rowIdsDigest != computeRowIdsDigest(exportedRowIds)) return false
+            return expectedRowIds.toSet() == exportedRowIds.toSet()
+        }
+
+    companion object {
+        fun computeRowIdsDigest(rowIds: List<String>): String {
+            val canonical = rowIds.sorted().joinToString("\n")
+            return ExportWriterSupportV2.sha256Hex(ExportWriterSupportV2.utf8Bytes(canonical))
+        }
+    }
 }
 
 /**
@@ -576,6 +600,10 @@ object ExportFileNameBuilderV2 {
  */
 object ExportFileWriterV2 {
     private const val CHUNK_SIZE = 8192
+    private val PATH_LOCK_STRIPES: Array<Any> = Array(64) { Any() }
+
+    private fun stripeLockFor(canonicalPath: String): Any =
+        PATH_LOCK_STRIPES[(canonicalPath.hashCode() and 0x7FFFFFFF) % PATH_LOCK_STRIPES.size]
 
     fun writeAtomically(
         targetDirectory: File,
@@ -618,35 +646,61 @@ object ExportFileWriterV2 {
         writer: (OutputStream) -> Unit,
     ): File {
         cancellationToken.throwIfCancelled()
-        if (!allowOverwrite && targetFile.exists()) {
-            throw IOException("Immutable export target already exists (allowOverwrite=false): ${targetFile.path}")
-        }
-        val parent = targetFile.parentFile
-            ?: throw IOException("Target file has no parent directory: ${targetFile.path}")
+        val canonicalTarget = targetFile.canonicalFile
+        val parent = canonicalTarget.parentFile
+            ?: throw IOException("Target file has no parent directory: ${canonicalTarget.path}")
         if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
             throw IOException("Failed to create parent directory: ${parent.path}")
         }
-        val tempFile = File(parent, ".halaqati-export-${UUID.randomUUID()}.tmp")
-        try {
-            FileOutputStream(tempFile).use { fos ->
-                writer(fos)
-                fos.flush()
-                runCatching { fos.fd.sync() }
-            }
+
+        synchronized(stripeLockFor(canonicalTarget.path)) {
             cancellationToken.throwIfCancelled()
-            if (!allowOverwrite && targetFile.exists()) {
-                throw IOException("Immutable export target already exists (allowOverwrite=false): ${targetFile.path}")
+            if (!allowOverwrite && canonicalTarget.exists()) {
+                throw IOException(
+                    "Immutable export target already exists (allowOverwrite=false): ${canonicalTarget.path}",
+                )
             }
-            if (allowOverwrite && targetFile.exists() && !targetFile.delete()) {
-                throw IOException("Failed to remove existing target file before overwrite: ${targetFile.path}")
+            val lockFile = File(parent, ".${canonicalTarget.name}.lock")
+            if (!lockFile.createNewFile()) {
+                throw IOException(
+                    "Concurrent export write already in progress for target: ${canonicalTarget.path}",
+                )
             }
-            if (!tempFile.renameTo(targetFile)) {
-                throw IOException("Atomic rename failed from ${tempFile.path} to ${targetFile.path}")
+            val tempFile = File(parent, ".halaqati-export-${UUID.randomUUID()}.tmp")
+            try {
+                if (!allowOverwrite && canonicalTarget.exists()) {
+                    throw IOException(
+                        "Immutable export target already exists (allowOverwrite=false): ${canonicalTarget.path}",
+                    )
+                }
+                FileOutputStream(tempFile).use { fos ->
+                    writer(fos)
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                cancellationToken.throwIfCancelled()
+                if (!allowOverwrite && canonicalTarget.exists()) {
+                    throw IOException(
+                        "Immutable export target already exists (allowOverwrite=false): ${canonicalTarget.path}",
+                    )
+                }
+                if (allowOverwrite && canonicalTarget.exists() && !canonicalTarget.delete()) {
+                    throw IOException(
+                        "Failed to remove existing target file before overwrite: ${canonicalTarget.path}",
+                    )
+                }
+                if (!tempFile.renameTo(canonicalTarget)) {
+                    throw IOException(
+                        "Atomic rename failed from ${tempFile.path} to ${canonicalTarget.path}",
+                    )
+                }
+                return canonicalTarget
+            } catch (t: Throwable) {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+                throw t
+            } finally {
+                runCatching { if (lockFile.exists()) lockFile.delete() }
             }
-            return targetFile
-        } catch (t: Throwable) {
-            runCatching { if (tempFile.exists()) tempFile.delete() }
-            throw t
         }
     }
 }
