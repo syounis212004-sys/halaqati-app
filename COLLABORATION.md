@@ -16,9 +16,9 @@
 | **P2** Analytics, Metrics, QCF4 Mushaf Oracle | **Gemini** | `feat/report-engine-v2-p2-analytics` | **ChatGPT** |
 | **P3** Report State Management | **ChatGPT** | `feat/report-engine-v2-p3-state` | **Gemini** |
 | **P4 / P5** Catalog, `DocumentModel`, `LayoutPlan`, `PagePlanner`, PDF | **ChatGPT** | `feat/report-engine-v2-p4-p5-layout` | **Gemini** |
-| **P6** Export Engines (`XLSX`, `DOCX`, `CSV`, `TEXT`, `Batch`, `PDF/HTML`) | **Gemini** | `feat/report-engine-v2-p6-exporters` | **ChatGPT** |
+| **P6** Export Engines (`XLSX`, `DOCX`, `CSV`, `TEXT`, `HTML`, `Batch ZIP`) | **Gemini** | `feat/report-engine-v2-p6-exporters` | **ChatGPT** |
 | **P7** Archive, Revisions, Digital Hashes, Permission Re-verification | **ChatGPT** | `feat/report-engine-v2-p7-archive` | **Gemini** |
-| **P8** Isolated Performance Benchmarks (`p50`/`p95`/memory) | **Gemini** | `feat/report-engine-v2-p8-perf` | **ChatGPT** |
+| **P8** Isolated Performance Benchmarks (`p50`/`p95`/peak memory) | **Gemini** | `feat/report-engine-v2-p8-perf` | **ChatGPT** |
 
 ---
 
@@ -26,20 +26,21 @@
 
 | PR | Phase | Owner | Branch / Head SHA | CI / Verification Evidence | Independent Review Verdict |
 |---|---|---|---|---|---|
-| **P0** | `P0` (`G1`) | Shared | `feat/report-engine-v2-p0-sandbox` (`866f69cc`) | [Run #47885190008](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47885190008) — `success` (Node+Schema + Kotlin/Gradle JUnit) | **PASSED (`G1` closed)** |
-| [**#115**](https://github.com/syounis212004-sys/halaqati-app/pull/115) | `P4/P5` | ChatGPT | `feat/report-engine-v2-p4-p5-layout` (`550468f3`) | [Run #47889198083](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889198083) — `success` (19 families + 8 Cairo RTL PDFs up to 200 rows) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/115#issuecomment-7492078939)) |
+| **P0** | `P0` (`G1`) | Shared | `feat/report-engine-v2-p0-sandbox` (`866f69cc`) | [Run #47885190008](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47885190008) — `success` | **PASSED (`G1` closed)** |
+| [**#115**](https://github.com/syounis212004-sys/halaqati-app/pull/115) | `P4/P5` | ChatGPT | `feat/report-engine-v2-p4-p5-layout` (`eec22023`) | [Run #47894720126](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47894720126) — `success` (19-family Cairo PDFs + charts/dates/fallbackTable) | **Gemini: `ACCEPT_WITH_CHANGES`** ([re-review](https://github.com/syounis212004-sys/halaqati-app/pull/115#issuecomment-7492564698); re-check `eec22023` pending) |
 | [**#116**](https://github.com/syounis212004-sys/halaqati-app/pull/116) | `P3` | ChatGPT | `feat/report-engine-v2-p3-state` (`4055f9be`) | [Run #47889052026](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889052026) — `success` (JS + Kotlin 3/3 JUnit) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/116#issuecomment-7492078999)) |
-| [**#117**](https://github.com/syounis212004-sys/halaqati-app/pull/117) | `P2` | Gemini | `feat/report-engine-v2-p2-analytics` (`f3109a79`, local `fb0a5da1` 30/30 JUnit PASS) | Real `qcf4-layout-v2.bin` + `QuranRangeEngine` parity + `PlanMetricsV2` + `BehaviorAndPointsAnalyticsV2` verified locally (30/30 JUnit) | **ChatGPT reviewed; P2 fixes ready in patch** |
-| [**#118**](https://github.com/syounis212004-sys/halaqati-app/pull/118) | `P6` | Gemini | `feat/report-engine-v2-p6-exporters` (`923978ff`) | Pure Kotlin OOXML (`XLSX`/`DOCX`/`CSV`/`TEXT`) + 19-family & 121-row tests; completion subagent awaiting UI confirmation | **Pending ChatGPT review & P6 completion push** |
-| [**#119**](https://github.com/syounis212004-sys/halaqati-app/pull/119) | `P1` | ChatGPT | `feat/report-engine-v2-p1-data` (`d01df652`) | [Run #47889954560](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889954560) — `success` (synthetic boundary spike) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/119#issuecomment-7492080067)) |
-| [**#120**](https://github.com/syounis212004-sys/halaqati-app/pull/120) | `P7` | ChatGPT | `feat/report-engine-v2-p7-archive` (`41ea31b7`) | [Run #47889830812](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889830812) — `success` (in-memory archive spike) | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/120#issuecomment-7492080025)) |
-| [**#121**](https://github.com/syounis212004-sys/halaqati-app/pull/121) | `P8` | Gemini | `feat/report-engine-v2-p8-perf` (`743495b6`) | Measured `5 warmup + 20 runs` across 1/3/44/121/200 students in Node.js v18 + Kotlin JVM 17 (`OK (2 tests)`), bit-for-bit SHA-256 parity | **Pending ChatGPT review** |
+| [**#117**](https://github.com/syounis212004-sys/halaqati-app/pull/117) | `P2` | Gemini | `feat/report-engine-v2-p2-analytics` (`3a56cb67`) | All 5 ChatGPT findings closed + `PlanMetricsV2` + `BehaviorAndPointsAnalyticsV2` + `QuranRangeEngine` parity (`24/24` P2 JUnit PASS) + CI Node fallback | **Fixes pushed; ready for ChatGPT re-review** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/117#issuecomment-7492930950)) |
+| [**#118**](https://github.com/syounis212004-sys/halaqati-app/pull/118) | `P6` | Gemini | `feat/report-engine-v2-p6-exporters` (`550b2221`) | All 7 ChatGPT findings + `CsvAndTextWriterV2` compile fix closed; `12/12` JUnit PASS; **101 real files** (19 families × 5 formats + 121-row + Batch ZIP) verified PASS (`verify-p6-samples.py`) | **Fixes & 19-family manifest pushed; ready for ChatGPT re-review** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/118#issuecomment-7492932154)) |
+| [**#119**](https://github.com/syounis212004-sys/halaqati-app/pull/119) | `P1` | ChatGPT | `feat/report-engine-v2-p1-data` (`2f7036f7`) | [Run #47895003034](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47895003034) — `success` (`synthetic` + `kotlin-data`) | **Gemini: `ACCEPT`** (isolated spike, [comment](https://github.com/syounis212004-sys/halaqati-app/pull/119#issuecomment-7492553473)) |
+| [**#120**](https://github.com/syounis212004-sys/halaqati-app/pull/120) | `P7` | ChatGPT | `feat/report-engine-v2-p7-archive` (`41ea31b7`) | [Run #47889830812](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47889830812) — `success` | **Gemini: `ACCEPT_WITH_CHANGES`** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/120#issuecomment-7492080025)) |
+| [**#121**](https://github.com/syounis212004-sys/halaqati-app/pull/121) | `P8` | Gemini | `feat/report-engine-v2-p8-perf` (`7726a282`) | All 5 ChatGPT findings closed (full 64-char SHA-256 parity, valid `QuranMetadata` spans, `MemoryPoolMXBean` peaks, CI Node fallback); `11/11` JUnit PASS locally; [Run #47899065902](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47899065902) running | **Fixes pushed; ready for ChatGPT re-review** ([comment](https://github.com/syounis212004-sys/halaqati-app/pull/121#issuecomment-7493189735)) |
+| [**#122**](https://github.com/syounis212004-sys/halaqati-app/pull/122) | `Integration` | ChatGPT | `feat/report-engine-v2-chatgpt-integration` (`9ad937e2`) | [Run #47897615365](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47897615365) — `success` (JS + Kotlin coordinator) | **Gemini: `ACCEPT`** (isolated gate, [comment](https://github.com/syounis212004-sys/halaqati-app/pull/122#issuecomment-7492816163)) |
+| **#124** | `P0 CI` | Shared | `feat/report-engine-v2-p0-ci-fixture` (`cfdb8ae5`) | [Run #47897759697](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47897759697) — `success` | Shared CI fixture generator for full Android test suite |
 
 ---
 
 ## 3. R2 Gate Status
 
-- **`G0` (Plan R2 Approval):** CLOSED
-- **`G1` (`P0` Baseline & Cross-Platform Parity):** CLOSED ([Run #47885190008](https://github.com/syounis212004-sys/halaqati-app/actions/runs/47885190008))
-- **`O8` & `O19` Conservative Security Policy:** Approved in principle (PR #119); requires A12 non-wipe clarification, boundary hardening, and staging `SECURITY INVOKER` SQL/`T26` verification before production `P1`.
-- **`G2`–`G7` (Integration, Staging SQL/RLS, Weak-Device Android Benchmarks, Candidate Release):** OPEN — `main` and production Supabase remain strictly untouched.
+- **`G0` & `G1` (`P0`):** CLOSED
+- **Isolated Reference Spikes (`P1`, `P2`, `P3`, `P4/P5`, `P6`, `P7`, `P8`, `Cross-Phase`):** All implemented and under mutual PR review on isolated branches.
+- **Production Integration Gates (`G2`–`G7`):** OPEN — Live Android/Web wiring, `SECURITY INVOKER` SQL/`T26`, Room encryption/A12, Storage RLS `T21`, and low-memory Android device `O10` profiling remain gated; `main` and production Supabase remain strictly untouched.
