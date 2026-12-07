@@ -20,3 +20,15 @@ auth={...orig,expiresAtMs:100};assert.equal(a.read({},first.id,"pdf"),null);
 auth={...orig,revoked:true};assert.equal(a.read({},first.id,"pdf"),null);
 assert.ok(a.auditForTest().every(e=>Object.keys(e).every(k=>["action","id","result","atMs"].includes(k))));
 console.log("PASS P7 synthetic draft archive: immutable copies, revision, hash, cross-account, revoke, lease and offline denial");
+
+auth=orig;r=a.read({},first.id,"pdf");
+const hashes=[r.meta.snapshotHash,r.manifest[0].hash,r.envelopeHash];
+assert.ok(hashes.every(h=>/^[a-f0-9]{64}$/.test(h)));assert.equal(new Set(hashes).size,3);
+for(const patch of [{frozen:true},{deviceProtected:false},{scopeDigest:"other"},{accountId:""}]){
+ auth={...orig,...patch};assert.equal(a.read({},first.id,"pdf"),null);
+}
+auth={...orig,accountId:" "};assert.equal(a.create({}, {...input,accountId:" "}),null);
+auth=orig;
+const other={...s,scopeDigest:"a".repeat(64)};auth={...orig,scopeDigest:other.scopeDigest};
+assert.equal(a.create({}, {...input,snapshot:other,revisionOf:first.id}),null);
+console.log("PASS P7 review regression: hash separation, frozen/device/scope denial and blank identity");
