@@ -49,3 +49,10 @@ for(const change of [{complete:false},{truncated:true},{state:"failed"}]){
 const empty={...fresh,sources:fresh.sources.map((x,i)=>i?x:{...x,rowCount:0,knownEmpty:true})};empty.contentHash=hashSnapshot(empty);
 reply={proof:"single_statement",snapshot:empty};assert.equal((await engine.prepare(req)).kind,"fresh");
 console.log("PASS P1 review regression: full cache key, freeze/revoke, stale cache, roster, sort and source completeness");
+
+a=auth;reply={proof:"single_statement",snapshot:fresh};
+const expected={accountId:auth.accountId,scopeDigest:auth.scopeDigest,permissionEpoch:auth.permissionEpoch};
+assert.equal((await engine.prepare(req,{expectedSession:expected})).accessExpiresAtMs,auth.expiresAtMs);
+a={...auth,accountId:"B"};before=read;
+assert.equal((await engine.prepare(req,{expectedSession:expected})).kind,"denied");assert.equal(read,before);
+console.log("PASS P1 expected session binding blocks same-scope account mismatch");
