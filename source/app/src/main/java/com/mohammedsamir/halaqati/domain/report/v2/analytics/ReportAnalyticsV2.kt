@@ -5,20 +5,25 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * Valid metric states aligned 1-to-1 with `ReportSemanticValidatorV2`.
+ * Valid metric states aligned strictly 1-to-1 with the P0 snapshot schema
+ * (`known`, `estimated`, `not_applicable`, `unknown`).
  */
 enum class MetricStateV2(val wireName: String) {
     KNOWN("known"),
     ESTIMATED("estimated"),
     NOT_APPLICABLE("not_applicable"),
-    UNKNOWN("unknown"),
-    MISSING("missing"),
-    TRUNCATED("truncated"),
+    UNKNOWN("unknown");
+
+    companion object {
+        private val byWire = entries.associateBy { it.wireName }
+        fun fromWire(value: String): MetricStateV2? = byWire[value]
+    }
 }
 
 /**
- * Canonical V2 metric container enforcing zero-denominator protection and
- * `evaluatedCount <= sampleCount` invariants at construction time.
+ * Canonical V2 metric container enforcing zero-denominator protection,
+ * JS/JSON safe-integer bounds (`0..2^53-1`), and `evaluatedCount <= sampleCount`
+ * invariants at construction time.
  */
 data class MetricValueV2(
     val state: MetricStateV2,
@@ -48,10 +53,14 @@ data class MetricValueV2(
             }
         }
         if (sampleCount != null) {
-            require(sampleCount >= 0L) { "sampleCount must be >= 0, got $sampleCount" }
+            require(sampleCount in 0L..MAX_SAFE_INTEGER) {
+                "sampleCount must be in 0..$MAX_SAFE_INTEGER, got $sampleCount"
+            }
         }
         if (evaluatedCount != null) {
-            require(evaluatedCount >= 0L) { "evaluatedCount must be >= 0, got $evaluatedCount" }
+            require(evaluatedCount in 0L..MAX_SAFE_INTEGER) {
+                "evaluatedCount must be in 0..$MAX_SAFE_INTEGER, got $evaluatedCount"
+            }
         }
         if (sampleCount != null && evaluatedCount != null) {
             require(evaluatedCount <= sampleCount) {
@@ -71,6 +80,11 @@ data class MetricValueV2(
         if (sampleCount != null) put("sampleCount", sampleCount)
         if (evaluatedCount != null) put("evaluatedCount", evaluatedCount)
         if (reasonCode != null) put("reasonCode", reasonCode)
+    }
+
+    companion object {
+        /** Maximum exact IEEE-754 / JSON safe integer (`2^53 - 1`). */
+        const val MAX_SAFE_INTEGER: Long = 9_007_199_254_740_991L
     }
 }
 
@@ -131,7 +145,11 @@ enum class SortDirectionV2(val wireName: String) {
 data class RankCandidateV2(
     val id: String,
     val score: String?,
-)
+) {
+    init {
+        require(id.isNotBlank()) { "Rank candidate id must be non-blank" }
+    }
+}
 
 data class RankedEntryV2(
     val id: String,
@@ -176,8 +194,9 @@ data class ForecastResultV2(
  * Pure JVM P2 Analytics Engine for Report Engine V2 (`04-metrics-contract-ar.md`, `10-open-decisions-ar.md`).
  *
  * Implements:
- * - Page-weighted quality excluding unevaluated rows (`O5`)
- * - Competition ranking (`1, 1, 3`) with Top-N tie inclusion (`O6`)
+ * - Exact integer-line workload aggregation (`sumExactLineWorkload`) vs explicitly-labeled loose decimal workload (`O3`/`O7`)
+ * - Page-weighted quality excluding unevaluated rows with strict `0..100` score and non-negative weight guards (`O5`)
+ * - Competition ranking (`1, 1, 3`) with duplicate/blank ID rejection and Top-N tie inclusion (`O6`)
  * - Heuristic forecast with strict minimum observation/schedule/target gates (`O20`)
  * - Target achievement / remaining / surplus with zero-denominator protection (`O15`)
  * - Exact canonical decimal formatting and HALF_UP display rounding (`O7`)
@@ -240,7 +259,42 @@ object ReportAnalyticsV2 {
     }
 
     /**
-     * Sums a collection of decimal page strings into a canonical total without intermediate display rounding.
+     * Sums exact integer line counts across ayah-level recitation spans FIRST,
+     * then divides by [AnalyticsPolicyV2.linesPerPage] (default 15) exactly ONCE (`O7`).
+     *
+     * Eliminates rounding drift from accumulating pre-rounded page strings (e.g. `1/15 + 1/15 + 1/15 == 0.2`).
+     */
+    fun sumExactLineWorkload(
+        lineCounts: List<Long>,
+        policy: AnalyticsPolicyV2 = AnalyticsPolicyV2.provisionalDefaults(),
+    ): MetricValueV2 {
+        var totalLines = 0L
+        for (lines in lineCounts) {
+            require(lines >= 0L) { "Exact line count cannot be negative: $lines" }
+            totalLines = try {
+                Math.addExact(totalLines, lines)
+            } catch (e: ArithmeticException) {
+                throw IllegalArgumentException("Exact line count sum overflow", e)
+            }
+        }
+        val canonical = ReportDecimalRulesV2.exactLinesToCanonicalPages(totalLines, policy.linesPerPage)
+        val count = lineCounts.size.toLong()
+        return MetricValueV2(
+            state = MetricStateV2.KNOWN,
+            value = canonical,
+            unit = "pages",
+            sampleCount = count,
+            evaluatedCount = count,
+            displayValue = formatDisplay(canonical, policy),
+        )
+    }
+
+    /**
+     * Sums loose (non-ayah / decimal-string) workload page inputs without intermediate display rounding.
+     *
+     * Explicitly marks the result as [MetricStateV2.ESTIMATED] (`reasonCode = "LOOSE_DECIMAL_INPUT"`)
+     * so pre-rounded or loose non-ayah decimals are never silently presented as exact line-level totals (`O3`/`O7`).
+     * For ayah-level spans, callers MUST use [sumExactLineWorkload].
      */
     fun sumWorkloadPages(
         pageStrings: List<String>,
@@ -254,21 +308,26 @@ object ReportAnalyticsV2 {
             total = total.add(parsed)
         }
         val canonical = formatCanonical(total, policy)
+        val count = pageStrings.size.toLong()
         return MetricValueV2(
-            state = MetricStateV2.KNOWN,
+            state = MetricStateV2.ESTIMATED,
             value = canonical,
             unit = "pages",
-            sampleCount = pageStrings.size.toLong(),
-            evaluatedCount = pageStrings.size.toLong(),
+            sampleCount = count,
+            evaluatedCount = count,
             displayValue = formatDisplay(canonical, policy),
+            reasonCode = "LOOSE_DECIMAL_INPUT",
         )
     }
 
     /**
      * Computes page-weighted quality (`sum(score * positivePages) / sum(positivePages)`)
-     * strictly excluding unevaluated (`qualityScore == null`) and non-positive-weight rows (`O5`).
+     * strictly excluding unevaluated (`qualityScore == null`) and zero-weight rows (`O5`).
      *
-     * Guarantees `evaluatedCount <= sampleCount` and returns `MetricStateV2.UNKNOWN` when 0 rows are evaluated.
+     * Enforces:
+     * - `pagesWeight >= 0` for every observation (negative weights rejected)
+     * - `0 <= qualityScore <= 100` for every non-null observation (out-of-range scores rejected)
+     * - `evaluatedCount <= sampleCount` and `MetricStateV2.UNKNOWN` when 0 rows are evaluated.
      */
     fun computeWeightedQuality(
         observations: List<QualityObservationV2>,
@@ -280,10 +339,16 @@ object ReportAnalyticsV2 {
         var evaluatedCount = 0L
 
         for (obs in observations) {
-            val scoreRaw = obs.qualityScore ?: continue
             val weight = BigDecimal(ReportDecimalRulesV2.normalizeDecimalString(obs.pagesWeight))
-            if (weight.compareTo(ZERO) <= 0) continue
+            require(weight.compareTo(ZERO) >= 0) {
+                "pagesWeight cannot be negative: ${obs.pagesWeight}"
+            }
+            val scoreRaw = obs.qualityScore ?: continue
             val score = BigDecimal(ReportDecimalRulesV2.normalizeDecimalString(scoreRaw))
+            require(score.compareTo(ZERO) >= 0 && score.compareTo(HUNDRED) <= 0) {
+                "qualityScore must be in 0..100, got '$scoreRaw'"
+            }
+            if (weight.compareTo(ZERO) == 0) continue
             weightedSum = weightedSum.add(score.multiply(weight))
             totalWeight = totalWeight.add(weight)
             evaluatedCount++
@@ -380,8 +445,8 @@ object ReportAnalyticsV2 {
     }
 
     /**
-     * Standard competition ranking (`1, 1, 3`) with deterministic secondary ordering by `id`
-     * and Top-N tie inclusion (`O6`).
+     * Standard competition ranking (`1, 1, 3`) with deterministic secondary ordering by `id`,
+     * strict duplicate/blank stable-ID rejection, and Top-N tie inclusion (`O6`).
      */
     fun rankCompetition(
         candidates: List<RankCandidateV2>,
@@ -393,10 +458,15 @@ object ReportAnalyticsV2 {
             require(topN >= 1) { "topN must be >= 1, got $topN" }
         }
 
+        val seenIds = HashSet<String>(candidates.size)
         val scored = mutableListOf<Pair<RankCandidateV2, BigDecimal>>()
         val unscored = mutableListOf<RankCandidateV2>()
 
         for (candidate in candidates) {
+            require(candidate.id.isNotBlank()) { "Rank candidate id must be non-blank" }
+            require(seenIds.add(candidate.id)) {
+                "Duplicate rank candidate id: ${candidate.id}"
+            }
             if (candidate.score == null) {
                 unscored.add(candidate)
             } else {

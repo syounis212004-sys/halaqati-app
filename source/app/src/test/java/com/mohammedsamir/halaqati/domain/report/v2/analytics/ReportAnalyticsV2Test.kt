@@ -1,12 +1,19 @@
 package com.mohammedsamir.halaqati.domain.report.v2.analytics
 
 import com.mohammedsamir.halaqati.domain.report.v2.ReportDecimalRulesV2
+import com.mohammedsamir.halaqati.quran.PackedQcf4LineLayout
+import com.mohammedsamir.halaqati.quran.QuranLocation
+import com.mohammedsamir.halaqati.quran.QuranRangeEngine
+import com.mohammedsamir.halaqati.quran.QuranRangeRequest
+import com.mohammedsamir.halaqati.quran.QuranSelection
+import com.mohammedsamir.halaqati.quran.QuranTraversalDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigDecimal
 
@@ -24,10 +31,16 @@ class ReportAnalyticsV2Test {
         error("Could not locate $relativePath from ${System.getProperty("user.dir")}")
     }
 
-    private fun loadRealQcf4Oracle(): Qcf4LayoutOracleV2 {
+    private fun loadRealQcf4Bytes(): ByteArray {
         val binFile = locateRepoFile("source/app/src/main/assets/quran/qcf4-layout-v2.bin")
         assertEquals("qcf4-layout-v2.bin must be 18,708 bytes", 18_708L, binFile.length())
+        return binFile.readBytes()
+    }
+
+    private fun loadRealQcf4Oracle(): Qcf4LayoutOracleV2 {
+        val binFile = locateRepoFile("source/app/src/main/assets/quran/qcf4-layout-v2.bin")
         val oracle = Qcf4LayoutOracleV2.fromFile(binFile)
+        assertTrue(oracle.isPinnedAssetVerified)
         assertEquals(Qcf4LayoutOracleV2.PINNED_ASSET_SHA256, oracle.sha256Hex())
         return oracle
     }
@@ -39,6 +52,280 @@ class ReportAnalyticsV2Test {
         } catch (_: IllegalArgumentException) {
             // expected
         }
+    }
+
+    @Test
+    fun metricStateStrictlyMatchesP0SchemaAndEnforcesSafeIntegerBounds() {
+        assertEquals(
+            setOf("known", "estimated", "not_applicable", "unknown"),
+            MetricStateV2.entries.map { it.wireName }.toSet(),
+        )
+        assertEquals(4, MetricStateV2.entries.size)
+
+        // Exact 0 and 2^53 - 1 boundaries succeed
+        val maxSafe = MetricValueV2.MAX_SAFE_INTEGER
+        assertEquals(9_007_199_254_740_991L, maxSafe)
+        val atBoundary = MetricValueV2(
+            state = MetricStateV2.KNOWN,
+            value = "10",
+            unit = "pages",
+            sampleCount = maxSafe,
+            evaluatedCount = maxSafe,
+        )
+        assertEquals(maxSafe, atBoundary.sampleCount)
+        assertEquals(maxSafe, atBoundary.evaluatedCount)
+
+        val atZero = MetricValueV2(
+            state = MetricStateV2.UNKNOWN,
+            value = null,
+            unit = "pages",
+            sampleCount = 0L,
+            evaluatedCount = 0L,
+        )
+        assertEquals(0L, atZero.sampleCount)
+
+        // Negative and > 2^53 - 1 counts rejected
+        assertThrowsIllegalArgument("negative sampleCount") {
+            MetricValueV2(MetricStateV2.KNOWN, "1", "pages", sampleCount = -1L)
+        }
+        assertThrowsIllegalArgument("sampleCount > 2^53-1") {
+            MetricValueV2(MetricStateV2.KNOWN, "1", "pages", sampleCount = maxSafe + 1L)
+        }
+        assertThrowsIllegalArgument("negative evaluatedCount") {
+            MetricValueV2(MetricStateV2.KNOWN, "1", "pages", evaluatedCount = -1L)
+        }
+        assertThrowsIllegalArgument("evaluatedCount > 2^53-1") {
+            MetricValueV2(MetricStateV2.KNOWN, "1", "pages", evaluatedCount = maxSafe + 1L)
+        }
+    }
+
+    @Test
+    fun exactLineWorkloadAvoidsRoundingDriftAndLooseWorkloadIsEstimated() {
+        // Three 1-line spans: exact-line sum = 3 lines -> 3/15 = 0.2 (exact!), no 0.200000000001 drift
+        val exact = ReportAnalyticsV2.sumExactLineWorkload(listOf(1L, 1L, 1L))
+        assertEquals(MetricStateV2.KNOWN, exact.state)
+        assertEquals("0.2", exact.value)
+        assertEquals("0.20", exact.displayValue)
+        assertEquals(3L, exact.sampleCount)
+        assertEquals(3L, exact.evaluatedCount)
+
+        assertThrowsIllegalArgument("negative exact line count") {
+            ReportAnalyticsV2.sumExactLineWorkload(listOf(2L, -1L))
+        }
+
+        // Loose decimal input is explicitly labeled ESTIMATED
+        val loose = ReportAnalyticsV2.sumWorkloadPages(listOf("0.066666666667", "0.066666666667", "0.066666666667"))
+        assertEquals(MetricStateV2.ESTIMATED, loose.state)
+        assertEquals("0.200000000001", loose.value)
+        assertEquals("LOOSE_DECIMAL_INPUT", loose.reasonCode)
+
+        assertThrowsIllegalArgument("negative loose workload") {
+            ReportAnalyticsV2.sumWorkloadPages(listOf("1", "-0.5"))
+        }
+    }
+
+    @Test
+    fun weightedQualityEnforcesScoreRange0To100AndNonNegativeWeights() {
+        // Boundary scores 0 and 100 are valid
+        val boundary = ReportAnalyticsV2.computeWeightedQuality(
+            listOf(
+                QualityObservationV2(pagesWeight = "1", qualityScore = "0"),
+                QualityObservationV2(pagesWeight = "1", qualityScore = "100"),
+                QualityObservationV2(pagesWeight = "0", qualityScore = "50"),
+            ),
+        )
+        assertEquals(MetricStateV2.KNOWN, boundary.state)
+        assertEquals("50", boundary.value)
+        assertEquals(3L, boundary.sampleCount)
+        assertEquals(2L, boundary.evaluatedCount)
+
+        assertThrowsIllegalArgument("quality score < 0") {
+            ReportAnalyticsV2.computeWeightedQuality(listOf(QualityObservationV2("2", "-0.01")))
+        }
+        assertThrowsIllegalArgument("quality score > 100") {
+            ReportAnalyticsV2.computeWeightedQuality(listOf(QualityObservationV2("2", "100.01")))
+        }
+        assertThrowsIllegalArgument("quality score > 100 even when weight is 0") {
+            ReportAnalyticsV2.computeWeightedQuality(listOf(QualityObservationV2("0", "150")))
+        }
+        assertThrowsIllegalArgument("negative pagesWeight with score") {
+            ReportAnalyticsV2.computeWeightedQuality(listOf(QualityObservationV2("-1", "90")))
+        }
+        assertThrowsIllegalArgument("negative pagesWeight even when score is null") {
+            ReportAnalyticsV2.computeWeightedQuality(listOf(QualityObservationV2("-0.5", null)))
+        }
+    }
+
+    @Test
+    fun rankCompetitionRejectsDuplicateAndBlankStableIds() {
+        assertThrowsIllegalArgument("duplicate scored IDs") {
+            ReportAnalyticsV2.rankCompetition(
+                listOf(
+                    RankCandidateV2("S1", "10"),
+                    RankCandidateV2("S1", "8"),
+                ),
+            )
+        }
+        assertThrowsIllegalArgument("duplicate ID across scored and unscored") {
+            ReportAnalyticsV2.rankCompetition(
+                listOf(
+                    RankCandidateV2("S1", "10"),
+                    RankCandidateV2("S1", null),
+                ),
+            )
+        }
+        assertThrowsIllegalArgument("empty rank candidate ID") {
+            RankCandidateV2("", "10")
+        }
+        assertThrowsIllegalArgument("blank rank candidate ID") {
+            RankCandidateV2("   ", "10")
+        }
+    }
+
+    @Test
+    fun qcf4OracleEnforcesPinnedSha256InProductionAndSupportsTestingFactory() {
+        val realBytes = loadRealQcf4Bytes()
+
+        // Production factories succeed on pinned asset
+        val fromBytes = Qcf4LayoutOracleV2.fromBytes(realBytes)
+        val fromStream = Qcf4LayoutOracleV2.fromStream(ByteArrayInputStream(realBytes))
+        assertTrue(fromBytes.isPinnedAssetVerified)
+        assertTrue(fromStream.isPinnedAssetVerified)
+
+        // Tamper 1 byte while keeping page/line structurally valid
+        val tampered = realBytes.copyOf()
+        val originalLineByte = tampered[2].toInt() and 0xFF
+        val startLine = (originalLineByte ushr 4) and 0x0F
+        val endLine = originalLineByte and 0x0F
+        val newEnd = if (endLine < 15) endLine + 1 else startLine
+        tampered[2] = (((startLine and 0x0F) shl 4) or (newEnd and 0x0F)).toByte()
+        assertTrue(tampered[2] != realBytes[2])
+
+        assertThrowsIllegalArgument("fromBytes rejects tampered asset") {
+            Qcf4LayoutOracleV2.fromBytes(tampered)
+        }
+        assertThrowsIllegalArgument("fromStream rejects tampered asset") {
+            Qcf4LayoutOracleV2.fromStream(ByteArrayInputStream(tampered))
+        }
+        val tmpFile = File.createTempFile("tampered-qcf4-", ".bin")
+        try {
+            tmpFile.writeBytes(tampered)
+            assertThrowsIllegalArgument("fromFile rejects tampered asset") {
+                Qcf4LayoutOracleV2.fromFile(tmpFile)
+            }
+        } finally {
+            tmpFile.delete()
+        }
+
+        // Test-only factory accepts structurally valid synthetic bytes and flags unverified
+        val testOracle = Qcf4LayoutOracleV2.fromUnverifiedBytesForTesting(tampered)
+        assertFalse(testOracle.isPinnedAssetVerified)
+
+        // Test-only factory still enforces structural integrity
+        assertThrowsIllegalArgument("wrong byte length") {
+            Qcf4LayoutOracleV2.fromUnverifiedBytesForTesting(ByteArray(100))
+        }
+        val invalidPage = realBytes.copyOf()
+        invalidPage[0] = 0
+        invalidPage[1] = 0
+        assertThrowsIllegalArgument("page 0 rejected") {
+            Qcf4LayoutOracleV2.fromUnverifiedBytesForTesting(invalidPage)
+        }
+    }
+
+    @Test
+    fun directParityWithProductionQuranRangeEngineOnRealQcf4Asset() {
+        val bytes = loadRealQcf4Bytes()
+        val prodEngine = QuranRangeEngine(PackedQcf4LineLayout(bytes))
+        val oracle = Qcf4LayoutOracleV2.fromBytes(bytes)
+
+        data class ParityCase(
+            val label: String,
+            val start: AyahCoordinateV2,
+            val end: AyahCoordinateV2,
+            val route: QuranRouteV2,
+            val prodDirection: QuranTraversalDirection,
+        )
+
+        val cases = listOf(
+            ParityCase(
+                "reverse_cross_page_114_6_to_111_1",
+                AyahCoordinateV2(114, 6),
+                AyahCoordinateV2(111, 1),
+                QuranRouteV2.REVERSE_SURAHS_FORWARD_AYAHS,
+                QuranTraversalDirection.REVERSE_SURAH_ORDER,
+            ),
+            ParityCase(
+                "reverse_114_1_to_111_5",
+                AyahCoordinateV2(114, 1),
+                AyahCoordinateV2(111, 5),
+                QuranRouteV2.REVERSE_SURAHS_FORWARD_AYAHS,
+                QuranTraversalDirection.REVERSE_SURAH_ORDER,
+            ),
+            ParityCase(
+                "reverse_single_surah_114_1_to_114_3",
+                AyahCoordinateV2(114, 1),
+                AyahCoordinateV2(114, 3),
+                QuranRouteV2.REVERSE_SURAHS_FORWARD_AYAHS,
+                QuranTraversalDirection.REVERSE_SURAH_ORDER,
+            ),
+            ParityCase(
+                "forward_fatiha_1_1_to_1_7",
+                AyahCoordinateV2(1, 1),
+                AyahCoordinateV2(1, 7),
+                QuranRouteV2.FORWARD,
+                QuranTraversalDirection.FORWARD_QURAN,
+            ),
+            ParityCase(
+                "forward_cross_surah_2_280_to_3_10",
+                AyahCoordinateV2(2, 280),
+                AyahCoordinateV2(3, 10),
+                QuranRouteV2.FORWARD,
+                QuranTraversalDirection.FORWARD_QURAN,
+            ),
+        )
+
+        for (c in cases) {
+            val prodResult = prodEngine.calculate(
+                QuranRangeRequest(
+                    track = "general_hifz",
+                    activityType = "new_hifz",
+                    selection = QuranSelection.Ayahs(
+                        QuranLocation(c.start.surah, c.start.ayah),
+                        QuranLocation(c.end.surah, c.end.ayah),
+                    ),
+                    direction = c.prodDirection,
+                ),
+            )
+            val oracleResult = oracle.measureSpan(c.start, c.end, c.route)
+
+            assertEquals("${c.label}: lineKeys mismatch", prodResult.qcfLineKeys, oracleResult.uniqueLineKeys)
+            assertEquals("${c.label}: lineCount mismatch", prodResult.qcfLineKeys.size.toLong(), oracleResult.uniqueLineCount)
+            assertEquals("${c.label}: segment count mismatch", prodResult.orderedSegments.size, oracleResult.segments.size)
+
+            val oracleExactDouble = oracleResult.achievementPagesCanonical.toDouble()
+            assertEquals("${c.label}: exactPages mismatch", prodResult.exactPages, oracleExactDouble, 1e-11)
+        }
+
+        // Continuous stretch parity (matching HifzSpanRules): 114:1..114:3 + 112:1..112:4 spans through 113
+        val continuousOracle = oracle.measureEntries(
+            entries = listOf(
+                AyahSpanEntryV2(AyahCoordinateV2(114, 1), AyahCoordinateV2(114, 3)),
+                AyahSpanEntryV2(AyahCoordinateV2(112, 1), AyahCoordinateV2(112, 4)),
+            ),
+            route = QuranRouteV2.REVERSE_SURAHS_FORWARD_AYAHS,
+            continuousAchievement = true,
+        )
+        val prodContinuous = prodEngine.calculate(
+            QuranRangeRequest(
+                track = "general_hifz",
+                activityType = "new_hifz",
+                selection = QuranSelection.Ayahs(QuranLocation(114, 1), QuranLocation(112, 4)),
+                direction = QuranTraversalDirection.REVERSE_SURAH_ORDER,
+            ),
+        )
+        assertEquals(prodContinuous.qcfLineKeys, continuousOracle.uniqueLineKeys)
+        assertEquals(prodContinuous.qcfLineKeys.size.toLong(), continuousOracle.uniqueLineCount)
     }
 
     @Test
@@ -136,19 +423,20 @@ class ReportAnalyticsV2Test {
 
     @Test
     fun syntheticMatrixFullOracleVerification() {
-        // 1. Sard achievement (142 unique lines) vs workload (9.5 + 9.5 = 19) vs legacy ("0")
+        // 1. Sard achievement (142 unique lines) vs loose workload (9.5 + 9.5 = 19, ESTIMATED) vs legacy ("0")
         val sardAchievementCanonical = ReportDecimalRulesV2.exactLinesToCanonicalPages(142L)
         assertEquals("9.466666666667", sardAchievementCanonical)
         assertEquals("9.47", ReportAnalyticsV2.formatDisplay(sardAchievementCanonical))
         assertEquals("0", Qcf4LayoutOracleV2.legacyPageFormula(startPage = 604, endPage = 594))
 
         val sardWorkload = ReportAnalyticsV2.sumWorkloadPages(listOf("9.5", "9.5"))
-        assertEquals(MetricStateV2.KNOWN, sardWorkload.state)
+        assertEquals(MetricStateV2.ESTIMATED, sardWorkload.state)
         assertEquals("19", sardWorkload.value)
 
-        // 2. Tathbit workload (2 + 1 + 5 = 8) & page-weighted quality excluding unevaluated R6 (5 pages, null)
-        val tathbitWorkload = ReportAnalyticsV2.sumWorkloadPages(listOf("2", "1", "5"))
-        assertEquals("8", tathbitWorkload.value)
+        // 2. Tathbit workload (exact lines: 30 + 15 + 75 = 120 lines = 8 pages, KNOWN)
+        val tathbitWorkloadExact = ReportAnalyticsV2.sumExactLineWorkload(listOf(30L, 15L, 75L))
+        assertEquals(MetricStateV2.KNOWN, tathbitWorkloadExact.state)
+        assertEquals("8", tathbitWorkloadExact.value)
 
         val tathbitQuality = ReportAnalyticsV2.computeWeightedQuality(
             listOf(
@@ -263,7 +551,6 @@ class ReportAnalyticsV2Test {
 
     @Test
     fun forecastBoundariesFollowO20ThresholdsStrictly() {
-        // 4 observations -> NOT_APPLICABLE
         val obs4 = ReportAnalyticsV2.computeHeuristicForecast(
             ForecastInputV2(
                 observedAchievementPages = "4",
@@ -276,7 +563,6 @@ class ReportAnalyticsV2Test {
         assertNull(obs4.projectedAdditionalPages.value)
         assertEquals("INSUFFICIENT_OBSERVATIONS", obs4.reasonCode)
 
-        // 5 observations + 2 remaining + positive target -> ESTIMATED
         val obs5 = ReportAnalyticsV2.computeHeuristicForecast(
             ForecastInputV2(
                 observedAchievementPages = "5",
@@ -293,7 +579,6 @@ class ReportAnalyticsV2Test {
         assertTrue(obs5.isHeuristic)
         assertFalse(obs5.officialEligibilityAllowed)
 
-        // 1 remaining scheduled session -> NOT_APPLICABLE
         val rem1 = ReportAnalyticsV2.computeHeuristicForecast(
             ForecastInputV2(
                 observedAchievementPages = "5",
@@ -306,7 +591,6 @@ class ReportAnalyticsV2Test {
         assertNull(rem1.projectedTotalPages.value)
         assertEquals("INSUFFICIENT_REMAINING_SESSIONS", rem1.reasonCode)
 
-        // Zero target -> NOT_APPLICABLE
         val zeroTarget = ReportAnalyticsV2.computeHeuristicForecast(
             ForecastInputV2(
                 observedAchievementPages = "5",
@@ -322,7 +606,6 @@ class ReportAnalyticsV2Test {
 
     @Test
     fun competitionRanking113AndTop3BoundaryIncludes4thTiedStudent() {
-        // Standard 1, 1, 3 competition tie check
         val tie113 = ReportAnalyticsV2.rankCompetition(
             candidates = listOf(
                 RankCandidateV2("S2", "10"),
@@ -339,7 +622,6 @@ class ReportAnalyticsV2Test {
             tie113.allEntries,
         )
 
-        // Top-3 boundary with tie at rank 3 -> includes 4th tied student (O6)
         val top3WithTie = ReportAnalyticsV2.rankCompetition(
             candidates = listOf(
                 RankCandidateV2("A", "15"),
@@ -389,7 +671,6 @@ class ReportAnalyticsV2Test {
         assertEquals(MetricStateV2.NOT_APPLICABLE, zeroTargetProgress.achievementPercent.state)
         assertNull(zeroTargetProgress.achievementPercent.value)
 
-        // Uncapped achievement percent check: 3.5 / 2.5 = 140%
         val uncapped = ReportAnalyticsV2.computeTargetProgress(
             achievementPages = "3.5",
             targetPages = "2.5",
@@ -399,7 +680,6 @@ class ReportAnalyticsV2Test {
         assertEquals("0", uncapped.remainingPages.value)
         assertEquals("1", uncapped.surplusPages.value)
 
-        // Zero held sessions -> attendance rate NOT_APPLICABLE
         val emptyAttendance = AttendanceMetricsV2.compute(
             students = listOf(AttendanceStudentInputV2("S1", active = true, expectedSessionKeys = setOf("M1"))),
             sessions = listOf(AttendanceSessionInputV2("M1", date = "2025-01-01", held = false)),

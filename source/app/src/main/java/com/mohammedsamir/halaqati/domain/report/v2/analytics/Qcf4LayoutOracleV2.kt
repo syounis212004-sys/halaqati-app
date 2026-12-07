@@ -102,10 +102,19 @@ data class SpanMeasurementV2(
  * - bytes 0..1: unsigned big-endian 16-bit Mushaf page number (1..604)
  * - byte 2 high nibble: 1-based start line (1..15)
  * - byte 2 low nibble: 1-based end line (1..15)
+ *
+ * Production factories ([fromBytes], [fromFile], [fromStream]) enforce [PINNED_ASSET_SHA256]
+ * by default. Synthetic tests must explicitly opt into [fromUnverifiedBytesForTesting].
  */
 class Qcf4LayoutOracleV2 private constructor(
     private val rawBytes: ByteArray,
+    verifyPinnedSha256: Boolean,
 ) {
+    val assetSha256: String
+
+    /** True when the loaded bytes match [PINNED_ASSET_SHA256]. */
+    val isPinnedAssetVerified: Boolean
+
     init {
         require(rawBytes.size == EXPECTED_BYTE_SIZE) {
             "qcf4-layout-v2.bin must be exactly $EXPECTED_BYTE_SIZE bytes ($TOTAL_AYAHS ayahs * $BYTES_PER_AYAH), got ${rawBytes.size}"
@@ -123,20 +132,19 @@ class Qcf4LayoutOracleV2 private constructor(
                 "Invalid line range $startLine..$endLine on page $page at global ayah index $index"
             }
         }
+        assetSha256 = computeSha256Hex(rawBytes)
+        isPinnedAssetVerified = assetSha256 == PINNED_ASSET_SHA256
+        if (verifyPinnedSha256) {
+            require(isPinnedAssetVerified) {
+                "qcf4-layout-v2.bin SHA-256 mismatch: expected $PINNED_ASSET_SHA256, got $assetSha256"
+            }
+        }
     }
 
     /**
      * SHA-256 lowercase hex digest of the loaded QCF4 binary asset.
      */
-    fun sha256Hex(): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(rawBytes)
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            sb.append(HEX_CHARS[(b.toInt() ushr 4) and 0x0F])
-            sb.append(HEX_CHARS[b.toInt() and 0x0F])
-        }
-        return sb.toString()
-    }
+    fun sha256Hex(): String = assetSha256
 
     /**
      * Decodes the layout entry for a single 1-based (surah, ayah).
@@ -338,6 +346,16 @@ class Qcf4LayoutOracleV2 private constructor(
             check(acc == TOTAL_AYAHS) { "Surah ayah table must sum to $TOTAL_AYAHS, got $acc" }
         }
 
+        private fun computeSha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                sb.append(HEX_CHARS[(b.toInt() ushr 4) and 0x0F])
+                sb.append(HEX_CHARS[b.toInt() and 0x0F])
+            }
+            return sb.toString()
+        }
+
         fun ayahCount(surah: Int): Int {
             require(surah in 1..SURAH_COUNT) { "Surah must be in 1..$SURAH_COUNT, got $surah" }
             return SURAH_AYAH_COUNTS[surah - 1]
@@ -373,10 +391,23 @@ class Qcf4LayoutOracleV2 private constructor(
                 .toPlainString()
         }
 
-        fun fromBytes(bytes: ByteArray): Qcf4LayoutOracleV2 = Qcf4LayoutOracleV2(bytes.copyOf())
+        /** Production factory: enforces [PINNED_ASSET_SHA256]. */
+        fun fromBytes(bytes: ByteArray): Qcf4LayoutOracleV2 =
+            Qcf4LayoutOracleV2(bytes.copyOf(), verifyPinnedSha256 = true)
 
-        fun fromFile(file: File): Qcf4LayoutOracleV2 = Qcf4LayoutOracleV2(file.readBytes())
+        /** Production factory: enforces [PINNED_ASSET_SHA256]. */
+        fun fromFile(file: File): Qcf4LayoutOracleV2 =
+            Qcf4LayoutOracleV2(file.readBytes(), verifyPinnedSha256 = true)
 
-        fun fromStream(stream: InputStream): Qcf4LayoutOracleV2 = Qcf4LayoutOracleV2(stream.readBytes())
+        /** Production factory: enforces [PINNED_ASSET_SHA256]. */
+        fun fromStream(stream: InputStream): Qcf4LayoutOracleV2 =
+            Qcf4LayoutOracleV2(stream.readBytes(), verifyPinnedSha256 = true)
+
+        /**
+         * Test-only factory allowing structurally valid synthetic QCF4 bytes without matching
+         * [PINNED_ASSET_SHA256]. Never use in production report pipelines.
+         */
+        fun fromUnverifiedBytesForTesting(bytes: ByteArray): Qcf4LayoutOracleV2 =
+            Qcf4LayoutOracleV2(bytes.copyOf(), verifyPinnedSha256 = false)
     }
 }
