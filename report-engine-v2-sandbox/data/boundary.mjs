@@ -1,0 +1,61 @@
+// Isolated reference boundary. Only an independently trusted A12/server port may be injected.
+// Not an implementation of authentication, RLS, encryption or a SQL transaction.
+import {canonicalRequestKey,validateSnapshot} from "../node/contracts.mjs";
+const denied=reason=>Object.freeze({kind:"denied",reason});
+const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+const clone=x=>freeze(structuredClone(x));
+const valid=(a,now)=>a&&typeof a.accountId==="string"&&a.accountId.length>0&&
+ typeof a.scopeDigest==="string"&&typeof a.permissionEpoch==="string"&&
+ a.allowed===true&&a.frozen===false&&a.revoked===false&&a.deviceProtected===true&&
+ Number.isSafeInteger(a.expiresAtMs)&&a.expiresAtMs>now&&Array.isArray(a.requiredSources)&&
+ a.requiredSources.length>0&&a.requiredSources.every(x=>typeof x==="string"&&x.length>0)&&
+ new Set(a.requiredSources).size===a.requiredSources.length;
+const same=(a,b)=>a.accountId===b.accountId&&a.scopeDigest===b.scopeDigest&&a.permissionEpoch===b.permissionEpoch&&
+ a.requiredSources.slice().sort().join("\u0000")===b.requiredSources.slice().sort().join("\u0000");
+const identityMatches=(s,req,a)=>s.requestKey===canonicalRequestKey(req)&&s.scopeDigest===a.scopeDigest&&
+ s.permissionEpoch===a.permissionEpoch&&s.reportType===req.reportType&&s.metricVersion===req.metricVersion&&
+ s.period.from===req.period.from&&s.period.to===req.period.to&&s.period.timezone===req.period.timezone;
+function complete(s,a){
+ return validateSnapshot(s).valid&&s.consistency.state==="verified"&&
+ !s.pendingLocalEdits&&s.sources.every(x=>x.complete&&!x.truncated&&["fresh","cached"].includes(x.state))&&
+ a.requiredSources.every(k=>s.sources.some(x=>x.source===k&&x.required&&x.complete));
+}
+export class ReportDataBoundary {
+ #sequence=0;
+ constructor(port,clock=Date.now){this.port=port;this.clock=clock;}
+ cancel(){this.#sequence++;}
+ async prepare(request,{offline=false}={}){
+  const seq=++this.#sequence;
+  try{
+   const req=clone(request);
+   const a=clone(await this.port.authorize(req,{offline}));
+   if(seq!==this.#sequence)return denied("SUPERSEDED");
+   if(!valid(a,this.clock())||req.scopeDigest!==a.scopeDigest)return denied("AUTHORIZATION");
+   if(offline){
+    if(a.offlineAllowed!==true||a.privileged!==false)return denied("OFFLINE_POLICY");
+    const entry=clone(await this.port.readEncryptedCache(a.accountId,canonicalRequestKey(req)));
+    if(seq!==this.#sequence)return denied("SUPERSEDED");
+    const b=clone(await this.port.authorize(req,{offline:true}));
+    if(seq!==this.#sequence)return denied("SUPERSEDED");
+    if(!valid(b,this.clock())||!same(a,b)||b.offlineAllowed!==true||b.privileged!==false)return denied("AUTHORIZATION_CHANGED");
+    if(!entry||entry.accountId!==b.accountId||entry.engineVersion!==b.engineVersion||
+       !Number.isSafeInteger(entry.savedAtMs)||entry.savedAtMs<0||entry.savedAtMs>this.clock()||
+       !entry.snapshot||entry.snapshot.engineVersion!==b.engineVersion||
+       !["fresh","cached"].includes(entry.snapshot.state)||!identityMatches(entry.snapshot,req,b)||!complete(entry.snapshot,b))
+      return denied("CACHE_UNVERIFIED");
+    return clone({kind:"draft",asOfMs:entry.savedAtMs,official:false,snapshot:entry.snapshot});
+   }
+   const response=clone(await this.port.readSingleStatement(req,a));
+   if(seq!==this.#sequence)return denied("SUPERSEDED");
+   const b=clone(await this.port.authorize(req,{offline:false}));
+   if(seq!==this.#sequence)return denied("SUPERSEDED");
+   if(!valid(b,this.clock())||!same(a,b)||req.scopeDigest!==b.scopeDigest)return denied("AUTHORIZATION_CHANGED");
+   const s=response?.snapshot;
+   if(!s||response.proof!=="single_statement"||s.consistency.method!=="single_statement"||
+     s.state!=="fresh"||s.engineVersion!==b.engineVersion||!identityMatches(s,req,b)||!complete(s,b)||
+     s.sources.some(x=>x.state!=="fresh"))
+     return Object.freeze({kind:"diagnostic",reason:"INCOMPLETE_OR_UNVERIFIED",official:false});
+   return clone({kind:"fresh",snapshot:s,official:false,mayRequestOnlineApproval:true});
+  }catch{return denied("READ_OR_VALIDATION_FAILURE");}
+ }
+}
