@@ -20,3 +20,16 @@ console.log("PASS measured 2D layout: mirrored margins, semantic segments, conti
 
 const samePage=planMeasured({...base,fragments:[{id:"split",segments:[{heightUm:10000},{heightUm:10000,continuationHeightUm:6000}]}]});
 assert.equal(samePage.pages.length,1);assert.equal(samePage.pages[0].placements.filter(x=>x.kind==="continuation").length,0);
+
+import {planMatrix} from "./matrix-plan.mjs";
+import fs from "node:fs";
+const matrix=planMatrix({layout:base,columns:[{id:"student",widthUm:40000,repeat:true},...Array.from({length:31},(_,i)=>({id:"s"+i,widthUm:18000})),{id:"total",widthUm:20000,repeat:true}],measureGroup:()=>({fragments:Array.from({length:121},(_,i)=>({id:"row"+i,rowId:"r"+i,tableId:"table",heightUm:12000})),tableHeaders:{table:8000}})});
+const groups=new Set(matrix.pages.map(x=>x.groupNumber));assert.ok(groups.size>1);
+for(const g of groups){
+ const pp=matrix.pages.filter(x=>x.groupNumber===g);assert.ok(pp.length>1);
+ const rows=pp.flatMap(x=>x.placements.filter(q=>q.kind==="fragment"));assert.equal(rows.length,121);
+ assert.ok(rows.every(q=>q.columnIds.includes("student")&&q.columnIds.includes("total")));
+}
+assert.ok(matrix.pages.every((p,i)=>p.pageNumber===i+1&&p.pageCount===matrix.pages.length&&p.groupCount===groups.size));
+fs.mkdirSync("out/layout-models",{recursive:true});fs.writeFileSync("out/layout-models/measured-plans.json",JSON.stringify([p,samePage,matrix]));
+console.log("PASS combined 121-row 31-session matrix pagination");
