@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 
@@ -96,6 +97,15 @@ class ReportContractV2Test {
     private fun loadBundle(): Map<String, Any?> {
         val text = locateGoldenVectorsFile().readText(Charsets.UTF_8)
         return MinimalJsonParser(text).parse() as Map<String, Any?>
+    }
+
+    private fun assertThrowsIllegalArgument(label: String, block: () -> Unit) {
+        try {
+            block()
+            fail("Expected IllegalArgumentException for $label")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
     }
 
     @Test
@@ -207,5 +217,108 @@ class ReportContractV2Test {
             ReportCanonicalHasherV2.hashSnapshot(base),
             ReportCanonicalHasherV2.hashSnapshot(semanticChange),
         )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun canonicalRequestKeyVectorsMatchNode() {
+        val bundle = loadBundle()
+        val vectors = bundle["requestKeyVectors"] as List<Map<String, Any?>>
+        assertTrue("Expected at least 5 requestKeyVectors", vectors.size >= 5)
+
+        val computed = mutableMapOf<String, String>()
+        for (v in vectors) {
+            val id = v["id"] as String
+            val expectedKey = v["expectedRequestKey"] as String
+            val reqMap = v["request"] as Map<String, Any?>
+            val periodMap = reqMap["period"] as Map<String, Any?>
+            val sortMap = reqMap["sortSpec"] as Map<String, Any?>
+            val request = ReportRequestV2(
+                reportType = ReportTypeV2.fromWire(reqMap["reportType"] as String)
+                    ?: error("Unknown reportType"),
+                scopeDigest = reqMap["scopeDigest"] as String,
+                period = ReportPeriodV2(
+                    from = periodMap["from"] as String,
+                    to = periodMap["to"] as String,
+                    timezone = periodMap["timezone"] as String,
+                ),
+                rosterMode = reqMap["rosterMode"] as String,
+                sortSpec = ReportSortSpecV2(
+                    metricId = sortMap["metricId"] as String,
+                    direction = sortMap["direction"] as String,
+                    tiePolicy = sortMap["tiePolicy"] as String,
+                ),
+                metricVersion = reqMap["metricVersion"] as String,
+                filters = (reqMap["filters"] as? Map<String, Any?>).orEmpty(),
+            )
+            val got = ReportCanonicalHasherV2.canonicalRequestKey(request)
+            assertEquals("canonicalRequestKey mismatch for $id", expectedKey, got)
+            computed[id] = got
+        }
+
+        assertEquals(computed["basic"], computed["reordered_filters"])
+        assertNotEquals(computed["basic"], computed["nested_arabic_filters"])
+        assertNotEquals(computed["basic"], computed["different_period"])
+        assertNotEquals(computed["basic"], computed["different_roster_mode"])
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun jcsEdgeVectorsUtf16AbsentVsNullAndArabicMatchNode() {
+        val bundle = loadBundle()
+        val vectors = bundle["jcsEdgeVectors"] as List<Map<String, Any?>>
+        assertTrue("Expected at least 4 jcsEdgeVectors", vectors.size >= 4)
+
+        val hashes = mutableMapOf<String, String>()
+        for (v in vectors) {
+            val id = v["id"] as String
+            val input = v["input"]
+            val expectedCanonical = v["canonicalJson"] as String
+            val expectedSha = v["sha256"] as String
+            val gotCanonical = ReportCanonicalHasherV2.canonicalizeJcs(input)
+            val gotSha = ReportCanonicalHasherV2.sha256Hex(gotCanonical)
+            assertEquals("JCS canonical mismatch for $id", expectedCanonical, gotCanonical)
+            assertEquals("JCS SHA-256 mismatch for $id", expectedSha, gotSha)
+            hashes[id] = gotSha
+        }
+        assertNotEquals(hashes["absent_optional_property"], hashes["explicit_null_property"])
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun arrayPermutationInvarianceAndRowOrderSensitivityMatchNode() {
+        val bundle = loadBundle()
+        val perm = bundle["arrayPermutationInvariance"] as Map<String, Any?>
+        val baseSnap = parseSnapshot(perm["baseSnapshot"] as Map<String, Any?>)
+        val permutedSnap = parseSnapshot(perm["permutedSnapshot"] as Map<String, Any?>)
+        val swappedRowsSnap = parseSnapshot(perm["swappedRowsSnapshot"] as Map<String, Any?>)
+
+        val baseHash = ReportCanonicalHasherV2.hashSnapshot(baseSnap)
+        val permutedHash = ReportCanonicalHasherV2.hashSnapshot(permutedSnap)
+        val swappedRowsHash = ReportCanonicalHasherV2.hashSnapshot(swappedRowsSnap)
+
+        assertEquals(perm["baseHash"], baseHash)
+        assertEquals(perm["permutedHash"], permutedHash)
+        assertEquals(perm["swappedRowsHash"], swappedRowsHash)
+        assertEquals("Unordered array shuffle must preserve contentHash", baseHash, permutedHash)
+        assertNotEquals("Semantic row reordering must change contentHash", baseHash, swappedRowsHash)
+
+        assertTrue(ReportSemanticValidatorV2.validateSnapshot(baseSnap).valid)
+        assertTrue(ReportSemanticValidatorV2.validateSnapshot(permutedSnap).valid)
+        assertTrue(ReportSemanticValidatorV2.validateSnapshot(swappedRowsSnap).valid)
+    }
+
+    @Test
+    fun restrictedJcsAndDecimalRejectionsEnforced() {
+        assertThrowsIllegalArgument("unpaired high surrogate eof") { ReportCanonicalHasherV2.canonicalizeJcs("\uD800") }
+        assertThrowsIllegalArgument("unpaired high surrogate + ascii") { ReportCanonicalHasherV2.canonicalizeJcs("\uD800a") }
+        assertThrowsIllegalArgument("unpaired low surrogate") { ReportCanonicalHasherV2.canonicalizeJcs("\uDC00") }
+        assertThrowsIllegalArgument("unpaired surrogate key") { ReportCanonicalHasherV2.canonicalizeJcs(mapOf("\uD800" to "bad")) }
+        assertThrowsIllegalArgument("binary float") { ReportCanonicalHasherV2.canonicalizeJcs(1.5) }
+        assertThrowsIllegalArgument("unsafe positive int") { ReportCanonicalHasherV2.canonicalizeJcs(9007199254740992L) }
+        assertThrowsIllegalArgument("unsafe negative int") { ReportCanonicalHasherV2.canonicalizeJcs(-9007199254740992L) }
+        assertThrowsIllegalArgument("scientific notation lower") { ReportDecimalRulesV2.normalizeDecimalString("1e5") }
+        assertThrowsIllegalArgument("scientific notation upper") { ReportDecimalRulesV2.normalizeDecimalString("1E-3") }
+        assertThrowsIllegalArgument("leading plus") { ReportDecimalRulesV2.normalizeDecimalString("+5") }
     }
 }
