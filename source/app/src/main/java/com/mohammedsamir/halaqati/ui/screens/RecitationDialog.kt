@@ -262,6 +262,10 @@ internal fun RecitationDialog(
 
     // One durable form per account/session/student/record. The exact range lives in the same payload.
     val markRange = selectedQuranRange ?: manualPageRange
+    val markKeys = remember(markRange, effectiveQcfLineKeys) { (markRange?.qcfLineKeys ?: effectiveQcfLineKeys).toSet() }
+    fun insideMushafRange(s: Int, a: Int, pg: Int): Boolean = runCatching {
+        QuranCore.engine().containsMarkedAyah(s, a, pg, markKeys, markRange?.orderedSegments.orEmpty())
+    }.getOrDefault(false)
     val markStart = markRange?.start ?: prefillEndpoints?.first
     val markEnd = markRange?.end ?: prefillEndpoints?.second
     val tilawahDraftKey = if (isTilawah && !legacyTilawah)
@@ -690,7 +694,7 @@ internal fun RecitationDialog(
                                 if (startPage != null && startPage !in 1..604) error("صفحة البداية يجب أن تكون بين 1 و604")
                                 if (endPage != null && endPage !in 1..604) error("صفحة النهاية يجب أن تكون بين 1 و604")
                                 val authoritativeQuranRange = selectedQuranRange ?: manualPageRange ?: runCatching {
-                                    if (startPage != null && endPage != null) {
+                                    if (effectiveQcfLineKeys.isEmpty() && startPage != null && endPage != null) {
                                         QuranCore.engine().calculate(
                                             QuranRangeRequest(
                                                 track = student.track,
@@ -701,6 +705,12 @@ internal fun RecitationDialog(
                                     } else null
                                 }.getOrElse { throw it }
                                 val authoritativeQcfLineKeys = authoritativeQuranRange?.qcfLineKeys ?: effectiveQcfLineKeys
+                                val preservingOriginal = existing != null && authoritativeQuranRange == null && existing.qcfLineKeys == authoritativeQcfLineKeys
+                                if (!isTilawah && (marksTouched || mushafSession.marksSnapshot() != initialMarks || existing == null)) {
+                                    require(mushafSession.marksSnapshot().all { mark ->
+                                        com.mohammedsamir.halaqati.quran.MushafEngine.parseWordId(mark.id)?.let { insideMushafRange(it.first, it.second, mark.page) } == true
+                                    }) { "توجد علامات خارج المقرر؛ راجع العلامات دون حذف التسميع" }
+                                }
                                 val authoritativePages = if (authoritativeQcfLineKeys.isNotEmpty()) authoritativeQcfLineKeys.distinct().size.toDouble() / 15.0 else pageValue
                                 val savedId = draftMutex.withLock { withContext(Dispatchers.IO) {
                                     if (isTilawah && !legacyTilawah) {
@@ -726,16 +736,17 @@ internal fun RecitationDialog(
                                             qcfLineKeys = authoritativeQuranRange?.qcfLineKeys ?: effectiveQcfLineKeys,
                                             inputMethod = authoritativeQuranRange?.inputMethod ?: existing?.inputMethod ?: "pages",
                                             clientId = if (isTilawah && !legacyTilawah) tilawahClientId else existing?.id,
-                                            startSurah = authoritativeQuranRange?.start?.surah,
-                                            startAyah = authoritativeQuranRange?.start?.ayah,
-                                            endSurah = authoritativeQuranRange?.end?.surah,
-                                            endAyah = authoritativeQuranRange?.end?.ayah,
-                                            ayahsCount = authoritativeQuranRange?.ayahCount ?: 0,
-                                            surahsCount = authoritativeQuranRange?.surahCount ?: 0,
-                                            selectedSurahs = authoritativeQuranRange?.selectedSurahs.orEmpty(),
-                                            selectedJuz = authoritativeQuranRange?.selectedJuz.orEmpty(),
-                                            traversalDirection = authoritativeQuranRange?.resolvedTraversal?.name,
-                                            quranSegments = authoritativeQuranRange?.orderedSegments?.map { it.compactKey() }.orEmpty(),
+                                            startSurah = authoritativeQuranRange?.start?.surah ?: existing?.startSurah?.takeIf { preservingOriginal } ?: prefillEndpoints?.first?.surah,
+                                            startAyah = authoritativeQuranRange?.start?.ayah ?: existing?.startAyah?.takeIf { preservingOriginal } ?: prefillEndpoints?.first?.ayah,
+                                            endSurah = authoritativeQuranRange?.end?.surah ?: existing?.endSurah?.takeIf { preservingOriginal } ?: prefillEndpoints?.second?.surah,
+                                            endAyah = authoritativeQuranRange?.end?.ayah ?: existing?.endAyah?.takeIf { preservingOriginal } ?: prefillEndpoints?.second?.ayah,
+                                            ayahsCount = authoritativeQuranRange?.ayahCount ?: existing?.ayahsCount?.takeIf { preservingOriginal } ?: 0,
+                                            surahsCount = authoritativeQuranRange?.surahCount ?: existing?.surahsCount?.takeIf { preservingOriginal } ?: 0,
+                                            selectedSurahs = authoritativeQuranRange?.selectedSurahs ?: existing?.selectedSurahs?.takeIf { preservingOriginal }.orEmpty(),
+                                            selectedJuz = authoritativeQuranRange?.selectedJuz ?: existing?.selectedJuz?.takeIf { preservingOriginal }.orEmpty(),
+                                            traversalDirection = authoritativeQuranRange?.resolvedTraversal?.name ?: existing?.traversalDirection?.takeIf { preservingOriginal }
+                                                ?: "EXPLICIT_SEGMENTS".takeIf { authoritativeQcfLineKeys.isNotEmpty() },
+                                            quranSegments = authoritativeQuranRange?.orderedSegments?.map { it.compactKey() } ?: existing?.quranSegments?.takeIf { preservingOriginal }.orEmpty(),
                                             tilawahAssessment = if (isTilawah && legacyTilawah) JSONObject(existingTilawah?.toString() ?: "{}")
                                                 .put("version", 1)
                                                 .put("riwayah", tilawahRiwayah)
@@ -870,18 +881,7 @@ internal fun RecitationDialog(
             counters = { if (isTilawah) majorErrors to markedMinorCount else mistakeValue to promptValue },
             score = { MushafScore(effectiveSafety, recitationEvaluationAr(effectiveEvaluation), pageValue) },
             inRange = { s, a, pg ->
-                if (isTilawah) insideTilawahRange(s, a, pg) else {
-                val rng = selectedQuranRange
-                val rs = rng?.start; val re = rng?.end
-                when {
-                    rng != null && rng.selectedSurahs.isNotEmpty() -> s in rng.selectedSurahs
-                    rs != null && re != null -> (s > rs.surah || (s == rs.surah && a >= rs.ayah)) && (s < re.surah || (s == re.surah && a <= re.ayah))
-                    else -> {
-                        val sp = start.toIntOrNull(); val ep = end.toIntOrNull()
-                        sp != null && ep != null && pg in kotlin.math.min(sp, ep)..kotlin.math.max(sp, ep)
-                    }
-                }
-                }
+                if (isTilawah) insideTilawahRange(s, a, pg) else insideMushafRange(s, a, pg)
             },
             onMark = { dm, dp ->
                 mistakes = ((mistakes.toIntOrNull() ?: 0) + dm).coerceAtLeast(0).toString()

@@ -196,6 +196,7 @@ data class RecitationRow(
     val overLimitPages: List<Int> = emptyList(),
     val createdAt: String = "",
     val mushafMarks: JSONObject? = null,
+    val quranSegments: List<String> = emptyList(),
 ) {
     companion object {
         private fun jsonStrings(array: org.json.JSONArray?): List<String> = if (array == null) emptyList() else
@@ -232,6 +233,7 @@ data class RecitationRow(
                 selectedSurahs = if (j.has("selected_surahs")) jsonInts(j.optJSONArray("selected_surahs")) else jsonInts(selection.optJSONArray("selected_surahs")),
                 selectedJuz = jsonInts(selection.optJSONArray("selected_juz")),
                 traversalDirection = selection.optNullableString("quran_traversal_direction"),
+                quranSegments = jsonStrings(selection.optJSONArray("quran_segments")),
                 smartPlanId = selection.optNullableString("smart_plan_id"),
                 smartPlanPhaseId = selection.optNullableString("smart_plan_phase_id") ?: j.optNullableString("phase_id"),
                 smartPlanType = selection.optNullableString("smart_plan_type"),

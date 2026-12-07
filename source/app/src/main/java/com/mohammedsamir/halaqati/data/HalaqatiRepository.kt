@@ -8160,7 +8160,7 @@ class HalaqatiRepository(
                 val parts = key.split(':')
                 val page = parts.getOrNull(0)?.toIntOrNull()
                 val line = parts.getOrNull(1)?.toIntOrNull()
-                require(parts.size == 2 && page in 1..604 && line in 1..15) { "مفتاح QCF4 غير صالح: $key" }
+                require(parts.size == 2 && page in 1..604 && line in 1..15 && key == "$page:$line") { "مفتاح QCF4 غير صالح: $key" }
             }
         }
         // QCF4 line keys are the authoritative unit for partial-page selections.

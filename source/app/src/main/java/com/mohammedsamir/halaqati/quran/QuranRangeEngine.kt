@@ -191,6 +191,15 @@ class QuranRangeEngine(private val layout: QuranLineLayout) {
         }
     }
 
+    /** Membership in ordered QCF evidence; endpoint page intervals are not valid for sparse ranges. */
+    fun containsMarkedAyah(surah: Int, ayah: Int, page: Int, keys: Set<String>,
+        segments: List<QuranSegment> = emptyList()): Boolean {
+        val global = runCatching { QuranMetadata.globalAyah(surah, ayah) }.getOrNull() ?: return false
+        if (page !in 1..QuranMetadata.PAGE_COUNT || layout.page(global) != page) return false
+        if (segments.isNotEmpty() && segments.none { global in globalsFor(it) }) return false
+        return (layout.firstLine(global)..layout.lastLine(global)).any { "$page:$it" in keys }
+    }
+
     fun endpointsForLineKeys(keys: List<String>): Pair<QuranLocation, QuranLocation>? {
         if (keys.isEmpty()) return null
         fun locationFor(key: String, preferLast: Boolean): QuranLocation? {

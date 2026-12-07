@@ -138,5 +138,15 @@ fun main() {
     }
     check(juz30.orderedSegments.all { it.ayahDirection == QuranAyahDirection.ASCENDING })
 
+    val sparse = engine.calculate(QuranRangeRequest("general_hifz", "new_hifz",
+        QuranSelection.Segments(listOf(QuranSelection.Ayahs(QuranLocation(42,27),QuranLocation(42,28)),
+            QuranSelection.Ayahs(QuranLocation(40,1),QuranLocation(40,2))))))
+    val sparseKeys = sparse.qcfLineKeys.toSet()
+    check(engine.containsMarkedAyah(42,27,QuranMetadata.pageFor(42,27),sparseKeys,sparse.orderedSegments))
+    check(engine.containsMarkedAyah(40,1,QuranMetadata.pageFor(40,1),sparseKeys,sparse.orderedSegments))
+    check(!engine.containsMarkedAyah(41,1,QuranMetadata.pageFor(41,1),sparseKeys,sparse.orderedSegments))
+    check(!engine.containsMarkedAyah(42,29,QuranMetadata.pageFor(42,29),sparseKeys,sparse.orderedSegments))
+    check(!engine.containsMarkedAyah(42,27,1,sparseKeys,sparse.orderedSegments))
+    println("REGRESSION_PASS BUG-17 client sparse scope and ayah/page validation")
     println("QuranRangeEngineSelfTest OK")
 }
