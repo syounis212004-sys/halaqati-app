@@ -6,6 +6,7 @@ export function paginate({pageHeightUm, topUm, bottomUm, fragments, tableHeaders
       topUm >= pageHeightUm || bottomUm >= pageHeightUm - topUm)
     throw new Error("INVALID_PAGE_BUDGET");
   if (!Array.isArray(fragments) || !fragments.length) throw new Error("EMPTY_CONTENT");
+  if (!tableHeaders || typeof tableHeaders !== "object" || Array.isArray(tableHeaders)) throw new Error("INVALID_TABLE_HEADER");
   const capacity = pageHeightUm - topUm - bottomUm;
   const seen = new Set();
   for (const f of fragments) {
@@ -13,6 +14,8 @@ export function paginate({pageHeightUm, topUm, bottomUm, fragments, tableHeaders
       throw new Error("INVALID_FRAGMENT");
     if (f.keepWithNext !== undefined && typeof f.keepWithNext !== "boolean")
       throw new Error("INVALID_KEEP_FLAG");
+    if (f.keepWithPrevious !== undefined && typeof f.keepWithPrevious !== "boolean") throw new Error("INVALID_KEEP_FLAG");
+    if (f === fragments[0] && f.keepWithPrevious) throw new Error("DANGLING_KEEP_WITH_PREVIOUS");
     seen.add(f.id);
     if (f.tableId !== undefined && (typeof f.tableId !== "string" || !f.tableId ||
         !Object.hasOwn(tableHeaders,f.tableId) || !valid(tableHeaders[f.tableId],1)))
@@ -39,7 +42,7 @@ export function paginate({pageHeightUm, topUm, bottomUm, fragments, tableHeaders
   }
   for (let i=0;i<fragments.length;) {
     const start=i;
-    while (fragments[i++].keepWithNext) { /* contiguous atomic group */ }
+    while (++i < fragments.length && (fragments[i-1].keepWithNext || fragments[i].keepWithPrevious)) { /* contiguous atomic group */ }
     const group=fragments.slice(start,i);
     let placements=[];
     let result=placeGroup(group,previousTable,page.usedUm,placements);
