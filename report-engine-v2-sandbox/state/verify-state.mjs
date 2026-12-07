@@ -32,3 +32,16 @@ const cached=mutate(snap,{state:"cached"});assert.equal(m.accept(m.begin(),cache
 const input=structuredClone(snap);assert.equal(m.accept(m.begin(),input),true);input.rows.length=0;assert.equal(m.view.preview.rows.length,snap.rows.length);
 m.select({...id(snap),permissionEpoch:"revoked-new-epoch"});assert.equal(m.view.preview,undefined);
 console.log("PASS P3 synthetic state: stale tickets, dirty preview, permission epoch, style, invalid hash, cached and pending denial, immutable snapshot");
+
+const all=new ReportStateSpike();
+assert.throws(()=>all.select({...id(snap),requestKey:"   "}),/INVALID_IDENTITY/);
+for(const s of Object.values(bundle.positiveSnapshots)){
+ all.select(id(s));assert.equal(all.accept(all.begin(),s),true);
+ const t=all.beginCandidate(proof(s));assert.ok(t);assert.equal(all.finishCandidate(t,proof(s)),true);assert.equal(all.finishCandidate(t,proof(s)),false);
+}
+all.select(id(snap));const pendingTicket=all.begin();assert.equal(all.cancelPreparation(pendingTicket),true);assert.equal(all.view.phase,"draft");assert.equal(all.fail(pendingTicket),false);
+assert.equal(all.accept(all.begin(),snap),true);all.style({density:"compact"});
+const x=all.beginCandidate(proof(snap));assert.equal(all.cancelCandidate(x),true);assert.equal(all.finishCandidate(x,proof(snap)),false);
+all.revoke();all.select(id(snap));assert.equal(all.accept(all.begin(),snap),true);assert.deepEqual(all.beginCandidate(proof(snap)).style,{});
+assert.throws(()=>all.style({invalid:1.5}));
+console.log("PASS P3 review regression: all families, explicit cancellation, style reset and strict numeric contract");
