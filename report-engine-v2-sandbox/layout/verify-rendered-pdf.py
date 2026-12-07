@@ -133,7 +133,13 @@ def main():
             page.route("**/*",lambda route:route.abort())
             page.set_content(markup(n,paper,args.font))
             page.emulate_media(media="print")
-            page.evaluate("document.fonts.ready")
+            # Templates are inert until cloned; explicitly load the font before measuring.
+            page.evaluate("""async () => {
+              const regular=await document.fonts.load("400 10pt Cairo","القرآن");
+              const bold=await document.fonts.load("700 17pt Cairo","حلقاتي");
+              await document.fonts.ready;
+              if(!regular.length||!bold.length||regular.some(f=>f.status!=="loaded")||bold.some(f=>f.status!=="loaded"))throw Error("Cairo load failed");
+            }""")
             assert page.evaluate("document.fonts.check('10pt Cairo','القرآن')"), "Cairo not ready"
             manifest=page.evaluate(PAGINATE)
             pdf=args.out/f"synthetic-{n}-{paper}.pdf"
