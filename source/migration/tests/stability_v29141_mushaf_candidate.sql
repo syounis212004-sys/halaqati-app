@@ -50,6 +50,9 @@ BEGIN
  UPDATE recitation_entries SET selection_data=b WHERE id=101;
  EXCEPTION WHEN SQLSTATE '22023' THEN got:=true; END;
  IF NOT got THEN RAISE EXCEPTION 'sparse over-limit page accepted'; END IF;
+ -- A scoped note-only PATCH preserves the complete mark revision and scope.
+ UPDATE recitation_entries SET teacher_note='note-only patch' WHERE id=101;
+ IF (SELECT selection_data FROM recitation_entries WHERE id=101) IS DISTINCT FROM a THEN RAISE EXCEPTION 'note-only patch changed marks'; END IF;
  -- Legacy clients can update a note without stripping marks or changing scope.
  UPDATE recitation_entries SET teacher_note='legacy',selection_data=a-'mushaf_marks_v1'-'over_limit_pages' WHERE id=101;
  IF (SELECT selection_data FROM recitation_entries WHERE id=101) IS DISTINCT FROM a THEN RAISE EXCEPTION 'legacy note lost marks'; END IF;

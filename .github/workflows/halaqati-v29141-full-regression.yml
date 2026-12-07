@@ -1,7 +1,7 @@
 name: Halaqati 2.91.41 — Full regression and signed candidate (no publish)
 on:
   push:
-    branches: [fix/stability-v29142-candidate]
+    branches: [fix/stability-v29141-candidate]
     paths:
       - '.github/workflows/halaqati-v29141-full-regression.yml'
   workflow_dispatch:
@@ -894,7 +894,7 @@ jobs:
 
   signed:
     needs: [report, room-delta, exact-installer, stability-sql, stability-kotlin]
-    if: github.ref == 'refs/heads/fix/stability-v29142-candidate'
+    if: github.ref == 'refs/heads/fix/stability-v29141-candidate'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
