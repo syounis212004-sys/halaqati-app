@@ -3,6 +3,8 @@ import {createHash,randomUUID} from "node:crypto";
 import {canonicalizeJcs,sha256Hex,validateSnapshot} from "../node/contracts.mjs";
 const digest=b=>createHash("sha256").update(b).digest("hex");
 const copy=x=>structuredClone(x);
+const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
+const nonblank=x=>typeof x==="string"&&x.trim().length>0;
 const MIME=Object.freeze({pdf:"application/pdf",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",csv:"text/csv",text:"text/plain",png:"image/png"});
 const maxBytes=32*1024*1024;
 export class DraftArchiveSpike{
@@ -10,6 +12,7 @@ export class DraftArchiveSpike{
  constructor(authorize,clock=Date.now){this.authorize=authorize;this.clock=clock;}
  #event(action,id,result){this.#audit.push({action,id,result,atMs:this.clock()});}
  #check(context,meta){
+  if(![meta.accountId,meta.scopeDigest,meta.permissionEpoch].every(nonblank))return false;
   const p=this.authorize(context,copy(meta));
   return p?.online===true&&p.allowed===true&&p.frozen===false&&p.revoked===false&&
    p.deviceProtected===true&&p.accountId===meta.accountId&&p.scopeDigest===meta.scopeDigest&&
@@ -40,7 +43,7 @@ export class DraftArchiveSpike{
    const manifest=files.map(f=>({format:f.format,mime:f.mime,hash:f.hash,byteCount:f.bytes.length})).sort((a,b)=>a.format<b.format?-1:a.format>b.format?1:0);
    const envelopeHash=sha256Hex(canonicalizeJcs({meta,manifest}));
    if(!this.#check(context,meta))throw Error("DENIED");
-   this.#records.set(id,{meta,manifest,envelopeHash,files});
+   this.#records.set(id,Object.freeze({meta:freeze(meta),manifest:freeze(manifest),envelopeHash,files:Object.freeze(files.map(f=>Object.freeze(f)))}));
    this.#event("create",id,"ok");return {id,envelopeHash};
   }catch{this.#event("create",id,"denied");return null;}
  }
