@@ -12,12 +12,15 @@ function metric(m){
  if(m.value===null)return missing(m.reasonCode||m.state);
  return {kind:"decimal",value:m.value,display:m.value+(m.state==="estimated"?" (تقدير)":""),unit:m.unit,formatHint:m.unit==="percent"?"percent":m.unit==="pages"?"pages":"plain"};
 }
-function cell(k,v){
+const date=(iso,timezone)=>({kind:"date",iso,display:iso,timezone});
+const range=(start,end)=>({kind:"range",start,end,display:start+" — "+end});
+function cell(k,v,timezone){
  if(v===null)return missing("unknown");
  if(typeof v==="boolean")return {kind:"boolean",value:v};
  if(typeof v==="number"&&Number.isSafeInteger(v))return {kind:"integer",value:v};
  if(v&&typeof v==="object"&&"state" in v&&"unit" in v&&"value" in v)return metric(v);
  if(v&&typeof v==="object"&&"surah" in v&&"ayah" in v)return text(v.surah+":"+v.ayah);
+ if(typeof v==="string"&&["date","from","to"].includes(k)&&/^\d{4}-\d{2}-\d{2}$/.test(v))return date(v,timezone);
  if(typeof v==="string")return text(v);
  throw Error("UNSUPPORTED_CELL:"+k);
 }
@@ -34,7 +37,7 @@ export function projectSynthetic(snapshot){
  if(guardian&&snapshot.rows.length>1)throw Error("GUARDIAN_MULTI_ROW_NOT_AUTHORIZED");
  const [title,category]=CATALOG[snapshot.reportType];
  const sections=[{kind:"notice",id:"draft",severity:"draft_watermark",code:"SYNTHETIC_ONLY",message:"مسودة اختبار — بيانات اصطناعية غير معتمدة"},
- {kind:"identity",id:"context",title:"بيانات التقرير",fields:[{label:"التصنيف",cell:text(category)},{label:"الفترة",cell:text(snapshot.period.from+" — "+snapshot.period.to)},{label:"الحالة",cell:text(snapshot.state)}]}];
+ {kind:"identity",id:"context",title:"بيانات التقرير",fields:[{label:"التصنيف",cell:text(category)},{label:"الفترة",cell:range(snapshot.period.from,snapshot.period.to)},{label:"الحالة",cell:text(snapshot.state)},{label:"وقت التجهيز (UTC)",cell:{kind:"datetime",iso:snapshot.createdAt,display:snapshot.createdAt,timezone:"UTC"}}]}];
  if(!guardian){const items=Object.entries(snapshot.metrics).map(([k,v])=>({id:k,label:labels[k]||k,cell:metric(v)}));if(items.length)sections.push({kind:"kpis",id:"metrics",items});}
  const rowTable=table("roster","الطلاب",snapshot.rows.map((r,i)=>({id:"row-"+i,cells:{rowKey:text(r.rowKey),...(!guardian&&r.rank!=null?{rank:cell("rank",r.rank)}:{}),...metrics(Object.fromEntries(Object.entries(r.metrics).filter(([k])=>!guardian||!/(rank|peer|cohort)/i.test(k))))}})));
  if(rowTable)sections.push(rowTable);
@@ -44,7 +47,17 @@ export function projectSynthetic(snapshot){
   if(key==="charts"){
    for(const [i,ch] of rows.entries()){
     const t=table("chart-"+i,"بيانات الرسم",ch.series.flatMap((s,j)=>s.points.map((p,k)=>({id:"point-"+j+"-"+k,cells:{label:text(p.label),series:text(s.seriesKey),value:metric(p.metric)}}))));
-    if(t)sections.push(t);
+    if(t){
+     const categories=[...new Set(ch.series.flatMap(s=>s.points.map(p=>p.label)))];
+     // Reject ambiguous duplicate point labels rather than silently losing a value.
+     const series=ch.series.map(s=>{
+       const byLabel=new Map(s.points.map(p=>[p.label,p.metric]));
+       if(byLabel.size!==s.points.length)throw Error("DUPLICATE_CHART_LABEL");
+       return {id:s.seriesKey,label:labels[s.seriesKey]||s.seriesKey,unit:ch.unit,values:categories.map(label=>byLabel.has(label)?metric(byLabel.get(label)):missing("not_applicable"))};
+     });
+     if(series.length<=6&&new Set(series.map(s=>s.id)).size===series.length)sections.push({kind:"chart",id:"visual-"+i,chartType:ch.kind,title:labels[ch.chartKey]||"رسم بياني",categories,series,fallbackTable:t});
+     else sections.push(t);
+    }
    }continue;
   }
   const t=table(key,payloadTitles[key]||key,rows.map((r,i)=>{
@@ -52,7 +65,7 @@ export function projectSynthetic(snapshot){
    for(const [k,v] of Object.entries(r)){
     if(k==="metrics"){Object.assign(cells,metrics(Object.fromEntries(Object.entries(v).filter(([m])=>!guardian||!/(rank|peer|cohort)/i.test(m)))));continue;}
     if(!Object.hasOwn(labels,k)||guardian&&k==="rank")continue;
-    cells[k]=cell(k,v);
+    cells[k]=cell(k,v,snapshot.period.timezone);
    }
    return {id:key+"-"+i,cells};
   }));
