@@ -45,7 +45,8 @@ class ReportDataCoreTest {
         var calls=0
         override suspend fun authorize(request:ReportRequestV2,offline:Boolean)=a
         override suspend fun readSingleStatement(request:ReportRequestV2,authorization:Authorization):ConsistentRead{calls++;onRead();return read}
-        override suspend fun readEncryptedCache(accountId:String,requestKey:String)=entry
+        var cacheKey:CacheKey?=null
+        override suspend fun readEncryptedCache(key:CacheKey):CacheEntry{cacheKey=key;return entry}
     }
     private fun request(s:ReportSnapshotV2)=ReportRequestV2(checkNotNull(ReportTypeV2.fromWire(s.reportType)),s.scopeDigest,s.period,s.rosterMode,s.sortSpec,s.metricVersion)
     private fun setup():Pair<Port,ReportRequestV2>{
@@ -58,6 +59,7 @@ class ReportDataCoreTest {
         val (p,r)=setup();val core=ReportDataCore(p){1000}
         assertTrue(runImmediate{core.prepare(r)} is DataResult.Fresh)
         val draft=runImmediate{core.prepare(r,true)} as DataResult.Draft
+        assertEquals(CacheKey("A",p.s.scopeDigest,p.s.permissionEpoch,p.s.engineVersion,p.s.requestKey),p.cacheKey)
         assertEquals("cached",draft.snapshot.state);assertEquals(p.s.contentHash,draft.snapshot.contentHash)
         assertTrue(draft.snapshot.sources.all{it.state=="cached"})
         p.entry=p.entry.copy(accountId="B")
@@ -81,3 +83,4 @@ class ReportDataCoreTest {
         assertEquals(DataResult.Denied("SUPERSEDED"),runImmediate{core.prepare(r)})
     }
 }
+
