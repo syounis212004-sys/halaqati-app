@@ -25,7 +25,7 @@ export function planMeasured({paper,orientation,direction,documentModelHash,marg
      const id="fragment:"+expanded.length;
      const marker=i>0?p.continuationHeightUm:0;
      if(!Number.isSafeInteger(p.heightUm+marker))throw Error("INVALID_SEGMENT");
-     expanded.push({id,heightUm:p.heightUm+marker,...(f.tableId!==undefined?{tableId:f.tableId}:{}),
+     expanded.push({id,heightUm:p.heightUm,continuationHeightUm:marker,...(f.tableId!==undefined?{tableId:f.tableId}:{}),
        keepWithNext:i===parts.length-1&&f.keepWithNext===true,keepWithPrevious:i===0&&f.keepWithPrevious===true});
      meta.set(id,{f,i,marker,height:p.heightUm});
    }
@@ -37,7 +37,8 @@ export function planMeasured({paper,orientation,direction,documentModelHash,marg
    const placements=[box("header","header:"+i,topUm,headerHeightUm)];
    for(const [j,slot] of p.placements.entries()){
      if(slot.kind==="tableHeader"){placements.push(box("tableHeader","th:"+i+":"+j,slot.yUm,slot.heightUm,{tableId:slot.tableId}));continue;}
-     const {f,i:seg,marker,height}=meta.get(slot.id);
+     const {f,height}=meta.get(slot.id);
+     const marker=slot.continuationHeightUm??0;
      const refs={...(f.sectionId?{sectionId:f.sectionId}:{}),...(f.rowId?{rowId:f.rowId}:{}),...(f.tableId?{tableId:f.tableId}:{}),fragmentId:f.id};
      if(marker)placements.push(box("continuation",slot.id+":continuation",slot.yUm,marker,refs));
      placements.push(box("fragment",slot.id,slot.yUm+marker,height,refs));
