@@ -6,6 +6,30 @@ on:
 permissions:
   contents: read
 jobs:
+  sql-candidate:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify candidate SQL against isolated PostgreSQL 17
+        run: |
+          set -euo pipefail
+          createdb mushaf_candidate
+          psql -X -v ON_ERROR_STOP=1 -d mushaf_candidate -f source/migration/tests/stability_v29141_mushaf_candidate.sql
   kotlin-regression:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -32,7 +56,7 @@ jobs:
           path: p0-kotlin/
   android-candidate-regression:
     runs-on: ubuntu-24.04
-    needs: kotlin-regression
+    needs: [kotlin-regression, sql-candidate]
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
