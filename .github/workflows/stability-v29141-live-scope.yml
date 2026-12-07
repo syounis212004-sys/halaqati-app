@@ -48,3 +48,5 @@ jobs:
             RAISE NOTICE 'REGRESSION_PASS two independent database connections plus replay created one approval and one plan';
           END $$;
           SQL
+      - name: Historical session duty observations (no fabricated legacy snapshot)
+        run: psql -X -v ON_ERROR_STOP=1 -d actual_scope -f source/migration/tests/stability_v29141_session_duty_observations.sql
