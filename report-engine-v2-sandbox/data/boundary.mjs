@@ -4,16 +4,18 @@ import {canonicalRequestKey,validateSnapshot} from "../node/contracts.mjs";
 const denied=reason=>Object.freeze({kind:"denied",reason});
 const freeze=x=>{if(x&&typeof x==="object"){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 const clone=x=>freeze(structuredClone(x));
-const valid=(a,now)=>a&&typeof a.accountId==="string"&&a.accountId.length>0&&
- typeof a.scopeDigest==="string"&&typeof a.permissionEpoch==="string"&&
+const valid=(a,now)=>a&&typeof a.accountId==="string"&&a.accountId.trim().length>0&&
+ typeof a.scopeDigest==="string"&&a.scopeDigest.trim().length>0&&typeof a.permissionEpoch==="string"&&a.permissionEpoch.trim().length>0&&
+ typeof a.engineVersion==="string"&&a.engineVersion.trim().length>0&&
  a.allowed===true&&a.frozen===false&&a.revoked===false&&a.deviceProtected===true&&
  Number.isSafeInteger(a.expiresAtMs)&&a.expiresAtMs>now&&Array.isArray(a.requiredSources)&&
  a.requiredSources.length>0&&a.requiredSources.every(x=>typeof x==="string"&&x.length>0)&&
  new Set(a.requiredSources).size===a.requiredSources.length;
-const same=(a,b)=>a.accountId===b.accountId&&a.scopeDigest===b.scopeDigest&&a.permissionEpoch===b.permissionEpoch&&
+const same=(a,b)=>a.accountId===b.accountId&&a.scopeDigest===b.scopeDigest&&a.permissionEpoch===b.permissionEpoch&&a.engineVersion===b.engineVersion&&
  a.requiredSources.length===b.requiredSources.length&&a.requiredSources.every(k=>b.requiredSources.includes(k));
 const identityMatches=(s,req,a)=>s.requestKey===canonicalRequestKey(req)&&s.scopeDigest===a.scopeDigest&&
- s.permissionEpoch===a.permissionEpoch&&s.reportType===req.reportType&&s.metricVersion===req.metricVersion&&
+ s.permissionEpoch===a.permissionEpoch&&s.reportType===req.reportType&&s.metricVersion===req.metricVersion&&s.rosterMode===req.rosterMode&&
+ s.sortSpec.metricId===req.sortSpec.metricId&&s.sortSpec.direction===req.sortSpec.direction&&s.sortSpec.tiePolicy===req.sortSpec.tiePolicy&&
  s.period.from===req.period.from&&s.period.to===req.period.to&&s.period.timezone===req.period.timezone;
 function complete(s,a){
  return validateSnapshot(s).valid&&s.consistency.state==="verified"&&
@@ -33,7 +35,7 @@ export class ReportDataBoundary {
    if(!valid(a,this.clock())||req.scopeDigest!==a.scopeDigest)return denied("AUTHORIZATION");
    if(offline){
     if(a.offlineAllowed!==true||a.privileged!==false)return denied("OFFLINE_POLICY");
-    const entry=clone(await this.port.readEncryptedCache(a.accountId,canonicalRequestKey(req)));
+    const entry=clone(await this.port.readEncryptedCache(Object.freeze({accountId:a.accountId,scopeDigest:a.scopeDigest,permissionEpoch:a.permissionEpoch,engineVersion:a.engineVersion,requestKey:canonicalRequestKey(req)})));
     if(seq!==this.#sequence)return denied("SUPERSEDED");
     const b=clone(await this.port.authorize(req,{offline:true}));
     if(seq!==this.#sequence)return denied("SUPERSEDED");
