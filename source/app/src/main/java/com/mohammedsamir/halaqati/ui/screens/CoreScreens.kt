@@ -2371,12 +2371,12 @@ private fun SessionRosterScreen(
                 val a = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
-                val batch = if (includePlans && !isProgramSession) {
+                val batch = if (includePlans && !isProgramSession && editable) {
                     val sessionDay = LocalDate.parse(session.date)
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay) }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
-                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && batch == null)
+                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
             }
             val attendanceOverlay = result.attendance.toMutableMap()
             val notesOverlay = result.notes.toMutableMap()
@@ -2533,20 +2533,26 @@ private fun SessionRosterScreen(
 
     val rosterSyncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     var rosterLastEpoch by remember(session.id) { mutableStateOf(rosterSyncEpoch) }
-    LaunchedEffect(session.id) {
+    LaunchedEffect(session.id, session.status) {
         loadRosterLocal(includePlans = false)
         launch {
             if (!isProgramSession) {
-                val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
-                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                    withContext(Dispatchers.IO) {
-                        AppGraph.repo.planSnapshotsForDisplay(sessionDay)
-                    }
-                }.onSuccess {
-                    planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
-                    incompletePlanStudents = it.unavailableStudentIds
+                if (editable) {
+                    val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                        withContext(Dispatchers.IO) {
+                            AppGraph.repo.planSnapshotsForDisplay(sessionDay)
+                        }
+                    }.onSuccess {
+                        planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
+                        incompletePlanStudents = it.unavailableStudentIds
+                        planEvidenceUnavailable = false
+                    }.onFailure { planSnapshotsByStudent = emptyMap(); incompletePlanStudents = emptySet(); planEvidenceUnavailable = true }
+                } else {
+                    planSnapshotsByStudent = emptyMap()
+                    incompletePlanStudents = emptySet()
                     planEvidenceUnavailable = false
-                }.onFailure { planSnapshotsByStudent = emptyMap(); incompletePlanStudents = emptySet(); planEvidenceUnavailable = true }
+                }
                 com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten())
@@ -2563,7 +2569,7 @@ private fun SessionRosterScreen(
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) { AppGraph.repo.refreshMushafSession(session.id) }
             }.onFailure { message = "تعذر تحديث التسميع؛ تحقق من الاتصال والصلاحية" }
-            loadRosterLocal(includePlans = !isProgramSession)
+            loadRosterLocal(includePlans = !isProgramSession && editable)
         }
     }
     val markChanges by AppGraph.repo.mushafSessionChanges.collectAsState()
