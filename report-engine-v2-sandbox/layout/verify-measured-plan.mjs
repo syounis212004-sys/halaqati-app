@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import {planMeasured} from "./measured-plan.mjs";
+const base={paper:"A4",orientation:"portrait",direction:"rtl",documentModelHash:"0".repeat(64),
+ margins:{topUm:10000,bottomUm:12000,startUm:13000,endUm:17000},headerHeightUm:18000,footerHeightUm:8000,
+ fragments:[{id:"long",sectionId:"table",rowId:"row1",tableId:"table",segments:[{heightUm:170000},{heightUm:120000,continuationHeightUm:6000},{heightUm:80000,continuationHeightUm:6000}]}],tableHeaders:{table:8000}};
+const p=planMeasured(base);assert.equal(p.pages.length,2);
+assert.equal(p.pages.flatMap(x=>x.placements).filter(x=>x.kind==="fragment").length,3);
+assert.equal(p.pages.flatMap(x=>x.placements).filter(x=>x.kind==="continuation").length,2);
+for(const page of p.pages){
+ let y=0;
+ for(const q of page.placements){
+  assert.equal(q.xUm,17000);assert.ok(q.xUm+q.widthUm<=210000-13000);assert.ok(q.yUm>=y);y=q.yUm+q.heightUm;assert.ok(y<=297000-12000);
+ }
+ assert.equal(page.placements[0].kind,"header");assert.equal(page.placements.at(-1).kind,"footer");
+}
+assert.equal(planMeasured({...base,direction:"ltr"}).pages[0].placements[0].xUm,13000);
+assert.throws(()=>planMeasured({...base,fragments:[{id:"x",segments:[{heightUm:10000},{heightUm:10000}]}]}),/INVALID_SEGMENT/);
+assert.throws(()=>planMeasured({...base,fragments:[{id:"x",heightUm:300000}]}),/UNBREAKABLE_OVERSIZE/);
+console.log("PASS measured 2D layout: mirrored margins, semantic segments, continuation and page bounds");
