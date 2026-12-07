@@ -20,9 +20,9 @@ object CsvWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            exportedRows = writeToStream(
+            exportedRowIds = writeToStreamWithRowIds(
                 table = table,
                 outputStream = out,
                 includeBom = includeBom,
@@ -36,11 +36,13 @@ object CsvWriterV2 {
             tableId = table.id,
             columnCount = table.columns.size,
             expectedRowCount = table.rows.size,
-            exportedRowCount = exportedRows,
+            exportedRowCount = exportedRowIds.size,
             summaryRowCount = table.summaryRows.size,
             sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
             draftWatermarked = table.provenance.requiresDraftWatermark,
+            expectedRowIds = table.rows.map { it.id },
+            exportedRowIds = exportedRowIds,
         )
         return ExportArtifactResultV2(
             fileName = fileName,
@@ -48,7 +50,7 @@ object CsvWriterV2 {
             format = ExportFormatV2.CSV,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = exportedRows,
+            rowCount = exportedRowIds.size,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -59,7 +61,14 @@ object CsvWriterV2 {
         outputStream: OutputStream,
         includeBom: Boolean = true,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Int {
+    ): Int = writeToStreamWithRowIds(table, outputStream, includeBom, cancellationToken).size
+
+    internal fun writeToStreamWithRowIds(
+        table: ExportTableV2,
+        outputStream: OutputStream,
+        includeBom: Boolean = true,
+        cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+    ): List<String> {
         cancellationToken.throwIfCancelled()
         if (includeBom) {
             outputStream.write(UTF8_BOM)
@@ -73,11 +82,11 @@ object CsvWriterV2 {
         )
 
         // Data rows — ALL rows written with zero silent truncation
-        var exportedRows = 0
+        val exportedRowIds = ArrayList<String>(table.rows.size)
         for (row in table.rows) {
             cancellationToken.throwIfCancelled()
             writeCsvRecord(writer, mapRowToCsvFields(table.resolveCells(row)))
-            exportedRows++
+            exportedRowIds.add(row.id)
         }
 
         // Summary rows (if any)
@@ -87,7 +96,7 @@ object CsvWriterV2 {
         }
 
         writer.flush()
-        return exportedRows
+        return exportedRowIds
     }
 
     private fun mapRowToCsvFields(cells: List<ExportCellV2>): List<String> = cells.map { cell ->
@@ -155,9 +164,9 @@ object ArabicSummaryTextWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            exportedRows = writeToStream(table, out, cancellationToken)
+            exportedRowIds = writeToStreamWithRowIds(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.TEXT)
@@ -166,11 +175,13 @@ object ArabicSummaryTextWriterV2 {
             tableId = table.id,
             columnCount = table.columns.size,
             expectedRowCount = table.rows.size,
-            exportedRowCount = exportedRows,
+            exportedRowCount = exportedRowIds.size,
             summaryRowCount = table.summaryRows.size,
             sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
             draftWatermarked = table.provenance.requiresDraftWatermark,
+            expectedRowIds = table.rows.map { it.id },
+            exportedRowIds = exportedRowIds,
         )
         return ExportArtifactResultV2(
             fileName = fileName,
@@ -178,7 +189,7 @@ object ArabicSummaryTextWriterV2 {
             format = ExportFormatV2.TEXT,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = exportedRows,
+            rowCount = exportedRowIds.size,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -188,11 +199,17 @@ object ArabicSummaryTextWriterV2 {
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Int {
+    ): Int = writeToStreamWithRowIds(table, outputStream, cancellationToken).size
+
+    internal fun writeToStreamWithRowIds(
+        table: ExportTableV2,
+        outputStream: OutputStream,
+        cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+    ): List<String> {
         cancellationToken.throwIfCancelled()
         val p = table.provenance
         val writer = BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16 * 1024)
-        var exportedRows = 0
+        val exportedRowIds = ArrayList<String>(table.rows.size)
 
         writer.write("${table.title}\n")
         writer.write("========================================\n")
@@ -241,7 +258,7 @@ object ArabicSummaryTextWriterV2 {
             cancellationToken.throwIfCancelled()
             val formatted = table.resolveCells(row).joinToString(" | ") { ExportWriterSupportV2.formatCellDisplay(it) }
             writer.write("${idx + 1}. $formatted\n")
-            exportedRows++
+            exportedRowIds.add(row.id)
         }
 
         if (table.summaryRows.isNotEmpty()) {
@@ -281,6 +298,6 @@ object ArabicSummaryTextWriterV2 {
         writer.write("----------------------------------------\n")
         writer.write("ملاحظة: هذه خلاصة نصية آلية من لقطة التقرير دون اعتماد رسمي أو توقيع إلكتروني.\n")
         writer.flush()
-        return exportedRows
+        return exportedRowIds
     }
 }

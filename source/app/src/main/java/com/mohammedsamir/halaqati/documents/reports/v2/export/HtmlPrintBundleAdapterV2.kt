@@ -22,9 +22,9 @@ object HtmlPrintBundleAdapterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            exportedRows = writeToStream(table, out, cancellationToken)
+            exportedRowIds = writeToStreamWithRowIds(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.HTML_PRINT_BUNDLE)
@@ -33,11 +33,13 @@ object HtmlPrintBundleAdapterV2 {
             tableId = table.id,
             columnCount = table.columns.size,
             expectedRowCount = table.rows.size,
-            exportedRowCount = exportedRows,
+            exportedRowCount = exportedRowIds.size,
             summaryRowCount = table.summaryRows.size,
             sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
             draftWatermarked = table.provenance.requiresDraftWatermark,
+            expectedRowIds = table.rows.map { it.id },
+            exportedRowIds = exportedRowIds,
         )
         return ExportArtifactResultV2(
             fileName = fileName,
@@ -45,7 +47,7 @@ object HtmlPrintBundleAdapterV2 {
             format = ExportFormatV2.HTML_PRINT_BUNDLE,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = exportedRows,
+            rowCount = exportedRowIds.size,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -55,14 +57,20 @@ object HtmlPrintBundleAdapterV2 {
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Int {
+    ): Int = writeToStreamWithRowIds(table, outputStream, cancellationToken).size
+
+    internal fun writeToStreamWithRowIds(
+        table: ExportTableV2,
+        outputStream: OutputStream,
+        cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+    ): List<String> {
         cancellationToken.throwIfCancelled()
         val p = table.provenance
         val dir = if (p.direction.equals("ltr", ignoreCase = true)) "ltr" else "rtl"
         val lang = ExportWriterSupportV2.escapeHtml(p.locale.ifBlank { "ar" })
         val titleEsc = ExportWriterSupportV2.escapeHtml(table.title)
         val writer = BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16 * 1024)
-        var exportedRows = 0
+        var exportedRowIds: List<String> = emptyList()
 
         writer.write("<!DOCTYPE html>\n")
         writer.write("<html lang=\"$lang\" dir=\"$dir\">\n")
@@ -138,7 +146,7 @@ object HtmlPrintBundleAdapterV2 {
         }
 
         // Primary Data Table
-        exportedRows = writeHtmlTable(
+        exportedRowIds = writeHtmlTable(
             writer = writer,
             tableId = table.id,
             columns = table.columns,
@@ -199,7 +207,7 @@ object HtmlPrintBundleAdapterV2 {
         writer.write("</body>\n")
         writer.write("</html>\n")
         writer.flush()
-        return exportedRows
+        return exportedRowIds
     }
 
     private fun writeHtmlTable(
@@ -209,8 +217,8 @@ object HtmlPrintBundleAdapterV2 {
         rows: List<ExportRowV2>,
         summaryRows: List<ExportRowV2>,
         cancellationToken: ExportCancellationToken,
-    ): Int {
-        var exportedRows = 0
+    ): List<String> {
+        val exportedRowIds = ArrayList<String>(rows.size)
         writer.write("<table class=\"data-table\" data-table-id=\"${ExportWriterSupportV2.escapeHtml(tableId)}\">\n")
         writer.write("<thead><tr>")
         for (col in columns) {
@@ -231,7 +239,7 @@ object HtmlPrintBundleAdapterV2 {
                 writer.write("<td class=\"$cssClass\">$text</td>")
             }
             writer.write("</tr>\n")
-            exportedRows++
+            exportedRowIds.add(row.id)
         }
         writer.write("</tbody>\n")
         if (summaryRows.isNotEmpty()) {
@@ -248,7 +256,7 @@ object HtmlPrintBundleAdapterV2 {
             writer.write("</tfoot>\n")
         }
         writer.write("</table>\n")
-        return exportedRows
+        return exportedRowIds
     }
 
     private const val OFFLINE_PRINT_CSS = """
