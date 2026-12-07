@@ -16,7 +16,8 @@ import java.util.zip.ZipOutputStream
  * - `_rels/.rels`
  * - `word/_rels/document.xml.rels`
  * - `word/styles.xml` (Cairo font mapping + RTL defaults)
- * - `word/document.xml` (`<w:bidi/>`, `<w:rtl/>`, `<w:bidiVisual/>`, `<w:tblHeader/>`, blank decorative signature lines per O21)
+ * - `word/document.xml` (`<w:bidi/>`, `<w:rtl/>`, `<w:bidiVisual/>`, `<w:tblHeader/>`,
+ *   summary rows, additional sections, watermark/redaction notices, blank decorative signature lines per O21)
  */
 object DocxStreamingWriterV2 {
 
@@ -27,8 +28,9 @@ object DocxStreamingWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
+        var exportedRows = 0
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            writeToStream(table, out, cancellationToken)
+            exportedRows = writeToStream(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.DOCX)
@@ -36,9 +38,11 @@ object DocxStreamingWriterV2 {
             reportType = table.provenance.reportType,
             tableId = table.id,
             columnCount = table.columns.size,
-            rowCount = table.rows.size,
+            expectedRowCount = table.rows.size,
+            exportedRowCount = exportedRows,
+            summaryRowCount = table.summaryRows.size,
+            sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
-            includesAllRows = true,
             draftWatermarked = table.provenance.requiresDraftWatermark,
         )
         return ExportArtifactResultV2(
@@ -47,7 +51,7 @@ object DocxStreamingWriterV2 {
             format = ExportFormatV2.DOCX,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = table.rows.size,
+            rowCount = exportedRows,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -57,8 +61,9 @@ object DocxStreamingWriterV2 {
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ) {
+    ): Int {
         cancellationToken.throwIfCancelled()
+        var exportedRows = 0
         ZipOutputStream(outputStream, StandardCharsets.UTF_8).use { zip ->
             writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml())
             writeStaticEntry(zip, "_rels/.rels", rootRelsXml())
@@ -66,8 +71,9 @@ object DocxStreamingWriterV2 {
             writeStaticEntry(zip, "word/styles.xml", stylesXml())
 
             cancellationToken.throwIfCancelled()
-            writeDocumentXmlEntry(zip, table, cancellationToken)
+            exportedRows = writeDocumentXmlEntry(zip, table, cancellationToken)
         }
+        return exportedRows
     }
 
     private fun newDeterministicEntry(name: String): ZipEntry =
@@ -85,9 +91,10 @@ object DocxStreamingWriterV2 {
         zip: ZipOutputStream,
         table: ExportTableV2,
         cancellationToken: ExportCancellationToken,
-    ) {
+    ): Int {
         val p = table.provenance
         val isRtl = !p.direction.equals("ltr", ignoreCase = true)
+        var exportedRows = 0
 
         zip.putNextEntry(newDeterministicEntry("word/document.xml"))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
@@ -96,17 +103,18 @@ object DocxStreamingWriterV2 {
         writer.write("<w:document xmlns:w=\"$W_NS\">")
         writer.write("<w:body>")
 
-        // Draft / Warning Notice Banner (mandatory when snapshot is incomplete/stale/unverified or has pending local edits)
-        if (p.requiresDraftWatermark || p.warningCodes.isNotEmpty()) {
+        // Draft / Warning / Redaction Notice Banner
+        if (p.requiresDraftWatermark || p.warningCodes.isNotEmpty() || p.redactedFieldCodes.isNotEmpty()) {
             val noticeParts = mutableListOf<String>()
-            if (p.requiresDraftWatermark) {
-                noticeParts.add("مسودة غير معتمدة — الحالة: ${p.snapshotState} | الاتساق: ${p.consistencyState}")
-            }
+            p.effectiveWatermarkText?.let { noticeParts.add(it) }
             if (p.pendingLocalEdits) {
                 noticeParts.add("توجد تعديلات محلية معلقة غير متزامنة")
             }
             if (p.warningCodes.isNotEmpty()) {
                 noticeParts.add("تنبيهات: ${p.warningCodes.joinToString("، ")}")
+            }
+            if (p.redactedFieldCodes.isNotEmpty()) {
+                noticeParts.add("حقول محجوبة: ${p.redactedFieldCodes.joinToString("، ")}")
             }
             writeParagraph(
                 writer = writer,
@@ -130,15 +138,16 @@ object DocxStreamingWriterV2 {
 
         // Provenance Header
         val asOfSegment = if (p.asOf.isNotBlank()) " | اعتباراً من: ${p.asOf}" else ""
+        val tzSegment = if (p.displayTimezone != p.timezone) "${p.timezone} / العرض: ${p.displayTimezone}" else p.timezone
         writeParagraph(
             writer = writer,
-            text = "نوع التقرير: ${p.reportType} | النطاق: ${p.scopeAlias} | الفترة: ${p.periodFrom} إلى ${p.periodTo} (${p.timezone})$asOfSegment",
+            text = "نوع التقرير: ${p.reportType} | النطاق: ${p.scopeAlias} | الفترة: ${p.periodFrom} إلى ${p.periodTo} ($tzSegment)$asOfSegment",
             styleId = "MetaLine",
             isRtl = isRtl,
         )
         writeParagraph(
             writer = writer,
-            text = "إصدار المقاييس: ${p.metricVersion} | حالة الاتساق: ${p.consistencyState} | بصمة المحتوى: ${p.contentHash}",
+            text = "إصدار المقاييس: ${p.metricVersion} | حالة اللقطة: ${p.snapshotState} | حالة الاتساق: ${p.consistencyState} | بصمة المحتوى: ${p.contentHash}",
             styleId = "MetaLine",
             isRtl = isRtl,
         )
@@ -161,66 +170,49 @@ object DocxStreamingWriterV2 {
         }
 
         // Primary Data Table (native WordprocessingML table with repeating header & RTL visual order)
-        writer.write("<w:tbl>")
-        writer.write("<w:tblPr>")
-        if (isRtl) writer.write("<w:bidiVisual/>")
-        writer.write("<w:tblW w:w=\"5000\" w:type=\"pct\"/>")
-        writer.write(
-            "<w:tblBorders>" +
-                "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "<w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "<w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
-                "</w:tblBorders>",
+        exportedRows = writeDataTable(
+            writer = writer,
+            columns = table.columns,
+            rows = table.rows,
+            summaryRows = table.summaryRows,
+            isRtl = isRtl,
+            cancellationToken = cancellationToken,
         )
-        writer.write(
-            "<w:tblCellMar>" +
-                "<w:top w:w=\"80\" w:type=\"dxa\"/>" +
-                "<w:left w:w=\"100\" w:type=\"dxa\"/>" +
-                "<w:bottom w:w=\"80\" w:type=\"dxa\"/>" +
-                "<w:right w:w=\"100\" w:type=\"dxa\"/>" +
-                "</w:tblCellMar>",
-        )
-        writer.write("</w:tblPr>")
 
-        // Repeating Header Row (<w:tblHeader/>)
-        writer.write("<w:tr>")
-        writer.write("<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
-        for (col in table.columns) {
-            writeTableCell(
-                writer = writer,
-                text = col.headerText(),
-                isRtl = isRtl,
-                isHeader = true,
-                shadingHex = "1B5E20",
-                textColorHex = "FFFFFF",
-            )
-        }
-        writer.write("</w:tr>")
-
-        // Data rows — ALL rows written with zero silent truncation
-        table.rows.forEachIndexed { rowIdx, row ->
+        // Additional DocumentModel sections
+        for (section in table.additionalSections) {
             cancellationToken.throwIfCancelled()
-            val shading = if (rowIdx % 2 == 1) "F4F7F5" else null
-            writer.write("<w:tr>")
-            writer.write("<w:trPr><w:cantSplit/></w:trPr>")
-            for (cell in row.cells) {
-                val text = ExportWriterSupportV2.formatCellDisplay(cell)
-                val color = if (cell is ExportCellV2.MissingCell) "6B7280" else "1F2937"
-                writeTableCell(
-                    writer = writer,
-                    text = text,
-                    isRtl = isRtl,
-                    isHeader = false,
-                    shadingHex = shading,
-                    textColorHex = color,
-                )
+            when (section) {
+                is ExportSectionV2.IdentitySection -> {
+                    writeParagraph(writer, section.title, "KpiLine", isRtl, bold = true, colorHex = "1B5E20")
+                    val line = section.fields.joinToString("  |  ") {
+                        "${it.label}: ${ExportWriterSupportV2.formatCellDisplay(it.cell)}"
+                    }
+                    writeParagraph(writer, line, "MetaLine", isRtl)
+                }
+                is ExportSectionV2.NoticeSection -> {
+                    writeParagraph(
+                        writer = writer,
+                        text = "[${section.code}] ${section.message}",
+                        styleId = "NoticeBanner",
+                        isRtl = isRtl,
+                        bold = true,
+                        colorHex = if (section.severity == "info") "1F2937" else "B91C1C",
+                    )
+                }
+                is ExportSectionV2.TableSection -> {
+                    writeParagraph(writer, section.title, "KpiLine", isRtl, bold = true, colorHex = "1B5E20")
+                    writeDataTable(
+                        writer = writer,
+                        columns = section.columns,
+                        rows = section.rows,
+                        summaryRows = section.summaryRows,
+                        isRtl = isRtl,
+                        cancellationToken = cancellationToken,
+                    )
+                }
             }
-            writer.write("</w:tr>")
         }
-        writer.write("</w:tbl>")
 
         // Blank decorative signature lines ONLY per O21 (no asserted official approval or embedded signature bytes)
         if (table.signatureLabels.isNotEmpty()) {
@@ -286,6 +278,100 @@ object DocxStreamingWriterV2 {
         writer.write("</w:document>")
         writer.flush()
         zip.closeEntry()
+        return exportedRows
+    }
+
+    private fun writeDataTable(
+        writer: BufferedWriter,
+        columns: List<ExportColumnV2>,
+        rows: List<ExportRowV2>,
+        summaryRows: List<ExportRowV2>,
+        isRtl: Boolean,
+        cancellationToken: ExportCancellationToken,
+    ): Int {
+        var exportedRows = 0
+        writer.write("<w:tbl>")
+        writer.write("<w:tblPr>")
+        if (isRtl) writer.write("<w:bidiVisual/>")
+        writer.write("<w:tblW w:w=\"5000\" w:type=\"pct\"/>")
+        writer.write(
+            "<w:tblBorders>" +
+                "<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "<w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "<w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"D0D7DE\"/>" +
+                "</w:tblBorders>",
+        )
+        writer.write(
+            "<w:tblCellMar>" +
+                "<w:top w:w=\"80\" w:type=\"dxa\"/>" +
+                "<w:left w:w=\"100\" w:type=\"dxa\"/>" +
+                "<w:bottom w:w=\"80\" w:type=\"dxa\"/>" +
+                "<w:right w:w=\"100\" w:type=\"dxa\"/>" +
+                "</w:tblCellMar>",
+        )
+        writer.write("</w:tblPr>")
+
+        // Repeating Header Row (<w:tblHeader/>)
+        writer.write("<w:tr>")
+        writer.write("<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>")
+        for (col in columns) {
+            writeTableCell(
+                writer = writer,
+                text = col.headerText(),
+                isRtl = isRtl,
+                isHeader = true,
+                shadingHex = "1B5E20",
+                textColorHex = "FFFFFF",
+            )
+        }
+        writer.write("</w:tr>")
+
+        // Data rows — ALL rows written with zero silent truncation
+        rows.forEachIndexed { rowIdx, row ->
+            cancellationToken.throwIfCancelled()
+            val shading = if (rowIdx % 2 == 1) "F4F7F5" else null
+            writer.write("<w:tr>")
+            writer.write("<w:trPr><w:cantSplit/></w:trPr>")
+            for (cell in row.resolveCells(columns)) {
+                val text = ExportWriterSupportV2.formatCellDisplay(cell)
+                val color = if (cell is ExportCellV2.MissingCell) "6B7280" else "1F2937"
+                writeTableCell(
+                    writer = writer,
+                    text = text,
+                    isRtl = isRtl,
+                    isHeader = false,
+                    shadingHex = shading,
+                    textColorHex = color,
+                )
+            }
+            writer.write("</w:tr>")
+            exportedRows++
+        }
+
+        // Summary rows
+        for (sumRow in summaryRows) {
+            cancellationToken.throwIfCancelled()
+            writer.write("<w:tr>")
+            writer.write("<w:trPr><w:cantSplit/></w:trPr>")
+            for (cell in sumRow.resolveCells(columns)) {
+                val text = ExportWriterSupportV2.formatCellDisplay(cell)
+                writeTableCell(
+                    writer = writer,
+                    text = text,
+                    isRtl = isRtl,
+                    isHeader = false,
+                    shadingHex = "E8F5E9",
+                    textColorHex = "1B5E20",
+                    bold = true,
+                )
+            }
+            writer.write("</w:tr>")
+        }
+        writer.write("</w:tbl>")
+        return exportedRows
     }
 
     private fun writeParagraph(

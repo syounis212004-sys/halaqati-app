@@ -20,8 +20,9 @@ object CsvWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
+        var exportedRows = 0
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            writeToStream(
+            exportedRows = writeToStream(
                 table = table,
                 outputStream = out,
                 includeBom = includeBom,
@@ -34,9 +35,11 @@ object CsvWriterV2 {
             reportType = table.provenance.reportType,
             tableId = table.id,
             columnCount = table.columns.size,
-            rowCount = table.rows.size,
+            expectedRowCount = table.rows.size,
+            exportedRowCount = exportedRows,
+            summaryRowCount = table.summaryRows.size,
+            sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
-            includesAllRows = true,
             draftWatermarked = table.provenance.requiresDraftWatermark,
         )
         return ExportArtifactResultV2(
@@ -45,7 +48,7 @@ object CsvWriterV2 {
             format = ExportFormatV2.CSV,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = table.rows.size,
+            rowCount = exportedRows,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -56,7 +59,7 @@ object CsvWriterV2 {
         outputStream: OutputStream,
         includeBom: Boolean = true,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ) {
+    ): Int {
         cancellationToken.throwIfCancelled()
         if (includeBom) {
             outputStream.write(UTF8_BOM)
@@ -70,20 +73,34 @@ object CsvWriterV2 {
         )
 
         // Data rows — ALL rows written with zero silent truncation
+        var exportedRows = 0
         for (row in table.rows) {
             cancellationToken.throwIfCancelled()
-            val fields = row.cells.map { cell ->
-                when (cell) {
-                    is ExportCellV2.NumericCell -> cell.canonicalValue
-                    is ExportCellV2.TextCell -> neutralizeFormulaString(cell.value)
-                    is ExportCellV2.MissingCell -> neutralizeFormulaString(cell.displayValue)
-                    is ExportCellV2.BooleanCell -> neutralizeFormulaString(cell.localizedLabel())
-                }
-            }
-            writeCsvRecord(writer, fields)
+            writeCsvRecord(writer, mapRowToCsvFields(table.resolveCells(row)))
+            exportedRows++
+        }
+
+        // Summary rows (if any)
+        for (sumRow in table.summaryRows) {
+            cancellationToken.throwIfCancelled()
+            writeCsvRecord(writer, mapRowToCsvFields(table.resolveCells(sumRow)))
         }
 
         writer.flush()
+        return exportedRows
+    }
+
+    private fun mapRowToCsvFields(cells: List<ExportCellV2>): List<String> = cells.map { cell ->
+        when (cell) {
+            is ExportCellV2.NumericCell -> cell.canonicalValue
+            is ExportCellV2.PercentageCell -> cell.canonicalValue
+            is ExportCellV2.TextCell -> neutralizeFormulaString(cell.value)
+            is ExportCellV2.DateCell -> neutralizeFormulaString(cell.iso)
+            is ExportCellV2.DateTimeCell -> neutralizeFormulaString(cell.iso)
+            is ExportCellV2.RangeCell -> neutralizeFormulaString(cell.displayValue)
+            is ExportCellV2.MissingCell -> neutralizeFormulaString(cell.displayValue)
+            is ExportCellV2.BooleanCell -> neutralizeFormulaString(cell.localizedLabel())
+        }
     }
 
     /**
@@ -120,7 +137,7 @@ object CsvWriterV2 {
 
     private fun writeCsvRecord(writer: BufferedWriter, fields: List<String>) {
         fields.forEachIndexed { idx, field ->
-            if (idx > 0) writer.write(',')
+            if (idx > 0) writer.write(",")
             writer.write(escapeCsvField(field))
         }
         writer.write("\r\n")
@@ -129,7 +146,7 @@ object CsvWriterV2 {
 
 /**
  * Pure Kotlin JVM Arabic summary text exporter with provenance, as-of timestamp,
- * draft/consistency warnings, KPIs, and complete row listing.
+ * draft/consistency/redaction warnings, KPIs, summary rows, additional sections, and complete row listing.
  */
 object ArabicSummaryTextWriterV2 {
 
@@ -138,8 +155,9 @@ object ArabicSummaryTextWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
+        var exportedRows = 0
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            writeToStream(table, out, cancellationToken)
+            exportedRows = writeToStream(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.TEXT)
@@ -147,9 +165,11 @@ object ArabicSummaryTextWriterV2 {
             reportType = table.provenance.reportType,
             tableId = table.id,
             columnCount = table.columns.size,
-            rowCount = table.rows.size,
+            expectedRowCount = table.rows.size,
+            exportedRowCount = exportedRows,
+            summaryRowCount = table.summaryRows.size,
+            sectionCount = 1 + table.additionalSections.size,
             losslessTextFallbackCount = 0,
-            includesAllRows = true,
             draftWatermarked = table.provenance.requiresDraftWatermark,
         )
         return ExportArtifactResultV2(
@@ -158,7 +178,7 @@ object ArabicSummaryTextWriterV2 {
             format = ExportFormatV2.TEXT,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = table.rows.size,
+            rowCount = exportedRows,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -168,16 +188,18 @@ object ArabicSummaryTextWriterV2 {
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ) {
+    ): Int {
         cancellationToken.throwIfCancelled()
         val p = table.provenance
         val writer = BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 16 * 1024)
+        var exportedRows = 0
 
         writer.write("${table.title}\n")
         writer.write("========================================\n")
         writer.write("نوع التقرير: ${p.reportType}\n")
         writer.write("النطاق: ${p.scopeAlias}\n")
-        writer.write("الفترة: ${p.periodFrom} إلى ${p.periodTo} (${p.timezone})\n")
+        val tzInfo = if (p.displayTimezone != p.timezone) "${p.timezone} / العرض: ${p.displayTimezone}" else p.timezone
+        writer.write("الفترة: ${p.periodFrom} إلى ${p.periodTo} ($tzInfo)\n")
         if (p.asOf.isNotBlank()) {
             writer.write("اعتباراً من (As-Of): ${p.asOf}\n")
         }
@@ -185,13 +207,16 @@ object ArabicSummaryTextWriterV2 {
         writer.write("حالة اللقطة: ${p.snapshotState} | حالة الاتساق: ${p.consistencyState}\n")
         writer.write("بصمة المحتوى (SHA-256): ${p.contentHash}\n")
 
-        if (p.requiresDraftWatermark || p.warningCodes.isNotEmpty()) {
+        if (p.requiresDraftWatermark || p.warningCodes.isNotEmpty() || p.redactedFieldCodes.isNotEmpty()) {
             writer.write("----------------------------------------\n")
-            if (p.requiresDraftWatermark) {
-                writer.write("تنبيه: نسخة مسودة غير معتمدة (حالة=${p.snapshotState}، اتساق=${p.consistencyState}، تعديلات محلية معلقة=${p.pendingLocalEdits})\n")
+            p.effectiveWatermarkText?.let { watermark ->
+                writer.write("تنبيه: $watermark (تعديلات محلية معلقة=${p.pendingLocalEdits})\n")
             }
             if (p.warningCodes.isNotEmpty()) {
                 writer.write("رموز التنبيهات: ${p.warningCodes.joinToString("، ")}\n")
+            }
+            if (p.redactedFieldCodes.isNotEmpty()) {
+                writer.write("حقول محجوبة: ${p.redactedFieldCodes.joinToString("، ")}\n")
             }
         }
 
@@ -214,12 +239,48 @@ object ArabicSummaryTextWriterV2 {
 
         table.rows.forEachIndexed { idx, row ->
             cancellationToken.throwIfCancelled()
-            val formatted = row.cells.joinToString(" | ") { ExportWriterSupportV2.formatCellDisplay(it) }
+            val formatted = table.resolveCells(row).joinToString(" | ") { ExportWriterSupportV2.formatCellDisplay(it) }
             writer.write("${idx + 1}. $formatted\n")
+            exportedRows++
+        }
+
+        if (table.summaryRows.isNotEmpty()) {
+            writer.write("الملخص:\n")
+            for (sumRow in table.summaryRows) {
+                cancellationToken.throwIfCancelled()
+                val formatted = table.resolveCells(sumRow).joinToString(" | ") { ExportWriterSupportV2.formatCellDisplay(it) }
+                writer.write("* $formatted\n")
+            }
+        }
+
+        for (section in table.additionalSections) {
+            cancellationToken.throwIfCancelled()
+            writer.write("----------------------------------------\n")
+            when (section) {
+                is ExportSectionV2.IdentitySection -> {
+                    writer.write("${section.title}:\n")
+                    for (field in section.fields) {
+                        writer.write("- ${field.label}: ${ExportWriterSupportV2.formatCellDisplay(field.cell)}\n")
+                    }
+                }
+                is ExportSectionV2.NoticeSection -> {
+                    writer.write("[${section.code}] (${section.severity}): ${section.message}\n")
+                }
+                is ExportSectionV2.TableSection -> {
+                    writer.write("${section.title} (${section.rows.size} صف):\n")
+                    writer.write(section.columns.joinToString(" | ") { it.headerText() })
+                    writer.write("\n")
+                    section.rows.forEachIndexed { idx, row ->
+                        val formatted = row.resolveCells(section.columns).joinToString(" | ") { ExportWriterSupportV2.formatCellDisplay(it) }
+                        writer.write("${idx + 1}. $formatted\n")
+                    }
+                }
+            }
         }
 
         writer.write("----------------------------------------\n")
         writer.write("ملاحظة: هذه خلاصة نصية آلية من لقطة التقرير دون اعتماد رسمي أو توقيع إلكتروني.\n")
         writer.flush()
+        return exportedRows
     }
 }

@@ -1,20 +1,21 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.export
 
+import com.mohammedsamir.halaqati.domain.report.v2.ReportDecimalRulesV2
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.math.BigDecimal
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Supported P6 report export formats.
+ * Note: [HTML_PRINT_BUNDLE] is an offline Arabic RTL HTML print bundle, not a PDF binary.
  */
 enum class ExportFormatV2(
     val extension: String,
@@ -36,16 +37,34 @@ enum class ExportFormatV2(
         extension = "txt",
         mimeType = "text/plain; charset=utf-8",
     ),
-    PDF_HTML_BUNDLE(
+    HTML_PRINT_BUNDLE(
         extension = "html",
         mimeType = "text/html; charset=utf-8",
+    ),
+    BATCH_ZIP(
+        extension = "zip",
+        mimeType = "application/zip",
     ),
 }
 
 /**
- * Typed cell hierarchy aligned with P4/P5 DocumentModel interop draft (v0.1):
- * - Numeric precision is kept separate from localized display.
+ * Numeric display/format hint aligned with P4/P5 DocumentModel v0.1 (`$defs/cell` decimal `formatHint`).
+ */
+enum class NumericFormatHintV2(val wireName: String) {
+    PERCENT("percent"),
+    RATIO("ratio"),
+    PAGES("pages"),
+    JUZ("juz"),
+    SCORE("score"),
+    DURATION_DAYS("duration_days"),
+    PLAIN("plain"),
+}
+
+/**
+ * Typed cell hierarchy aligned with P4/P5 DocumentModel v0.1 (`document-model.schema.json`):
+ * - Numeric precision is kept separate from localized display and validated against P0 canonical regex.
  * - Missing values are explicit and never silently coerced to zero.
+ * - Date, DateTime, Range, and Percentage cells are first-class without silent field dropping.
  */
 sealed interface ExportCellV2 {
     data class TextCell(
@@ -56,51 +75,132 @@ sealed interface ExportCellV2 {
         val canonicalValue: String,
         val displayValue: String = canonicalValue,
         val unit: String? = null,
+        val formatHint: NumericFormatHintV2 = NumericFormatHintV2.PLAIN,
     ) : ExportCellV2 {
         init {
-            require(CANONICAL_NUMERIC_REGEX.matches(canonicalValue)) {
-                "NumericCell requires canonical decimal/integer string, got: $canonicalValue"
+            require(ReportDecimalRulesV2.canonicalDecimalRegex.matches(canonicalValue)) {
+                "NumericCell requires P0 canonical decimal string, got: $canonicalValue"
             }
         }
 
         /**
-         * Excel stores numeric cells (<c t="n">) as IEEE-754 binary64 (~15 significant digits).
-         * Values exceeding 15 significant digits or binary64 range must fall back to lossless text
-         * in XLSX and be counted in the coverage manifest.
+         * Excel stores `<c t="n">` values as IEEE-754 binary64 (~15 significant decimal digits).
+         * Returns true ONLY when the canonical decimal fits within 15 significant digits, does not
+         * overflow to Infinity, does not underflow to 0.0 or subnormal range, and round-trips at
+         * IEEE-754 shortest-decimal precision (`BigDecimal.valueOf(asDouble) == bd`).
+         * Otherwise callers MUST fall back to lossless text (`inlineStr`) and increment
+         * `losslessTextFallbackCount`.
          */
-        fun isExcelDoubleExact(): Boolean {
-            val bd = try {
-                BigDecimal(canonicalValue).stripTrailingZeros()
-            } catch (_: NumberFormatException) {
-                return false
-            }
-            if (bd.compareTo(BigDecimal.ZERO) == 0) return true
-            val sigDigits = bd.unscaledValue().abs().toString().length
-            if (sigDigits > 15) return false
-            val asDouble = canonicalValue.toDoubleOrNull() ?: return false
-            return asDouble.isFinite()
-        }
+        fun fitsExcelDecimalFidelity(): Boolean = checkExcelDecimalFidelity(canonicalValue)
+
+        /**
+         * Backward-compatible alias for [fitsExcelDecimalFidelity].
+         */
+        fun isExcelDoubleExact(): Boolean = fitsExcelDecimalFidelity()
+
+        /**
+         * Strict IEEE-754 binary64 mathematical exactness check (`BigDecimal(asDouble) == bd`).
+         * Distinct from [fitsExcelDecimalFidelity]: e.g. `0.5` is binary64-exact, while `0.1`
+         * passes Excel decimal fidelity but is not exact in binary64.
+         */
+        fun isBinary64Exact(): Boolean = checkBinary64Exact(canonicalValue)
 
         companion object {
-            private val CANONICAL_NUMERIC_REGEX = Regex("^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$")
+            internal fun checkExcelDecimalFidelity(canonicalValue: String): Boolean {
+                if (!ReportDecimalRulesV2.canonicalDecimalRegex.matches(canonicalValue)) return false
+                val bd = try {
+                    BigDecimal(canonicalValue).stripTrailingZeros()
+                } catch (_: NumberFormatException) {
+                    return false
+                }
+                if (bd.signum() == 0) return true
+                val sigDigits = bd.unscaledValue().abs().toString().length
+                if (sigDigits > 15) return false
+                val asDouble = canonicalValue.toDoubleOrNull() ?: return false
+                if (!asDouble.isFinite()) return false
+                // Reject underflow-to-zero and subnormal precision loss for non-zero decimals
+                if (asDouble == 0.0 || abs(asDouble) < java.lang.Double.MIN_NORMAL) return false
+                return BigDecimal.valueOf(asDouble).compareTo(bd) == 0
+            }
 
-            fun of(value: Int, unit: String? = null): NumericCell =
-                NumericCell(canonicalValue = value.toString(), unit = unit)
+            internal fun checkBinary64Exact(canonicalValue: String): Boolean {
+                if (!ReportDecimalRulesV2.canonicalDecimalRegex.matches(canonicalValue)) return false
+                val bd = try {
+                    BigDecimal(canonicalValue)
+                } catch (_: NumberFormatException) {
+                    return false
+                }
+                if (bd.signum() == 0) return true
+                val asDouble = canonicalValue.toDoubleOrNull() ?: return false
+                if (!asDouble.isFinite() || asDouble == 0.0) return false
+                return BigDecimal(asDouble).compareTo(bd) == 0
+            }
 
-            fun of(value: Long, unit: String? = null): NumericCell =
-                NumericCell(canonicalValue = value.toString(), unit = unit)
+            fun of(
+                value: Int,
+                unit: String? = null,
+                formatHint: NumericFormatHintV2 = NumericFormatHintV2.PLAIN,
+            ): NumericCell = NumericCell(
+                canonicalValue = value.toString(),
+                unit = unit,
+                formatHint = formatHint,
+            )
+
+            fun of(
+                value: Long,
+                unit: String? = null,
+                formatHint: NumericFormatHintV2 = NumericFormatHintV2.PLAIN,
+            ): NumericCell = NumericCell(
+                canonicalValue = value.toString(),
+                unit = unit,
+                formatHint = formatHint,
+            )
 
             fun ofDecimal(
                 canonicalValue: String,
                 displayValue: String = canonicalValue,
                 unit: String? = null,
+                formatHint: NumericFormatHintV2 = NumericFormatHintV2.PLAIN,
             ): NumericCell = NumericCell(
                 canonicalValue = canonicalValue,
                 displayValue = displayValue,
                 unit = unit,
+                formatHint = formatHint,
             )
         }
     }
+
+    data class PercentageCell(
+        val canonicalValue: String,
+        val displayValue: String = "$canonicalValue%",
+        val formatHint: NumericFormatHintV2 = NumericFormatHintV2.PERCENT,
+    ) : ExportCellV2 {
+        init {
+            require(ReportDecimalRulesV2.canonicalDecimalRegex.matches(canonicalValue)) {
+                "PercentageCell requires P0 canonical decimal string, got: $canonicalValue"
+            }
+        }
+
+        fun fitsExcelDecimalFidelity(): Boolean = NumericCell.checkExcelDecimalFidelity(canonicalValue)
+    }
+
+    data class DateCell(
+        val iso: String,
+        val displayValue: String = iso,
+        val timezone: String = "Asia/Gaza",
+    ) : ExportCellV2
+
+    data class DateTimeCell(
+        val iso: String,
+        val displayValue: String = iso,
+        val timezone: String = "Asia/Gaza",
+    ) : ExportCellV2
+
+    data class RangeCell(
+        val start: String,
+        val end: String,
+        val displayValue: String = "$start – $end",
+    ) : ExportCellV2
 
     data class MissingCell(
         val reason: String,
@@ -117,7 +217,7 @@ sealed interface ExportCellV2 {
 }
 
 /**
- * Column descriptor aligned with DocumentModel table column metadata.
+ * Column descriptor aligned with DocumentModel v0.1 `$defs/column`.
  */
 data class ExportColumnV2(
     val id: String,
@@ -125,32 +225,119 @@ data class ExportColumnV2(
     val unit: String? = null,
     val requiredContext: Boolean = false,
     val repeatOnHorizontalSplit: Boolean = false,
+    val kind: String = "text",
+    val align: String? = null,
+    val priority: Int? = null,
+    val groupId: String? = null,
 ) {
+    init {
+        require(id.isNotBlank()) { "ExportColumnV2 requires a non-blank stable column id" }
+    }
+
     fun headerText(): String =
         if (unit.isNullOrBlank()) label else "$label ($unit)"
 }
 
 /**
- * Row with stable local snapshot ID and typed cells aligned to columns.
+ * Row with stable local snapshot ID and typed cells aligned to columns either positionally
+ * or by stable column IDs (`cellsByColumnId`, matching DocumentModel v0.1 `$defs/row`).
  */
 data class ExportRowV2(
     val id: String,
-    val cells: List<ExportCellV2>,
-)
+    val cells: List<ExportCellV2> = emptyList(),
+    val cellsByColumnId: Map<String, ExportCellV2> = emptyMap(),
+) {
+    init {
+        require(id.isNotBlank()) { "ExportRowV2 requires a non-blank stable row id" }
+    }
+
+    fun resolveCells(columns: List<ExportColumnV2>): List<ExportCellV2> {
+        if (cellsByColumnId.isNotEmpty()) {
+            return columns.map { col ->
+                cellsByColumnId[col.id]
+                    ?: throw IllegalArgumentException("Row id=$id missing cell for column id=${col.id}")
+            }
+        }
+        require(cells.size == columns.size) {
+            "Row id=$id has ${cells.size} cells; expected ${columns.size}"
+        }
+        return cells
+    }
+
+    companion object {
+        fun keyed(
+            id: String,
+            cellsByColumnId: Map<String, ExportCellV2>,
+        ): ExportRowV2 = ExportRowV2(
+            id = id,
+            cells = emptyList(),
+            cellsByColumnId = cellsByColumnId,
+        )
+    }
+}
 
 /**
- * Optional KPI entry aligned with DocumentModel `kpis` section.
+ * Optional KPI entry aligned with DocumentModel v0.1 `kpis` section.
  */
 data class ExportKpiV2(
     val id: String,
     val label: String,
     val value: ExportCellV2,
     val unit: String? = null,
+    val delta: ExportCellV2? = null,
+    val severity: String = "info",
 )
 
 /**
- * Provenance metadata carried from verified ReportSnapshotV2 / DocumentModel.
+ * Additional DocumentModel v0.1 sections so multi-section reports are preserved without silent drops.
+ */
+sealed interface ExportSectionV2 {
+    val id: String
+
+    data class IdentityFieldV2(
+        val label: String,
+        val cell: ExportCellV2,
+    )
+
+    data class IdentitySection(
+        override val id: String,
+        val title: String,
+        val fields: List<IdentityFieldV2>,
+    ) : ExportSectionV2
+
+    data class NoticeSection(
+        override val id: String,
+        val severity: String,
+        val code: String,
+        val message: String,
+    ) : ExportSectionV2
+
+    data class TableSection(
+        override val id: String,
+        val title: String,
+        val columns: List<ExportColumnV2>,
+        val rows: List<ExportRowV2>,
+        val summaryRows: List<ExportRowV2> = emptyList(),
+    ) : ExportSectionV2 {
+        init {
+            require(columns.isNotEmpty()) { "TableSection $id requires at least one column" }
+            val colIds = columns.map { it.id }
+            require(colIds.distinct().size == colIds.size) {
+                "TableSection $id contains duplicate column IDs"
+            }
+            rows.forEach { it.resolveCells(columns) }
+            summaryRows.forEach { it.resolveCells(columns) }
+        }
+    }
+}
+
+/**
+ * Provenance metadata carried from verified ReportSnapshotV2 / DocumentModel v0.1.
  * Exporters never invent metrics, grant authorization, or assert official approval.
+ *
+ * Per owner-approved rule O8: `cached`, `partial`, and `failed` snapshot states ALL trigger
+ * `requiresDraftWatermark = true`; only `snapshotState == "fresh"` + `consistencyState == "verified"`
+ * + `!pendingLocalEdits` + no explicit `watermarkText` is unwatermarked.
  */
 data class ExportProvenanceV2(
     val reportType: String,
@@ -158,6 +345,7 @@ data class ExportProvenanceV2(
     val periodFrom: String,
     val periodTo: String,
     val timezone: String = "Asia/Gaza",
+    val displayTimezone: String = timezone,
     val engineVersion: String = "v2.0",
     val contractRevision: Int = 2,
     val metricVersion: String = "v2.0",
@@ -167,17 +355,31 @@ data class ExportProvenanceV2(
     val pendingLocalEdits: Boolean = false,
     val asOf: String = "",
     val warningCodes: List<String> = emptyList(),
+    val watermarkText: String? = null,
+    val redactedFieldCodes: List<String> = emptyList(),
     val locale: String = "ar",
     val direction: String = "rtl",
 ) {
+    /**
+     * Owner-approved O8: `cached` MUST trigger draft watermark (only `fresh` + `verified` +
+     * no pending local edits + no explicit watermarkText is clean).
+     */
     val requiresDraftWatermark: Boolean
-        get() = (snapshotState != "fresh" && snapshotState != "cached") ||
+        get() = snapshotState != "fresh" ||
             consistencyState != "verified" ||
-            pendingLocalEdits
+            pendingLocalEdits ||
+            !watermarkText.isNullOrBlank()
+
+    val effectiveWatermarkText: String?
+        get() = when {
+            !watermarkText.isNullOrBlank() -> watermarkText
+            requiresDraftWatermark -> "مسودة غير معتمدة — الحالة: $snapshotState | الاتساق: $consistencyState"
+            else -> null
+        }
 }
 
 /**
- * Format-independent semantic table payload consumed by P6 exporters.
+ * Format-independent semantic report payload consumed by P6 exporters, aligned with DocumentModel v0.1.
  */
 data class ExportTableV2(
     val id: String = "primary",
@@ -185,18 +387,34 @@ data class ExportTableV2(
     val columns: List<ExportColumnV2>,
     val rows: List<ExportRowV2>,
     val provenance: ExportProvenanceV2,
+    val summaryRows: List<ExportRowV2> = emptyList(),
     val kpis: List<ExportKpiV2> = emptyList(),
+    val additionalSections: List<ExportSectionV2> = emptyList(),
     val signatureLabels: List<String> = DEFAULT_SIGNATURE_LABELS,
 ) {
     init {
         require(columns.isNotEmpty()) { "ExportTableV2 requires at least one column" }
-        val colCount = columns.size
+        val colIds = columns.map { it.id }
+        require(colIds.distinct().size == colIds.size) {
+            "ExportTableV2 contains duplicate column IDs: $colIds"
+        }
+        val rowIds = HashSet<String>(rows.size)
         rows.forEachIndexed { index, row ->
-            require(row.cells.size == colCount) {
-                "Row index $index (id=${row.id}) has ${row.cells.size} cells; expected $colCount"
+            require(rowIds.add(row.id)) {
+                "Duplicate stable row id at index $index: ${row.id}"
             }
+            row.resolveCells(columns)
+        }
+        val summaryIds = HashSet<String>(summaryRows.size)
+        summaryRows.forEachIndexed { index, row ->
+            require(summaryIds.add(row.id)) {
+                "Duplicate stable summary row id at index $index: ${row.id}"
+            }
+            row.resolveCells(columns)
         }
     }
+
+    fun resolveCells(row: ExportRowV2): List<ExportCellV2> = row.resolveCells(columns)
 
     companion object {
         val DEFAULT_SIGNATURE_LABELS: List<String> = listOf(
@@ -208,17 +426,26 @@ data class ExportTableV2(
 }
 
 /**
- * Coverage manifest returned alongside every exported artifact for P4/P5/P6 parity checks.
+ * Independently verified coverage manifest returned alongside every exported artifact.
+ * `includesAllRows` is ALWAYS computed dynamically from `exportedRowCount == expectedRowCount`.
  */
 data class ExportCoverageManifestV2(
     val reportType: String,
     val tableId: String,
     val columnCount: Int,
-    val rowCount: Int,
+    val expectedRowCount: Int,
+    val exportedRowCount: Int,
+    val summaryRowCount: Int = 0,
+    val sectionCount: Int = 1,
     val losslessTextFallbackCount: Int = 0,
-    val includesAllRows: Boolean = true,
     val draftWatermarked: Boolean = false,
-)
+) {
+    val rowCount: Int
+        get() = exportedRowCount
+
+    val includesAllRows: Boolean
+        get() = exportedRowCount == expectedRowCount
+}
 
 /**
  * Immutable export result with SHA-256 artifact hash and coverage manifest.
@@ -340,24 +567,37 @@ object ExportFileNameBuilderV2 {
 }
 
 /**
- * Atomic temp-file write helper guaranteeing zero leftover temp files on cancellation or I/O error.
+ * Android API 23 (`minSdk 23`) compatible atomic temp-file writer using `java.io.File`.
+ *
+ * - Defaults to immutable target semantics (`allowOverwrite = false`), throwing [IOException]
+ *   if the target file already exists.
+ * - Writes to a sibling `.tmp` file, flushes + fsyncs, renames into place, and guarantees
+ *   cleanup of the temp file on cancellation or any I/O failure.
  */
 object ExportFileWriterV2 {
     private const val CHUNK_SIZE = 8192
 
     fun writeAtomically(
-        targetDirectory: Path,
+        targetDirectory: File,
         result: ExportArtifactResultV2,
+        allowOverwrite: Boolean = false,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Path {
+    ): File {
         cancellationToken.throwIfCancelled()
-        Files.createDirectories(targetDirectory)
-        val finalPath = targetDirectory.resolve(result.fileName).normalize()
-        require(finalPath.startsWith(targetDirectory.normalize())) {
+        if (!targetDirectory.exists() && !targetDirectory.mkdirs() && !targetDirectory.isDirectory) {
+            throw IOException("Failed to create target directory: ${targetDirectory.path}")
+        }
+        val canonicalDir = targetDirectory.canonicalFile
+        val finalFile = File(canonicalDir, result.fileName).canonicalFile
+        val dirPrefix = canonicalDir.path.let {
+            if (it.endsWith(File.separator)) it else it + File.separator
+        }
+        require(finalFile.path.startsWith(dirPrefix)) {
             "Resolved export path escapes target directory: ${result.fileName}"
         }
         return writeStreamAtomically(
-            targetPath = finalPath,
+            targetFile = finalFile,
+            allowOverwrite = allowOverwrite,
             cancellationToken = cancellationToken,
         ) { out ->
             var offset = 0
@@ -372,45 +612,48 @@ object ExportFileWriterV2 {
     }
 
     fun writeStreamAtomically(
-        targetPath: Path,
+        targetFile: File,
+        allowOverwrite: Boolean = false,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
         writer: (OutputStream) -> Unit,
-    ): Path {
+    ): File {
         cancellationToken.throwIfCancelled()
-        val parent = targetPath.parent
-            ?: throw IOException("Target path has no parent directory: $targetPath")
-        Files.createDirectories(parent)
-        val tempFile = parent.resolve(".halaqati-export-${UUID.randomUUID()}.tmp")
+        if (!allowOverwrite && targetFile.exists()) {
+            throw IOException("Immutable export target already exists (allowOverwrite=false): ${targetFile.path}")
+        }
+        val parent = targetFile.parentFile
+            ?: throw IOException("Target file has no parent directory: ${targetFile.path}")
+        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Failed to create parent directory: ${parent.path}")
+        }
+        val tempFile = File(parent, ".halaqati-export-${UUID.randomUUID()}.tmp")
         try {
-            Files.newOutputStream(tempFile).use { out ->
-                writer(out)
-                out.flush()
+            FileOutputStream(tempFile).use { fos ->
+                writer(fos)
+                fos.flush()
+                runCatching { fos.fd.sync() }
             }
             cancellationToken.throwIfCancelled()
-            try {
-                Files.move(
-                    tempFile,
-                    targetPath,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile,
-                    targetPath,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
+            if (!allowOverwrite && targetFile.exists()) {
+                throw IOException("Immutable export target already exists (allowOverwrite=false): ${targetFile.path}")
             }
-            return targetPath
+            if (allowOverwrite && targetFile.exists() && !targetFile.delete()) {
+                throw IOException("Failed to remove existing target file before overwrite: ${targetFile.path}")
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                throw IOException("Atomic rename failed from ${tempFile.path} to ${targetFile.path}")
+            }
+            return targetFile
         } catch (t: Throwable) {
-            runCatching { Files.deleteIfExists(tempFile) }
+            runCatching { if (tempFile.exists()) tempFile.delete() }
             throw t
         }
     }
 }
 
 /**
- * Shared XML 1.0 escaping, SHA-256 hashing, and deterministic ZIP utilities for P6 writers.
+ * Shared XML 1.0 escaping (with valid UTF-16 supplementary surrogate-pair preservation and
+ * unpaired-surrogate rejection), HTML escaping, SHA-256 hashing, and deterministic ZIP utilities.
  */
 internal object ExportWriterSupportV2 {
     /** Fixed epoch timestamp so ZIP container bytes & SHA-256 artifactHash are deterministic. */
@@ -429,19 +672,46 @@ internal object ExportWriterSupportV2 {
     private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
     /**
-     * Escapes XML 1.0 special characters and strips illegal XML 1.0 control characters
-     * (keeping TAB 0x09, LF 0x0A, CR 0x0D).
+     * Escapes XML 1.0 special characters, strips illegal XML 1.0 control characters
+     * (keeping TAB 0x09, LF 0x0A, CR 0x0D), preserves valid UTF-16 supplementary surrogate
+     * pairs (U+10000..U+10FFFF, e.g. 📖), and explicitly throws [IllegalArgumentException]
+     * on unpaired high or low surrogates.
      */
     fun escapeXml(raw: String): String {
         val sb = StringBuilder(raw.length + 16)
-        for (ch in raw) {
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= raw.length || !Character.isLowSurrogate(raw[i + 1])) {
+                    throw IllegalArgumentException(
+                        "Unpaired high surrogate U+${ch.code.toString(16).uppercase().padStart(4, '0')} at index $i",
+                    )
+                }
+                val low = raw[i + 1]
+                val cp = Character.toCodePoint(ch, low)
+                if (cp in 0x10000..0x10FFFF) {
+                    sb.append(ch)
+                    sb.append(low)
+                }
+                i += 2
+                continue
+            }
+            if (Character.isLowSurrogate(ch)) {
+                throw IllegalArgumentException(
+                    "Unpaired low surrogate U+${ch.code.toString(16).uppercase().padStart(4, '0')} at index $i",
+                )
+            }
             val code = ch.code
             val validXmlChar = code == 0x09 ||
                 code == 0x0A ||
                 code == 0x0D ||
                 (code in 0x20..0xD7FF) ||
                 (code in 0xE000..0xFFFD)
-            if (!validXmlChar) continue
+            if (!validXmlChar) {
+                i++
+                continue
+            }
             when (ch) {
                 '&' -> sb.append("&amp;")
                 '<' -> sb.append("&lt;")
@@ -450,6 +720,45 @@ internal object ExportWriterSupportV2 {
                 '\'' -> sb.append("&apos;")
                 else -> sb.append(ch)
             }
+            i++
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Strict HTML escaping for offline print bundles (preserves valid UTF-16 surrogate pairs,
+     * rejects unpaired surrogates, escapes `&`, `<`, `>`, `"`, `'`).
+     */
+    fun escapeHtml(raw: String): String {
+        val sb = StringBuilder(raw.length + 16)
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= raw.length || !Character.isLowSurrogate(raw[i + 1])) {
+                    throw IllegalArgumentException(
+                        "Unpaired high surrogate U+${ch.code.toString(16).uppercase().padStart(4, '0')} at index $i",
+                    )
+                }
+                sb.append(ch)
+                sb.append(raw[i + 1])
+                i += 2
+                continue
+            }
+            if (Character.isLowSurrogate(ch)) {
+                throw IllegalArgumentException(
+                    "Unpaired low surrogate U+${ch.code.toString(16).uppercase().padStart(4, '0')} at index $i",
+                )
+            }
+            when (ch) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&#39;")
+                else -> sb.append(ch)
+            }
+            i++
         }
         return sb.toString()
     }
@@ -458,6 +767,10 @@ internal object ExportWriterSupportV2 {
         is ExportCellV2.TextCell -> cell.value
         is ExportCellV2.NumericCell ->
             if (cell.unit.isNullOrBlank()) cell.displayValue else "${cell.displayValue} ${cell.unit}"
+        is ExportCellV2.PercentageCell -> cell.displayValue
+        is ExportCellV2.DateCell -> cell.displayValue
+        is ExportCellV2.DateTimeCell -> cell.displayValue
+        is ExportCellV2.RangeCell -> cell.displayValue
         is ExportCellV2.MissingCell -> cell.displayValue
         is ExportCellV2.BooleanCell -> cell.localizedLabel()
     }

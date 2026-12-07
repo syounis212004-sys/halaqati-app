@@ -17,8 +17,8 @@ import java.util.zip.ZipOutputStream
  * - `xl/workbook.xml`
  * - `xl/_rels/workbook.xml.rels`
  * - `xl/styles.xml`
- * - `xl/worksheets/sheet1.xml` (RTL sheetView, frozen top header row, autoFilter, typed cells)
- * - `xl/worksheets/sheet2.xml` (Provenance & metadata sheet)
+ * - `xl/worksheets/sheet1.xml` (RTL sheetView, frozen top header row, autoFilter, typed cells, summary rows)
+ * - `xl/worksheets/sheet2.xml` (Provenance, coverage, redacted fields, watermark, and additional section metadata)
  */
 object XlsxStreamingWriterV2 {
 
@@ -27,15 +27,22 @@ object XlsxStreamingWriterV2 {
     private const val STYLE_NUMERIC = 2
     private const val STYLE_MISSING = 3
     private const val STYLE_BODY_ALT = 4
+    private const val STYLE_SUMMARY = 5
+
+    data class StreamStats(
+        val exportedRowCount: Int,
+        val exportedSummaryRowCount: Int,
+        val losslessTextFallbackCount: Int,
+    )
 
     fun export(
         table: ExportTableV2,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): ExportArtifactResultV2 {
         cancellationToken.throwIfCancelled()
-        var losslessFallbackCount = 0
+        lateinit var stats: StreamStats
         val bytes = ExportWriterSupportV2.buildByteArray { out ->
-            losslessFallbackCount = writeToStream(table, out, cancellationToken)
+            stats = writeToStreamWithStats(table, out, cancellationToken)
         }
         cancellationToken.throwIfCancelled()
         val fileName = ExportFileNameBuilderV2.build(table.provenance, ExportFormatV2.XLSX)
@@ -43,9 +50,11 @@ object XlsxStreamingWriterV2 {
             reportType = table.provenance.reportType,
             tableId = table.id,
             columnCount = table.columns.size,
-            rowCount = table.rows.size,
-            losslessTextFallbackCount = losslessFallbackCount,
-            includesAllRows = true,
+            expectedRowCount = table.rows.size,
+            exportedRowCount = stats.exportedRowCount,
+            summaryRowCount = stats.exportedSummaryRowCount,
+            sectionCount = 1 + table.additionalSections.size,
+            losslessTextFallbackCount = stats.losslessTextFallbackCount,
             draftWatermarked = table.provenance.requiresDraftWatermark,
         )
         return ExportArtifactResultV2(
@@ -54,7 +63,7 @@ object XlsxStreamingWriterV2 {
             format = ExportFormatV2.XLSX,
             bytes = bytes,
             artifactHash = ExportWriterSupportV2.sha256Hex(bytes),
-            rowCount = table.rows.size,
+            rowCount = stats.exportedRowCount,
             reportType = table.provenance.reportType,
             manifest = manifest,
         )
@@ -62,15 +71,21 @@ object XlsxStreamingWriterV2 {
 
     /**
      * Streams a complete OOXML `.xlsx` archive to [outputStream] and returns the count of
-     * high-precision numeric cells that fell back to lossless text (`inlineStr`).
+     * high-precision or out-of-range numeric cells that fell back to lossless text (`inlineStr`).
      */
     fun writeToStream(
         table: ExportTableV2,
         outputStream: OutputStream,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
-    ): Int {
+    ): Int = writeToStreamWithStats(table, outputStream, cancellationToken).losslessTextFallbackCount
+
+    fun writeToStreamWithStats(
+        table: ExportTableV2,
+        outputStream: OutputStream,
+        cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+    ): StreamStats {
         cancellationToken.throwIfCancelled()
-        var losslessFallbackCount = 0
+        lateinit var stats: StreamStats
         ZipOutputStream(outputStream, StandardCharsets.UTF_8).use { zip ->
             writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml())
             writeStaticEntry(zip, "_rels/.rels", rootRelsXml())
@@ -79,12 +94,12 @@ object XlsxStreamingWriterV2 {
             writeStaticEntry(zip, "xl/styles.xml", stylesXml())
 
             cancellationToken.throwIfCancelled()
-            losslessFallbackCount = writeSheet1Entry(zip, table, cancellationToken)
+            stats = writeSheet1Entry(zip, table, cancellationToken)
 
             cancellationToken.throwIfCancelled()
-            writeSheet2MetadataEntry(zip, table, losslessFallbackCount, cancellationToken)
+            writeSheet2MetadataEntry(zip, table, stats, cancellationToken)
         }
-        return losslessFallbackCount
+        return stats
     }
 
     private fun newDeterministicEntry(name: String): ZipEntry =
@@ -102,13 +117,15 @@ object XlsxStreamingWriterV2 {
         zip: ZipOutputStream,
         table: ExportTableV2,
         cancellationToken: ExportCancellationToken,
-    ): Int {
+    ): StreamStats {
+        var exportedRows = 0
+        var exportedSummaryRows = 0
         var losslessFallbacks = 0
         zip.putNextEntry(newDeterministicEntry("xl/worksheets/sheet1.xml"))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
         val rtlFlag = if (table.provenance.direction.equals("ltr", ignoreCase = true)) "0" else "1"
         val lastColRef = columnIndexToExcelRef(table.columns.size - 1)
-        val lastRowNum = table.rows.size + 1
+        val lastDataRowNum = table.rows.size + 1
 
         writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
         writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
@@ -143,56 +160,115 @@ object XlsxStreamingWriterV2 {
             cancellationToken.throwIfCancelled()
             val excelRow = rowIdx + 2
             val textStyle = if (rowIdx % 2 == 1) STYLE_BODY_ALT else STYLE_BODY
+            val resolvedCells = table.resolveCells(row)
             writer.write("<row r=\"$excelRow\">")
-            row.cells.forEachIndexed { colIdx, cell ->
+            resolvedCells.forEachIndexed { colIdx, cell ->
                 val ref = "${columnIndexToExcelRef(colIdx)}$excelRow"
-                when (cell) {
-                    is ExportCellV2.NumericCell -> {
-                        if (cell.isExcelDoubleExact()) {
-                            writer.write("<c r=\"$ref\" s=\"$STYLE_NUMERIC\" t=\"n\"><v>${cell.canonicalValue}</v></c>")
-                        } else {
-                            losslessFallbacks++
-                            val escaped = ExportWriterSupportV2.escapeXml(cell.canonicalValue)
-                            writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
-                        }
-                    }
-                    is ExportCellV2.TextCell -> {
-                        val escaped = ExportWriterSupportV2.escapeXml(cell.value)
-                        writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
-                    }
-                    is ExportCellV2.MissingCell -> {
-                        val escaped = ExportWriterSupportV2.escapeXml(cell.displayValue)
-                        writer.write("<c r=\"$ref\" s=\"$STYLE_MISSING\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
-                    }
-                    is ExportCellV2.BooleanCell -> {
-                        val escaped = ExportWriterSupportV2.escapeXml(cell.localizedLabel())
-                        writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
-                    }
-                }
+                losslessFallbacks += writeCell(writer, ref, cell, textStyle)
             }
             writer.write("</row>")
+            exportedRows++
+        }
+
+        // Optional summary rows immediately following data rows
+        table.summaryRows.forEachIndexed { sumIdx, row ->
+            cancellationToken.throwIfCancelled()
+            val excelRow = table.rows.size + 2 + sumIdx
+            val resolvedCells = table.resolveCells(row)
+            writer.write("<row r=\"$excelRow\">")
+            resolvedCells.forEachIndexed { colIdx, cell ->
+                val ref = "${columnIndexToExcelRef(colIdx)}$excelRow"
+                losslessFallbacks += writeCell(writer, ref, cell, STYLE_SUMMARY)
+            }
+            writer.write("</row>")
+            exportedSummaryRows++
         }
 
         writer.write("</sheetData>")
-        writer.write("<autoFilter ref=\"A1:$lastColRef$lastRowNum\"/>")
+        writer.write("<autoFilter ref=\"A1:$lastColRef$lastDataRowNum\"/>")
         writer.write("</worksheet>")
         writer.flush()
         zip.closeEntry()
-        return losslessFallbacks
+        return StreamStats(
+            exportedRowCount = exportedRows,
+            exportedSummaryRowCount = exportedSummaryRows,
+            losslessTextFallbackCount = losslessFallbacks,
+        )
+    }
+
+    private fun writeCell(
+        writer: BufferedWriter,
+        ref: String,
+        cell: ExportCellV2,
+        textStyle: Int,
+    ): Int {
+        return when (cell) {
+            is ExportCellV2.NumericCell -> {
+                if (cell.fitsExcelDecimalFidelity()) {
+                    writer.write("<c r=\"$ref\" s=\"$STYLE_NUMERIC\" t=\"n\"><v>${cell.canonicalValue}</v></c>")
+                    0
+                } else {
+                    val escaped = ExportWriterSupportV2.escapeXml(cell.canonicalValue)
+                    writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                    1
+                }
+            }
+            is ExportCellV2.PercentageCell -> {
+                if (cell.fitsExcelDecimalFidelity()) {
+                    writer.write("<c r=\"$ref\" s=\"$STYLE_NUMERIC\" t=\"n\"><v>${cell.canonicalValue}</v></c>")
+                    0
+                } else {
+                    val escaped = ExportWriterSupportV2.escapeXml(cell.canonicalValue)
+                    writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                    1
+                }
+            }
+            is ExportCellV2.TextCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.value)
+                writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+            is ExportCellV2.DateCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.displayValue)
+                writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+            is ExportCellV2.DateTimeCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.displayValue)
+                writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+            is ExportCellV2.RangeCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.displayValue)
+                writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+            is ExportCellV2.MissingCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.displayValue)
+                writer.write("<c r=\"$ref\" s=\"$STYLE_MISSING\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+            is ExportCellV2.BooleanCell -> {
+                val escaped = ExportWriterSupportV2.escapeXml(cell.localizedLabel())
+                writer.write("<c r=\"$ref\" s=\"$textStyle\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
+                0
+            }
+        }
     }
 
     private fun writeSheet2MetadataEntry(
         zip: ZipOutputStream,
         table: ExportTableV2,
-        losslessFallbackCount: Int,
+        stats: StreamStats,
         cancellationToken: ExportCancellationToken,
     ) {
         val p = table.provenance
-        val rows = listOf(
+        val rows = mutableListOf(
             "reportType" to p.reportType,
             "contentHash" to p.contentHash,
             "metricVersion" to p.metricVersion,
             "period" to "${p.periodFrom} .. ${p.periodTo} (${p.timezone})",
+            "displayTimezone" to p.displayTimezone,
             "consistency.state" to p.consistencyState,
             "snapshot.state" to p.snapshotState,
             "engineVersion" to p.engineVersion,
@@ -200,12 +276,33 @@ object XlsxStreamingWriterV2 {
             "scopeAlias" to p.scopeAlias,
             "pendingLocalEdits" to p.pendingLocalEdits.toString(),
             "draftWatermark" to p.requiresDraftWatermark.toString(),
+            "watermarkText" to (p.effectiveWatermarkText ?: ""),
             "warningCodes" to p.warningCodes.joinToString(", "),
-            "rowCount" to table.rows.size.toString(),
+            "redactedFieldCodes" to p.redactedFieldCodes.joinToString(", "),
+            "expectedRowCount" to table.rows.size.toString(),
+            "exportedRowCount" to stats.exportedRowCount.toString(),
+            "includesAllRows" to (stats.exportedRowCount == table.rows.size).toString(),
+            "summaryRowCount" to stats.exportedSummaryRowCount.toString(),
+            "sectionCount" to (1 + table.additionalSections.size).toString(),
             "columnCount" to table.columns.size.toString(),
-            "losslessTextFallbackCount" to losslessFallbackCount.toString(),
+            "losslessTextFallbackCount" to stats.losslessTextFallbackCount.toString(),
             "asOf" to p.asOf,
         )
+        for (section in table.additionalSections) {
+            when (section) {
+                is ExportSectionV2.IdentitySection -> {
+                    for (field in section.fields) {
+                        rows.add("section.${section.id}.${field.label}" to ExportWriterSupportV2.formatCellDisplay(field.cell))
+                    }
+                }
+                is ExportSectionV2.NoticeSection -> {
+                    rows.add("notice.${section.code} (${section.severity})" to section.message)
+                }
+                is ExportSectionV2.TableSection -> {
+                    rows.add("section.table.${section.id}" to "${section.title} (${section.rows.size} rows)")
+                }
+            }
+        }
 
         zip.putNextEntry(newDeterministicEntry("xl/worksheets/sheet2.xml"))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 8 * 1024)
@@ -219,7 +316,7 @@ object XlsxStreamingWriterV2 {
         writer.write("</sheetView>")
         writer.write("</sheetViews>")
         writer.write("<cols>")
-        writer.write("<col min=\"1\" max=\"1\" width=\"28\" customWidth=\"1\"/>")
+        writer.write("<col min=\"1\" max=\"1\" width=\"32\" customWidth=\"1\"/>")
         writer.write("<col min=\"2\" max=\"2\" width=\"72\" customWidth=\"1\"/>")
         writer.write("</cols>")
         writer.write("<sheetData>")
@@ -298,16 +395,18 @@ object XlsxStreamingWriterV2 {
     private fun stylesXml(): String = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-          <fonts count="3">
+          <fonts count="4">
             <font><sz val="11"/><color rgb="FF1F2937"/><name val="Cairo"/></font>
             <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Cairo"/></font>
             <font><i/><sz val="10"/><color rgb="FF6B7280"/><name val="Cairo"/></font>
+            <font><b/><sz val="11"/><color rgb="FF1B5E20"/><name val="Cairo"/></font>
           </fonts>
-          <fills count="4">
+          <fills count="5">
             <fill><patternFill patternType="none"/></fill>
             <fill><patternFill patternType="gray125"/></fill>
             <fill><patternFill patternType="solid"><fgColor rgb="FF1B5E20"/><bgColor indexed="64"/></patternFill></fill>
             <fill><patternFill patternType="solid"><fgColor rgb="FFF4F7F5"/><bgColor indexed="64"/></patternFill></fill>
+            <fill><patternFill patternType="solid"><fgColor rgb="FFE8F5E9"/><bgColor indexed="64"/></patternFill></fill>
           </fills>
           <borders count="2">
             <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -322,7 +421,7 @@ object XlsxStreamingWriterV2 {
           <cellStyleXfs count="1">
             <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
           </cellStyleXfs>
-          <cellXfs count="5">
+          <cellXfs count="6">
             <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
               <alignment vertical="center" readingOrder="2" wrapText="1"/>
             </xf>
@@ -336,6 +435,9 @@ object XlsxStreamingWriterV2 {
               <alignment horizontal="center" vertical="center" readingOrder="2"/>
             </xf>
             <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+              <alignment vertical="center" readingOrder="2" wrapText="1"/>
+            </xf>
+            <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
               <alignment vertical="center" readingOrder="2" wrapText="1"/>
             </xf>
           </cellXfs>
