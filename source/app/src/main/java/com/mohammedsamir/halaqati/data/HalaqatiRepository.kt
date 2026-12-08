@@ -2657,6 +2657,7 @@ class HalaqatiRepository(
         val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
         val uncoveredStudentPlans: Set<Pair<String, String>> = emptySet(),
         val priorDayPreview: Boolean = false,
+        val historicalEstimate: Boolean = false,
     )
 
     private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
@@ -2720,6 +2721,41 @@ class HalaqatiRepository(
         }
         if (currentUserId() != owner) return null
         return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered, priorDayPreview)
+    }
+
+    /** Display-only historical inputs: retain actual scoped plans and history even when
+     * a completeness certificate is absent or the evidence window is shorter than required.
+     * Missing history is not replaced with an invented empty history. */
+    private fun historicalEstimateInputs(owner: String, session: SessionRow, day: LocalDate): LocalPlanInputs? {
+        if (!canReadDuty(owner, session)) return null
+        val strict = localPlanInputsForDisplay(owner, day, true)
+        if (strict != null) return strict.copy(
+            students = strict.students.filter { it.halaqaId == session.halaqaId },
+            plans = strict.plans.filter { it.halaqaId == session.halaqaId },
+            uncoveredStudentPlans = emptySet(), priorDayPreview = true, historicalEstimate = true)
+        val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
+            .filter { it.halaqaId == session.halaqaId }
+        val plans = cachedPlans(owner)?.filter { it.halaqaId == session.halaqaId } ?: return null
+        // The plan definitions and phase state must actually exist locally.
+        val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
+        val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
+        val events = cachedPlanEvents(owner) ?: return null
+        val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|')
+            ?.takeIf { it.size == 2 }
+        val raw = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: bounds?.let { cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE,
+                CACHE_CORE_HEAD, it[0], it[1]) } ?: return null
+        // An empty result without a known window cannot distinguish missing data from no recitations.
+        if (raw.length() == 0 && (bounds == null || bounds[0] > day.toString() || bounds[1] < day.minusDays(1).toString())) return null
+        if (bounds != null && bounds[0] > day.toString()) return null
+        val halaqas = cache.get(owner, "table:halaqas:${CORE_HALAQA_QUERY.hashCode()}")?.let(::JSONArray) ?: return null
+        val ineligible = com.mohammedsamir.halaqati.plans.SmartPlanEligibility.ineligibleHalaqaIds(
+            (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }
+                .map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } })
+        if (session.halaqaId in ineligible || currentUserId() != owner) return null
+        if ((0 until halaqas.length()).none { halaqas.optJSONObject(it)?.optString("id") == session.halaqaId }) return null
+        return LocalPlanInputs(students, plans, phases, states, raw, events, ineligible,
+            priorDayPreview = true, historicalEstimate = true)
     }
 
     /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
@@ -2822,10 +2858,9 @@ class HalaqatiRepository(
         fun read(): PlanDisplayBatch = synchronized(localPlanCalculationLock) {
             requireVisibleOwner(owner)
             val generation = planSnapshotGeneration.get()
-            val inputs = localPlanInputsForDisplay(owner, day, true) ?: throw IncompletePlanEvidenceException()
-            // Use the existing engine with local inputs and the non-publishing preview path.
-            // Even a complete current cache cannot prove the historical plan version.
-            val snapshots = planSnapshotsImpl(day, false, false, inputs.copy(priorDayPreview = true), generation)
+            val inputs = historicalEstimateInputs(owner, session, day) ?: throw IncompletePlanEvidenceException()
+            // Estimates never publish to full-result memory or historical observations.
+            val snapshots = planSnapshotsImpl(day, false, false, inputs, generation)
             requireVisibleOwner(owner)
             if (planSnapshotGeneration.get() != generation) throw IncompletePlanEvidenceException()
             PlanDisplayBatch(snapshots.filter { it.plan.halaqaId == session.halaqaId },
@@ -2836,7 +2871,10 @@ class HalaqatiRepository(
             catch (e: IncompletePlanEvidenceException) { if (!online()) throw e }
         }
         // Refresh current verified inputs only if needed; never change historical plan state.
-        planSnapshotsForDisplay(today, forceRefresh = true)
+        try {
+            planSnapshotsForDisplay(today, forceRefresh = true)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* the partial local evidence may still support a display-only estimate */ }
         return read()
     }
 
@@ -2941,7 +2979,11 @@ class HalaqatiRepository(
                     categoryId = student.categoryId,
                     track = student.track,
                 )
-                val studentRecitations = recitationsByStudent[student.id].orEmpty().filter { it.date <= today }
+                val studentRecitations = recitationsByStudent[student.id].orEmpty().filter {
+                    // The exact ordering of old sessions within a day is unknown. Do not
+                    // move the estimated starting anchor using the session's own recitation.
+                    if (local?.historicalEstimate == true) it.date < today else it.date <= today
+                }
                 SmartPlanEngine.effectivePlans(enginePlansById.values.toList(), engineStudent, today)
                     .forEach planLoop@ { enginePlan ->
                         if ((student.id to enginePlan.id) in local?.uncoveredStudentPlans.orEmpty()) return@planLoop
