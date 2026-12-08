@@ -88,6 +88,28 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
         println("REGRESSION_PASS BUG-02/12 future plan preserves local evidence inputs")
     }
+    @Test fun historicalDisplayDoesNotReplaceCurrentPlanCache() = withRepo { repo,cache,_,db ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        seed(cache, db, JSONArray().put(plan("plan-1", "student-1")))
+        cache.put(owner, "profile:self", JSONObject().put("id", owner).put("role", "teacher")
+            .put("approval_status", "approved").put("active", true).toString())
+        assertNotNull(repo.cachedProfile())
+        cache.put(owner, "mobile-delta:head:v1", JSONObject().put("scope", "fixture-scope").toString())
+        cache.put(owner, "sessions", JSONArray().put(JSONObject().put("id", "history-fixture")
+            .put("halaqa_id", "fixture-halaqa").put("session_date", day.minusDays(1).toString())
+            .put("session_type", "tasmee").put("status", "closed")).toString())
+        val session = requireNotNull(repo.cachedSessions(owner)).single()
+        assertEquals(setOf("student-1"), repo.planSnapshotsForDisplay(day).snapshots.map { it.student.id }.toSet())
+        assertEquals(day, field(repo, "planSnapshotMemoryDate").get(repo))
+        val lastKnown = cache.get(owner, "plans:last-good-month:v1")
+        assertNotNull(lastKnown)
+        val historical = repo.calculatedHistoricalDutyForDisplay(session)
+        assertEquals(setOf("student-1"), historical.snapshots.map { it.student.id }.toSet())
+        assertTrue(historical.snapshots.all { it.evidenceState == PlanEvidenceState.Incomplete })
+        assertEquals(day, field(repo, "planSnapshotMemoryDate").get(repo))
+        assertEquals(lastKnown, cache.get(owner, "plans:last-good-month:v1"))
+        assertNotNull(repo.cachedPlanSnapshots(day))
+    }
     @Test fun backdatedPlanDoesNotHideCertifiedOtherStudent() = withRepo { repo,cache,_,db ->
         QuranCore.init(RuntimeEnvironment.getApplication())
         seed(cache,db,JSONArray().put(plan("plan-1","student-1")).put(plan("plan-2","student-2").put("start_date","2026-11-01")))

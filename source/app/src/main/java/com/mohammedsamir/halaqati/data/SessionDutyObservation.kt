@@ -16,9 +16,29 @@ data class SessionDutyObservation(
                 abs(pages - keys.size / 15.0) <= 0.01 && keys.distinct().size == keys.size &&
                 keys.all { lineKey.matches(it) && it.substringBefore(':').toInt() in 1..604 }
 
-        fun decode(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> {
+        /** A failed/malformed response is not proof of an empty historical record. */
+        fun decodeConfirmed(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> {
+            require(response.optInt("version") == 1 && response.optString("session_id") == sessionId &&
+                response.optString("session_date") == sessionDate &&
+                response.optString("source") == "observed_before_recitation") { "Invalid duty observation envelope" }
+            val rows = requireNotNull(response.optJSONArray("rows")) { "Missing duty observation rows" }
+            val result = decode(sessionId, sessionDate, response)
+            require(result.size == rows.length()) { "Invalid duty observation rows" }
+            require(result.distinctBy { Triple(it.studentId, it.planId, it.activity) }.size == result.size) {
+                "Duplicate duty observation rows"
+            }
+            return result
+        }
+
+        fun decodeLocal(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> =
+            decodeSource(sessionId, sessionDate, response, "local_before_recitation")
+
+        fun decode(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> =
+            decodeSource(sessionId, sessionDate, response, "observed_before_recitation")
+
+        private fun decodeSource(sessionId: String, sessionDate: String, response: JSONObject, source: String): List<SessionDutyObservation> {
             if (response.optInt("version") != 1 || response.optString("session_id") != sessionId || response.optString("session_date") != sessionDate ||
-                response.optString("source") != "observed_before_recitation") return emptyList()
+                response.optString("source") != source) return emptyList()
             val rows = response.optJSONArray("rows") ?: return emptyList()
             return (0 until rows.length()).mapNotNull { i ->
                 val row = rows.optJSONObject(i) ?: return@mapNotNull null

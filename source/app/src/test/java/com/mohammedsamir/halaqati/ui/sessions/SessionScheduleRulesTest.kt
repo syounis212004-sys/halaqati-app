@@ -18,6 +18,17 @@ class SessionScheduleRulesTest {
         assertEquals(setOf(1,2,3,4,5,7), SessionScheduleRules.days(false, null))
         assertEquals((1..7).toSet(), SessionScheduleRules.days(true, null))
     }
+    @Test fun priorDayPreviewIsBoundedAndRejectsInvalidOrFutureEvidence() {
+        val day = LocalDate.of(2026,12,8)
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-07", day))
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-06", day))
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-01", day))
+        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-11-30", day))
+        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-12-08", day))
+        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-12-09", day))
+        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("invalid", day))
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-11-30", LocalDate.of(2026,12,1)))
+    }
     @Test fun sessionQueueMatchingDoesNotConfuseOtherSessions() {
         val id="session-abc"
         assertTrue(SessionScheduleRules.pendingFor(id,"attendance:session-abc:student",null,null))
