@@ -51,6 +51,7 @@ jobs:
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-export-preflight.mjs out/integration/golden.json
 
   cross-phase-jvm:
     runs-on: ubuntu-24.04
@@ -69,6 +70,11 @@ jobs:
           ref: 1a07110f60369e225c8bb5c3433226bb5586a7eb
           path: pinned-p3
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 6187986a3921de3638b1e13dc939a5abeb88a211
+          path: pinned-p6
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -82,6 +88,8 @@ jobs:
       - run: |
           cp -r pinned-p1/report-engine-v2-sandbox/data report-engine-v2-sandbox/
           cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
+          mkdir -p report-engine-v2-sandbox/integration/pinned-p6-source
+          cp pinned-p6/source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/*.kt report-engine-v2-sandbox/integration/pinned-p6-source/
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
