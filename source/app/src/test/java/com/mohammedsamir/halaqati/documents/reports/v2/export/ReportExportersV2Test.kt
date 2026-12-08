@@ -108,7 +108,6 @@ class ReportExportersV2Test {
                 else -> ExportCellV2.TextCell("ملاحظة الطالب رقم $idx")
             }
             val pagesCell: ExportCellV2 = if (idx == 2 && rowCount == 4) {
-                // 17 significant digits: exceeds IEEE-754 double precision -> triggers lossless text fallback in XLSX
                 ExportCellV2.NumericCell.ofDecimal("12345678901234.567", unit = "صفحة", formatHint = NumericFormatHintV2.PAGES)
             } else {
                 ExportCellV2.NumericCell.ofDecimal("$idx.5", unit = "صفحة", formatHint = NumericFormatHintV2.PAGES)
@@ -154,7 +153,6 @@ class ReportExportersV2Test {
             val table = buildFamilyTable(family, rowCount = 4)
             allTables.add(table)
 
-            // 1. XLSX
             val xlsx = XlsxStreamingWriterV2.export(table)
             val xlsxRepeat = XlsxStreamingWriterV2.export(table)
             assertEquals("Deterministic XLSX hash for ${family.wireName}", xlsx.artifactHash, xlsxRepeat.artifactHash)
@@ -223,7 +221,6 @@ class ReportExportersV2Test {
             assertTrue(sheet2Text.contains("displayTimezone"))
             assertTrue(sheet2Text.contains("2026-11-01 .. 2026-11-30 (Asia/Gaza)"))
 
-            // 2. DOCX
             val docx = DocxStreamingWriterV2.export(table)
             val docxRepeat = DocxStreamingWriterV2.export(table)
             assertEquals("Deterministic DOCX hash for ${family.wireName}", docx.artifactHash, docxRepeat.artifactHash)
@@ -261,7 +258,6 @@ class ReportExportersV2Test {
             assertTrue("DOCX requires repeating <w:tblHeader/>", wordDoc.getElementsByTagNameNS("*", "tblHeader").length > 0)
             assertTrue("DOCX requires blank decorative signature lines per O21", docText.contains("____________________"))
 
-            // 3. CSV
             val csv = CsvWriterV2.export(table)
             assertEquals(sha256Hex(csv.bytes), csv.artifactHash)
             assertEquals(ExportFormatV2.CSV.mimeType, csv.mimeType)
@@ -273,7 +269,6 @@ class ReportExportersV2Test {
             assertEquals(0xBB.toByte(), csv.bytes[1])
             assertEquals(0xBF.toByte(), csv.bytes[2])
 
-            // 4. Arabic Summary TEXT
             val txt = ArabicSummaryTextWriterV2.export(table)
             assertEquals(sha256Hex(txt.bytes), txt.artifactHash)
             assertEquals(ExportFormatV2.TEXT.mimeType, txt.mimeType)
@@ -286,7 +281,6 @@ class ReportExportersV2Test {
             assertTrue(txtContent.contains("2026-12-07T18:00:00Z"))
             assertTrue(txtContent.contains("SAMPLE_NOTICE_CODE"))
 
-            // 5. Offline Arabic RTL HTML Print Bundle (HTML_PRINT_BUNDLE)
             val html = HtmlPrintBundleAdapterV2.export(table)
             val htmlRepeat = HtmlPrintBundleAdapterV2.export(table)
             assertEquals("Deterministic HTML hash for ${family.wireName}", html.artifactHash, htmlRepeat.artifactHash)
@@ -333,7 +327,6 @@ class ReportExportersV2Test {
             scopeAlias = "stress121",
         )
 
-        // XLSX: 1 header row + 121 data rows = 122 rows
         val xlsx = XlsxStreamingWriterV2.export(table)
         assertEquals(121, xlsx.rowCount)
         assertEquals(121, xlsx.manifest.rowCount)
@@ -346,7 +339,6 @@ class ReportExportersV2Test {
         assertTrue(sheet1Str.contains("طالب recitation_matrix #1"))
         assertTrue(sheet1Str.contains("طالب recitation_matrix #121"))
 
-        // DOCX: primary table must have 1 header row + 121 data rows = 122 rows
         val docx = DocxStreamingWriterV2.export(table)
         assertEquals(121, docx.rowCount)
         assertEquals(121, docx.manifest.rowCount)
@@ -361,7 +353,6 @@ class ReportExportersV2Test {
         val docxStr = String(docXml, StandardCharsets.UTF_8)
         assertTrue(docxStr.contains("طالب recitation_matrix #121"))
 
-        // CSV: 1 header line + 121 data lines = 122 lines
         val csv = CsvWriterV2.export(table, includeBom = false)
         assertEquals(121, csv.rowCount)
         assertTrue(csv.manifest.includesAllRows)
@@ -371,7 +362,6 @@ class ReportExportersV2Test {
         assertEquals("CSV must contain 1 header + 121 data lines", 122, csvLines.size)
         assertTrue(csvLines.last().contains("طالب recitation_matrix #121"))
 
-        // TEXT & HTML
         val txt = ArabicSummaryTextWriterV2.export(table)
         assertEquals(121, txt.rowCount)
         assertTrue(txt.manifest.includesAllRows)
@@ -423,7 +413,6 @@ class ReportExportersV2Test {
         assertTrue(htmlText.contains("class=\"draft-watermark\""))
         assertTrue(htmlText.contains("مسودة غير معتمدة"))
 
-        // Fresh + verified + no pending edits + no custom watermarkText => false
         val freshTable = buildFamilyTable(
             reportType = ReportTypeV2.WEEKLY,
             rowCount = 2,
@@ -443,11 +432,9 @@ class ReportExportersV2Test {
                 ExportCellV2.NumericCell(bad)
                 fail("Expected IllegalArgumentException for non-canonical decimal: $bad")
             } catch (_: IllegalArgumentException) {
-                // expected
             }
         }
 
-        // Distinguish Excel decimal fidelity vs strict IEEE-754 binary64 exactness
         val tenth = ExportCellV2.NumericCell("0.1")
         assertTrue("0.1 fits Excel 15-digit decimal fidelity", tenth.fitsExcelDecimalFidelity())
         assertFalse("0.1 is NOT exact in IEEE-754 binary64", tenth.isBinary64Exact())
@@ -456,7 +443,6 @@ class ReportExportersV2Test {
         assertTrue("0.5 fits Excel decimal fidelity", half.fitsExcelDecimalFidelity())
         assertTrue("0.5 IS exact in IEEE-754 binary64", half.isBinary64Exact())
 
-        // 1e-400 represented as P0 canonical decimal string: "0." + 399 zeros + "1"
         val tinyCanonical = "0." + "0".repeat(399) + "1"
         val tinyCell = ExportCellV2.NumericCell(tinyCanonical)
         assertFalse("1e-400 underflows binary64 to 0.0 and MUST NOT fit Excel numeric", tinyCell.fitsExcelDecimalFidelity())
@@ -485,7 +471,6 @@ class ReportExportersV2Test {
         val xlsx = XlsxStreamingWriterV2.export(table)
         assertEquals("Underflow cell MUST increment losslessTextFallbackCount", 1, xlsx.manifest.losslessTextFallbackCount)
 
-        // Actual XML readback verification
         val sheet1Doc = parseXml(unzipAll(xlsx.bytes).getValue("xl/worksheets/sheet1.xml"))
         val cells = sheet1Doc.getElementsByTagNameNS("*", "c")
         var foundTinyAsInlineStr = false
@@ -511,32 +496,26 @@ class ReportExportersV2Test {
 
     @Test
     fun escapeXmlPreservesSupplementarySurrogatePairsAndRejectsUnpairedSurrogates() {
-        val emoji = "\uD83D\uDCD6" // 📖 U+1F4D6
+        val emoji = "\uD83D\uDCD6"
         val escaped = ExportWriterSupportV2.escapeXml("حلقاتي $emoji <test> & \"ok\"")
         assertEquals("حلقاتي $emoji &lt;test&gt; &amp; &quot;ok&quot;", escaped)
 
-        // Unpaired high surrogate at end
         try {
             ExportWriterSupportV2.escapeXml("bad\uD83D")
             fail("Expected IllegalArgumentException for trailing unpaired high surrogate")
         } catch (_: IllegalArgumentException) {
-            // expected
         }
 
-        // Unpaired high surrogate followed by ASCII
         try {
             ExportWriterSupportV2.escapeXml("bad\uD83Dabc")
             fail("Expected IllegalArgumentException for unpaired high surrogate followed by non-low surrogate")
         } catch (_: IllegalArgumentException) {
-            // expected
         }
 
-        // Unpaired low surrogate
         try {
             ExportWriterSupportV2.escapeXml("bad\uDCD6")
             fail("Expected IllegalArgumentException for unpaired low surrogate")
         } catch (_: IllegalArgumentException) {
-            // expected
         }
     }
 
@@ -572,7 +551,6 @@ class ReportExportersV2Test {
     fun coverageManifestRejectsDuplicateSwappedAndMissingRowIdsWithSameCount() {
         val expected = listOf("row-1", "row-2", "row-3")
 
-        // Duplicate exported row ID with same count (3 == 3)
         val duplicateExported = ExportCoverageManifestV2(
             reportType = ReportTypeV2.ATTENDANCE.wireName,
             tableId = "t1",
@@ -585,7 +563,6 @@ class ReportExportersV2Test {
         assertFalse("Duplicate exported row IDs must fail includesAllRows", duplicateExported.includesAllRows)
         assertFalse(duplicateExported.hasUniqueExportedRowIds)
 
-        // Swapped / missing expected row ID with same count (3 == 3)
         val swappedExported = ExportCoverageManifestV2(
             reportType = ReportTypeV2.ATTENDANCE.wireName,
             tableId = "t1",
@@ -598,7 +575,6 @@ class ReportExportersV2Test {
         assertFalse("Swapped/missing row IDs with same count must fail includesAllRows", swappedExported.includesAllRows)
         assertFalse(swappedExported.rowIdsDigest == ExportCoverageManifestV2.computeRowIdsDigest(expected))
 
-        // Omitted row IDs with non-zero count must not spoof coverage
         val missingIds = ExportCoverageManifestV2(
             reportType = ReportTypeV2.ATTENDANCE.wireName,
             tableId = "t1",
@@ -608,7 +584,6 @@ class ReportExportersV2Test {
         )
         assertFalse("Empty row IDs with non-zero count must fail includesAllRows", missingIds.includesAllRows)
 
-        // Tampered rowIdsDigest must fail includesAllRows
         val tamperedDigest = ExportCoverageManifestV2(
             reportType = ReportTypeV2.ATTENDANCE.wireName,
             tableId = "t1",
@@ -632,7 +607,6 @@ class ReportExportersV2Test {
             val tableB = buildFamilyTable(reportType = ReportTypeV2.ATTENDANCE, rowCount = 40)
             val artifactA = CsvWriterV2.export(tableA)
             val artifactB = CsvWriterV2.export(tableB)
-            // Force both artifacts to target the exact same immutable filename
             val collidingB = artifactB.copy(fileName = artifactA.fileName)
             assertFalse("Payloads must differ so corruption/clobber is detectable", artifactA.artifactHash == collidingB.artifactHash)
 
@@ -740,7 +714,6 @@ class ReportExportersV2Test {
         try {
             val table = buildFamilyTable(ReportTypeV2.SUMMARY_COMPACT, rowCount = 40)
 
-            // 1. Pre-cancelled token on direct writers
             val preCancelled = AtomicExportCancellationToken(initialCancelled = true)
             assertThrowsCancelled("XLSX pre-cancelled") {
                 XlsxStreamingWriterV2.export(table, preCancelled)
@@ -758,7 +731,6 @@ class ReportExportersV2Test {
                 HtmlPrintBundleAdapterV2.export(table, preCancelled)
             }
 
-            // 2. Mid-stream cancellation during atomic file write leaves zero temp files
             var checks = 0
             val midStreamToken = object : ExportCancellationToken {
                 override fun isCancelled(): Boolean {
@@ -778,19 +750,16 @@ class ReportExportersV2Test {
                 remainingAfterCancel.isEmpty(),
             )
 
-            // 3. Successful atomic write leaves only final file and zero temp files
             val okArtifact = XlsxStreamingWriterV2.export(table)
             val written = ExportFileWriterV2.writeAtomically(tempDir, okArtifact)
             assertNotNull(written)
             assertTrue(written.isFile)
             assertEquals(listOf(written.canonicalFile), tempDir.listFiles()?.map { it.canonicalFile }.orEmpty())
 
-            // 4. Immutable overwrite guard: default allowOverwrite=false MUST fail when target exists
             try {
                 ExportFileWriterV2.writeAtomically(tempDir, okArtifact)
                 fail("Expected IOException when overwriting existing immutable export target")
             } catch (_: IOException) {
-                // expected
             }
             assertEquals(
                 "Failed overwrite must not leave temp files",
@@ -798,7 +767,6 @@ class ReportExportersV2Test {
                 tempDir.listFiles()?.map { it.canonicalFile }.orEmpty(),
             )
 
-            // 5. Explicit allowOverwrite=true succeeds
             val overwritten = ExportFileWriterV2.writeAtomically(tempDir, okArtifact, allowOverwrite = true)
             assertEquals(written.canonicalFile, overwritten.canonicalFile)
         } finally {
@@ -832,7 +800,6 @@ class ReportExportersV2Test {
             assertTrue(manifestText.contains(artifact.artifactHash))
         }
 
-        // Mid-batch cancellation throws and writes zero files to disk
         val tempDir = createTempDir("halaqati-p6-batch-cancel")
         try {
             var count = 0
@@ -927,6 +894,15 @@ class ReportExportersV2Test {
                 watermarkText = "نسخة للمراجعة",
                 redactedFieldCodes = listOf("PHONE_REDACTED"),
             ),
+            kpis = listOf(
+                ExportKpiV2(
+                    id = "avg_rate",
+                    label = "متوسط الإنجاز",
+                    value = ExportCellV2.PercentageCell("94.5"),
+                    delta = ExportCellV2.TextCell("+4.2%"),
+                    severity = "warning",
+                ),
+            ),
             additionalSections = listOf(
                 ExportSectionV2.IdentitySection(
                     id = "identity_1",
@@ -941,20 +917,48 @@ class ReportExportersV2Test {
                     code = "PARTIAL_ATTENDANCE",
                     message = "بعض الأيام غير مسجلة",
                 ),
+                ExportSectionV2.TableSection(
+                    id = "sessions_extra",
+                    title = "سجل الجلسات",
+                    columns = listOf(
+                        ExportColumnV2("sessionKey", "الجلسة", kind = "text"),
+                        ExportColumnV2("held", "منعقدة", kind = "boolean"),
+                    ),
+                    rows = listOf(
+                        ExportRowV2.keyed(
+                            id = "sess-1",
+                            cellsByColumnId = mapOf(
+                                "sessionKey" to ExportCellV2.TextCell("M01"),
+                                "held" to ExportCellV2.BooleanCell(true),
+                            ),
+                        ),
+                    ),
+                ),
             ),
         )
 
         val xlsx = XlsxStreamingWriterV2.export(table)
         assertEquals(1, xlsx.manifest.summaryRowCount)
-        assertEquals(3, xlsx.manifest.sectionCount)
-        val sheet1 = String(unzipAll(xlsx.bytes).getValue("xl/worksheets/sheet1.xml"), StandardCharsets.UTF_8)
-        val sheet2 = String(unzipAll(xlsx.bytes).getValue("xl/worksheets/sheet2.xml"), StandardCharsets.UTF_8)
+        assertEquals(4, xlsx.manifest.sectionCount)
+        val xlsxEntries = unzipAll(xlsx.bytes)
+        assertTrue("Multi-table XLSX must include sheet3.xml", xlsxEntries.containsKey("xl/worksheets/sheet3.xml"))
+        parseXml(xlsxEntries.getValue("[Content_Types].xml"))
+        parseXml(xlsxEntries.getValue("xl/workbook.xml"))
+        parseXml(xlsxEntries.getValue("xl/_rels/workbook.xml.rels"))
+        parseXml(xlsxEntries.getValue("xl/worksheets/sheet3.xml"))
+        val sheet1 = String(xlsxEntries.getValue("xl/worksheets/sheet1.xml"), StandardCharsets.UTF_8)
+        val sheet2 = String(xlsxEntries.getValue("xl/worksheets/sheet2.xml"), StandardCharsets.UTF_8)
+        val sheet3 = String(xlsxEntries.getValue("xl/worksheets/sheet3.xml"), StandardCharsets.UTF_8)
         assertTrue(sheet1.contains("أحمد سمير"))
         assertTrue(sheet1.contains("البقرة 1 – البقرة 25"))
         assertTrue(sheet1.contains("الإجمالي"))
         assertTrue(sheet2.contains("PHONE_REDACTED"))
         assertTrue(sheet2.contains("نسخة للمراجعة"))
         assertTrue(sheet2.contains("PARTIAL_ATTENDANCE"))
+        assertTrue(sheet2.contains("+4.2%"))
+        assertTrue(sheet2.contains("[تنبيه]"))
+        assertTrue(sheet3.contains("M01"))
+        assertTrue(sheet3.contains("نعم"))
 
         val docx = DocxStreamingWriterV2.export(table)
         val docXml = String(unzipAll(docx.bytes).getValue("word/document.xml"), StandardCharsets.UTF_8)
@@ -962,6 +966,13 @@ class ReportExportersV2Test {
         assertTrue(docXml.contains("بيانات الطالب"))
         assertTrue(docXml.contains("PARTIAL_ATTENDANCE"))
         assertTrue(docXml.contains("PHONE_REDACTED"))
+        assertTrue(docXml.contains("+4.2%"))
+        assertTrue(docXml.contains("M01"))
+
+        val txt = ArabicSummaryTextWriterV2.export(table)
+        val txtStr = String(txt.bytes, StandardCharsets.UTF_8)
+        assertTrue(txtStr.contains("+4.2%"))
+        assertTrue(txtStr.contains("M01"))
 
         val html = HtmlPrintBundleAdapterV2.export(table)
         val htmlStr = String(html.bytes, StandardCharsets.UTF_8)
@@ -969,6 +980,33 @@ class ReportExportersV2Test {
         assertTrue(htmlStr.contains("الإجمالي"))
         assertTrue(htmlStr.contains("بيانات الطالب"))
         assertTrue(htmlStr.contains("PARTIAL_ATTENDANCE"))
+        assertTrue(htmlStr.contains("+4.2%"))
+        assertTrue(htmlStr.contains("kpi-warning"))
+        assertTrue(htmlStr.contains("M01"))
+    }
+
+    @Test
+    fun staleCrashLockIsRecoveredSafelyWhileActiveConcurrentLockIsRejected() {
+        val tempDir = createTempDir("halaqati-p6-stale-lock")
+        try {
+            val table = buildFamilyTable(ReportTypeV2.WEEKLY, rowCount = 2)
+            val artifact = CsvWriterV2.export(table)
+            val lockFile = File(tempDir, ".${artifact.fileName}.lock")
+
+            assertTrue(lockFile.createNewFile())
+            try {
+                ExportFileWriterV2.writeAtomically(tempDir, artifact, staleLockTimeoutMs = 60_000L)
+                fail("Expected IOException for fresh active .lock")
+            } catch (_: IOException) {
+            }
+
+            assertTrue(lockFile.setLastModified(System.currentTimeMillis() - 120_000L))
+            val written = ExportFileWriterV2.writeAtomically(tempDir, artifact, staleLockTimeoutMs = 60_000L)
+            assertTrue(written.isFile)
+            assertFalse("Recovered .lock must be cleaned up after write", lockFile.exists())
+        } finally {
+            deleteRecursively(tempDir)
+        }
     }
 
     @Test
@@ -997,7 +1035,6 @@ class ReportExportersV2Test {
             block()
             fail("Expected ExportCancelledException for $label")
         } catch (_: ExportCancelledException) {
-            // expected
         }
     }
 }

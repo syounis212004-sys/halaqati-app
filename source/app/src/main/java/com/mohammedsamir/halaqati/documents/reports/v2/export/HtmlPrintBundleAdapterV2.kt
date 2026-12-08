@@ -134,12 +134,10 @@ object HtmlPrintBundleAdapterV2 {
             writer.write("<section class=\"kpi-strip\">\n")
             for (kpi in table.kpis) {
                 cancellationToken.throwIfCancelled()
-                val valStr = ExportWriterSupportV2.formatCellDisplay(kpi.value)
-                val unit = kpi.unit
-                val unitSuffix = if (unit.isNullOrBlank() || valStr.endsWith(unit)) "" else " $unit"
-                writer.write("<div class=\"kpi-card\">\n")
+                val cardClass = if (kpi.severity.equals("warning", ignoreCase = true)) "kpi-card kpi-warning" else "kpi-card"
+                writer.write("<div class=\"$cardClass\">\n")
                 writer.write("<div class=\"kpi-label\">${ExportWriterSupportV2.escapeHtml(kpi.label)}</div>\n")
-                writer.write("<div class=\"kpi-value\">${ExportWriterSupportV2.escapeHtml("$valStr$unitSuffix")}</div>\n")
+                writer.write("<div class=\"kpi-value\">${ExportWriterSupportV2.escapeHtml(ExportWriterSupportV2.formatKpiValueWithDelta(kpi))}</div>\n")
                 writer.write("</div>\n")
             }
             writer.write("</section>\n")
@@ -323,6 +321,7 @@ body {
   padding: 8px 12px;
   min-width: 140px;
 }
+.kpi-card.kpi-warning { border-color: #FECACA; background: #FEF2F2; }
 .kpi-label { font-size: 11px; color: #4B5563; }
 .kpi-value { font-size: 15px; font-weight: 700; color: #1B5E20; }
 .data-table {

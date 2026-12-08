@@ -163,10 +163,7 @@ object DocxStreamingWriterV2 {
         // Optional KPI summary strip
         if (table.kpis.isNotEmpty()) {
             val kpiLine = table.kpis.joinToString("  |  ") { kpi ->
-                val valueStr = ExportWriterSupportV2.formatCellDisplay(kpi.value)
-                val unit = kpi.unit
-                val unitSuffix = if (unit.isNullOrBlank() || valueStr.endsWith(unit)) "" else " $unit"
-                "${kpi.label}: $valueStr$unitSuffix"
+                "${kpi.label}: ${ExportWriterSupportV2.formatKpiValueWithDelta(kpi)}"
             }
             writeParagraph(
                 writer = writer,

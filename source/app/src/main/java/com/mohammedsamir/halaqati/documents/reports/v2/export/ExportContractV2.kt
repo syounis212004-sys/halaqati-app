@@ -595,21 +595,41 @@ object ExportFileNameBuilderV2 {
  *
  * - Defaults to immutable target semantics (`allowOverwrite = false`), throwing [IOException]
  *   if the target file already exists.
+ * - Recovers stale `.lock` files left behind by an abrupt crash when older than [staleLockTimeoutMs],
+ *   while rejecting active concurrent writes.
  * - Writes to a sibling `.tmp` file, flushes + fsyncs, renames into place, and guarantees
- *   cleanup of the temp file on cancellation or any I/O failure.
+ *   cleanup of temp and lock files on cancellation or any I/O failure.
  */
 object ExportFileWriterV2 {
     private const val CHUNK_SIZE = 8192
+    const val DEFAULT_STALE_LOCK_TIMEOUT_MS: Long = 5 * 60 * 1000L
     private val PATH_LOCK_STRIPES: Array<Any> = Array(64) { Any() }
 
     private fun stripeLockFor(canonicalPath: String): Any =
         PATH_LOCK_STRIPES[(canonicalPath.hashCode() and 0x7FFFFFFF) % PATH_LOCK_STRIPES.size]
+
+    private fun acquireLockFile(lockFile: File, canonicalTargetPath: String, staleLockTimeoutMs: Long) {
+        if (lockFile.createNewFile()) {
+            runCatching { lockFile.writeText("lockedAt=${System.currentTimeMillis()}\n", StandardCharsets.UTF_8) }
+            return
+        }
+        val ageMs = System.currentTimeMillis() - lockFile.lastModified()
+        if (staleLockTimeoutMs > 0L && lockFile.exists() && ageMs > staleLockTimeoutMs) {
+            runCatching { lockFile.delete() }
+            if (lockFile.createNewFile()) {
+                runCatching { lockFile.writeText("recoveredAt=${System.currentTimeMillis()}\n", StandardCharsets.UTF_8) }
+                return
+            }
+        }
+        throw IOException("Concurrent export write already in progress for target: $canonicalTargetPath")
+    }
 
     fun writeAtomically(
         targetDirectory: File,
         result: ExportArtifactResultV2,
         allowOverwrite: Boolean = false,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+        staleLockTimeoutMs: Long = DEFAULT_STALE_LOCK_TIMEOUT_MS,
     ): File {
         cancellationToken.throwIfCancelled()
         if (!targetDirectory.exists() && !targetDirectory.mkdirs() && !targetDirectory.isDirectory) {
@@ -627,6 +647,7 @@ object ExportFileWriterV2 {
             targetFile = finalFile,
             allowOverwrite = allowOverwrite,
             cancellationToken = cancellationToken,
+            staleLockTimeoutMs = staleLockTimeoutMs,
         ) { out ->
             var offset = 0
             val bytes = result.bytes
@@ -643,6 +664,7 @@ object ExportFileWriterV2 {
         targetFile: File,
         allowOverwrite: Boolean = false,
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
+        staleLockTimeoutMs: Long = DEFAULT_STALE_LOCK_TIMEOUT_MS,
         writer: (OutputStream) -> Unit,
     ): File {
         cancellationToken.throwIfCancelled()
@@ -661,11 +683,7 @@ object ExportFileWriterV2 {
                 )
             }
             val lockFile = File(parent, ".${canonicalTarget.name}.lock")
-            if (!lockFile.createNewFile()) {
-                throw IOException(
-                    "Concurrent export write already in progress for target: ${canonicalTarget.path}",
-                )
-            }
+            acquireLockFile(lockFile, canonicalTarget.path, staleLockTimeoutMs)
             val tempFile = File(parent, ".halaqati-export-${UUID.randomUUID()}.tmp")
             try {
                 if (!allowOverwrite && canonicalTarget.exists()) {
@@ -689,9 +707,14 @@ object ExportFileWriterV2 {
                         "Failed to remove existing target file before overwrite: ${canonicalTarget.path}",
                     )
                 }
+                if (!tempFile.isFile) {
+                    throw IOException(
+                        "Temp export file missing after stream write: ${tempFile.path} (usableSpace=${parent.usableSpace})",
+                    )
+                }
                 if (!tempFile.renameTo(canonicalTarget)) {
                     throw IOException(
-                        "Atomic rename failed from ${tempFile.path} to ${canonicalTarget.path}",
+                        "Atomic rename failed from ${tempFile.path} to ${canonicalTarget.path} (usableSpace=${parent.usableSpace})",
                     )
                 }
                 return canonicalTarget
@@ -725,12 +748,6 @@ internal object ExportWriterSupportV2 {
 
     private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
-    /**
-     * Escapes XML 1.0 special characters, strips illegal XML 1.0 control characters
-     * (keeping TAB 0x09, LF 0x0A, CR 0x0D), preserves valid UTF-16 supplementary surrogate
-     * pairs (U+10000..U+10FFFF, e.g. 📖), and explicitly throws [IllegalArgumentException]
-     * on unpaired high or low surrogates.
-     */
     fun escapeXml(raw: String): String {
         val sb = StringBuilder(raw.length + 16)
         var i = 0
@@ -779,10 +796,6 @@ internal object ExportWriterSupportV2 {
         return sb.toString()
     }
 
-    /**
-     * Strict HTML escaping for offline print bundles (preserves valid UTF-16 surrogate pairs,
-     * rejects unpaired surrogates, escapes `&`, `<`, `>`, `"`, `'`).
-     */
     fun escapeHtml(raw: String): String {
         val sb = StringBuilder(raw.length + 16)
         var i = 0
@@ -827,6 +840,15 @@ internal object ExportWriterSupportV2 {
         is ExportCellV2.RangeCell -> cell.displayValue
         is ExportCellV2.MissingCell -> cell.displayValue
         is ExportCellV2.BooleanCell -> cell.localizedLabel()
+    }
+
+    fun formatKpiValueWithDelta(kpi: ExportKpiV2): String {
+        val valStr = formatCellDisplay(kpi.value)
+        val unit = kpi.unit
+        val unitSuffix = if (unit.isNullOrBlank() || valStr.endsWith(unit)) "" else " $unit"
+        val deltaSuffix = kpi.delta?.let { " (Δ ${formatCellDisplay(it)})" } ?: ""
+        val warnSuffix = if (kpi.severity.equals("warning", ignoreCase = true)) " [تنبيه]" else ""
+        return "$valStr$unitSuffix$deltaSuffix$warnSuffix"
     }
 
     fun buildByteArray(block: (ByteArrayOutputStream) -> Unit): ByteArray {

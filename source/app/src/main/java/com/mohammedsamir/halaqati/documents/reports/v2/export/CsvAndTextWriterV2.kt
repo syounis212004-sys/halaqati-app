@@ -242,10 +242,7 @@ object ArabicSummaryTextWriterV2 {
             writer.write("المؤشرات الرئيسية:\n")
             for (kpi in table.kpis) {
                 cancellationToken.throwIfCancelled()
-                val valStr = ExportWriterSupportV2.formatCellDisplay(kpi.value)
-                val unit = kpi.unit
-                val unitSuffix = if (unit.isNullOrBlank() || valStr.endsWith(unit)) "" else " $unit"
-                writer.write("- ${kpi.label}: $valStr$unitSuffix\n")
+                writer.write("- ${kpi.label}: ${ExportWriterSupportV2.formatKpiValueWithDelta(kpi)}\n")
             }
         }
 
