@@ -2656,6 +2656,7 @@ class HalaqatiRepository(
         val students: List<Student>, val plans: List<PlanRow>, val phases: List<SmartPlanPhaseRow>,
         val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
         val uncoveredStudentPlans: Set<Pair<String, String>> = emptySet(),
+        val priorDayPreview: Boolean = false,
     )
 
     private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
@@ -2678,14 +2679,17 @@ class HalaqatiRepository(
         return (dates.minOrNull()?.let { minOf(today, it.minusMonths(6)) } ?: today).toString()
     }
 
-    private fun localPlanInputs(owner: String, today: LocalDate): LocalPlanInputs? {
+    private fun localPlanInputs(owner: String, today: LocalDate, allowPriorDayPreview: Boolean = false): LocalPlanInputs? {
         if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
         if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
         val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
-        if (bounds.size != 2 || bounds[0] > today.toString() || bounds[1] < today.toString()) return null
+        if (bounds.size != 2 || bounds[0] > today.toString()) return null
+        val priorDayPreview = bounds[1] < today.toString()
+        if (priorDayPreview && (!allowPriorDayPreview || online() ||
+                !SessionScheduleRules.canPreviewPriorEvidence(bounds[1], today))) return null
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
         val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
         val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -2712,7 +2716,7 @@ class HalaqatiRepository(
             }
         }
         if (currentUserId() != owner) return null
-        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered)
+        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered, priorDayPreview)
     }
 
     /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
@@ -2781,7 +2785,8 @@ class HalaqatiRepository(
     }
 
     /** UI only: never pass partial snapshots to aggregates, reports, awards or the full-result cache. */
-    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
+    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false,
+        allowPriorDayPreview: Boolean = false): PlanDisplayBatch {
         if (online()) {
             try { return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet()) }
             catch (e: Exception) {
@@ -2792,7 +2797,8 @@ class HalaqatiRepository(
         return synchronized(localPlanCalculationLock) {
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
             val generation = planSnapshotGeneration.get()
-            val inputs = localPlanInputs(owner, today) ?: throw IncompletePlanEvidenceException()
+            // Only a session screen may request the bounded, read-only prior-day preview.
+            val inputs = localPlanInputs(owner, today, allowPriorDayPreview) ?: throw IncompletePlanEvidenceException()
             val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
             // Evaluate selection before filtering: an uncovered individual override must not
             // accidentally fall back to its lower-priority category/group plan.
@@ -2832,7 +2838,7 @@ class HalaqatiRepository(
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
         if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
-        if (!forceRefresh && !refreshEvidence && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
+        if (!forceRefresh && !refreshEvidence && local?.priorDayPreview != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
             if (local == null && online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
                 .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
@@ -2886,7 +2892,11 @@ class HalaqatiRepository(
         val rowsById = planRows.associateBy { it.id }
         val generationAtCompute = planSnapshotGeneration.get()
         val previousMemo = planMemo
-        val evidenceState = if (local == null && online()) PlanEvidenceState.Complete else PlanEvidenceState.StaleComplete
+        val evidenceState = when {
+            local?.priorDayPreview == true -> PlanEvidenceState.Incomplete
+            local == null && online() -> PlanEvidenceState.Complete
+            else -> PlanEvidenceState.StaleComplete
+        }
         val nextMemo = linkedMapOf<Pair<String, String>, PlanMemoValue>()
         val diskMemoKeys = linkedSetOf<String>()
         val diskMemoWrites = linkedMapOf<String, String>()
@@ -3101,7 +3111,7 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+        if (local?.priorDayPreview != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
             (local == null || generationAtCompute == planGenerationAtStart)) {
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
