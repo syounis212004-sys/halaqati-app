@@ -30,9 +30,15 @@ data class SessionDutyObservation(
             return result
         }
 
-        fun decode(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> {
+        fun decodeLocal(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> =
+            decodeSource(sessionId, sessionDate, response, "local_before_recitation")
+
+        fun decode(sessionId: String, sessionDate: String, response: JSONObject): List<SessionDutyObservation> =
+            decodeSource(sessionId, sessionDate, response, "observed_before_recitation")
+
+        private fun decodeSource(sessionId: String, sessionDate: String, response: JSONObject, source: String): List<SessionDutyObservation> {
             if (response.optInt("version") != 1 || response.optString("session_id") != sessionId || response.optString("session_date") != sessionDate ||
-                response.optString("source") != "observed_before_recitation") return emptyList()
+                response.optString("source") != source) return emptyList()
             val rows = response.optJSONArray("rows") ?: return emptyList()
             return (0 until rows.length()).mapNotNull { i ->
                 val row = rows.optJSONObject(i) ?: return@mapNotNull null
