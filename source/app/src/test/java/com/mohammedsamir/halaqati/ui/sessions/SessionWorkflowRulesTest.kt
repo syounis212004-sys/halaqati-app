@@ -20,6 +20,13 @@ class SessionWorkflowRulesTest {
         assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "sard", day, day, true))
         assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "tathbit", day.plusDays(1), day, true))
     }
+    @Test fun historicalFallbackFillsOnlyActivitiesWithoutAnObservation() {
+        val allowed = setOf("hifz", "review", "tathbit")
+        assertEquals(allowed, SessionWorkflowRules.historicalFallbackKeys(allowed, emptySet(), emptySet()))
+        assertEquals(setOf("tathbit"), SessionWorkflowRules.historicalFallbackKeys(allowed, setOf("hifz"), setOf("review")))
+        assertEquals(emptySet<String>(), SessionWorkflowRules.historicalFallbackKeys(allowed, allowed, emptySet()))
+        assertEquals(allowed, SessionWorkflowRules.historicalFallbackKeys(allowed, setOf("sard"), emptySet()))
+    }
     @Test fun mapsAssignmentKindsToSessionTypes() {
         assertEquals("sard", SessionWorkflowRules.sessionTypeForAssignment("sard"))
         assertEquals("tasmee", SessionWorkflowRules.sessionTypeForAssignment("tathbit"))
