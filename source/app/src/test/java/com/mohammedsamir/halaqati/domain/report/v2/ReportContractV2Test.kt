@@ -13,14 +13,32 @@ class ReportContractV2Test {
     private fun locateGoldenVectorsFile(): File {
         val relative = "docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json"
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var repoRoot: File? = null
         repeat(6) {
             if (dir != null) {
                 val candidate = File(dir, relative)
                 if (candidate.isFile) return candidate
+                if (repoRoot == null && File(dir, "report-engine-v2-sandbox/node/verify-p0.mjs").isFile) {
+                    repoRoot = dir
+                }
                 dir = dir?.parentFile
             }
         }
-        error("Could not locate $relative from ${System.getProperty("user.dir")}")
+        val root = repoRoot ?: error("Could not locate $relative from ${System.getProperty("user.dir")}")
+        val script = File(root, "report-engine-v2-sandbox/node/verify-p0.mjs")
+        val tmpOut = File(System.getProperty("java.io.tmpdir"), "halaqati-p0-golden-vectors.json")
+        if (!tmpOut.isFile || tmpOut.length() == 0L) {
+            val proc = ProcessBuilder("node", script.absolutePath, tmpOut.absolutePath)
+                .directory(root)
+                .redirectErrorStream(true)
+                .start()
+            val out = proc.inputStream.bufferedReader().readText()
+            val code = proc.waitFor()
+            require(code == 0 && tmpOut.isFile) {
+                "Failed to generate p0-golden-vectors.json via Node (exit=$code): $out"
+            }
+        }
+        return tmpOut
     }
 
     @Suppress("UNCHECKED_CAST")
