@@ -6244,5 +6244,29 @@
     "seen": 1796737080.9202933,
     "ast_hash": "a8b0ab6e16095e850c47aa0e9ae2ef26",
     "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/SOURCES.md": {
+    "mtime": 1796741170.9858046,
+    "seen": 1796741228.8761349,
+    "ast_hash": "b5cd27e81a459cc8b0ece45d4dd3f453",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/assets/MATERIAL-LICENSE.txt": {
+    "mtime": 1796741145.8812282,
+    "seen": 1796741228.8761373,
+    "ast_hash": "175792518e4ac015ab6696d16c4f607e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/assets/PATTERN-LICENSE.txt": {
+    "mtime": 1796741144.7214048,
+    "seen": 1796741228.8761384,
+    "ast_hash": "656794db31cb22d719dc5be493ad0aae",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/index.html": {
+    "mtime": 1796741207.0267599,
+    "seen": 1796741228.8761394,
+    "ast_hash": "73a68e2784cbd7b7fd043937e157a8a4",
+    "semantic_hash": ""
   }
 }
