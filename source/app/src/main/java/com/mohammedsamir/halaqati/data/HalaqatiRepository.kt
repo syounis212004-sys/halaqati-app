@@ -8149,14 +8149,7 @@ class HalaqatiRepository(
         // Best-effort online observation BEFORE writing the new local recitation.
         // Do not block the user's ability to record if the optional observation is unavailable.
         // The server still enforces scope, revision, and pre-recitation ordering.
-        if (online() && session.type in setOf("tasmee", "review", "sard", "test")) {
-            try {
-                val batch = planSnapshotsForDisplay(LocalDate.parse(session.date))
-                requireVisibleOwner(owner)
-                sessionDutyObservations(session, batch.snapshots.filter { it.student.id == draft.studentId })
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { /* historical observation is optional; never lose a recitation */ }
-        }
+        prepareDutyBeforeRecitation(owner, session, draft.studentId)
         requireVisibleOwner(owner)
         val normalized = prepareRecitation(draft)
         val planId = resolveRecitationPlanId(normalized)
@@ -8389,6 +8382,11 @@ class HalaqatiRepository(
         // Preparation can consult cached/network activity policy; never do it in a Room transaction.
         val normalized = draft?.let(::prepareRecitation)
         val planId = normalized?.let(::resolveRecitationPlanId)
+        if (draft != null) {
+            cachedSessions(owner, includeArchived = true)?.firstOrNull { it.id == sessionId }?.let {
+                prepareDutyBeforeRecitation(owner, it, studentId)
+            }
+        }
         val attendanceKey = "attendance:$sessionId:$studentId"
         return synchronized(pushLock) {
             offlineDb.runInTransaction(java.util.concurrent.Callable {
@@ -8606,6 +8604,120 @@ class HalaqatiRepository(
         }
     }
 
+    private fun dutyCacheKey(session: SessionRow, source: String) =
+        "session-duty:v2:$source:${session.id}:${session.halaqaId}:${session.date}:${session.type}"
+
+    private fun canReadDuty(owner: String, session: SessionRow): Boolean =
+        currentUserId() == owner && !session.archived &&
+            session.type in setOf("tasmee", "review", "sard", "test") &&
+            cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER) &&
+            cachedSessions(owner, includeArchived = true).orEmpty().any {
+                it.id == session.id && it.halaqaId == session.halaqaId && it.date == session.date &&
+                    it.type == session.type && !it.archived && it.status != "cancelled"
+            }
+
+    private fun dutyEnvelope(session: SessionRow, source: String, rows: JSONArray) =
+        JSONObject().put("version", 1).put("session_id", session.id).put("session_date", session.date)
+            .put("source", source).put("rows", rows)
+
+    private fun storedLocalDutyRows(owner: String, session: SessionRow): List<JSONObject> {
+        if (!canReadDuty(owner, session)) return emptyList()
+        val envelope = cache.get(owner, dutyCacheKey(session, "local"))
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyList()
+        if (envelope.optString("source") != "local_before_recitation" ||
+            envelope.optString("session_id") != session.id || envelope.optString("session_date") != session.date) return emptyList()
+        val rows = envelope.optJSONArray("rows") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+    }
+
+    /** First local observation wins. It is display-only, not a scoring input or server confirmation. */
+    private fun captureLocalSessionDuty(owner: String, session: SessionRow, snapshots: List<PlanSnapshot>) {
+        if (!canReadDuty(owner, session) || session.status != "open" ||
+            session.date != LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) return
+        synchronized(pushLock) {
+            offlineDb.runInTransaction(Runnable {
+                requireVisibleOwner(owner)
+                val existing = storedLocalDutyRows(owner, session)
+                val alreadyRecited = recitationsForSession(session.id, allowNetwork = false)
+                    .filterValues { it.isNotEmpty() }.keys
+                val seen = existing.map { Triple(it.optString("student_id"), it.optString("plan_id"), it.optString("activity_key")) }.toMutableSet()
+                val rows = JSONArray().apply { existing.forEach { put(it) } }
+                for (snapshot in snapshots) {
+                    if (snapshot.student.id in alreadyRecited || snapshot.plan.halaqaId != session.halaqaId ||
+                        snapshot.plan.status != "active" || snapshot.plan.updatedAt.isBlank() ||
+                        session.date !in snapshot.plan.startDate..snapshot.plan.endDate ||
+                        snapshot.evidenceState == PlanEvidenceState.Unavailable) continue
+                    val allowed = SessionWorkflowRules.planKeysForStudent(session.type, TrackActivityPolicy.isTathbit(snapshot.student.track), false)
+                    for (activity in snapshot.activities) {
+                        val duty = activity.assignment ?: continue
+                        if (!activity.scheduledToday || activity.key !in allowed ||
+                            !SessionDutyObservation.valid(activity.key, duty.kind, duty.pages, duty.lineKeys) ||
+                            !seen.add(Triple(snapshot.student.id, snapshot.plan.id, activity.key))) continue
+                        rows.put(JSONObject().put("student_id", snapshot.student.id).put("plan_id", snapshot.plan.id)
+                            .put("activity_key", activity.key).put("plan_updated_at", snapshot.plan.updatedAt)
+                            .put("server_eligible", snapshot.evidenceState == PlanEvidenceState.Complete)
+                            .put("local_evidence", snapshot.evidenceState.name)
+                            .put("duty", JSONObject().put("kind", duty.kind).put("pages", duty.pages).put("line_keys", JSONArray(duty.lineKeys))))
+                    }
+                }
+                if (rows.length() > existing.size) cache.put(owner, dutyCacheKey(session, "local"),
+                    dutyEnvelope(session, "local_before_recitation", rows).toString())
+            })
+        }
+    }
+
+    fun localSessionDutyObservations(session: SessionRow): List<SessionDutyObservation> {
+        val owner = currentUserId() ?: return emptyList()
+        val rows = storedLocalDutyRows(owner, session)
+        return SessionDutyObservation.decodeLocal(session.id, session.date,
+            dutyEnvelope(session, "local_before_recitation", JSONArray(rows)))
+    }
+
+    fun cachedConfirmedSessionDuties(session: SessionRow): List<SessionDutyObservation> {
+        val owner = currentUserId() ?: return emptyList()
+        if (!canReadDuty(owner, session)) return emptyList()
+        return cache.get(owner, dutyCacheKey(session, "confirmed"))?.let {
+            runCatching { SessionDutyObservation.decodeConfirmed(session.id, session.date, JSONObject(it)) }.getOrNull()
+        }.orEmpty()
+    }
+
+    private fun rememberConfirmedDuties(owner: String, session: SessionRow, result: JSONObject): List<SessionDutyObservation> {
+        val decoded = SessionDutyObservation.decodeConfirmed(session.id, session.date, result)
+        requireVisibleOwner(owner)
+        if (canReadDuty(owner, session)) cache.put(owner, dutyCacheKey(session, "confirmed"), result.toString())
+        return decoded
+    }
+
+    private fun prepareDutyBeforeRecitation(owner: String, session: SessionRow, studentId: String) {
+        if (!canReadDuty(owner, session) || session.status != "open" ||
+            session.date != LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) return
+        try {
+            val batch = planSnapshotsForDisplay(LocalDate.parse(session.date), allowPriorDayPreview = true)
+            requireVisibleOwner(owner)
+            sessionDutyObservations(session, batch.snapshots.filter { it.student.id == studentId })
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* observation is optional; never lose the recitation */ }
+    }
+
+    /** Only originally complete rows may enter the existing server observation contract.
+     * Stale/partial offline previews remain local and visibly unconfirmed. */
+    private fun publishStoredDuty(owner: String, session: SessionRow, studentId: String? = null) {
+        if (!online() || !canReadDuty(owner, session) || session.status != "open" ||
+            session.date != LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) return
+        val rows = storedLocalDutyRows(owner, session).filter {
+            it.optBoolean("server_eligible") && (studentId == null || it.optString("student_id") == studentId)
+        }.map { row ->
+            JSONObject(row.toString()).apply { remove("server_eligible"); remove("local_evidence") }
+        }
+        if (rows.isEmpty()) return
+        rows.chunked(16).forEach { batch ->
+            requireVisibleOwner(owner)
+            val result = rpcObject(withAuthRetry { api.rpc("rc_stability_capture_session_duties",
+                JSONObject().put("p_session_id", session.id).put("p_rows", JSONArray(batch))) })
+            rememberConfirmedDuties(owner, session, result)
+        }
+    }
+
     /** Historical observations are server-confirmed and never used to create a scoring assignment. */
     fun sessionDutyObservations(session: SessionRow, snapshots: List<PlanSnapshot> = emptyList(), strictAvailability: Boolean = false): List<SessionDutyObservation> {
         fun unavailable(): List<SessionDutyObservation> {
@@ -8613,8 +8725,10 @@ class HalaqatiRepository(
             return emptyList()
         }
         val owner = currentUserId() ?: return unavailable()
-        if (!online() || session.archived || session.type !in setOf("tasmee", "review", "sard", "test") ||
-            cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return unavailable()
+        if (!canReadDuty(owner, session)) return unavailable()
+        // Persist before attempting the network, including when connectivity disappears.
+        captureLocalSessionDuty(owner, session, snapshots)
+        if (!online()) return unavailable()
         return api.withExpectedAccount(owner) {
             val capability = try {
                 rpcObject(withAuthRetry { api.rpc("rc_stability_session_duty_capabilities") })
@@ -8622,34 +8736,10 @@ class HalaqatiRepository(
                 if (RpcAvailability.isMissing(e.status, e.sqlState, e.message)) JSONObject() else throw e
             }
             if (capability.optInt("version") != 1 || !capability.optBoolean("enabled")) return@withExpectedAccount unavailable()
-            if (session.status == "open" && session.date == LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) {
-                // A local/outbox recitation may not yet be visible to the server. Never freeze a
-                // recalculated post-recitation duty merely because the server has not received it.
-                val alreadyRecited = recitationsForSession(session.id, allowNetwork = false)
-                    .filterValues { it.isNotEmpty() }.keys
-                val rows = snapshots.filter { it.student.id !in alreadyRecited && it.plan.halaqaId == session.halaqaId && it.plan.status == "active" &&
-                    it.evidenceState == PlanEvidenceState.Complete && it.plan.updatedAt.isNotBlank() }.flatMap { snapshot ->
-                    val allowed = SessionWorkflowRules.planKeysForStudent(session.type, TrackActivityPolicy.isTathbit(snapshot.student.track), false)
-                    snapshot.activities.mapNotNull { activity ->
-                        val duty = activity.assignment ?: return@mapNotNull null
-                        if (!activity.scheduledToday || activity.key !in allowed ||
-                            !SessionDutyObservation.valid(activity.key, duty.kind, duty.pages, duty.lineKeys)) return@mapNotNull null
-                        JSONObject().put("student_id", snapshot.student.id).put("plan_id", snapshot.plan.id)
-                            .put("activity_key", activity.key).put("plan_updated_at", snapshot.plan.updatedAt)
-                            .put("duty", JSONObject().put("kind", duty.kind).put("pages", duty.pages).put("line_keys", JSONArray(duty.lineKeys)))
-                    }
-                }
-                rows.chunked(16).forEach { batch ->
-                    requireVisibleOwner(owner)
-                    withAuthRetry { api.rpc("rc_stability_capture_session_duties",
-                        JSONObject().put("p_session_id", session.id).put("p_rows", JSONArray(batch))) }
-                }
-            }
+            publishStoredDuty(owner, session)
             requireVisibleOwner(owner)
             val result = rpcObject(withAuthRetry { api.rpc("rc_stability_session_duties", JSONObject().put("p_session_id", session.id)) })
-            requireVisibleOwner(owner)
-            if (strictAvailability) SessionDutyObservation.decodeConfirmed(session.id, session.date, result)
-            else SessionDutyObservation.decode(session.id, session.date, result)
+            rememberConfirmedDuties(owner, session, result)
         }
     }
 
@@ -9080,6 +9170,20 @@ class HalaqatiRepository(
                     val writePath = if (recitationId != null && item.method != "DELETE") item.path +
                         (if ('?' in item.path) "&" else "?") + "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,selection_data,created_at"
                         else item.path
+                    if (isRecitation && item.method == "POST" && parsed != null) {
+                        val sid = parsed.optString("session_id")
+                        val student = parsed.optString("student_id")
+                        cachedSessions(owner, includeArchived = true)?.firstOrNull { it.id == sid }?.let { session ->
+                            // Replay the original complete observation before the recitation upload.
+                            // Never recalculate it after the recitation; an optional rejected duty must not destroy actual work.
+                            try { publishStoredDuty(owner, session, student) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) {
+                                requireVisibleOwner(owner)
+                                if (shouldQueue(e) || (e as? SupabaseException)?.status == 401) throw e
+                            }
+                        }
+                    }
                     val response = withAuthRetry { api.raw(item.method, writePath, body, confirmRow = expectedId != null) }
                     if (expectedId != null && !MutationAcknowledgementRules.confirmed(expectedId,response)) {
                         throw SupabaseException("لم يؤكد الخادم تعديل السجل؛ بقيت العملية محفوظة للمراجعة", status = 403, sqlState = "42501")
