@@ -8638,7 +8638,8 @@ class HalaqatiRepository(
             requireVisibleOwner(owner)
             val result = rpcObject(withAuthRetry { api.rpc("rc_stability_session_duties", JSONObject().put("p_session_id", session.id)) })
             requireVisibleOwner(owner)
-            SessionDutyObservation.decode(session.id, session.date, result)
+            if (strictAvailability) SessionDutyObservation.decodeConfirmed(session.id, session.date, result)
+            else SessionDutyObservation.decode(session.id, session.date, result)
         }
     }
 
