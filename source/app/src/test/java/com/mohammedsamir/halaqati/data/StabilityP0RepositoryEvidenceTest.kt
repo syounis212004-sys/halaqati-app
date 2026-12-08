@@ -81,10 +81,10 @@ class StabilityP0RepositoryEvidenceTest {
         val initial=JSONArray()
         for(i in 1..3) initial.put(plan("plan-$i","student-$i"))
         seed(cache,db,initial)
-        assertNotNull("Positive control: initial certified local inputs",call(repo,"localPlanInputs",owner,day))
+        assertNotNull("Positive control: initial certified local inputs",call(repo,"localPlanInputs",owner,day,false))
         call(repo,"upsertPlanCache",owner,"plan-4",plan("plan-4","student-4","2027-01-06").put("start_date","2026-12-06"))
         assertEquals(4,JSONArray(cache.get(owner,"plans")).length())
-        assertNotNull("Future plan end must not require evidence from the future",call(repo,"localPlanInputs",owner,day))
+        assertNotNull("Future plan end must not require evidence from the future",call(repo,"localPlanInputs",owner,day,false))
         assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
         println("REGRESSION_PASS BUG-02/12 future plan preserves local evidence inputs")
     }
