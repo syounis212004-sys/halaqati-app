@@ -29,6 +29,22 @@ class SessionDutyObservationTest {
         assertEquals("student", result.single().studentId)
     }
 
+    @Test fun strictReadDistinguishesEmptyFromInvalidEvidence() {
+        assertTrue(SessionDutyObservation.decodeConfirmed("session", "2026-12-07", response()).isEmpty())
+        assertEquals(1, SessionDutyObservation.decodeConfirmed("session", "2026-12-07", response(row())).size)
+        fun rejects(value: JSONObject) {
+            try {
+                SessionDutyObservation.decodeConfirmed("session", "2026-12-07", value)
+                fail("Invalid evidence must not be interpreted as an empty observation")
+            } catch (_: IllegalArgumentException) { }
+        }
+        rejects(response().put("source", "reconstructed"))
+        rejects(response().put("session_id", "different"))
+        rejects(response().put("rows", JSONObject.NULL))
+        rejects(response(row("review")))
+        rejects(response(row(), row()))
+    }
+
     @Test fun malformedOrForeignEvidenceIsNotDisplayed() {
         assertTrue(SessionDutyObservation.decode("session", "2026-12-06", response(row())).isEmpty())
         assertTrue(SessionDutyObservation.decode("other", "2026-12-07", response(row())).isEmpty())
