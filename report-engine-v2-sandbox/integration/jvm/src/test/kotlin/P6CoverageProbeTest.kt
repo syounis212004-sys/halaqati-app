@@ -43,14 +43,16 @@ class P6CoverageProbeTest {
         val rawXlsx=zipText(xlsx.bytes)
         val rawDocx=zipText(docx.bytes)
         for(raw in listOf(rawCsv,rawXlsx,rawDocx)) assertTrue(raw.contains("PRIMARY_SENTINEL_729"))
-        // These two currently report primary-table coverage, not whole-document coverage.
+        // Both still report primary-table coverage; XLSX now includes secondary table bytes.
         assertTrue(csv.manifest.includesAllRows)
         assertTrue(xlsx.manifest.includesAllRows)
         assertFalse(rawCsv.contains("SECONDARY_SENTINEL_843"))
-        assertFalse(rawXlsx.contains("SECONDARY_SENTINEL_843"))
+        assertTrue(rawXlsx.contains("SECONDARY_SENTINEL_843"))
+        assertTrue(rawXlsx.contains("KPI_SENTINEL_123"))
+        assertTrue(rawXlsx.contains("NOTICE_SENTINEL_291"))
         assertTrue(rawDocx.contains("SECONDARY_SENTINEL_843"))
         assertTrue(rawDocx.contains("NOTICE_SENTINEL_291"))
         assertTrue(rawDocx.contains("KPI_SENTINEL_123"))
-        println("P6 actual readback: CSV/XLSX omit secondary table data; DOCX includes the test secondary table.")
+        println("P6 actual readback: CSV is primary-table only; updated XLSX and DOCX include secondary table and KPI/notice sentinels.")
     }
 }
