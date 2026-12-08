@@ -141,7 +141,9 @@ class StabilityP0RepositoryEvidenceTest {
         try {
             repo.calculatedHistoricalDutyForDisplay(session)
             fail("Missing history must not be invented as zero progress")
-        } catch (_: IncompletePlanEvidenceException) { }
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message.orEmpty().contains("بيانات التسميع المحلية غير مكتملة"))
+        }
     }
     @Test fun backdatedPlanDoesNotHideCertifiedOtherStudent() = withRepo { repo,cache,_,db ->
         QuranCore.init(RuntimeEnvironment.getApplication())
