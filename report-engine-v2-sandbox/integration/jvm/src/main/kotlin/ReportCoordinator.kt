@@ -44,10 +44,12 @@ class ReportCoordinator(private val port:TrustedReportPort,private val clock:()-
      clearLocked()
      val s=session
      if(s==null||s.scopeDigest!=request.scopeDigest)return PrepareStatus.DENIED
-     val r=try{freezeRequest(request)}catch(_:Exception){return PrepareStatus.DENIED}
-     val id=Identity(ReportCanonicalHasherV2.canonicalRequestKey(r),r.scopeDigest,s.permissionEpoch,r.metricVersion,r.reportType.wireName)
-     state.select(id)
-     Work(generation,s,r,offline,state.begin())
+     try {
+       val r=freezeRequest(request)
+       val id=Identity(ReportCanonicalHasherV2.canonicalRequestKey(r),r.scopeDigest,s.permissionEpoch,r.metricVersion,r.reportType.wireName)
+       state.select(id)
+       Work(generation,s,r,offline,state.begin())
+     }catch(_:Exception){clearLocked();return PrepareStatus.DENIED}
    }
    try{
      val before=port.authorize(work.request,offline)
