@@ -45,6 +45,14 @@ class SessionDutyObservationTest {
         rejects(response(row(), row()))
     }
 
+    @Test fun localEvidenceCannotBeDecodedAsServerConfirmed() {
+        val local = response(row()).put("source", "local_before_recitation")
+        assertEquals(1, SessionDutyObservation.decodeLocal("session", "2026-12-07", local).size)
+        assertTrue(SessionDutyObservation.decode("session", "2026-12-07", local).isEmpty())
+        assertTrue(SessionDutyObservation.decodeLocal("session", "2026-12-08", local).isEmpty())
+        assertTrue(SessionDutyObservation.decodeLocal("session", "2026-12-07", response(row())).isEmpty())
+    }
+
     @Test fun malformedOrForeignEvidenceIsNotDisplayed() {
         assertTrue(SessionDutyObservation.decode("session", "2026-12-06", response(row())).isEmpty())
         assertTrue(SessionDutyObservation.decode("other", "2026-12-07", response(row())).isEmpty())
