@@ -9043,7 +9043,9 @@ class HalaqatiRepository(
         val blockedSnapshot = queue.snapshot(owner, 2000).filter { it.blocked }
         val failedPlanIds = blockedSnapshot.filter { it.entityTable == "smart_plans" }.mapNotNull { it.entityId }.toMutableSet()
         val failedPhaseIds = blockedSnapshot.filter { it.entityTable == "smart_plan_phases" }.mapNotNull { it.entityId }.toMutableSet()
+        val failedSessionIds = blockedSnapshot.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
         val queuePage = queue.all(owner)
+        val pendingSessionCreates = queuePage.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
         val processedCompetition = hashSetOf<Long>()
         for (item in queuePage) {
             if (item.id in processedCompetition) continue
@@ -9060,6 +9062,13 @@ class HalaqatiRepository(
             }
             if (conflicted) continue
             val parsed = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val parentSession = parsed?.optString("session_id")?.takeIf { it.isNotBlank() }
+                ?: parsed?.optString("p_session_id")?.takeIf { it.isNotBlank() }
+            if (parentSession != null && (parentSession in failedSessionIds || parentSession in pendingSessionCreates)) {
+                // Do not attach an offline child to an unconfirmed or conflicting session ID.
+                // Keep it durable and retry once its parent is resolved.
+                continue
+            }
             val parentPlan = parsed?.optString("plan_id")?.takeIf { it.isNotBlank() }
             val parentPhase = parsed?.optString("phase_id")?.takeIf { it.isNotBlank() }
             val orphan = (item.entityTable == "smart_plan_phases" && parentPlan != null && parentPlan in failedPlanIds) ||
@@ -9097,7 +9106,25 @@ class HalaqatiRepository(
                         continue
                     }
                 }
-                if (sessionDeleteId != null) {
+                if (item.entityTable == "sessions" && item.method == "POST" &&
+                    item.path.substringBefore('?') == "/rest/v1/sessions" && parsed != null) {
+                    // The idempotent creation RPC returns the existing server session without
+                    // overwriting its closed status (unlike a raw upsert).
+                    val proposed = parsed.getString("id")
+                    val actual = serverGetOrCreateDailySession(parsed.getString("halaqa_id"),
+                        parsed.getString("session_date"), parsed.getString("session_type"),
+                        parsed.optString("title").takeUnless { it == "null" }.orEmpty(), proposed)
+                    if (actual.id != proposed || actual.archived || actual.status == "cancelled") {
+                        failedSessionIds.add(proposed)
+                        withOperationalQueue(owner) {
+                            queue.markBlocked(item.id, owner,
+                                "تعارض جلسة اليوم مع سجل موجود على الخادم؛ بقيت الجلسة وعمليات الطلاب محليًا للمراجعة.")
+                        }
+                        signalLocalMutation()
+                        continue
+                    }
+                    pendingSessionCreates.remove(proposed)
+                } else if (sessionDeleteId != null) {
                     val removed = withAuthRetry { api.delete("sessions", "id=eq.$sessionDeleteId&select=id") }
                     if (removed.optJSONObject(0)?.optString("id") != sessionDeleteId) {
                         throw SupabaseException("لم يؤكد الخادم حذف الجلسة", status = 403, sqlState = "42501")
@@ -9256,6 +9283,7 @@ class HalaqatiRepository(
                     continue
                 }
                 val message = SyncErrorRules.label(kind, sqlState, e.message ?: e::class.java.simpleName)
+                if (item.entityTable == "sessions" && item.method == "POST") item.entityId?.let { failedSessionIds.add(it) }
                 signalLocalMutation()
                 when (kind) {
                     SyncErrorRules.Kind.INVALID_PAYLOAD, SyncErrorRules.Kind.PERMISSION, SyncErrorRules.Kind.OTHER -> {
