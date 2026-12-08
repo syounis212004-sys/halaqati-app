@@ -1,0 +1,29 @@
+name: Report V2 P7 isolated security reference
+on:
+  push:
+    branches: [feat/report-engine-v2-p7-archive]
+    paths:
+      - 'report-engine-v2-sandbox/archive/**'
+      - '.github/workflows/report-engine-v2-p7-spike.yml'
+  pull_request:
+    branches: [feat/report-engine-v2-p0-sandbox]
+    paths:
+      - 'report-engine-v2-sandbox/archive/**'
+      - '.github/workflows/report-engine-v2-p7-spike.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          mkdir -p out/p7
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/p7/golden.json
+          node report-engine-v2-sandbox/archive/verify-archive.mjs out/p7/golden.json
