@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 6187986a3921de3638b1e13dc939a5abeb88a211
+          ref: 091cfc52783b74853199c9c7c57f00aefbe3c3eb
           path: pinned-p6
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -98,4 +98,43 @@ jobs:
         with:
           name: cross-phase-kotlin-junit
           path: report-engine-v2-sandbox/integration/jvm/build/test-results/test/
+          if-no-files-found: warn
+
+  p8-host-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 62885cfe360415840dceb634138d87f1327ee5e9
+          path: pinned-p8
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Run exact pinned benchmark sources in independent host harness
+        run: |
+          set -euo pipefail
+          mkdir -p out/p8 report-engine-v2-sandbox/integration/pinned-p8-host report-engine-v2-sandbox/integration/pinned-p8-contract
+          cp -r pinned-p8/report-engine-v2-sandbox/perf/kotlin-jvm/src/main/kotlin/. report-engine-v2-sandbox/integration/pinned-p8-host/
+          cp -r pinned-p8/source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/. report-engine-v2-sandbox/integration/pinned-p8-contract/
+          git -C pinned-p8 rev-parse HEAD > out/p8/source-commit.txt
+          node pinned-p8/report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs --json "$PWD/out/p8/node-p8-results.json"
+          gradle -p report-engine-v2-sandbox/integration/p8-jvm --no-daemon --console=plain run --args="--json $PWD/out/p8/kotlin-p8-results.json"
+          node pinned-p8/report-engine-v2-sandbox/perf/compare-node-kotlin-p8.mjs out/p8/node-p8-results.json out/p8/kotlin-p8-results.json | tee out/p8/parity-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-engine-v2-p8-raw-parity
+          path: out/p8/
           if-no-files-found: warn
