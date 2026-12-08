@@ -45,3 +45,13 @@ a={...auth,engineVersion:"new-engine"};assert.equal(await versioned.preview(),nu
 a=auth;versioned.switchSession(auth);assert.equal(await versioned.prepare(req,{offline:true}),"draft");
 a={...auth,engineVersion:"new-engine"};assert.equal(await versioned.preview(),null);
 console.log("PASS integration preview revokes on engine version drift");
+
+const drift=new SyntheticReportCoordinator({...port,authorize:async()=> (++driftCalls===4?{...auth,engineVersion:"new-engine"}:auth)},()=>now);
+let driftCalls=0;
+a=auth;read=async()=>({proof:"single_statement",snapshot:s});
+drift.switchSession(auth);
+assert.equal(await drift.prepare(req),"denied");assert.equal(await drift.preview(),null);
+const lease=new SyntheticReportCoordinator({...port,authorize:async()=>{leaseCalls++;if(leaseCalls===4)now=10500;return {...auth,expiresAtMs:leaseCalls===2?10500:11000};}},()=>now);
+let leaseCalls=0;now=10000;lease.switchSession(auth);
+assert.equal(await lease.prepare(req),"denied");assert.equal(await lease.preview(),null);now=10000;
+console.log("PASS engine and minimum lease drift during prepare fail closed");
