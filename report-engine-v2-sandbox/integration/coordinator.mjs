@@ -19,10 +19,10 @@ export class SyntheticReportCoordinator{
  async prepare(request,{offline=false}={}){
   this.#data.cancel();const seq=++this.#sequence;this.#draft=undefined;this.#receipt=undefined;this.#request=undefined;
   const session=this.#session;
-  if(!session||request.scopeDigest!==session.scopeDigest){this.#clear();return "denied";}
-  const req=structuredClone(request);this.#request=req;
-  this.#state.select(identity(req,session.permissionEpoch));const ticket=this.#state.begin();
+  if(!session||!request||request.scopeDigest!==session.scopeDigest){this.#clear();return "denied";}
   try{
+   const req=structuredClone(request);this.#request=req;
+   this.#state.select(identity(req,session.permissionEpoch));const ticket=this.#state.begin();
    const before=await this.#port.authorize(req,{offline});
    if(seq!==this.#sequence)return "superseded";
    if(!usable(before,this.#clock())||!match(session,before)){this.#clear();return "denied";}
@@ -30,14 +30,15 @@ export class SyntheticReportCoordinator{
    if(seq!==this.#sequence)return "superseded";
    const after=await this.#port.authorize(req,{offline});
    if(seq!==this.#sequence)return "superseded";
-   if(!usable(after,this.#clock())||!match(session,after)){this.#clear();return "denied";}
+   if(!usable(after,this.#clock())||!match(session,after)||!nonblank(before.engineVersion)||before.engineVersion!==after.engineVersion){this.#clear();return "denied";}
    if(result.kind==="fresh"&&!offline){
-    if(!this.#state.accept(ticket,result.snapshot)){this.#clear();return "denied";}
+    if(result.snapshot.engineVersion!==after.engineVersion||Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)<=this.#clock()||!this.#state.accept(ticket,result.snapshot)){this.#clear();return "denied";}
     this.#receipt={offline:false,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)};
     return "fresh";
    }
    if(result.kind==="draft"&&offline&&before.offlineAllowed===true&&after.offlineAllowed===true&&before.privileged===false&&after.privileged===false){
     // Separate draft preview lane. P3's ordinary accept continues rejecting cached snapshots.
+    if(result.snapshot.engineVersion!==after.engineVersion||Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)<=this.#clock()){this.#clear();return "denied";}
     this.#state.revoke();this.#draft={snapshot:result.snapshot,asOfMs:result.asOfMs};
     this.#receipt={offline:true,expiresAtMs:Math.min(before.expiresAtMs,after.expiresAtMs,result.accessExpiresAtMs)};
     return "draft";
