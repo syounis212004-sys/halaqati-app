@@ -2615,6 +2615,19 @@ private fun SessionRosterScreen(
             localObservedDuties = withContext(Dispatchers.IO) { AppGraph.repo.localSessionDutyObservations(session) }.groupBy { it.studentId }
         }
     }
+    LaunchedEffect(session.id, session.status, session.date, rosterSyncEpoch) {
+        if (!isProgramSession && editable && !historicalDuty && AppGraph.repo.online()) {
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                withContext(Dispatchers.IO) {
+                    AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = true, allowPriorDayPreview = true)
+                }
+            }.onSuccess { batch ->
+                planSnapshotsByStudent = batch.snapshots.filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
+                incompletePlanStudents = batch.unavailableStudentIds
+                planEvidenceUnavailable = false
+            }
+        }
+    }
     LaunchedEffect(session.id, rosterSyncEpoch) {
         if (rosterLastEpoch != rosterSyncEpoch) {
             rosterLastEpoch = rosterSyncEpoch
