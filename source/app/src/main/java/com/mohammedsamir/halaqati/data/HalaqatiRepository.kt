@@ -8637,11 +8637,12 @@ class HalaqatiRepository(
         synchronized(pushLock) {
             offlineDb.runInTransaction(Runnable {
                 requireVisibleOwner(owner)
+                if (cachedSessions(owner, includeArchived = true).orEmpty().none { it.id == session.id && it.status == "open" && !it.archived }) return@Runnable
                 val existing = storedLocalDutyRows(owner, session)
                 val alreadyRecited = recitationsForSession(session.id, allowNetwork = false)
                     .filterValues { it.isNotEmpty() }.keys
-                val seen = existing.map { Triple(it.optString("student_id"), it.optString("plan_id"), it.optString("activity_key")) }.toMutableSet()
-                val rows = JSONArray().apply { existing.forEach { put(it) } }
+                val byKey = existing.associateBy { Triple(it.optString("student_id"), it.optString("plan_id"), it.optString("activity_key")) }.toMutableMap()
+                var changed = false
                 for (snapshot in snapshots) {
                     if (snapshot.student.id in alreadyRecited || snapshot.plan.halaqaId != session.halaqaId ||
                         snapshot.plan.status != "active" || snapshot.plan.updatedAt.isBlank() ||
@@ -8651,17 +8652,28 @@ class HalaqatiRepository(
                     for (activity in snapshot.activities) {
                         val duty = activity.assignment ?: continue
                         if (!activity.scheduledToday || activity.key !in allowed ||
-                            !SessionDutyObservation.valid(activity.key, duty.kind, duty.pages, duty.lineKeys) ||
-                            !seen.add(Triple(snapshot.student.id, snapshot.plan.id, activity.key))) continue
-                        rows.put(JSONObject().put("student_id", snapshot.student.id).put("plan_id", snapshot.plan.id)
+                            !SessionDutyObservation.valid(activity.key, duty.kind, duty.pages, duty.lineKeys)) continue
+                        val key = Triple(snapshot.student.id, snapshot.plan.id, activity.key)
+                        val fresh = JSONObject().put("student_id", snapshot.student.id).put("plan_id", snapshot.plan.id)
                             .put("activity_key", activity.key).put("plan_updated_at", snapshot.plan.updatedAt)
                             .put("server_eligible", snapshot.evidenceState == PlanEvidenceState.Complete)
                             .put("local_evidence", snapshot.evidenceState.name)
-                            .put("duty", JSONObject().put("kind", duty.kind).put("pages", duty.pages).put("line_keys", JSONArray(duty.lineKeys))))
+                            .put("duty", JSONObject().put("kind", duty.kind).put("pages", duty.pages).put("line_keys", JSONArray(duty.lineKeys)))
+                        val first = byKey[key]
+                        if (first == null) {
+                            byKey[key] = fresh
+                            changed = true
+                        } else if (!first.optBoolean("server_eligible") && !first.has("server_candidate") &&
+                            snapshot.evidenceState == PlanEvidenceState.Complete) {
+                            // Keep the original local observation unchanged, even when new online
+                            // evidence differs. A separately captured complete candidate may be sent.
+                            first.put("server_candidate", fresh)
+                            changed = true
+                        }
                     }
                 }
-                if (rows.length() > existing.size) cache.put(owner, dutyCacheKey(session, "local"),
-                    dutyEnvelope(session, "local_before_recitation", rows).toString())
+                if (changed) cache.put(owner, dutyCacheKey(session, "local"),
+                    dutyEnvelope(session, "local_before_recitation", JSONArray(byKey.values.toList())).toString())
             })
         }
     }
@@ -8705,9 +8717,12 @@ class HalaqatiRepository(
         if (!online() || !canReadDuty(owner, session) || session.status != "open" ||
             session.date != LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) return
         val rows = storedLocalDutyRows(owner, session).filter {
-            it.optBoolean("server_eligible") && (studentId == null || it.optString("student_id") == studentId)
-        }.map { row ->
-            JSONObject(row.toString()).apply { remove("server_eligible"); remove("local_evidence") }
+            studentId == null || it.optString("student_id") == studentId
+        }.mapNotNull { row ->
+            val candidate = if (row.optBoolean("server_eligible")) row else row.optJSONObject("server_candidate")
+            candidate?.takeIf { it.optBoolean("server_eligible") }?.let {
+                JSONObject(it.toString()).apply { remove("server_eligible"); remove("local_evidence"); remove("server_candidate") }
+            }
         }
         if (rows.isEmpty()) return
         rows.chunked(16).forEach { batch ->
@@ -9180,7 +9195,8 @@ class HalaqatiRepository(
                             catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch (e: Exception) {
                                 requireVisibleOwner(owner)
-                                if (shouldQueue(e) || (e as? SupabaseException)?.status == 401) throw e
+                                if ((e as? SupabaseException)?.status == 401) throw e
+                                // An optional duty RPC failure must not block the actual recitation.
                             }
                         }
                     }
