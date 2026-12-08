@@ -1481,18 +1481,53 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     }
 
     var todaySessionChoices by remember { mutableStateOf<List<SessionRow>>(emptyList()) }
+    var openingToday by remember { mutableStateOf(false) }
 
-    fun openTodayFor(halaqaId: String) {
-        val today = LocalDate.now().toString()
-        val sessions = rows.filter { it.halaqaId == halaqaId && it.date == today && it.status != "cancelled" && !it.archived }
-        when (sessions.size) {
-            0 -> message = "لا توجد جلسة اليوم لهذا النشاط. اختر «جلسة جديدة» لإنشائها."
-            1 -> {
-                activeId = sessions.single().id
-                message = null
+    suspend fun openTodayFor(halaqaId: String) {
+        if (openingToday) return
+        openingToday = true
+        try {
+            val today = LocalDate.now(java.time.ZoneId.of("Asia/Gaza")).toString()
+            val owner = AppGraph.repo.currentUserId() ?: error("لا توجد جلسة مستخدم صالحة")
+            val group = halaqas.firstOrNull { it.optString("id") == halaqaId && it.optBoolean("active", true) }
+                ?: error("النشاط غير متاح")
+            val existing = withContext(Dispatchers.IO) {
+                AppGraph.repo.sessions(forceRefresh = AppGraph.repo.online())
+                    .filter { it.halaqaId == halaqaId && it.date == today && it.status != "cancelled" && !it.archived }
             }
-            else -> todaySessionChoices = sessions
-        }
+            check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب أثناء فتح الجلسة" }
+            when (existing.size) {
+                0 -> {
+                    // An explicit start is a manual action, not an automatic schedule job.
+                    // Reuse the same duplicate-safe local-first creation as the custom dialog.
+                    val type = SessionWorkflowRules.manualTypesForScope(group.optString("halaqa_type")).first()
+                    val opened = withContext(Dispatchers.IO) {
+                        val id = AppGraph.repo.createSession(halaqaId, today, type, "جلسة اليوم")
+                        AppGraph.repo.sessions().firstOrNull { it.id == id && !it.archived && it.status != "cancelled" }
+                            ?: error("تعذر فتح الجلسة المحفوظة")
+                    }
+                    check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب أثناء فتح الجلسة" }
+                    showArchived = false
+                    rows = (listOf(opened) + rows.filterNot { it.id == opened.id || it.archived }).sortedByDescending { it.date }
+                    activeId = opened.id
+                    message = null
+                }
+                1 -> {
+                    val session = existing.single()
+                    showArchived = false
+                    rows = (listOf(session) + rows.filterNot { it.id == session.id || it.archived }).sortedByDescending { it.date }
+                    activeId = session.id
+                    message = null
+                }
+                else -> {
+                    showArchived = false
+                    val ids = existing.map { it.id }.toSet()
+                    rows = (existing + rows.filterNot { it.id in ids || it.archived }).sortedByDescending { it.date }
+                    todaySessionChoices = existing
+                    message = null
+                }
+            }
+        } finally { openingToday = false }
     }
 
     // RC25: work inside one halaqa, month by month.
@@ -1619,12 +1654,13 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = ::openToday,
+                        enabled = !openingToday && !loading,
                         modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.ActionHeight),
                         shape = RoundedCornerShape(16.dp),
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(7.dp))
-                        Text("ابدأ جلسة اليوم", fontWeight = FontWeight.Bold)
+                        Text(if (openingToday) "جارٍ فتح الجلسة…" else "ابدأ جلسة اليوم", fontWeight = FontWeight.Bold)
                     }
                     BadgedBox(badge = { if (unassignedCount > 0) Badge { Text(unassignedCount.toString()) } }) {
                         FilledTonalIconButton(
@@ -2375,7 +2411,7 @@ private fun SessionRosterScreen(
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val batch = if (includePlans && !isProgramSession && editable && !historicalDuty) {
                     val sessionDay = LocalDate.parse(session.date)
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay) }.getOrNull()
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay, allowPriorDayPreview = true) }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
                 SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && !historicalDuty && batch == null)
@@ -2543,7 +2579,7 @@ private fun SessionRosterScreen(
                     val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                         withContext(Dispatchers.IO) {
-                            AppGraph.repo.planSnapshotsForDisplay(sessionDay)
+                            AppGraph.repo.planSnapshotsForDisplay(sessionDay, allowPriorDayPreview = true)
                         }
                     }.onSuccess {
                         planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
@@ -2661,6 +2697,7 @@ private fun SessionRosterScreen(
             else -> "hifz"
         }
         val snapshots = planSnapshotsByStudent[studentId].orEmpty()
+            .filter { it.evidenceState != com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete }
         return snapshots.firstOrNull { snapshot -> snapshot.activities.any { it.key == key && it.scheduledToday } }
             ?: snapshots.firstOrNull { snapshot -> snapshot.activities.any { it.key == key } }
     }
@@ -2999,8 +3036,19 @@ private fun SessionRosterScreen(
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !historicalDuty && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
-                                        SessionSmartPlanCard(snapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
+                                        val preview = snapshots.filter { it.evidenceState == com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete }
+                                        val confirmed = snapshots - preview.toSet()
+                                        if (confirmed.isNotEmpty()) SessionSmartPlanCard(confirmed, session.date, session.type, tathbitStudent) { activity, snapshot ->
                                             selected = SessionRecitationTarget(student, activity, snapshot)
+                                        }
+                                        if (preview.isNotEmpty()) {
+                                            StateNotice("معاينة المقرر من آخر مزامنة؛ قد يتغير بعد الاتصال. سجّل التسميع الفعلي يدويًا.", "info")
+                                            val allowed = SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, false)
+                                            preview.flatMap { it.activities }.filter { it.key in allowed && it.scheduledToday }.forEach { activity ->
+                                                activity.assignment?.let { duty ->
+                                                    Text("${activity.label}: ${planAssignmentText(duty)}", style = MaterialTheme.typography.bodyMedium)
+                                                }
+                                            }
                                         }
                                     } else if (isProgramSession) {
                                         StateNotice("جلسة ${sessionTypeAr(session.type)} مستقلة عن تقدم خطة الحفظ الأساسية.", "info")
