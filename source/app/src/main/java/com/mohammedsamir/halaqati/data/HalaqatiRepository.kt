@@ -8136,6 +8136,18 @@ class HalaqatiRepository(
             session.date != LocalDate.now(java.time.ZoneId.of("Asia/Gaza")).toString()) return saveRecitation(draft)
         require(session.id == draft.sessionId)
         val owner = queueOwnerId()
+        // Best-effort online observation BEFORE writing the new local recitation.
+        // Do not block the user's ability to record if the optional observation is unavailable.
+        // The server still enforces scope, revision, and pre-recitation ordering.
+        if (online() && session.type in setOf("tasmee", "review", "sard", "test")) {
+            try {
+                val batch = planSnapshotsForDisplay(LocalDate.parse(session.date))
+                requireVisibleOwner(owner)
+                sessionDutyObservations(session, batch.snapshots.filter { it.student.id == draft.studentId })
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* historical observation is optional; never lose a recitation */ }
+        }
+        requireVisibleOwner(owner)
         val normalized = prepareRecitation(draft)
         val planId = resolveRecitationPlanId(normalized)
         return synchronized(pushLock) {
@@ -8585,19 +8597,27 @@ class HalaqatiRepository(
     }
 
     /** Historical observations are server-confirmed and never used to create a scoring assignment. */
-    fun sessionDutyObservations(session: SessionRow, snapshots: List<PlanSnapshot> = emptyList()): List<SessionDutyObservation> {
-        val owner = currentUserId() ?: return emptyList()
+    fun sessionDutyObservations(session: SessionRow, snapshots: List<PlanSnapshot> = emptyList(), strictAvailability: Boolean = false): List<SessionDutyObservation> {
+        fun unavailable(): List<SessionDutyObservation> {
+            if (strictAvailability) error("تعذر التحقق من سجل المقرر التاريخي")
+            return emptyList()
+        }
+        val owner = currentUserId() ?: return unavailable()
         if (!online() || session.archived || session.type !in setOf("tasmee", "review", "sard", "test") ||
-            cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return emptyList()
+            cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return unavailable()
         return api.withExpectedAccount(owner) {
             val capability = try {
                 rpcObject(withAuthRetry { api.rpc("rc_stability_session_duty_capabilities") })
             } catch (e: SupabaseException) {
                 if (RpcAvailability.isMissing(e.status, e.sqlState, e.message)) JSONObject() else throw e
             }
-            if (capability.optInt("version") != 1 || !capability.optBoolean("enabled")) return@withExpectedAccount emptyList()
+            if (capability.optInt("version") != 1 || !capability.optBoolean("enabled")) return@withExpectedAccount unavailable()
             if (session.status == "open" && session.date == LocalDate.now(ZoneId.of("Asia/Gaza")).toString()) {
-                val rows = snapshots.filter { it.plan.halaqaId == session.halaqaId && it.plan.status == "active" &&
+                // A local/outbox recitation may not yet be visible to the server. Never freeze a
+                // recalculated post-recitation duty merely because the server has not received it.
+                val alreadyRecited = recitationsForSession(session.id, allowNetwork = false)
+                    .filterValues { it.isNotEmpty() }.keys
+                val rows = snapshots.filter { it.student.id !in alreadyRecited && it.plan.halaqaId == session.halaqaId && it.plan.status == "active" &&
                     it.evidenceState == PlanEvidenceState.Complete && it.plan.updatedAt.isNotBlank() }.flatMap { snapshot ->
                     val allowed = SessionWorkflowRules.planKeysForStudent(session.type, TrackActivityPolicy.isTathbit(snapshot.student.track), false)
                     snapshot.activities.mapNotNull { activity ->
