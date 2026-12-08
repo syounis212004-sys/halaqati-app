@@ -21,7 +21,9 @@ class SessionScheduleRulesTest {
     @Test fun priorDayPreviewIsBoundedAndRejectsInvalidOrFutureEvidence() {
         val day = LocalDate.of(2026,12,8)
         assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-07", day))
-        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-12-06", day))
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-06", day))
+        assertTrue(SessionScheduleRules.canPreviewPriorEvidence("2026-12-01", day))
+        assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-11-30", day))
         assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-12-08", day))
         assertFalse(SessionScheduleRules.canPreviewPriorEvidence("2026-12-09", day))
         assertFalse(SessionScheduleRules.canPreviewPriorEvidence("invalid", day))
