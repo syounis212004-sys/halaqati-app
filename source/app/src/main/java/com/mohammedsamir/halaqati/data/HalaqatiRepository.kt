@@ -2679,7 +2679,10 @@ class HalaqatiRepository(
         return (dates.minOrNull()?.let { minOf(today, it.minusMonths(6)) } ?: today).toString()
     }
 
-    private fun localPlanInputs(owner: String, today: LocalDate, allowPriorDayPreview: Boolean = false): LocalPlanInputs? {
+    private fun localPlanInputs(owner: String, today: LocalDate): LocalPlanInputs? =
+        localPlanInputsForDisplay(owner, today, false)
+
+    private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowPriorDayPreview: Boolean): LocalPlanInputs? {
         if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
         if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
         val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
@@ -2798,7 +2801,7 @@ class HalaqatiRepository(
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
             val generation = planSnapshotGeneration.get()
             // Only a session screen may request the bounded, read-only prior-day preview.
-            val inputs = localPlanInputs(owner, today, allowPriorDayPreview) ?: throw IncompletePlanEvidenceException()
+            val inputs = localPlanInputsForDisplay(owner, today, allowPriorDayPreview) ?: throw IncompletePlanEvidenceException()
             val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
             // Evaluate selection before filtering: an uncovered individual override must not
             // accidentally fall back to its lower-priority category/group plan.
@@ -2806,6 +2809,35 @@ class HalaqatiRepository(
             if (currentUserId() != owner || planSnapshotGeneration.get() != generation) throw IncompletePlanEvidenceException()
             PlanDisplayBatch(result, missing)
         }
+    }
+
+    /** Legacy calculated view for past/closed sessions only. Current plan definitions are not
+     * a historical observation. Never publish these results or run a past-date rollover. */
+    fun calculatedHistoricalDutyForDisplay(session: SessionRow, forceRefresh: Boolean = false): PlanDisplayBatch {
+        val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
+        val today = LocalDate.now(ZoneId.of("Asia/Gaza"))
+        val day = LocalDate.parse(session.date)
+        require(SessionWorkflowRules.historicalDutyOnly(session.status, session.date, today))
+        require(canReadDuty(owner, session)) { "الجلسة خارج النطاق" }
+        fun read(): PlanDisplayBatch = synchronized(localPlanCalculationLock) {
+            requireVisibleOwner(owner)
+            val generation = planSnapshotGeneration.get()
+            val inputs = localPlanInputsForDisplay(owner, day, true) ?: throw IncompletePlanEvidenceException()
+            // Use the existing engine with local inputs and the non-publishing preview path.
+            // Even a complete current cache cannot prove the historical plan version.
+            val snapshots = planSnapshotsImpl(day, false, false, inputs.copy(priorDayPreview = true), generation)
+            requireVisibleOwner(owner)
+            if (planSnapshotGeneration.get() != generation) throw IncompletePlanEvidenceException()
+            PlanDisplayBatch(snapshots.filter { it.plan.halaqaId == session.halaqaId },
+                inputs.uncoveredStudentPlans.map { it.first }.toSet())
+        }
+        if (!forceRefresh || !online()) {
+            try { return read() }
+            catch (e: IncompletePlanEvidenceException) { if (!online()) throw e }
+        }
+        // Refresh current verified inputs only if needed; never change historical plan state.
+        planSnapshotsForDisplay(today, forceRefresh = true)
+        return read()
     }
 
     fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false,
