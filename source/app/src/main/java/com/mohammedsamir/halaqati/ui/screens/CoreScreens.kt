@@ -2337,6 +2337,7 @@ private fun SessionRosterScreen(
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
     var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var observedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
+    var dutyReadState by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf("loading") }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2554,15 +2555,27 @@ private fun SessionRosterScreen(
                     incompletePlanStudents = emptySet()
                     planEvidenceUnavailable = false
                 }
-                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                    withContext(Dispatchers.IO) {
-                        AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten())
-                    }
-                }.onSuccess { observedDuties = it.groupBy { duty -> duty.studentId } }
-                    .onFailure { observedDuties = emptyMap() }
             }
         }
         launch { refreshRosterInBackground() }
+    }
+    // Re-read after reconnect and after the plan evidence becomes available.
+    // Cancel the old read on session/account changes; no stale response may replace a new session.
+    LaunchedEffect(session.id, session.status, session.date, session.halaqaId, AppGraph.repo.currentUserId(), rosterSyncEpoch, planSnapshotsByStudent) {
+        if (!isProgramSession) {
+            dutyReadState = "loading"
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                withContext(Dispatchers.IO) {
+                    AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten(), strictAvailability = true)
+                }
+            }.onSuccess {
+                observedDuties = it.groupBy { duty -> duty.studentId }
+                dutyReadState = "confirmed"
+            }.onFailure {
+                observedDuties = emptyMap()
+                dutyReadState = "unavailable"
+            }
+        }
     }
     LaunchedEffect(session.id, rosterSyncEpoch) {
         if (rosterLastEpoch != rosterSyncEpoch) {
@@ -2969,7 +2982,11 @@ private fun SessionRosterScreen(
                                 if (!isProgramSession && historicalDuty) {
                                     val observations = observedDuties[student.id].orEmpty()
                                     if (observations.isEmpty()) {
-                                        StateNotice("لا توجد لقطة تاريخية مؤكدة للمقرر؛ التسميعات أدناه هي السجل المحفوظ.", "info")
+                                        StateNotice(when (dutyReadState) {
+                                            "loading" -> "جارٍ التحقق من المقرر التاريخي…"
+                                            "unavailable" -> "تعذر التحقق من المقرر التاريخي الآن؛ التسميعات المحفوظة متاحة."
+                                            else -> "لا توجد لقطة تاريخية مؤكدة للمقرر؛ لا يُستنتج المقرر من التسميع."
+                                        }, "info")
                                     } else {
                                         observations.forEach { duty ->
                                             val label = when (duty.activity) {
@@ -3207,7 +3224,17 @@ private fun SessionRosterScreen(
                     message = null
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { AppGraph.repo.transitionSession(session, target) }
+                            withContext(Dispatchers.IO) {
+                                if (target == "closed" && !isProgramSession) {
+                                    // Final best-effort capture for students who have not recited.
+                                    // Never reopen a session or invent a missing observation.
+                                    try {
+                                        AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten())
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { /* closing keeps its existing server checks */ }
+                                }
+                                AppGraph.repo.transitionSession(session, target)
+                            }
                             transitionTarget = null
                             if (target == "closed") HalaqatiMotionEvents.celebrate()
                             onChanged()
