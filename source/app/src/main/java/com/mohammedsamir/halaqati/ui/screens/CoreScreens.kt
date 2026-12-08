@@ -2374,6 +2374,7 @@ private fun SessionRosterScreen(
     var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var observedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var dutyReadState by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf("loading") }
+    var localObservedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2608,9 +2609,10 @@ private fun SessionRosterScreen(
                 observedDuties = it.groupBy { duty -> duty.studentId }
                 dutyReadState = "confirmed"
             }.onFailure {
-                observedDuties = emptyMap()
+                observedDuties = withContext(Dispatchers.IO) { AppGraph.repo.cachedConfirmedSessionDuties(session) }.groupBy { it.studentId }
                 dutyReadState = "unavailable"
             }
+            localObservedDuties = withContext(Dispatchers.IO) { AppGraph.repo.localSessionDutyObservations(session) }.groupBy { it.studentId }
         }
     }
     LaunchedEffect(session.id, rosterSyncEpoch) {
@@ -3018,7 +3020,10 @@ private fun SessionRosterScreen(
                                 if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("مقرر هذه الخطة غير متاح: أدلة التسميع غير مكتملة", "info")
                                 if (!isProgramSession && historicalDuty) {
                                     val observations = observedDuties[student.id].orEmpty()
-                                    if (observations.isEmpty()) {
+                                    val localOnly = localObservedDuties[student.id].orEmpty().filter { local ->
+                                        observations.none { it.planId == local.planId && it.activity == local.activity }
+                                    }
+                                    if (observations.isEmpty() && localOnly.isEmpty()) {
                                         StateNotice(when (dutyReadState) {
                                             "loading" -> "جارٍ التحقق من المقرر التاريخي…"
                                             "unavailable" -> "تعذر التحقق من المقرر التاريخي الآن؛ التسميعات المحفوظة متاحة."
@@ -3029,8 +3034,13 @@ private fun SessionRosterScreen(
                                             val label = when (duty.activity) {
                                                 "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت"
                                             }
-                                            StateNotice("المقرر المرصود ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.take(12).joinToString("، ")}${if (duty.lineKeys.size > 12) " … (+${duty.lineKeys.size - 12})" else ""}", "info")
+                                            val source = if (dutyReadState == "confirmed") "المقرر المرصود" else "آخر مقرر مؤكد مخزن محليًا"
+                                            StateNotice("$source ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.take(12).joinToString("، ")}${if (duty.lineKeys.size > 12) " … (+${duty.lineKeys.size - 12})" else ""}", "info")
                                         }
+                                    }
+                                    localOnly.forEach { duty ->
+                                        val label = when (duty.activity) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت" }
+                                        StateNotice("مقرر محلي غير مؤكد ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر", "info")
                                     }
                                 }
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
