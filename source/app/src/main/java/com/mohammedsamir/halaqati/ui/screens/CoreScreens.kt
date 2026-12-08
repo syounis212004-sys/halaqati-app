@@ -2371,7 +2371,7 @@ private fun SessionRosterScreen(
     var bulkEducationScore by remember(session.id) { mutableStateOf<Int?>(null) }
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
-    var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
+    var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var observedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var dutyReadState by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf("loading") }
     var localObservedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
@@ -2403,6 +2403,10 @@ private fun SessionRosterScreen(
             catch (_: Exception) { /* Form exposes unavailable status and retry. */ }
         }
     }
+    fun loadDutyDisplay(forceRefresh: Boolean = false): com.mohammedsamir.halaqati.data.PlanDisplayBatch =
+        if (historicalDuty) AppGraph.repo.calculatedHistoricalDutyForDisplay(session, forceRefresh)
+        else AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh, allowPriorDayPreview = true)
+
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
         try {
             val result = withContext(Dispatchers.IO) {
@@ -2411,8 +2415,7 @@ private fun SessionRosterScreen(
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val batch = if (includePlans && !isProgramSession && editable) {
-                    val sessionDay = LocalDate.parse(session.date)
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.planSnapshotsForDisplay(sessionDay, allowPriorDayPreview = true) }.getOrNull()
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { loadDutyDisplay() }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
                 SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
@@ -2577,11 +2580,8 @@ private fun SessionRosterScreen(
         launch {
             if (!isProgramSession) {
                 if (editable) {
-                    val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrDefault(LocalDate.now())
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                        withContext(Dispatchers.IO) {
-                            AppGraph.repo.planSnapshotsForDisplay(sessionDay, allowPriorDayPreview = true)
-                        }
+                        withContext(Dispatchers.IO) { loadDutyDisplay() }
                     }.onSuccess {
                         planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
                         incompletePlanStudents = it.unavailableStudentIds
@@ -2603,7 +2603,8 @@ private fun SessionRosterScreen(
             dutyReadState = "loading"
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten(), strictAvailability = true)
+                    AppGraph.repo.sessionDutyObservations(session,
+                        if (historicalDuty) emptyList() else planSnapshotsByStudent.values.flatten(), strictAvailability = true)
                 }
             }.onSuccess {
                 observedDuties = it.groupBy { duty -> duty.studentId }
@@ -3044,20 +3045,18 @@ private fun SessionRosterScreen(
                                         .filter { it.key in missing && it.scheduledToday && it.assignment != null }
                                         .distinctBy { it.key }
                                     observations.forEach { duty ->
-                                        val label = when (duty.activity) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت" }
                                         val source = if (dutyReadState == "confirmed") "المقرر المحفوظ" else "المقرر المحفوظ محليًا من الخادم"
-                                        StateNotice("$source ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر · ${duty.lineKeys.take(12).joinToString("، ")}${if (duty.lineKeys.size > 12) " … (+${duty.lineKeys.size - 12})" else ""}", "info")
+                                        Text("$source · ${historicalDutyRangeText(duty)}", style = MaterialTheme.typography.bodyMedium)
                                     }
                                     localOnly.forEach { duty ->
-                                        val label = when (duty.activity) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت" }
-                                        StateNotice("مقرر محلي غير مؤكد ($label): ${plainNumber(duty.pages)} ص · ${duty.lineKeys.size} سطر", "info")
+                                        Text("مقرر محلي غير مؤكد · ${historicalDutyRangeText(duty)}", style = MaterialTheme.typography.bodyMedium)
                                     }
                                     if (calculated.isNotEmpty()) {
-                                        Text("المقرر المحسوب (غير محفوظ تاريخيًا)", style = MaterialTheme.typography.labelMedium,
+                                        Text("مقرر محسوب حسب الخطة المتاحة · قد يختلف عن المقرر الأصلي", style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         calculated.forEach { activity ->
                                             activity.assignment?.let { duty ->
-                                                Text("${activity.label}: ${planAssignmentText(duty)}", style = MaterialTheme.typography.bodyMedium)
+                                                Text("${planAssignmentText(duty)} · ${plainNumber(duty.pages)} ص", style = MaterialTheme.typography.bodyMedium)
                                             }
                                         }
                                     } else if (observations.isEmpty() && localOnly.isEmpty() && allowed.isNotEmpty()) {
@@ -3629,6 +3628,17 @@ internal fun recitationEvaluationAr(value: String): String = when (value) {
 private fun recitationRangeText(row: RecitationRow): String = RecitationParityRules.quranRangeLabel(
     row.startSurah, row.startAyah, row.endSurah, row.endAyah, row.startPage, row.endPage,
 )
+
+private fun historicalDutyRangeText(duty: SessionDutyObservation): String {
+    val label = when (duty.activity) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت" }
+    val endpoints = runCatching { QuranCore.engine().endpointsForLineKeys(duty.lineKeys) }.getOrNull()
+    val startPage = duty.lineKeys.firstOrNull()?.substringBefore(':')?.toIntOrNull()
+    val endPage = duty.lineKeys.lastOrNull()?.substringBefore(':')?.toIntOrNull()
+    val range = endpoints?.let { (a, b) ->
+        RecitationParityRules.quranRangeLabel(a.surah, a.ayah, b.surah, b.ayah, startPage, endPage)
+    } ?: pageRangeLabel(startPage, endPage)
+    return "$label: $range · ${plainNumber(duty.pages)} ص"
+}
 
 private fun planAssignmentText(assignment: SmartPlanEngine.Assignment): String {
     val kind = when (assignment.kind) {
