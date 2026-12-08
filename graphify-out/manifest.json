@@ -6282,15 +6282,21 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/student-flex/README.md": {
-    "mtime": 1796752773.8383005,
-    "seen": 1796752778.720832,
-    "ast_hash": "f1c50b25e1a512baa10e888bbb93b98b",
+    "mtime": 1796753296.218838,
+    "seen": 1796753375.347285,
+    "ast_hash": "83cb2a5366de6b7e5d33ce99a7966bf0",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/student-flex/index.html": {
-    "mtime": 1796752739.3901005,
-    "seen": 1796752778.7208338,
-    "ast_hash": "5023a688e5dbf4c9a7224b6b6d8f1bb2",
+    "mtime": 1796753313.7587533,
+    "seen": 1796753375.3472862,
+    "ast_hash": "162f273b975746810278e961a7838fba",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/student-flex/style-options.js": {
+    "mtime": 1796753355.8123713,
+    "seen": 1796753375.3462029,
+    "ast_hash": "06da806facfaa540cd79aaa87271bba7",
     "semantic_hash": ""
   }
 }

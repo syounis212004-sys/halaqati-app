@@ -1,7 +1,7 @@
 {
-  "nodes": 9503,
-  "relationships": 25523,
-  "source_files": 1012,
+  "nodes": 9508,
+  "relationships": 25528,
+  "source_files": 1013,
   "source_tree": "79e330973970165ba24beee84daf64f682ff20e4",
   "graphify_version": "0.9.121",
   "directed": true,
