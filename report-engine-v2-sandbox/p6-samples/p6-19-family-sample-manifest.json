@@ -1,0 +1,656 @@
+{
+  "status": "PASS",
+  "familiesVerified": 19,
+  "formatsPerFamily": 5,
+  "artifactsVerified": 95,
+  "stressTest121Rows": {
+    "xlsx": {
+      "fileName": "recitation-matrix_stress121_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+      "bytes": 7551,
+      "rowCount": 121,
+      "artifactHash": "f9bfcd1b97b95619c6d6543a320a79c3385d72dcb14f0cd00e421cb6fff17f92"
+    },
+    "docx": {
+      "fileName": "recitation-matrix_stress121_2026-11-01_2026-11-30_v2-0_r2.docx",
+      "bytes": 6658,
+      "rowCount": 121,
+      "artifactHash": "2b3747715934a6c48ff427061f745421d59399923304dc677004c38e4eb9cefe"
+    },
+    "csv": {
+      "fileName": "recitation-matrix_stress121_2026-11-01_2026-11-30_v2-0_r2.csv",
+      "bytes": 9117,
+      "rowCount": 121,
+      "artifactHash": "41a323a9f1d5e444b4b17dfa367158a5dbaafedfd1fe341c4e55d0a0f69c37b4"
+    },
+    "txt": {
+      "fileName": "recitation-matrix_stress121_2026-11-01_2026-11-30_v2-0_r2.txt",
+      "bytes": 12648,
+      "rowCount": 121,
+      "artifactHash": "238f69a541279671c04e36942c2bfb24c1e7aed61d059ef79351c6c22b48bbda"
+    },
+    "html": {
+      "fileName": "recitation-matrix_stress121_2026-11-01_2026-11-30_v2-0_r2.html",
+      "bytes": 30817,
+      "rowCount": 121,
+      "artifactHash": "bfccce6cc24584dc298f41d21acfa2252a7ced83988810ec14abaeee309388c8"
+    }
+  },
+  "batchZip": {
+    "fileName": "all-19-families_batch_v2-0_r2.zip",
+    "bytes": 210273,
+    "artifactCount": 95,
+    "totalExportedRows": 380,
+    "allRowsIncluded": true,
+    "artifactHash": "bc255b0de86c8d36035321b92783f53321703f4ed734fafd682eef2ac910dbec"
+  },
+  "samples": {
+    "summary_compact": {
+      "xlsx": {
+        "fileName": "summary-compact_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4148,
+        "rowCount": 4,
+        "artifactHash": "b91ad49481f0a262ce774064563f6d78423e6fb8d65734da3ea8a8fe6777a787"
+      },
+      "docx": {
+        "fileName": "summary-compact_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3370,
+        "rowCount": 4,
+        "artifactHash": "e7f7b9a7d2083f47dcea0c4bb1c5ea3eaef23716468e48d9d2631383727f64af"
+      },
+      "csv": {
+        "fileName": "summary-compact_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 414,
+        "rowCount": 4,
+        "artifactHash": "9650c8df27ec371d60876a27415d41660c7443fa3ba6ac681667cd2675864f94"
+      },
+      "txt": {
+        "fileName": "summary-compact_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1470,
+        "rowCount": 4,
+        "artifactHash": "69fc68d1655e08f2e3cdb968e1e0581e2b3c09a5eb31981a1fd5b3140ba8ee17"
+      },
+      "html": {
+        "fileName": "summary-compact_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5498,
+        "rowCount": 4,
+        "artifactHash": "8fa6d1ef158ca58ab961c183ee8952fcd45647d5bc53f19e60293de52708015c"
+      }
+    },
+    "summary_analytic": {
+      "xlsx": {
+        "fileName": "summary-analytic_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4151,
+        "rowCount": 4,
+        "artifactHash": "1e3b1548f6e81c98ed5b608dea655b74b039aaa0837278f22ad58af1c7c14fc3"
+      },
+      "docx": {
+        "fileName": "summary-analytic_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3371,
+        "rowCount": 4,
+        "artifactHash": "c33dc2d87e9d0b73a3e85f03fc7fd1d2f0d5e54d30350b8d6a86863f32887772"
+      },
+      "csv": {
+        "fileName": "summary-analytic_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 418,
+        "rowCount": 4,
+        "artifactHash": "afa4552f6a091b5ea306eeb6c1ee62f31f04e28865186c5c99c2f0d3908b4fe8"
+      },
+      "txt": {
+        "fileName": "summary-analytic_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1476,
+        "rowCount": 4,
+        "artifactHash": "4a1a0b47e2a0d471fb2b16ca9e1246f327ef72110f8e4131951708f1c7dc72e0"
+      },
+      "html": {
+        "fileName": "summary-analytic_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5506,
+        "rowCount": 4,
+        "artifactHash": "97ba8bee09a3a2bfe79d52fe0d3e46d583f7bd610cd6da1a91bf6b798f9a4c08"
+      }
+    },
+    "recitation_matrix": {
+      "xlsx": {
+        "fileName": "recitation-matrix_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4152,
+        "rowCount": 4,
+        "artifactHash": "6231e45cc7cf1431fbe6f46598277e4b2334dfd8c78cd16e436fddf8b4709b01"
+      },
+      "docx": {
+        "fileName": "recitation-matrix_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3369,
+        "rowCount": 4,
+        "artifactHash": "3a3149c689a523251599a323366e314d984e090abfc43377ed15adc3cbe4de1f"
+      },
+      "csv": {
+        "fileName": "recitation-matrix_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 422,
+        "rowCount": 4,
+        "artifactHash": "a743c6c555ede808384861b8555b139635474145a9c505ab1187ad6d7915954c"
+      },
+      "txt": {
+        "fileName": "recitation-matrix_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1482,
+        "rowCount": 4,
+        "artifactHash": "feefc709300d8ea59df4507a6d7ea2cec85d4971833258835fc2f8ab2b6ca7b8"
+      },
+      "html": {
+        "fileName": "recitation-matrix_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5514,
+        "rowCount": 4,
+        "artifactHash": "92c50297a1fd9388d7196a88ff562023a6598aa080abaf094c8c24dd5280f966"
+      }
+    },
+    "recitation_log": {
+      "xlsx": {
+        "fileName": "recitation-log_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4149,
+        "rowCount": 4,
+        "artifactHash": "9810dce7e6088386c0f90114b8f83e4f5fbedf3bfccd85cc34d8b1fb3523711c"
+      },
+      "docx": {
+        "fileName": "recitation-log_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3368,
+        "rowCount": 4,
+        "artifactHash": "e88c0f6a136416fbdc7cd1cd6824a6b9e1bc61bf01c55da892f4b1b1e47b801b"
+      },
+      "csv": {
+        "fileName": "recitation-log_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 410,
+        "rowCount": 4,
+        "artifactHash": "2f056d9689fbed0e4ce209d0ea1152098ce1e0f7c30ab2fde68b3035666f4e9e"
+      },
+      "txt": {
+        "fileName": "recitation-log_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1464,
+        "rowCount": 4,
+        "artifactHash": "d00f7ab67b396fbcc1f446e7bc41b3b8d56f810769c34f50d2072b315aad932d"
+      },
+      "html": {
+        "fileName": "recitation-log_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5490,
+        "rowCount": 4,
+        "artifactHash": "618ab620b72b78df96b69f3bcc538b91c45444dfaa4c37deabc7aa634a079a45"
+      }
+    },
+    "weekly": {
+      "xlsx": {
+        "fileName": "weekly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4137,
+        "rowCount": 4,
+        "artifactHash": "c921904b480a307dbb3f598f53aad1a1da7e748aaeebfa1d10d45ae16d3acfb1"
+      },
+      "docx": {
+        "fileName": "weekly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3362,
+        "rowCount": 4,
+        "artifactHash": "2e6ca891d0827cf91280e1ba47dcd719e62ed6ef4747b0527c2f7fe5e0c18737"
+      },
+      "csv": {
+        "fileName": "weekly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 378,
+        "rowCount": 4,
+        "artifactHash": "acdb1fa563dbb6588daeeee9540a9c2eaea4d49d2933e7b13c81c938c713f4f7"
+      },
+      "txt": {
+        "fileName": "weekly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1416,
+        "rowCount": 4,
+        "artifactHash": "5f234a6269bc40d1ddb3c573bcf14bd15403cafbd78dc953e6bd9c077ba8cdb4"
+      },
+      "html": {
+        "fileName": "weekly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5426,
+        "rowCount": 4,
+        "artifactHash": "a25c3fb5378c19fe58e5dc96dddb1ed6b42b5cc71cfafc270948958699e78eac"
+      }
+    },
+    "monthly": {
+      "xlsx": {
+        "fileName": "monthly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4137,
+        "rowCount": 4,
+        "artifactHash": "15d5b8e775fe152aa087ff3c5d71c9815fdf4d97dea992d4720ba2d711429964"
+      },
+      "docx": {
+        "fileName": "monthly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3362,
+        "rowCount": 4,
+        "artifactHash": "4126937afdee3cbabf612cc41b51e3ea488c134994459f6d7d1efdf484e328b1"
+      },
+      "csv": {
+        "fileName": "monthly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 382,
+        "rowCount": 4,
+        "artifactHash": "965098ac68a65c8670737a58e063df50b1e6f26a59a988fbeed3385d4bda1791"
+      },
+      "txt": {
+        "fileName": "monthly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1422,
+        "rowCount": 4,
+        "artifactHash": "cedda4ae572af2bdbc199496f8eb8f832f7f2c7d2f3fef3330084f6d152839c7"
+      },
+      "html": {
+        "fileName": "monthly_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5434,
+        "rowCount": 4,
+        "artifactHash": "96e8193991c478c8014559f3f6e5ae74ca7195161ae9c5ea45055e103ebc34c1"
+      }
+    },
+    "plans": {
+      "xlsx": {
+        "fileName": "plans_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4133,
+        "rowCount": 4,
+        "artifactHash": "da7fe8b576c099025950f5cc79fceb4fb1ea27e67bcdc0eec54189d60ce65b88"
+      },
+      "docx": {
+        "fileName": "plans_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3360,
+        "rowCount": 4,
+        "artifactHash": "0114f3df2ee148b56579f3ebc4834afbae9694cbe6bd82903074f7fa42b034f8"
+      },
+      "csv": {
+        "fileName": "plans_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 374,
+        "rowCount": 4,
+        "artifactHash": "5815fdc82d52f072d74b694480a56d535c2074a27821bb67f1b2aca45c5688a3"
+      },
+      "txt": {
+        "fileName": "plans_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1410,
+        "rowCount": 4,
+        "artifactHash": "717258b193f943ac8a52162c0c97e4b2f03d859e620352083610a50dfcdafe66"
+      },
+      "html": {
+        "fileName": "plans_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5418,
+        "rowCount": 4,
+        "artifactHash": "846558537e663f808e4511732ee016cc2155fa85ac1cf696cf96b17d2cc16de3"
+      }
+    },
+    "individual": {
+      "xlsx": {
+        "fileName": "individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4143,
+        "rowCount": 4,
+        "artifactHash": "7cb7976f3abe662a287c2a1fd09f9fce39f78c27cb15bdc44c2ca385e1149f27"
+      },
+      "docx": {
+        "fileName": "individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3365,
+        "rowCount": 4,
+        "artifactHash": "2c179e0a415e8e26da36dae3068bc51f7314ed0860609afaeae35fb3d00dfafd"
+      },
+      "csv": {
+        "fileName": "individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 394,
+        "rowCount": 4,
+        "artifactHash": "ced6b8ed7ac170c9b851cbfaa0f22989877f611abb4a93c1cabde7f33ebf81b5"
+      },
+      "txt": {
+        "fileName": "individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1440,
+        "rowCount": 4,
+        "artifactHash": "1f3242a30ee20dc6702149cc5c5ae7c2ae8c2e0c0da2f90721fce0813ba91c5d"
+      },
+      "html": {
+        "fileName": "individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5458,
+        "rowCount": 4,
+        "artifactHash": "1b470cc561a873f6dccd3a1fb65818ea10e0c3ae65bf4e11c34644308fc156cb"
+      }
+    },
+    "guardian": {
+      "xlsx": {
+        "fileName": "guardian_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4141,
+        "rowCount": 4,
+        "artifactHash": "7b1bf698f00a69e198fa6571b48be1cbbb4a05981b73e2556107fd438250dfb3"
+      },
+      "docx": {
+        "fileName": "guardian_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3363,
+        "rowCount": 4,
+        "artifactHash": "4d0a4c06244d2b981ff4890e291e3bd832515a717fb318c2847591c767ad9ec7"
+      },
+      "csv": {
+        "fileName": "guardian_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 386,
+        "rowCount": 4,
+        "artifactHash": "28f2ba0c0898dfcff6b50833938317cc25389a69fd6457538c144bb72a888734"
+      },
+      "txt": {
+        "fileName": "guardian_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1428,
+        "rowCount": 4,
+        "artifactHash": "63295b0072eebe402be287483eb9aac44c38a2016bcd9589b677f78914c25861"
+      },
+      "html": {
+        "fileName": "guardian_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5442,
+        "rowCount": 4,
+        "artifactHash": "82e99db52f15f5cb44aa7a7839225ec3536d1a8471327f046277e4a3d0386d5f"
+      }
+    },
+    "student_trend": {
+      "xlsx": {
+        "fileName": "student-trend_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4148,
+        "rowCount": 4,
+        "artifactHash": "cf255d29705fa1f7a15e63728ac4f95cf9c0b9d4ec57106d6a5e05262253ff95"
+      },
+      "docx": {
+        "fileName": "student-trend_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3367,
+        "rowCount": 4,
+        "artifactHash": "838078bc48d208b24a8e0874b5c709c9f37fc3b91b8f72a67cfc198762692b0d"
+      },
+      "csv": {
+        "fileName": "student-trend_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 406,
+        "rowCount": 4,
+        "artifactHash": "c558c6f915afd2b397b1f197be80d2768a78e89e41617113ce19258e6acac509"
+      },
+      "txt": {
+        "fileName": "student-trend_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1458,
+        "rowCount": 4,
+        "artifactHash": "b2d614f834584f224182b0cf1c2a3c43a38f653d0d921b6707ca390d52f800db"
+      },
+      "html": {
+        "fileName": "student-trend_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5482,
+        "rowCount": 4,
+        "artifactHash": "d35d75b75f6deb74895e42a12c1820953f332089018c438244dde7969151c4c9"
+      }
+    },
+    "attendance": {
+      "xlsx": {
+        "fileName": "attendance_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4140,
+        "rowCount": 4,
+        "artifactHash": "d6b50f4386d3c00f1e7b69c76bf67675bf9f53c28c6a1eecc378ac641e1cce61"
+      },
+      "docx": {
+        "fileName": "attendance_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3363,
+        "rowCount": 4,
+        "artifactHash": "81166c59ce21d5ea9e204d1f9926a5ba077fb614d4a1b8673e3ff9b914d86775"
+      },
+      "csv": {
+        "fileName": "attendance_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 394,
+        "rowCount": 4,
+        "artifactHash": "5d400f327f11c55cd76f88a46d30ba960e337e6152f1a0bfc304e67982907401"
+      },
+      "txt": {
+        "fileName": "attendance_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1440,
+        "rowCount": 4,
+        "artifactHash": "9d46b6916265787a54ecb8612cc6075b29b4b99431893922a31a4c5454377b16"
+      },
+      "html": {
+        "fileName": "attendance_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5458,
+        "rowCount": 4,
+        "artifactHash": "c7dd05190e24e4140bab28056e263ca99dc7da5b54582d991e5675979da4b77c"
+      }
+    },
+    "behavior_individual": {
+      "xlsx": {
+        "fileName": "behavior-individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4157,
+        "rowCount": 4,
+        "artifactHash": "c83083acab1177d504ce105e6bd20cdcec3c4d5bac81419310f0c4396dbd3a67"
+      },
+      "docx": {
+        "fileName": "behavior-individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3373,
+        "rowCount": 4,
+        "artifactHash": "2a96b43e168a35ad598fa217ad498b15827675e1edb7a6579a7581a17e0c6f60"
+      },
+      "csv": {
+        "fileName": "behavior-individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 430,
+        "rowCount": 4,
+        "artifactHash": "d47b6309a1a1497cde29c64f08e0efd463b967ef64b6a188afbd70cb742aa68a"
+      },
+      "txt": {
+        "fileName": "behavior-individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1494,
+        "rowCount": 4,
+        "artifactHash": "9311386fdcfd2f19c5fbd96b8b0afdd13424bd3dfbdd7fd3c5d74b77b4d3b6ad"
+      },
+      "html": {
+        "fileName": "behavior-individual_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5530,
+        "rowCount": 4,
+        "artifactHash": "94cf4130e6808d1e02e07b6d239ac6e08fd372efe86493ceadf1349b535c1c1b"
+      }
+    },
+    "behavior_group": {
+      "xlsx": {
+        "fileName": "behavior-group_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4151,
+        "rowCount": 4,
+        "artifactHash": "f0466181f53fde04c7699b2df01cb3f392ac2043a76a1fc7e1208f50eb2b89a5"
+      },
+      "docx": {
+        "fileName": "behavior-group_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3369,
+        "rowCount": 4,
+        "artifactHash": "5aeee259e58b2a3d27dc13f4eecb7e98b31e29bd2ed7598b31c20dc1fc28624d"
+      },
+      "csv": {
+        "fileName": "behavior-group_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 410,
+        "rowCount": 4,
+        "artifactHash": "9247abe7ded458bd49a14041c813278c27c6a695d4bf7abb3980bc84dda042f4"
+      },
+      "txt": {
+        "fileName": "behavior-group_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1464,
+        "rowCount": 4,
+        "artifactHash": "030659174cf87980be7e20b580675c08f1f3f80c4dfea66b1d5b8ad714d3c13a"
+      },
+      "html": {
+        "fileName": "behavior-group_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5490,
+        "rowCount": 4,
+        "artifactHash": "e1d4f3148b2bed3668ff71084f1c5830c7666db9e61cbcb38a56cc926f1c3240"
+      }
+    },
+    "points": {
+      "xlsx": {
+        "fileName": "points_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4137,
+        "rowCount": 4,
+        "artifactHash": "c6ea77eea09009ce7e292c6f9aa86a2f621407477d59bb05276dfe7d9e39bd50"
+      },
+      "docx": {
+        "fileName": "points_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3360,
+        "rowCount": 4,
+        "artifactHash": "87b0193cc20f1a35510e3214d6475cd2b6cda99451f85f29fb3916562547fbac"
+      },
+      "csv": {
+        "fileName": "points_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 378,
+        "rowCount": 4,
+        "artifactHash": "30761371e13422d732316a64c8f3b17e27aa5bcd0d1ec488156839de1eca2d4d"
+      },
+      "txt": {
+        "fileName": "points_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1416,
+        "rowCount": 4,
+        "artifactHash": "452fcab84d75dc57ebad36132f7d6d291f8b2d0c2893c2c09c6005b5dde3f115"
+      },
+      "html": {
+        "fileName": "points_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5426,
+        "rowCount": 4,
+        "artifactHash": "f1ae9ddd1d319f1001253bd20710b0f73a7aeb1ed127e3e6ba48ad22756b3363"
+      }
+    },
+    "leaders": {
+      "xlsx": {
+        "fileName": "leaders_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4138,
+        "rowCount": 4,
+        "artifactHash": "8044ff552dd86c55c0ddedbf3311a6d0de6509c058f61ad1f770c34f66c83719"
+      },
+      "docx": {
+        "fileName": "leaders_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3361,
+        "rowCount": 4,
+        "artifactHash": "9446286d36e78a3e5491c71ad977d34e09f0383b95bfbe49adf2c1916a6b792a"
+      },
+      "csv": {
+        "fileName": "leaders_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 382,
+        "rowCount": 4,
+        "artifactHash": "fcddd58a8da93126927013e3d9aeda8d4ee17c7face192fc061b34d1c3991d1f"
+      },
+      "txt": {
+        "fileName": "leaders_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1422,
+        "rowCount": 4,
+        "artifactHash": "cf1f4d5dafd8fc644385a964427828620ae6a51681d66ed4059e602778ed9b09"
+      },
+      "html": {
+        "fileName": "leaders_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5434,
+        "rowCount": 4,
+        "artifactHash": "8747671c033f86a4fd69bee0a73c9c68c1e3a9be47be782a2e7877188005cf19"
+      }
+    },
+    "awards": {
+      "xlsx": {
+        "fileName": "awards_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4137,
+        "rowCount": 4,
+        "artifactHash": "e61558c73574ff86bba38229b84d7ba37f7308bd93b98353f308df56b89ce8af"
+      },
+      "docx": {
+        "fileName": "awards_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3361,
+        "rowCount": 4,
+        "artifactHash": "890bae6df80fd7eb7fedf0f195fb1c248a6333f6f84ff142ba941b81bcf77fbb"
+      },
+      "csv": {
+        "fileName": "awards_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 378,
+        "rowCount": 4,
+        "artifactHash": "a5f53ef1cd1e6fb03d7fec180150b10bbf235e6a9f631c82ee3f557f4151da13"
+      },
+      "txt": {
+        "fileName": "awards_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1416,
+        "rowCount": 4,
+        "artifactHash": "7b5da0e36fd6f01348c976cbb3aa942fa8281b0affb07338de246e83820684d3"
+      },
+      "html": {
+        "fileName": "awards_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5426,
+        "rowCount": 4,
+        "artifactHash": "b49724a56256f07ee0615e7369e39437da780fe71b3a55c05d4e522b75c6f1d6"
+      }
+    },
+    "program": {
+      "xlsx": {
+        "fileName": "program_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4136,
+        "rowCount": 4,
+        "artifactHash": "58a5acaf9f2bffebab1aed6982d2872992163156707c1a4303a779027d86fb6a"
+      },
+      "docx": {
+        "fileName": "program_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3362,
+        "rowCount": 4,
+        "artifactHash": "05d2aa4e95951e97ad51153f14f1f22452a448a8a3a5a69ba8e7460e5661dc3a"
+      },
+      "csv": {
+        "fileName": "program_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 382,
+        "rowCount": 4,
+        "artifactHash": "bdc66169493c6a309db1a9b9ff1422730a63f8ed6570e8fdffe4e71940e20cce"
+      },
+      "txt": {
+        "fileName": "program_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1422,
+        "rowCount": 4,
+        "artifactHash": "182b6f175035dab0221e084f3c4456126f20004394080235e57e1021a10476fb"
+      },
+      "html": {
+        "fileName": "program_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5434,
+        "rowCount": 4,
+        "artifactHash": "51ac2fb0236eb8a0b78e1051b893f6d30adce3da446150098232405b7c938a90"
+      }
+    },
+    "course_completion": {
+      "xlsx": {
+        "fileName": "course-completion_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4151,
+        "rowCount": 4,
+        "artifactHash": "5d75358aa338b3fcf00884e326544b3444f09b392192f8f13f9797e06ad1de48"
+      },
+      "docx": {
+        "fileName": "course-completion_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3371,
+        "rowCount": 4,
+        "artifactHash": "3d38bbb195a0f276f1dfe93adbc520f290734e9867586d1ff6e0db0cddf59dec"
+      },
+      "csv": {
+        "fileName": "course-completion_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 422,
+        "rowCount": 4,
+        "artifactHash": "b62cb75c86249dd13a48852a3300fe8222b4c432463c145b1ed9f1fdd3cacf74"
+      },
+      "txt": {
+        "fileName": "course-completion_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1482,
+        "rowCount": 4,
+        "artifactHash": "9dfd7d81a3239cd3cafffd3d8bef5e701f014df1346bf4590c3a34e134676d36"
+      },
+      "html": {
+        "fileName": "course-completion_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5514,
+        "rowCount": 4,
+        "artifactHash": "0c8429ef552d57180e1401005f2f312360135784cdfb08b4511a666d6cce3da1"
+      }
+    },
+    "competition": {
+      "xlsx": {
+        "fileName": "competition_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.xlsx",
+        "bytes": 4140,
+        "rowCount": 4,
+        "artifactHash": "8eff910615e46e374f6c4c472f9a11bbe11fd801325cf7a3fd38586547212655"
+      },
+      "docx": {
+        "fileName": "competition_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.docx",
+        "bytes": 3365,
+        "rowCount": 4,
+        "artifactHash": "4390eb186674304e681b4b6a014b1d244b1bd94fc8fcf3bde475491cc5d6163f"
+      },
+      "csv": {
+        "fileName": "competition_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.csv",
+        "bytes": 398,
+        "rowCount": 4,
+        "artifactHash": "f5fa65ceb4d02a73e06035580fc56f17be3e5780d6080c8fb6629af34f39d59e"
+      },
+      "txt": {
+        "fileName": "competition_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.txt",
+        "bytes": 1446,
+        "rowCount": 4,
+        "artifactHash": "752dd4fcac28d843ef38a182e0e694be484497a29fb2331b547ec03bea4180c9"
+      },
+      "html": {
+        "fileName": "competition_حلقة-الفجر_2026-11-01_2026-11-30_v2-0_r2.html",
+        "bytes": 5466,
+        "rowCount": 4,
+        "artifactHash": "7444be125e8302ba6cf4d4d00eed4bfc1c15886afa9e479ef8a523d353b3437f"
+      }
+    }
+  }
+}
