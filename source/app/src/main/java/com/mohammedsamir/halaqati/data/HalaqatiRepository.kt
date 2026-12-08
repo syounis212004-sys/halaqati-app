@@ -2843,7 +2843,7 @@ class HalaqatiRepository(
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
                 .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
         }
-        val rolled = local == null && rollTathbitMonthsOncePerDay(today)
+        val rolled = local == null && today == LocalDate.now(ZoneId.of("Asia/Gaza")) && rollTathbitMonthsOncePerDay(today)
         val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh)).filter { it.halaqaId !in ineligible }
         val planRows = PerfLog.time("plans: base rows") {
             local?.plans ?: if (refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled) refreshPlans(requireRemote = true) else plans()
