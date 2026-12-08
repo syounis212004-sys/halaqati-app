@@ -17,8 +17,9 @@ import java.util.zip.ZipOutputStream
  * - `xl/workbook.xml`
  * - `xl/_rels/workbook.xml.rels`
  * - `xl/styles.xml`
- * - `xl/worksheets/sheet1.xml` (RTL sheetView, frozen top header row, autoFilter, typed cells, summary rows)
- * - `xl/worksheets/sheet2.xml` (Provenance, coverage, redacted fields, watermark, and additional section metadata)
+ * - `xl/worksheets/sheet1.xml` (Primary table: RTL sheetView, frozen top header row, autoFilter, typed cells, summary rows)
+ * - `xl/worksheets/sheet2.xml` (Provenance, KPIs with delta/severity, coverage, redacted fields, watermark, section summary)
+ * - `xl/worksheets/sheet3.xml+` (Full data sheets for each [ExportSectionV2.TableSection] in `additionalSections`)
  */
 object XlsxStreamingWriterV2 {
 
@@ -88,21 +89,70 @@ object XlsxStreamingWriterV2 {
         cancellationToken: ExportCancellationToken = NonCancellableExportToken,
     ): StreamStats {
         cancellationToken.throwIfCancelled()
-        lateinit var stats: StreamStats
+        val extraTableSections = table.additionalSections.filterIsInstance<ExportSectionV2.TableSection>()
+        val extraSheetNames = buildUniqueSheetNames(extraTableSections)
+        lateinit var primaryStats: StreamStats
+        var extraLosslessFallbacks = 0
+
         ZipOutputStream(outputStream).use { zip ->
-            writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml())
+            writeStaticEntry(zip, "[Content_Types].xml", contentTypesXml(extraTableSections.size))
             writeStaticEntry(zip, "_rels/.rels", rootRelsXml())
-            writeStaticEntry(zip, "xl/workbook.xml", workbookXml())
-            writeStaticEntry(zip, "xl/_rels/workbook.xml.rels", workbookRelsXml())
+            writeStaticEntry(zip, "xl/workbook.xml", workbookXml(extraSheetNames))
+            writeStaticEntry(zip, "xl/_rels/workbook.xml.rels", workbookRelsXml(extraTableSections.size))
             writeStaticEntry(zip, "xl/styles.xml", stylesXml())
 
             cancellationToken.throwIfCancelled()
-            stats = writeSheet1Entry(zip, table, cancellationToken)
+            primaryStats = writeTableWorksheetEntry(
+                zip = zip,
+                entryPath = "xl/worksheets/sheet1.xml",
+                columns = table.columns,
+                rows = table.rows,
+                summaryRows = table.summaryRows,
+                direction = table.provenance.direction,
+                cancellationToken = cancellationToken,
+            )
+
+            extraTableSections.forEachIndexed { idx, section ->
+                cancellationToken.throwIfCancelled()
+                val sheetIndex = idx + 3
+                val sectionStats = writeTableWorksheetEntry(
+                    zip = zip,
+                    entryPath = "xl/worksheets/sheet$sheetIndex.xml",
+                    columns = section.columns,
+                    rows = section.rows,
+                    summaryRows = section.summaryRows,
+                    direction = table.provenance.direction,
+                    cancellationToken = cancellationToken,
+                )
+                extraLosslessFallbacks += sectionStats.losslessTextFallbackCount
+            }
 
             cancellationToken.throwIfCancelled()
-            writeSheet2MetadataEntry(zip, table, stats, cancellationToken)
+            writeSheet2MetadataEntry(zip, table, primaryStats, cancellationToken)
         }
-        return stats
+        return primaryStats.copy(
+            losslessTextFallbackCount = primaryStats.losslessTextFallbackCount + extraLosslessFallbacks,
+        )
+    }
+
+    private fun buildUniqueSheetNames(sections: List<ExportSectionV2.TableSection>): List<String> {
+        val used = hashSetOf("Report", "Metadata")
+        val forbidden = charArrayOf(':', '\\', '/', '?', '*', '[', ']')
+        return sections.mapIndexed { idx, sec ->
+            val cleaned = buildString(sec.title.length) {
+                for (ch in sec.title) {
+                    if (ch !in forbidden && ch.code >= 0x20) append(ch) else append(' ')
+                }
+            }.trim().ifEmpty { "Section_${idx + 1}" }
+            var candidate = cleaned.take(31).trim().ifEmpty { "Section_${idx + 1}" }
+            var suffix = 2
+            while (!used.add(candidate)) {
+                val tag = " ($suffix)"
+                candidate = cleaned.take((31 - tag.length).coerceAtLeast(1)).trim() + tag
+                suffix++
+            }
+            candidate
+        }
     }
 
     private fun newDeterministicEntry(name: String): ZipEntry =
@@ -116,20 +166,24 @@ object XlsxStreamingWriterV2 {
         zip.closeEntry()
     }
 
-    private fun writeSheet1Entry(
+    private fun writeTableWorksheetEntry(
         zip: ZipOutputStream,
-        table: ExportTableV2,
+        entryPath: String,
+        columns: List<ExportColumnV2>,
+        rows: List<ExportRowV2>,
+        summaryRows: List<ExportRowV2>,
+        direction: String,
         cancellationToken: ExportCancellationToken,
     ): StreamStats {
         var exportedRows = 0
         var exportedSummaryRows = 0
         var losslessFallbacks = 0
-        val exportedRowIds = ArrayList<String>(table.rows.size)
-        zip.putNextEntry(newDeterministicEntry("xl/worksheets/sheet1.xml"))
+        val exportedRowIds = ArrayList<String>(rows.size)
+        zip.putNextEntry(newDeterministicEntry(entryPath))
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
-        val rtlFlag = if (table.provenance.direction.equals("ltr", ignoreCase = true)) "0" else "1"
-        val lastColRef = columnIndexToExcelRef(table.columns.size - 1)
-        val lastDataRowNum = table.rows.size + 1
+        val rtlFlag = if (direction.equals("ltr", ignoreCase = true)) "0" else "1"
+        val lastColRef = columnIndexToExcelRef(columns.size - 1)
+        val lastDataRowNum = rows.size + 1
 
         writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
         writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
@@ -141,7 +195,7 @@ object XlsxStreamingWriterV2 {
         writer.write("<sheetFormatPr defaultRowHeight=\"20\"/>")
 
         writer.write("<cols>")
-        table.columns.forEachIndexed { idx, col ->
+        columns.forEachIndexed { idx, col ->
             val colNum = idx + 1
             val width = (col.headerText().length + 6).coerceIn(14, 42)
             writer.write("<col min=\"$colNum\" max=\"$colNum\" width=\"$width\" customWidth=\"1\"/>")
@@ -152,7 +206,7 @@ object XlsxStreamingWriterV2 {
 
         // Row 1: Header row
         writer.write("<row r=\"1\" ht=\"24\" customHeight=\"1\">")
-        table.columns.forEachIndexed { colIdx, col ->
+        columns.forEachIndexed { colIdx, col ->
             val ref = "${columnIndexToExcelRef(colIdx)}1"
             val escaped = ExportWriterSupportV2.escapeXml(col.headerText())
             writer.write("<c r=\"$ref\" s=\"$STYLE_HEADER\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
@@ -160,11 +214,11 @@ object XlsxStreamingWriterV2 {
         writer.write("</row>")
 
         // Data rows: 2..(N+1) — zero silent truncation
-        table.rows.forEachIndexed { rowIdx, row ->
+        rows.forEachIndexed { rowIdx, row ->
             cancellationToken.throwIfCancelled()
             val excelRow = rowIdx + 2
             val textStyle = if (rowIdx % 2 == 1) STYLE_BODY_ALT else STYLE_BODY
-            val resolvedCells = table.resolveCells(row)
+            val resolvedCells = row.resolveCells(columns)
             writer.write("<row r=\"$excelRow\">")
             resolvedCells.forEachIndexed { colIdx, cell ->
                 val ref = "${columnIndexToExcelRef(colIdx)}$excelRow"
@@ -176,10 +230,10 @@ object XlsxStreamingWriterV2 {
         }
 
         // Optional summary rows immediately following data rows
-        table.summaryRows.forEachIndexed { sumIdx, row ->
+        summaryRows.forEachIndexed { sumIdx, row ->
             cancellationToken.throwIfCancelled()
-            val excelRow = table.rows.size + 2 + sumIdx
-            val resolvedCells = table.resolveCells(row)
+            val excelRow = rows.size + 2 + sumIdx
+            val resolvedCells = row.resolveCells(columns)
             writer.write("<row r=\"$excelRow\">")
             resolvedCells.forEachIndexed { colIdx, cell ->
                 val ref = "${columnIndexToExcelRef(colIdx)}$excelRow"
@@ -301,6 +355,10 @@ object XlsxStreamingWriterV2 {
             "losslessTextFallbackCount" to stats.losslessTextFallbackCount.toString(),
             "asOf" to p.asOf,
         )
+        for (kpi in table.kpis) {
+            rows.add("kpi.${kpi.id} (${kpi.label})" to ExportWriterSupportV2.formatKpiValueWithDelta(kpi))
+        }
+        var extraSheetNum = 3
         for (section in table.additionalSections) {
             when (section) {
                 is ExportSectionV2.IdentitySection -> {
@@ -312,7 +370,7 @@ object XlsxStreamingWriterV2 {
                     rows.add("notice.${section.code} (${section.severity})" to section.message)
                 }
                 is ExportSectionV2.TableSection -> {
-                    rows.add("section.table.${section.id}" to "${section.title} (${section.rows.size} rows)")
+                    rows.add("section.table.${section.id}" to "${section.title} (${section.rows.size} rows -> sheet${extraSheetNum++})")
                 }
             }
         }
@@ -367,7 +425,14 @@ object XlsxStreamingWriterV2 {
         return sb.reverse().toString()
     }
 
-    private fun contentTypesXml(): String = """
+    private fun contentTypesXml(extraSheetCount: Int): String {
+        val extraOverrides = buildString {
+            for (i in 0 until extraSheetCount) {
+                val sheetNum = i + 3
+                append("\n          <Override PartName=\"/xl/worksheets/sheet$sheetNum.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
+            }
+        }
+        return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
           <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -375,9 +440,10 @@ object XlsxStreamingWriterV2 {
           <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
           <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
           <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-          <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+          <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>$extraOverrides
         </Types>
     """.trimIndent()
+    }
 
     private fun rootRelsXml(): String = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -386,24 +452,43 @@ object XlsxStreamingWriterV2 {
         </Relationships>
     """.trimIndent()
 
-    private fun workbookXml(): String = """
+    private fun workbookXml(extraSheetNames: List<String>): String {
+        val extraSheets = buildString {
+            extraSheetNames.forEachIndexed { idx, name ->
+                val sheetId = idx + 3
+                val rId = "rId${idx + 4}"
+                val escapedName = ExportWriterSupportV2.escapeXml(name)
+                append("\n            <sheet name=\"$escapedName\" sheetId=\"$sheetId\" r:id=\"$rId\"/>")
+            }
+        }
+        return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
           <sheets>
             <sheet name="Report" sheetId="1" r:id="rId1"/>
-            <sheet name="Metadata" sheetId="2" r:id="rId2"/>
+            <sheet name="Metadata" sheetId="2" r:id="rId2"/>$extraSheets
           </sheets>
         </workbook>
     """.trimIndent()
+    }
 
-    private fun workbookRelsXml(): String = """
+    private fun workbookRelsXml(extraSheetCount: Int): String {
+        val extraRels = buildString {
+            for (i in 0 until extraSheetCount) {
+                val sheetNum = i + 3
+                val rId = "rId${i + 4}"
+                append("\n          <Relationship Id=\"$rId\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$sheetNum.xml\"/>")
+            }
+        }
+        return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
           <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
           <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-          <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>$extraRels
         </Relationships>
     """.trimIndent()
+    }
 
     private fun stylesXml(): String = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
