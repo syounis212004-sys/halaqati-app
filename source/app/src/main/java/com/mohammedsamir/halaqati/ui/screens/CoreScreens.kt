@@ -2398,7 +2398,7 @@ private fun SessionRosterScreen(
             catch (_: Exception) { /* Form exposes unavailable status and retry. */ }
         }
     }
-    fun loadDutyDisplay(forceRefresh: Boolean = false): com.mohammedsamir.halaqati.data.PlanDisplayBatch =
+    fun loadSessionPlans(forceRefresh: Boolean = false): com.mohammedsamir.halaqati.data.PlanDisplayBatch =
         AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh, allowPriorDayPreview = true)
 
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
@@ -2409,7 +2409,7 @@ private fun SessionRosterScreen(
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val batch = if (includePlans && !isProgramSession && editable) {
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { loadDutyDisplay() }.getOrNull()
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { loadSessionPlans() }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
                 SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
@@ -2575,7 +2575,7 @@ private fun SessionRosterScreen(
             if (!isProgramSession) {
                 if (editable) {
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                        withContext(Dispatchers.IO) { loadDutyDisplay() }
+                        withContext(Dispatchers.IO) { loadSessionPlans() }
                     }.onSuccess {
                         planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
                         incompletePlanStudents = it.unavailableStudentIds
@@ -2594,7 +2594,7 @@ private fun SessionRosterScreen(
         if (!isProgramSession && editable && AppGraph.repo.online()) {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = true, allowPriorDayPreview = true)
+                    loadSessionPlans(forceRefresh = session.date == today.toString())
                 }
             }.onSuccess { batch ->
                 planSnapshotsByStudent = batch.snapshots.filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
@@ -3005,7 +3005,7 @@ private fun SessionRosterScreen(
                                     }
                                 }
 
-                                if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("تعذر حساب المقرر من البيانات المحلية؛ يمكنك تسجيل التسميع يدويًا.", "info")
+                                if (!isProgramSession && session.status == "open" && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("تعذر حساب المقرر من البيانات المحلية؛ يمكنك تسجيل التسميع يدويًا.", "info")
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
