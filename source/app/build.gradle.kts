@@ -149,3 +149,21 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(prepareQcf4Layout)
     dependsOn(prepareCairoFont)
 }
+
+
+// Report V2 P0: every Android unit-test invocation must generate the pinned
+// golden vectors, including general CI jobs (not just the P0 sandbox workflow).
+// APK, lint and Room tasks do not depend on this test-only task.
+val reportP0Root = rootProject.projectDir.parentFile
+val reportP0Vectors = reportP0Root.resolve("docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json")
+val prepareReportP0Vectors by tasks.registering(org.gradle.api.tasks.Exec::class) {
+    workingDir(reportP0Root)
+    commandLine("node", "report-engine-v2-sandbox/node/verify-p0.mjs", reportP0Vectors.absolutePath)
+    inputs.dir(reportP0Root.resolve("report-engine-v2-sandbox/node"))
+    inputs.dir(reportP0Root.resolve("report-engine-v2-sandbox/fixtures"))
+    outputs.file(reportP0Vectors)
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    dependsOn(prepareReportP0Vectors)
+    inputs.file(reportP0Vectors)
+}
