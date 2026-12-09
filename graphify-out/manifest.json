@@ -6298,5 +6298,215 @@
     "seen": 1796753375.3462029,
     "ast_hash": "06da806facfaa540cd79aaa87271bba7",
     "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/components.js": {
+    "mtime": 1796797671.09666,
+    "seen": 1796816773.167633,
+    "ast_hash": "ec742060ee23b0d13a4cec4824c11afc",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-analytics.js": {
+    "mtime": 1796754725.8420513,
+    "seen": 1796754876.5070732,
+    "ast_hash": "47c3fc0084021a52859af1d5f6563803",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-education.js": {
+    "mtime": 1796797909.5116162,
+    "seen": 1796816773.167641,
+    "ast_hash": "ee5de5847c8cab12e25d6d92bc56923b",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-programs.js": {
+    "mtime": 1796797830.0086908,
+    "seen": 1796816773.1676428,
+    "ast_hash": "9c67c4bfa1c4fef7dd51f267d16bc286",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-recitation.js": {
+    "mtime": 1796754424.9649763,
+    "seen": 1796754876.5070775,
+    "ast_hash": "4d32fc721abc8bf9477e2afd20fd5259",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/pdf-audit.json": {
+    "mtime": 1796798565.4785748,
+    "seen": 1796816773.1676464,
+    "ast_hash": "225b6d2d24996d95b65a90dd2b6b7901",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/viewport-audit.json": {
+    "mtime": 1796798462.582973,
+    "seen": 1796816773.167665,
+    "ast_hash": "317743cd962296d5cfd864b22830555e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/ANDROID-INTEGRATION.md": {
+    "mtime": 1796754016.6008506,
+    "seen": 1796754876.5081954,
+    "ast_hash": "e98e647c309af868a6d2c78b0ef59e87",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/CONTRACT-MAPPING.md": {
+    "mtime": 1796797549.8511214,
+    "seen": 1796816773.1691344,
+    "ast_hash": "57bb59e8ee7ada1ae5c0bcf26a197fa0",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/README.md": {
+    "mtime": 1796754841.963867,
+    "seen": 1796754876.5081975,
+    "ast_hash": "db52f771aaa5743235fa4a86b93a438c",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STATUS.md": {
+    "mtime": 1796816736.4941156,
+    "seen": 1796816773.1691375,
+    "ast_hash": "95d40bb8c571737c54649b61821039e1",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STYLE-GUIDE.md": {
+    "mtime": 1796754832.8112402,
+    "seen": 1796754876.5081997,
+    "ast_hash": "08ccd7b093755229d6604a2db8dee1f8",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/center.html": {
+    "mtime": 1796797797.4950747,
+    "seen": 1796816773.1691422,
+    "ast_hash": "a998d064407b8d6f88f3232050f27bcd",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/index.html": {
+    "mtime": 1796816677.962446,
+    "seen": 1796816773.169146,
+    "ast_hash": "0d85988919a28fb3d3b5fcee400de260",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/matrix-stress.html": {
+    "mtime": 1796754521.6769967,
+    "seen": 1796754876.5082023,
+    "ast_hash": "0d8a684f07afd3d21eb84212f045cb6d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/editor.js": {
+    "mtime": 1796798279.98549,
+    "seen": 1796816773.1676364,
+    "ast_hash": "afba5a6228d0f857678ece11cea9da9e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/template-manager.js": {
+    "mtime": 1796798586.62507,
+    "seen": 1796816773.1676476,
+    "ast_hash": "a39d7240f3bd10b188f84af2427128eb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/audit.py": {
+    "mtime": 1796798315.5587966,
+    "seen": 1796816773.1676488,
+    "ast_hash": "56aed56b726acdaad374d3bfc70f3ad5",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/center-check.cjs": {
+    "mtime": 1796798353.7863955,
+    "seen": 1796816773.1676507,
+    "ast_hash": "17b4b3e649789d3ce65ad50c9574f960",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/editor-check.cjs": {
+    "mtime": 1796798395.5864947,
+    "seen": 1796816773.1676524,
+    "ast_hash": "f8fa5e41ca6da7faeadc28b0d5ae1468",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/matrix.cjs": {
+    "mtime": 1796797544.4173555,
+    "seen": 1796816773.1676538,
+    "ast_hash": "cda1947962c6cc94b293846a78fd6713",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/optimize.py": {
+    "mtime": 1796798139.6426632,
+    "seen": 1796816773.1676555,
+    "ast_hash": "a2f6e532e1f275a64bb872e3f35d12a3",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/render-extras.cjs": {
+    "mtime": 1796798110.1023636,
+    "seen": 1796816773.167657,
+    "ast_hash": "8d85619d602a4d1b08f9f9618bd27c75",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/render.cjs": {
+    "mtime": 1796797650.6164875,
+    "seen": 1796816773.1676583,
+    "ast_hash": "e52409852cc5f44383dd180b321942f6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/viewport.cjs": {
+    "mtime": 1796797544.414778,
+    "seen": 1796816773.1676602,
+    "ast_hash": "a871ef78c21337e1fa8334c4049ac449",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/verify-family-ids.py": {
+    "mtime": 1796798588.9627647,
+    "seen": 1796816773.1676614,
+    "ast_hash": "9041a0e3d205a9125fbd9f74d16964a3",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/verify-matrix.py": {
+    "mtime": 1796797508.5260687,
+    "seen": 1796816773.1676629,
+    "ast_hash": "d6d741443fc93f1a4735bdb1fe96b379",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/center-audit.txt": {
+    "mtime": 1796798463.794994,
+    "seen": 1796816773.1691403,
+    "ast_hash": "571294bf31f9432f15fa54bcfba328ad",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/editor-audit.txt": {
+    "mtime": 1796798427.9223702,
+    "seen": 1796816773.169144,
+    "ast_hash": "3bf47b6db2ff589c430c8887d77c64c6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/family-ids-audit.txt": {
+    "mtime": 1796798617.709602,
+    "seen": 1796816773.169145,
+    "ast_hash": "d64f14a591176b59c44f0efa70f18d13",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/matrix-audit.txt": {
+    "mtime": 1796798449.2387412,
+    "seen": 1796816773.1691473,
+    "ast_hash": "269165e3b11ae79102a4beba8ef58fdb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/optimization-audit.txt": {
+    "mtime": 1796798554.5405138,
+    "seen": 1796816773.1691496,
+    "ast_hash": "44a57cf6c9091c625ba7792334ff86b6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/pdf-audit-summary.txt": {
+    "mtime": 1796798565.4785748,
+    "seen": 1796816773.1691504,
+    "ast_hash": "b9445876b5ffd71562ae3c49789eaaeb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/README.md": {
+    "mtime": 1796798353.7875621,
+    "seen": 1796816773.1691515,
+    "ast_hash": "861f2e5be6f49fdaee2ac3617a597097",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/viewport-summary.txt": {
+    "mtime": 1796798462.5909731,
+    "seen": 1796816773.1691527,
+    "ast_hash": "2ec04bee5bac708c87230d238eb532ba",
+    "semantic_hash": ""
   }
 }

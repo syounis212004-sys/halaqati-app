@@ -1,0 +1,686 @@
+[
+  {
+    "id": "summary_compact",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 320,
+    "scroll": 320,
+    "heading": 1
+  },
+  {
+    "id": "summary_compact",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 360,
+    "scroll": 360,
+    "heading": 1
+  },
+  {
+    "id": "summary_compact",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 393,
+    "scroll": 393,
+    "heading": 1
+  },
+  {
+    "id": "summary_compact",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 430,
+    "scroll": 430,
+    "heading": 1
+  },
+  {
+    "id": "summary_compact",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 768,
+    "scroll": 768,
+    "heading": 1
+  },
+  {
+    "id": "summary_compact",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "summary_analytic",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "recitation_matrix",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "recitation_log",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "weekly",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "monthly",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "plans",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "individual",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "guardian",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "student_trend",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "attendance",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "behavior_individual",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "behavior_group",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "points",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "leaders",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "awards",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "program",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "course_completion",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  },
+  {
+    "id": "competition",
+    "width": 1024,
+    "scroll": 1024,
+    "heading": 1
+  }
+]
