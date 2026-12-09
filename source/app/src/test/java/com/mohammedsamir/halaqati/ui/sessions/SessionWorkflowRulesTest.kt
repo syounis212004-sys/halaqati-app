@@ -20,13 +20,6 @@ class SessionWorkflowRulesTest {
         assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "sard", day, day, true))
         assertFalse(SessionWorkflowRules.eligibleStudentLatest("sard", "tathbit", day.plusDays(1), day, true))
     }
-    @Test fun historicalFallbackFillsOnlyActivitiesWithoutAnObservation() {
-        val allowed = setOf("hifz", "review", "tathbit")
-        assertEquals(allowed, SessionWorkflowRules.historicalFallbackKeys(allowed, emptySet(), emptySet()))
-        assertEquals(setOf("tathbit"), SessionWorkflowRules.historicalFallbackKeys(allowed, setOf("hifz"), setOf("review")))
-        assertEquals(emptySet<String>(), SessionWorkflowRules.historicalFallbackKeys(allowed, allowed, emptySet()))
-        assertEquals(allowed, SessionWorkflowRules.historicalFallbackKeys(allowed, setOf("sard"), emptySet()))
-    }
     @Test fun mapsAssignmentKindsToSessionTypes() {
         assertEquals("sard", SessionWorkflowRules.sessionTypeForAssignment("sard"))
         assertEquals("tasmee", SessionWorkflowRules.sessionTypeForAssignment("tathbit"))
@@ -158,11 +151,11 @@ class SessionWorkflowRulesTest {
         org.junit.Assert.assertFalse(SessionWorkflowRules.eligibleLatest("sard", "new_hifz", day, day))
         org.junit.Assert.assertFalse(SessionWorkflowRules.eligibleLatest("sard", "sard", day, null))
     }
-    @Test fun historicalDutyNeverRecomputedAfterReopen() {
+    @Test fun closedSessionsKeepTheOrdinaryRecordingRules() {
         val today = java.time.LocalDate.parse("2026-12-07")
-        assertTrue(SessionWorkflowRules.historicalDutyOnly("closed", "2026-12-07", today))
-        assertTrue(SessionWorkflowRules.historicalDutyOnly("open", "2026-12-06", today))
-        assertTrue(SessionWorkflowRules.historicalDutyOnly("open", "invalid", today))
-        assertFalse(SessionWorkflowRules.historicalDutyOnly("open", "2026-12-07", today))
+        assertTrue(SessionWorkflowRules.canRecord("closed", false, "2026-12-07", today))
+        assertTrue(SessionWorkflowRules.canRecord("closed", false, "2026-12-06", today))
+        assertFalse(SessionWorkflowRules.canRecord("closed", true, "2026-12-06", today))
+        assertFalse(SessionWorkflowRules.canRecord("closed", false, "2026-12-08", today))
     }
 }
