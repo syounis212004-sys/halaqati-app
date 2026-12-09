@@ -15,6 +15,7 @@ def normalized(s):
 def verify(n,tables):
  expected={(row[0],re.search(r'J\d\d',headers[j]).group()):normalized(row[j]) for t in tables for headers in [t['headers']] for row in t['rows'] for j in range(3,len(headers))}
  path=ROOT/'pdf'/f'matrix-{n}x31.pdf';doc=fitz.open(path);actual=collections.defaultdict(list); issues=[]
+ expected_groups={tuple(sorted(re.search(r'J\d\d',h).group() for h in t['headers'] if re.search(r'J\d\d',h))) for t in tables}; seen_groups=set()
  for page_no,page in enumerate(doc,1):
   words=page.get_text('words'); ids=[w for w in words if re.fullmatch(r'S\d{3}',w[4])]; heads=[w for w in words if re.fullmatch(r'J\d{2}',w[4])]
   # Separate consecutive tables on a page by header y; column header center is
@@ -22,6 +23,8 @@ def verify(n,tables):
   headys=sorted(set(round((h[1]+h[3])/2,1) for h in heads))
   for hi,hy in enumerate(headys):
    hs=[h for h in heads if abs((h[1]+h[3])/2-hy)<1]; next_y=headys[hi+1] if hi+1<len(headys) else page.rect.height-20
+   group=tuple(sorted(h[4] for h in hs));seen_groups.add(group)
+   if group not in expected_groups:issues.append(f'page {page_no}: unexpected session group {group}')
    session_centers=[]
    for h in hs:
     date=next((w for w in words if re.fullmatch(r'2026-10-\d{2}',w[4]) and abs(w[1]-h[1])<3 and 0<w[0]-h[2]<20),None)
@@ -39,12 +42,13 @@ def verify(n,tables):
      gap=min([abs(cx-other) for _,other in session_centers if other!=cx] or [200]); left=cx-gap/2; right=min(cx+gap/2,xright)
      cell=[w[4] for w in words if ymin<(w[1]+w[3])/2<ymax and left<(w[0]+w[2])/2<right]
      actual[(r[4],sid)].append(normalized(''.join(cell)))
+ if seen_groups!=expected_groups:issues.append(f'missing session groups: {expected_groups-seen_groups}')
  mismatches=[]
  for key,value in expected.items():
   found=actual.get(key,[])
   if len(found)!=1 or found[0]!=value:mismatches.append((key,value,found))
  extras=set(actual)-set(expected)
- print(f'{n}: expected={len(expected)}, found={len(actual)}, mismatch={len(mismatches)}, extras={len(extras)}, header_issues={len(issues)}')
+ print(f'{n}: expected={len(expected)}, found={len(actual)}, mismatch={len(mismatches)}, extras={len(extras)}, header_issues={len(issues)}, session_groups={len(seen_groups)}/{len(expected_groups)}')
  for item in mismatches[:8]:print('  mismatch',item)
  for item in issues[:4]:print(' ',item)
  return bool(mismatches or extras or issues)

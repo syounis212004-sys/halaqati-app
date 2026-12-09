@@ -1,3 +1,4 @@
+PASS: advanced font, margin and table settings restore after reload; font size reaches document.
 PASS: 72 logo combinations, 320px, synthetic tall logo; bounds and title do not overlap.
 PASS: session restores logo and placement after reload.
 PASS: sampled dark/light table header, alternate row, footer text contrast >=4.5.

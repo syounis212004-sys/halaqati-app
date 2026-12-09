@@ -6306,45 +6306,45 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/families-analytics.js": {
-    "mtime": 1796754725.8420513,
-    "seen": 1796754876.5070732,
-    "ast_hash": "47c3fc0084021a52859af1d5f6563803",
+    "mtime": 1796834626.5229154,
+    "seen": 1796834923.6836586,
+    "ast_hash": "0f070f641aae29f724cb3814b107c9d3",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/families-education.js": {
-    "mtime": 1796797909.5116162,
-    "seen": 1796816773.167641,
-    "ast_hash": "ee5de5847c8cab12e25d6d92bc56923b",
+    "mtime": 1796834658.6048887,
+    "seen": 1796834923.68366,
+    "ast_hash": "c402a13386e61e772589a23f1d3a2259",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/families-programs.js": {
-    "mtime": 1796797830.0086908,
-    "seen": 1796816773.1676428,
-    "ast_hash": "9c67c4bfa1c4fef7dd51f267d16bc286",
+    "mtime": 1796834590.6867714,
+    "seen": 1796834923.6836627,
+    "ast_hash": "d44e9d33dee563639da198e6408a4331",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/families-recitation.js": {
-    "mtime": 1796754424.9649763,
-    "seen": 1796754876.5070775,
-    "ast_hash": "4d32fc721abc8bf9477e2afd20fd5259",
+    "mtime": 1796834645.1849306,
+    "seen": 1796834923.6836638,
+    "ast_hash": "e3fd3586571aaed92b90f40e192351b9",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/pdf-audit.json": {
-    "mtime": 1796798565.4785748,
-    "seen": 1796816773.1676464,
-    "ast_hash": "225b6d2d24996d95b65a90dd2b6b7901",
+    "mtime": 1796834676.6704063,
+    "seen": 1796834923.6836655,
+    "ast_hash": "659f248d173835076bedce8346179e07",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/viewport-audit.json": {
-    "mtime": 1796798462.582973,
-    "seen": 1796816773.167665,
+    "mtime": 1796834909.4471607,
+    "seen": 1796834923.683689,
     "ast_hash": "317743cd962296d5cfd864b22830555e",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/ANDROID-INTEGRATION.md": {
-    "mtime": 1796754016.6008506,
-    "seen": 1796754876.5081954,
-    "ast_hash": "e98e647c309af868a6d2c78b0ef59e87",
+    "mtime": 1796834616.695919,
+    "seen": 1796834923.6847844,
+    "ast_hash": "3a3429907d0c86d1aab5264adc6da7bf",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/CONTRACT-MAPPING.md": {
@@ -6372,9 +6372,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/center.html": {
-    "mtime": 1796797797.4950747,
-    "seen": 1796816773.1691422,
-    "ast_hash": "a998d064407b8d6f88f3232050f27bcd",
+    "mtime": 1796834649.7864113,
+    "seen": 1796834923.6847925,
+    "ast_hash": "a6a0e091239190bebc5670da318df3ca",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/index.html": {
@@ -6390,9 +6390,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/editor.js": {
-    "mtime": 1796798279.98549,
-    "seen": 1796816773.1676364,
-    "ast_hash": "afba5a6228d0f857678ece11cea9da9e",
+    "mtime": 1796834597.9249923,
+    "seen": 1796834923.6836565,
+    "ast_hash": "1b9ccbd108dafc08764fda3362504876",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/template-manager.js": {
@@ -6402,9 +6402,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/audit.py": {
-    "mtime": 1796798315.5587966,
-    "seen": 1796816773.1676488,
-    "ast_hash": "56aed56b726acdaad374d3bfc70f3ad5",
+    "mtime": 1796834645.2486873,
+    "seen": 1796834923.6836696,
+    "ast_hash": "8a094b571d901dd76592d1f607944edb",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/center-check.cjs": {
@@ -6414,9 +6414,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/editor-check.cjs": {
-    "mtime": 1796798395.5864947,
-    "seen": 1796816773.1676524,
-    "ast_hash": "f8fa5e41ca6da7faeadc28b0d5ae1468",
+    "mtime": 1796834896.1432521,
+    "seen": 1796834923.6836743,
+    "ast_hash": "f30f30e8b3548b17cecfc754f2b4b4b9",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/matrix.cjs": {
@@ -6456,9 +6456,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/verify-matrix.py": {
-    "mtime": 1796797508.5260687,
-    "seen": 1796816773.1676629,
-    "ast_hash": "d6d741443fc93f1a4735bdb1fe96b379",
+    "mtime": 1796834761.7521777,
+    "seen": 1796834923.6836872,
+    "ast_hash": "68224c8c2707c5517fb7d71b0bf9b1c2",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/center-audit.txt": {
@@ -6468,9 +6468,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/editor-audit.txt": {
-    "mtime": 1796798427.9223702,
-    "seen": 1796816773.169144,
-    "ast_hash": "3bf47b6db2ff589c430c8887d77c64c6",
+    "mtime": 1796834917.3271065,
+    "seen": 1796834923.6847937,
+    "ast_hash": "d30d092c8bda44b7a21f483b0ca9c7dc",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/family-ids-audit.txt": {
@@ -6480,21 +6480,21 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/matrix-audit.txt": {
-    "mtime": 1796798449.2387412,
-    "seen": 1796816773.1691473,
-    "ast_hash": "269165e3b11ae79102a4beba8ef58fdb",
+    "mtime": 1796834902.003212,
+    "seen": 1796834923.6847975,
+    "ast_hash": "e729d010dfcafb17615dfce9ba875f99",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/optimization-audit.txt": {
-    "mtime": 1796798554.5405138,
-    "seen": 1796816773.1691496,
-    "ast_hash": "44a57cf6c9091c625ba7792334ff86b6",
+    "mtime": 1796834878.1993756,
+    "seen": 1796834923.6847997,
+    "ast_hash": "050408b7dc412144ba597c93d00a1c23",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/pdf-audit-summary.txt": {
-    "mtime": 1796798565.4785748,
-    "seen": 1796816773.1691504,
-    "ast_hash": "b9445876b5ffd71562ae3c49789eaaeb",
+    "mtime": 1796834888.5793042,
+    "seen": 1796834923.684801,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/README.md": {

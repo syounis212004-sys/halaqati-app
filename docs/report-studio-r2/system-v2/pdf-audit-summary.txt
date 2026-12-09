@@ -1,1 +1,1 @@
-files 70 errors 0 cairo 70 empty_text_pages 0 footer_mismatches 0 sparse_body_pages 0
+files 70 errors 0 cairo 70 empty_text_pages 0 cairo_embedded 70 files_with_out_of_page_words 0 footer_mismatches 0 sparse_body_pages 0

@@ -12,6 +12,13 @@ function contrast(a,b){let x=luminance(rgb(a)),y=luminance(rgb(b));return (Math.
  await page.goto(base);await page.waitForSelector('.r2-editor');await page.waitForFunction(()=>[...document.styleSheets].some(s=>{try{return [...s.cssRules].some(r=>r.cssText.includes('data:image/svg'))}catch(_){return false}}));await page.getByText('تخصيص احترافي').click();
  const set=async(k,v)=>page.locator(`[data-setting="${k}"]`).selectOption(v);
  const paint=async(k,v)=>page.locator(`[data-setting="${k}"]`).evaluate((e,value)=>{e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}))},v);
+ for(const [key,value] of Object.entries({fontSize:'13',fontWeight:'600',margins:'wide',tableStyle:'ruled'}))await set(key,value);
+ assert.equal(await page.locator('#document').evaluate(e=>getComputedStyle(e).getPropertyValue('--rpt-body-size').trim()),'13px');
+ await page.reload();
+ for(const [key,value] of Object.entries({fontSize:'13',fontWeight:'600',margins:'wide',tableStyle:'ruled'}))assert.equal(await page.locator(`[data-setting="${key}"]`).inputValue(),value);
+ await page.locator('.r2-editor details').nth(1).evaluate(e=>e.open=true);
+ log('PASS: advanced font, margin and table settings restore after reload; font size reaches document.');
+ for(const [key,value] of Object.entries({fontSize:'11',fontWeight:'400',margins:'balanced',tableStyle:'striped'}))await set(key,value);
  const geometry=async(label)=>{const r=await page.evaluate(()=>{const x=document.querySelector('.r2-logo-group')?.getBoundingClientRect(),y=document.querySelector('.rpt-mast__copy')?.getBoundingClientRect();return x&&y?{overlap:!(x.bottom<=y.top||y.bottom<=x.top||x.right<=y.left||y.right<=x.left),outside:x.left<-.5||x.right>innerWidth+.5}:null});if(r)assert(!r.overlap&&!r.outside,`${label}: ${JSON.stringify(r)}`)};
  const image=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=64;c.height=280;const x=c.getContext('2d');x.fillStyle='#345f47';x.fillRect(0,0,c.width,c.height);return c.toDataURL('image/png').split(',')[1]});
  await page.locator('#r2-logo-file').setInputFiles({name:'synthetic-logo.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});await page.waitForSelector('.r2-logo-group img');
