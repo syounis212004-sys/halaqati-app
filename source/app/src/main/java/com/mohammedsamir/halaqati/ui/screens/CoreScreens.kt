@@ -49,7 +49,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.PlanSnapshot
-import com.mohammedsamir.halaqati.data.SessionDutyObservation
 import com.mohammedsamir.halaqati.data.PlanMonthlyLastKnown
 import com.mohammedsamir.halaqati.data.SafetyScoring
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
@@ -2353,7 +2352,6 @@ private fun SessionRosterScreen(
     val today = LocalDate.now(GazaTime.zone)
     val displayStatus = SessionWorkflowRules.displayStatus(session.status, session.date, session.archived, today)
     val editable = SessionWorkflowRules.canRecord(session.status, session.archived, session.date, today)
-    val historicalDuty = SessionWorkflowRules.historicalDutyOnly(session.status, session.date, today)
     val activityDoneLabel = if (educational) "تم تقييمه" else if (isProgramSession) "نشاط مسجل" else "سُمّع"
     val activityMissingLabel = if (educational) "بانتظار التقييم" else if (isProgramSession) "لم يسجل نشاطًا" else "لم يُسمّع"
     val scope = rememberCoroutineScope()
@@ -2372,9 +2370,6 @@ private fun SessionRosterScreen(
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
     var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
-    var observedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
-    var dutyReadState by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf("loading") }
-    var localObservedDuties by remember(session.id, session.date, session.halaqaId, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<SessionDutyObservation>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }
     var queuedStudents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2404,8 +2399,7 @@ private fun SessionRosterScreen(
         }
     }
     fun loadDutyDisplay(forceRefresh: Boolean = false): com.mohammedsamir.halaqati.data.PlanDisplayBatch =
-        if (historicalDuty) AppGraph.repo.calculatedHistoricalDutyForDisplay(session, forceRefresh)
-        else AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh, allowPriorDayPreview = true)
+        AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh, allowPriorDayPreview = true)
 
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
         try {
@@ -2596,28 +2590,8 @@ private fun SessionRosterScreen(
         }
         launch { refreshRosterInBackground() }
     }
-    // Re-read after reconnect and after the plan evidence becomes available.
-    // Cancel the old read on session/account changes; no stale response may replace a new session.
-    LaunchedEffect(session.id, session.status, session.date, session.halaqaId, AppGraph.repo.currentUserId(), rosterSyncEpoch, planSnapshotsByStudent) {
-        if (!isProgramSession) {
-            dutyReadState = "loading"
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    AppGraph.repo.sessionDutyObservations(session,
-                        if (historicalDuty) emptyList() else planSnapshotsByStudent.values.flatten(), strictAvailability = true)
-                }
-            }.onSuccess {
-                observedDuties = it.groupBy { duty -> duty.studentId }
-                dutyReadState = "confirmed"
-            }.onFailure {
-                observedDuties = withContext(Dispatchers.IO) { AppGraph.repo.cachedConfirmedSessionDuties(session) }.groupBy { it.studentId }
-                dutyReadState = "unavailable"
-            }
-            localObservedDuties = withContext(Dispatchers.IO) { AppGraph.repo.localSessionDutyObservations(session) }.groupBy { it.studentId }
-        }
-    }
     LaunchedEffect(session.id, session.status, session.date, rosterSyncEpoch) {
-        if (!isProgramSession && editable && !historicalDuty && AppGraph.repo.online()) {
+        if (!isProgramSession && editable && AppGraph.repo.online()) {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = true, allowPriorDayPreview = true)
@@ -2703,7 +2677,7 @@ private fun SessionRosterScreen(
         // Tilawah is an independent quality assessment. It must never inherit a Hifz/Tathbit
         // assignment merely because the student also has an active smart plan.
         val tathbitStudent = students.firstOrNull { it.id == studentId }?.let { com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(it.track) } == true
-        if (historicalDuty || isProgramSession || activityType == "tilawah" || !SessionWorkflowRules.matchesStudentRecitation(session.type, activityType, tathbitStudent, isProgramSession)) return null
+        if (isProgramSession || activityType == "tilawah" || !SessionWorkflowRules.matchesStudentRecitation(session.type, activityType, tathbitStudent, isProgramSession)) return null
         val key = when (activityType) {
             "sard" -> "sard"
             "review_near", "review_far", "review" -> "review"
@@ -3031,43 +3005,10 @@ private fun SessionRosterScreen(
                                     }
                                 }
 
-                                if (!isProgramSession && !historicalDuty && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("تعذر حساب المقرر من البيانات المحلية؛ يمكنك تسجيل التسميع يدويًا.", "info")
-                                if (!isProgramSession && historicalDuty) {
-                                    val observations = observedDuties[student.id].orEmpty()
-                                    val localOnly = localObservedDuties[student.id].orEmpty().filter { local ->
-                                        observations.none { it.activity == local.activity }
-                                    }
-                                    val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
-                                    val allowed = SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, false)
-                                    val missing = SessionWorkflowRules.historicalFallbackKeys(allowed,
-                                        observations.map { it.activity }.toSet(), localOnly.map { it.activity }.toSet())
-                                    val calculated = planSnapshotsByStudent[student.id].orEmpty().flatMap { it.activities }
-                                        .filter { it.key in missing && it.scheduledToday && it.assignment != null }
-                                        .distinctBy { it.key }
-                                    observations.forEach { duty ->
-                                        val source = if (dutyReadState == "confirmed") "المقرر المحفوظ" else "المقرر المحفوظ محليًا من الخادم"
-                                        Text("$source · ${historicalDutyRangeText(duty)}", style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    localOnly.forEach { duty ->
-                                        Text("مقرر محلي غير مؤكد · ${historicalDutyRangeText(duty)}", style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    if (calculated.isNotEmpty()) {
-                                        Text("مقرر محسوب حسب الخطة المتاحة · قد يختلف عن المقرر الأصلي", style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        calculated.forEach { activity ->
-                                            activity.assignment?.let { duty ->
-                                                Text("${planAssignmentText(duty)} · ${plainNumber(duty.pages)} ص", style = MaterialTheme.typography.bodyMedium)
-                                            }
-                                        }
-                                    } else if (observations.isEmpty() && localOnly.isEmpty() && allowed.isNotEmpty()) {
-                                        Text(if (planEvidenceUnavailable || student.id in incompletePlanStudents)
-                                            "المقرر غير متاح من البيانات الحالية" else "لا يوجد مقرر محسوب لهذا النشاط",
-                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                if (!isProgramSession && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("تعذر حساب المقرر من البيانات المحلية؛ يمكنك تسجيل التسميع يدويًا.", "info")
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
-                                    if (!isProgramSession && editable && !historicalDuty && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
+                                    if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
                                         val preview = snapshots.filter { it.evidenceState == com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete }
                                         val confirmed = snapshots - preview.toSet()
                                         if (confirmed.isNotEmpty()) SessionSmartPlanCard(confirmed, session.date, session.type, tathbitStudent) { activity, snapshot ->
@@ -3112,8 +3053,10 @@ private fun SessionRosterScreen(
                                             }
                                             if (editable && !transitioning) IconButton(
                                                 onClick = {
-                                                    val snapshot = if (historicalDuty) null else rec.smartPlanId?.let { recordedPlan ->
-                                                        planSnapshotsByStudent[student.id]?.firstOrNull { it.plan.id == recordedPlan }
+                                                    val snapshot = rec.smartPlanId?.let { recordedPlan ->
+                                                        planSnapshotsByStudent[student.id]?.firstOrNull {
+                                                            it.plan.id == recordedPlan && it.evidenceState != com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete
+                                                        }
                                                     }
                                                     selected = SessionRecitationTarget(student, rec.activityType, snapshot, rec)
                                                 },
@@ -3305,14 +3248,6 @@ private fun SessionRosterScreen(
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) {
-                                if (target == "closed" && !isProgramSession) {
-                                    // Final best-effort capture for students who have not recited.
-                                    // Never reopen a session or invent a missing observation.
-                                    try {
-                                        AppGraph.repo.sessionDutyObservations(session, planSnapshotsByStudent.values.flatten())
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { /* closing keeps its existing server checks */ }
-                                }
                                 AppGraph.repo.transitionSession(session, target)
                             }
                             transitionTarget = null
@@ -3628,17 +3563,6 @@ internal fun recitationEvaluationAr(value: String): String = when (value) {
 private fun recitationRangeText(row: RecitationRow): String = RecitationParityRules.quranRangeLabel(
     row.startSurah, row.startAyah, row.endSurah, row.endAyah, row.startPage, row.endPage,
 )
-
-private fun historicalDutyRangeText(duty: SessionDutyObservation): String {
-    val label = when (duty.activity) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; else -> "تثبيت" }
-    val endpoints = runCatching { QuranCore.engine().endpointsForLineKeys(duty.lineKeys) }.getOrNull()
-    val startPage = duty.lineKeys.firstOrNull()?.substringBefore(':')?.toIntOrNull()
-    val endPage = duty.lineKeys.lastOrNull()?.substringBefore(':')?.toIntOrNull()
-    val range = endpoints?.let { (a, b) ->
-        RecitationParityRules.quranRangeLabel(a.surah, a.ayah, b.surah, b.ayah, startPage, endPage)
-    } ?: pageRangeLabel(startPage, endPage)
-    return "$label: $range · ${plainNumber(duty.pages)} ص"
-}
 
 private fun planAssignmentText(assignment: SmartPlanEngine.Assignment): String {
     val kind = when (assignment.kind) {
