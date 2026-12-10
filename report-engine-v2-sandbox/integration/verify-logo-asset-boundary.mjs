@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import {SyntheticLogoAssetBoundary} from "./logo-asset-boundary.mjs";
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=","base64");
+const a={accountId:"a",scopeDigest:"scope",role:"teacher",reportType:"monthly",permissionEpoch:"1"},b={...a,accountId:"b"};
+let now=1000,authOverrides={},authCalls=0,decode=async()=>({mime:"image/png",width:1,height:1}),authorize=async(s)=>({...s,allowed:true,frozen:false,revoked:false,deviceProtected:true,offlineAllowed:true,privileged:false,expiresAtMs:2000,...authOverrides});
+const boundary=new SyntheticLogoAssetBoundary({authorize:async(...args)=>{authCalls++;return authorize(...args)},decode:(...args)=>decode(...args)},()=>now);
+boundary.switchSession(a);
+const registered=await boundary.register(png,"image/png");assert.match(registered.id,/^sha256:[a-f0-9]{64}$/);
+const again=await boundary.register(png,"image/png");assert.equal(again.id,registered.id);
+const bytes=await boundary.resolve(registered.id);assert.deepEqual(bytes.bytes,png);bytes.bytes.fill(0);assert.deepEqual((await boundary.resolve(registered.id)).bytes,png);
+assert.deepEqual((await boundary.resolve(registered.id,{offline:true})).bytes,png);
+for(const s of [b,{...a,scopeDigest:"other"},{...a,role:"supervisor"},{...a,reportType:"weekly"}]){
+ boundary.switchSession(s);await assert.rejects(boundary.resolve(registered.id),/ASSET_NOT_FOUND/);
+}
+boundary.switchSession(a);authOverrides={frozen:true};await assert.rejects(boundary.resolve(registered.id),/ASSET_DENIED/);authOverrides={};assert.deepEqual((await boundary.resolve(registered.id)).bytes,png);
+authOverrides={privileged:true};await assert.rejects(boundary.resolve(registered.id,{offline:true}),/ASSET_OFFLINE_DENIED/);authOverrides={};
+await assert.rejects(boundary.register(png,"image/jpeg"),/ASSET_MIME_MISMATCH/);
+await assert.rejects(boundary.register(Buffer.from("<svg/>"),"image/svg+xml"),/ASSET_MIME/);
+await assert.rejects(boundary.register(Buffer.alloc(400*1024+1),"image/png"),/ASSET_SIZE/);
+decode=async()=>({mime:"image/png",width:4096,height:4096});await assert.rejects(boundary.register(png,"image/png"),/ASSET_DECODE/);
+decode=async()=>({mime:"image/png",width:1,height:1});
+const goodAuthorize=authorize;
+let release,started;const startedP=new Promise(r=>started=r);
+authorize=async(s)=>{started();await new Promise(r=>release=r);return goodAuthorize(s)};
+const pending=boundary.resolve(registered.id);await startedP;boundary.switchSession(b);boundary.switchSession(a);release();await assert.rejects(pending,/SUPERSEDED/);authorize=goodAuthorize;
+let second=0;authorize=async(s)=>{const x=await goodAuthorize(s);if(++second===2)now=1500;return {...x,expiresAtMs:second===1?1500:2000}};
+await assert.rejects(boundary.resolve(registered.id),/ASSET_LEASE_EXPIRED/);
+authorize=goodAuthorize;now=1000;
+boundary.revoke();await assert.rejects(boundary.resolve(registered.id),/NO_SESSION/);boundary.switchSession({...a,permissionEpoch:"2"});assert.deepEqual((await boundary.resolve(registered.id)).bytes,png);
+assert.equal(await boundary.remove(registered.id),true);await assert.rejects(boundary.resolve(registered.id),/ASSET_NOT_FOUND/);
+console.log(JSON.stringify({status:"PASS",authCalls,accountScopeRoleFamilyIsolation:true,leaseAndSwitch:true,freezePreservesAsset:true,official:false,limits:"ephemeral in-memory AES-GCM, trusted synthetic decoder, no Android persistence or production authorization"}));
