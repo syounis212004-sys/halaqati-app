@@ -104,6 +104,11 @@ jobs:
           ref: a57dad372085454523a1f755c0026da2ac1bc03d
           path: pinned-premium
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 3a56cb675fee48c076554afe8310f3746b2f6268
+          path: pinned-p2
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -120,11 +125,14 @@ jobs:
           mkdir -p report-engine-v2-sandbox/integration/pinned-p6-source
           cp pinned-p6/source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/*.kt report-engine-v2-sandbox/integration/pinned-p6-source/
           cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p report-engine-v2-sandbox/integration/pinned-p2-source
+          cp pinned-p2/source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/*.kt report-engine-v2-sandbox/integration/pinned-p2-source/
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config out/integration/style-vectors.json
           node report-engine-v2-sandbox/layout/verify-catalog.mjs out/integration/golden.json out/integration/models.json
-          INTEGRATION_MODELS="$PWD/out/integration/models.json" PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          INTEGRATION_P2_WIRE="$PWD/out/integration/p2-wire.json" INTEGRATION_MODELS="$PWD/out/integration/models.json" PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          node report-engine-v2-sandbox/integration/verify-p2-wire.mjs out/integration/golden.json out/integration/p2-wire.json out/integration/p2-projection.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -132,6 +140,8 @@ jobs:
           path: |
             report-engine-v2-sandbox/integration/jvm/build/test-results/test/
             out/integration/style-vectors.json
+            out/integration/p2-wire.json
+            out/integration/p2-projection.json
             out/integration/gradle-*.log
           if-no-files-found: warn
 
