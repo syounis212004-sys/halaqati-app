@@ -87,6 +87,16 @@ jobs:
           ref: 091cfc52783b74853199c9c7c57f00aefbe3c3eb
           path: pinned-p6
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -102,9 +112,11 @@ jobs:
           cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
           mkdir -p report-engine-v2-sandbox/integration/pinned-p6-source
           cp pinned-p6/source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/*.kt report-engine-v2-sandbox/integration/pinned-p6-source/
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
-          INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config out/integration/style-vectors.json
+          PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
