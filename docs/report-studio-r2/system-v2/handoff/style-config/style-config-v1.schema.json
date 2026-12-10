@@ -27,7 +27,9 @@
     "cover",
     "signature",
     "orders",
-    "fontFamily"
+    "fontFamily",
+    "fontSizeUnit",
+    "organizationLogoAssetId"
   ],
   "properties": {
     "version": {
@@ -247,6 +249,20 @@
     "fontFamily": {
       "const": "Cairo",
       "default": "Cairo"
+    },
+    "fontSizeUnit": {
+      "const": "css-px",
+      "default": "css-px",
+      "description": "CSS px in web renderer; no implicit conversion to Android sp or physical pt."
+    },
+    "organizationLogoAssetId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "default": null,
+      "description": "Digest-addressed organization logo; resolved and verified separately."
     }
   }
 }

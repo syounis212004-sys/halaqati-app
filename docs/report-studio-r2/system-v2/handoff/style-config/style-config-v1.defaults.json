@@ -22,5 +22,7 @@
   "cover": false,
   "signature": false,
   "orders": [],
-  "fontFamily": "Cairo"
+  "fontFamily": "Cairo",
+  "fontSizeUnit": "css-px",
+  "organizationLogoAssetId": null
 }

@@ -39,3 +39,9 @@
 }
 
 @media screen and (max-width:700px){.rpt-matrix-identity .rpt-identity-id{width:70px}.rpt-matrix-identity .rpt-identity-name{width:140px}}
+
+/* Shared V1 colors for every renderer using StyleConfig.apply. */
+.rpt-document[data-style-version] .rpt-table thead tr:not(.rpt-table__context) th{background:var(--style-head);color:var(--style-head-ink)}
+.rpt-document[data-style-version][data-table-style="striped"] .rpt-table tbody tr:nth-child(even){background:var(--style-row);color:var(--style-row-ink)}
+.rpt-document[data-style-version][data-table-style="grid"] .rpt-table tbody tr:nth-child(even),.rpt-document[data-style-version][data-table-style="ruled"] .rpt-table tbody tr:nth-child(even){background:transparent;color:var(--rpt-ink)}
+.rpt-document[data-style-version] .rpt-footer{background:var(--style-foot);color:var(--style-foot-ink)}
