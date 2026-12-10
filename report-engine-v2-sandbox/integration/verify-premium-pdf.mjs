@@ -16,7 +16,7 @@ const digest=b=>createHash("sha256").update(b).digest("hex");
 const schema=JSON.parse(read("handoff/style-config/style-config-v1.schema.json")),defaults=JSON.parse(read("handoff/style-config/style-config-v1.defaults.json"));
 const modules=["style-config-schema.js","style-config.js","components.js","document-model-adapter.js"];
 const rendererFiles=[...modules,"tokens.css","components.css"];
-const env={designCommit:"a57dad372085454523a1f755c0026da2ac1bc03d",fontSha256:digest(fs.readFileSync(path.join(root,"cairo.ttf"))),rendererSha256:digest(Buffer.concat(rendererFiles.map(read))),builtinLogoSha256:digest(read("components.js")),patternSha256:digest(fs.readFileSync(path.join(root,"premium/assets/pattern.png")))};
+const env={designCommit:"a57dad372085454523a1f755c0026da2ac1bc03d",fontSha256:digest(fs.readFileSync(path.join(root,"cairo.ttf"))),rendererSha256:digest(Buffer.from(JSON.stringify([...rendererFiles.map(name=>({name,sha256:digest(read(name))})),{name:"integration-probe",sha256:digest(fs.readFileSync(new URL(import.meta.url)))}]))),builtinLogoSha256:digest(read("components.js")),patternSha256:digest(fs.readFileSync(path.join(root,"premium/assets/pattern.png")))};
 const bundle=JSON.parse(fs.readFileSync(golden,"utf8"));
 const monthly=projectSynthetic(bundle.positiveSnapshots.monthly);
 const analytic=projectSynthetic(bundle.positiveSnapshots.summary_analytic);
@@ -54,12 +54,12 @@ try{
    const [w,h]=resolved.style.orientation==="portrait"?dims[resolved.style.paper]:dims[resolved.style.paper].slice().reverse();
    const m=resolved.margins,width=w-m.startUm-m.endUm;
    const css=document.createElement("style");
-   css.textContent="@page{size:"+mm(w)+" "+mm(h)+";margin:0}html,body{margin:0;padding:0;background:#fff}"+
+   css.textContent="@page{size:"+mm(w)+" "+mm(h)+";margin:0;@bottom-left{content:none}@bottom-right{content:none}}html,body{margin:0;padding:0;background:#fff}"+
     ".rpt-document.probe-root{width:"+mm(width)+"!important;max-width:none!important;margin:0!important;padding:0!important;box-shadow:none!important}"+
     ".probe-root:before{display:none!important}.probe-piece{display:flow-root;width:100%;margin:0;box-sizing:border-box}.probe-piece .rpt-table-wrap{overflow:visible!important}.probe-piece .rpt-table{min-width:0!important;width:100%;table-layout:fixed}"+
     ".probe-sheet{position:relative;width:"+mm(w)+";height:"+mm(h-100)+";break-after:page;box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}.probe-sheet:last-child{break-after:auto}"+
     ".probe-position{position:absolute;box-sizing:border-box}.probe-root[data-table-style=ruled] .rpt-table{border-collapse:collapse;border-radius:0;border:0}.probe-root[data-table-style=ruled] .rpt-table td,.probe-root[data-table-style=ruled] .rpt-table th{border:0;border-bottom:1px solid var(--rpt-line)}"+
-    ".probe-piece .rpt-mast{position:static;display:grid;grid-template-columns:minmax(0,1fr);gap:3mm;width:100%;min-width:0;justify-items:center}.probe-piece .rpt-mast__copy{grid-row:2;max-width:100%;min-width:0;width:100%;overflow-wrap:anywhere}.probe-piece .rpt-logo-text{position:static;grid-row:1;justify-self:start;max-width:100%}.probe-piece .rpt-footer{width:100%;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}.probe-piece .rpt-footer>*{min-width:0;max-width:100%}"+
+    ".probe-piece .rpt-mast{position:static;display:grid;grid-template-columns:minmax(0,1fr);gap:3mm;width:100%;min-width:0;justify-items:center}.probe-piece .rpt-mast__copy{grid-row:2;max-width:100%;min-width:0;width:100%;overflow-wrap:anywhere}.probe-piece .rpt-logo-text{position:static;grid-row:1;justify-self:start;max-width:100%}.probe-piece .rpt-footer{display:flex!important;width:100%;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}.probe-piece .rpt-footer>*{min-width:0;max-width:100%}"+
     ".probe-marker{display:block;font:8px HalaqatiCairo,sans-serif;direction:ltr;text-align:left}.probe-table-part{margin:0!important}";
    document.head.append(css);
    article.classList.add("probe-root");
@@ -122,7 +122,7 @@ try{
    const marks=[];
    for(const page of plan.pages){
     const sheet=z.article.cloneNode(false);sheet.classList.remove("probe-root");sheet.classList.add("probe-root","probe-sheet");sheet.style.setProperty("width",mm(plan.widthUm),"important");sheet.style.height=mm(plan.heightUm-100);
-    if(pattern&&!economic){sheet.style.backgroundImage="linear-gradient(#ffffffed,#ffffffed),url('/premium/assets/pattern.png')";sheet.style.backgroundSize="auto,70mm"}
+    sheet.style.setProperty("background",pattern&&!economic?"linear-gradient(#ffffffed,#ffffffed),url('/premium/assets/pattern.png') center/70mm #fff":"#fff","important");
     host.append(sheet);
     for(const q of page.placements){
      let source=q.kind==="header"?z.header:q.kind==="footer"?z.footer:q.kind==="tableHeader"?z.headerNodes.get(q.tableId):z.pieces.get(q.fragmentId);
