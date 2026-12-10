@@ -40,6 +40,11 @@ jobs:
           ref: ff660cfe988b11233ce9431229ed2560da26690d
           path: pinned-p7
           persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -52,6 +57,13 @@ jobs:
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-export-preflight.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config | tee out/integration/premium-style-layout.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-style-layout-geometry
+          path: out/integration/premium-style-layout.json
+          if-no-files-found: warn
 
   cross-phase-jvm:
     runs-on: ubuntu-24.04
