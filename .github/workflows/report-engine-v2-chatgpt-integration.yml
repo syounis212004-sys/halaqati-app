@@ -306,7 +306,7 @@ jobs:
           mkdir -p out/studio
           node report-engine-v2-sandbox/node/verify-p0.mjs out/studio/golden.json
           node report-engine-v2-sandbox/layout/verify-catalog.mjs out/studio/golden.json out/studio/models.json
-          node report-engine-v2-sandbox/integration/prepare-android-premium.mjs pinned-premium/docs/report-studio-r2 out/studio/models.json source/app/src/debug/assets/report-studio out/measured
+          node report-engine-v2-sandbox/integration/prepare-android-premium.mjs pinned-premium/docs/report-studio-r2 out/studio/models.json source/app/src/debug/assets/report-studio out/measured out/studio/golden.json
           sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
           echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
@@ -329,10 +329,12 @@ jobs:
             settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
           }
           GRADLE
-          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: report-studio-v2-private-debug-apk
-          path: source/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error

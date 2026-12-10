@@ -13,6 +13,8 @@ import android.webkit.WebSettings
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +32,8 @@ import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -72,6 +76,26 @@ private fun localResponse(context:Context, uri:Uri):WebResourceResponse {
     var economic by remember { mutableStateOf(false) }
     var pdf by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var exportMessage by remember { mutableStateOf("") }
+    var pendingExport by remember { mutableStateOf<StudioExportRequest?>(null) }
+    fun finishExport(uri:Uri?,format:String) {
+        val request=pendingExport
+        pendingExport=null
+        if(uri==null||request==null||request.format!=format){busy=false;return}
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO){StudioFixtureExport.write(context,request,uri)}
+                exportMessage="تم حفظ عينة "+format.uppercase()+" غير المعتمدة"
+            } catch(e:CancellationException){throw e}
+              catch(_:Exception){exportMessage="تعذر حفظ العينة"}
+            finally{busy=false}
+        }
+    }
+    val xlsx=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")){finishExport(it,"xlsx")}
+    val docx=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")){finishExport(it,"docx")}
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Text("استوديو تقارير حلقاتي",style=MaterialTheme.typography.titleLarge)
@@ -90,7 +114,7 @@ private fun localResponse(context:Context, uri:Uri):WebResourceResponse {
         } else {
             val family=checkNotNull(selected)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={selected=null;pdf=false},modifier=Modifier.weight(1f)){Text("التقارير")}
+                OutlinedButton(onClick={selected=null;pdf=false;exportMessage=""},enabled=!busy,modifier=Modifier.weight(1f)){Text("التقارير")}
                 OutlinedButton(onClick={settings=!settings},modifier=Modifier.weight(1f)){Text("المظهر")}
             }
             if(settings) {
@@ -108,6 +132,12 @@ private fun localResponse(context:Context, uri:Uri):WebResourceResponse {
                     FilterChip(selected=economic,onClick={economic=!economic;pdf=false},label={Text("اقتصادي")})
                 }
             }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedButton(onClick={busy=true;pendingExport=StudioExportRequest(family.wireName,"xlsx");xlsx.launch("synthetic-"+family.wireName+".xlsx")},enabled=!busy,modifier=Modifier.weight(1f)){Text("Excel")}
+                OutlinedButton(onClick={busy=true;pendingExport=StudioExportRequest(family.wireName,"docx");docx.launch("synthetic-"+family.wireName+".docx")},enabled=!busy,modifier=Modifier.weight(1f)){Text("Word")}
+            }
+            if(exportMessage.isNotEmpty())Text(exportMessage,style=MaterialTheme.typography.bodySmall)
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             val sample=when(family){ReportTypeV2.MONTHLY->"monthly-wide";ReportTypeV2.SUMMARY_ANALYTIC->"analytic";else->null}
             if(sample!=null) {
                 TextButton(onClick={pdf=!pdf;settings=false}){Text(if(pdf)"المعاينة التفاعلية" else "عرض PDF اختباري ثابت")}
