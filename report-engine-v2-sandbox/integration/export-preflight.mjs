@@ -1,4 +1,4 @@
-// Synthetic compatibility preflight for pinned P4/P5 DocumentModel 0.1 and P6 6187986a.
+// Synthetic compatibility preflight for pinned P4/P5 DocumentModel 0.1 and P6 091cfc52.
 // This plans coverage; it never grants authorization or calls an exporter.
 import {canonicalizeJcs,sha256Hex} from "../node/contracts.mjs";
 const kinds=new Set(["identity","notice","kpis","table","chart","signature"]);
@@ -36,10 +36,11 @@ export function inventoryDocument(model){
 export function planSyntheticExport(model,format){
  const inventory=inventoryDocument(model);
  // Full-document integration must not imply completeness from primary-row counts.
- // P6 XLSX writes additional table counts only; CSV omits additional sections and KPIs.
- // DOCX/TEXT/HTML consume additional tables but still require typed adapter + independent readback.
+ // P6 091cfc52 writes additional XLSX worksheets. CSV is primary-table-only.
+ // All formats still require independent artifact and whole-document metadata coverage.
  const blockers=["TYPED_ADAPTER_AND_ARTIFACT_READBACK_REQUIRED"];
- if(["csv","xlsx"].includes(format))blockers.push("P6_FULL_DOCUMENT_SECTION_LOSS");
+ if(format==="csv")blockers.push("P6_FULL_DOCUMENT_SECTION_LOSS");
+ if(format==="xlsx")blockers.push("P6_WHOLE_DOCUMENT_METADATA_NOT_VERIFIED");
  if(!["csv","xlsx","docx","text","html_print_bundle"].includes(format))blockers.push("UNSUPPORTED_FORMAT");
  if(model.provenance?.snapshotState!=="fresh"||model.provenance?.consistencyState!=="verified"||model.provenance?.pendingLocalEdits!==false)blockers.push("NON_FRESH_OR_UNVERIFIED");
  return {format,inventory,allowed:false,official:false,blockers};
