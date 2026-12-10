@@ -123,7 +123,8 @@ jobs:
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config out/integration/style-vectors.json
-          PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/integration/golden.json out/integration/models.json
+          INTEGRATION_MODELS="$PWD/out/integration/models.json" PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
