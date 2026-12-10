@@ -37,13 +37,13 @@ const css=`
 .fragment .rpt-mast{display:grid;grid-template-columns:1fr;gap:2mm;min-height:0}
 .fragment .rpt-mast__copy{position:static;grid-row:2;width:100%;max-width:100%;margin:0;overflow-wrap:anywhere}
 .fragment .rpt-logo-text{position:static;grid-row:1;justify-self:start}
-.fragment .rpt-footer{margin:0!important}
+.fragment .rpt-footer{display:flex!important;margin:0!important;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
 .sheet{position:relative;break-after:page;page-break-after:always;overflow:visible;background:white}
 .sheet:last-child{break-after:auto;page-break-after:auto}
 .sheet .rpt-document{height:100%;background:transparent!important}
 .placed{position:absolute;display:flow-root;box-sizing:border-box;overflow:visible}
 .page-number{direction:ltr;unicode-bidi:isolate;display:block;text-align:center;font-size:10px}
-@media print{#measure{display:none!important}}
+/* Measurement host is removed before printing, not hidden during print-media measurement. */
 `;
 const browser=await chromium.launch({headless:true});
 fs.mkdirSync(out,{recursive:true});
@@ -88,7 +88,7 @@ try{
    meas.append(header,footer,...parts.values(),...headers.values());
    await document.fonts.ready;await document.fonts.load(style.fontWeight+" "+style.fontSize+"px HalaqatiCairo","حلقاتي");await document.fonts.ready;
    if(!document.fonts.check(style.fontWeight+" "+style.fontSize+"px HalaqatiCairo","حلقاتي"))throw Error("FONT_NOT_READY");
-   const heightOf=n=>um(n.getBoundingClientRect().height);
+   const heightOf=n=>{const h=n.getBoundingClientRect().height;if(h<=0||!Number.isFinite(h))throw Error("UNMEASURABLE_FRAGMENT");return um(h)};
    const result={...identity,headerHeightUm:heightOf(header),footerHeightUm:heightOf(footer),fragments:expected.map(e=>({...e,heightUm:heightOf(parts.get(e.id))})),tableHeaders:Object.fromEntries([...headers].map(([k,v])=>[k,heightOf(v)]))};
    window.__premiumProbe={root,shell,header,footer,parts,headers,width,height,style};
    return result;
@@ -99,7 +99,7 @@ try{
    const mm=x=>x/1000+"mm",styleTag=document.createElement("style");styleTag.textContent="@page{size:"+mm(width)+" "+mm(height)+";margin:0;background:white;@bottom-left{content:none}@bottom-right{content:none}}";document.head.append(styleTag);
    root.remove();const checks=[],seen=[];
    for(const pg of plan.pages){
-    const sheet=document.createElement("div");sheet.className="sheet";sheet.style.width=mm(width);sheet.style.height=mm(height);
+    const sheet=document.createElement("div");sheet.className="sheet";sheet.style.width=mm(width);sheet.style.height=mm(height-100);
     if(style.pattern&&!style.economic){const bg=document.createElement("div");bg.style.cssText="position:absolute;inset:0;pointer-events:none;opacity:.07;background-image:url("+patternUrl+");background-size:"+style.patternSize+"mm";sheet.append(bg)}
     const doc=shell();sheet.append(doc);document.body.append(sheet);
     for(const pl of pg.placements){
