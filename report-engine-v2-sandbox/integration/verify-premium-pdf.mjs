@@ -59,7 +59,7 @@ try{
     ".probe-root:before{display:none!important}.probe-piece{display:flow-root;width:100%;margin:0;box-sizing:border-box}.probe-piece .rpt-table-wrap{overflow:visible!important}.probe-piece .rpt-table{min-width:0!important;width:100%;table-layout:fixed}"+
     ".probe-sheet{position:relative;width:"+mm(w)+";height:"+mm(h-100)+";break-after:page;box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}.probe-sheet:last-child{break-after:auto}"+
     ".probe-position{position:absolute;box-sizing:border-box}.probe-root[data-table-style=ruled] .rpt-table{border-collapse:collapse;border-radius:0;border:0}.probe-root[data-table-style=ruled] .rpt-table td,.probe-root[data-table-style=ruled] .rpt-table th{border:0;border-bottom:1px solid var(--rpt-line)}"+
-    ".probe-piece .rpt-mast{position:static;display:grid;grid-template-columns:1fr;gap:3mm}.probe-piece .rpt-mast__copy{grid-row:2;max-width:100%}.probe-piece .rpt-logo-text{position:static;grid-row:1;justify-self:start}"+
+    ".probe-piece .rpt-mast{position:static;display:grid;grid-template-columns:minmax(0,1fr);gap:3mm;width:100%;min-width:0;justify-items:center}.probe-piece .rpt-mast__copy{grid-row:2;max-width:100%;min-width:0;width:100%;overflow-wrap:anywhere}.probe-piece .rpt-logo-text{position:static;grid-row:1;justify-self:start;max-width:100%}.probe-piece .rpt-footer{width:100%;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}.probe-piece .rpt-footer>*{min-width:0;max-width:100%}"+
     ".probe-marker{display:block;font:8px HalaqatiCairo,sans-serif;direction:ltr;text-align:left}.probe-table-part{margin:0!important}";
    document.head.append(css);
    article.classList.add("probe-root");
@@ -70,13 +70,16 @@ try{
    document.body.append(article);
    const fonts=await Promise.all([document.fonts.load("400 13px HalaqatiCairo","القرآن"),document.fonts.load("600 13px HalaqatiCairo","القرآن")]);await document.fonts.ready;
    if(fonts.some(x=>!x.length||x.some(f=>f.status!=="loaded")))throw Error("FONT_NOT_LOADED");
+   const inventory=()=>[...article.querySelectorAll(".rpt-table-wrap[data-section-id]")].map(t=>({tableId:t.dataset.sectionId,rows:[...t.querySelectorAll("tbody tr")].map(r=>({id:r.dataset.rowId,cells:[...r.cells].map(x=>({id:x.dataset.columnId,canonical:JSON.parse(x.dataset.canonicalCell)}))}))}));
+   const expectedTables=model.sections.flatMap(s=>s.kind==="table"?[s]:s.kind==="chart"?[s.fallbackTable]:[]).map(t=>({tableId:t.id,rows:[...(t.summaryRows||[]),...t.rows].map(r=>({id:r.id,cells:t.columns.map(c=>({id:c.id,canonical:r.cells[c.id]}))}))}));
+   if(JSON.stringify(inventory())!==JSON.stringify(expectedTables))throw Error("MODEL_TO_DOM_COVERAGE");
    const nodes=[...article.children], header=nodes.shift(), footer=nodes.pop();
    if(!header?.classList.contains("rpt-mast")||!footer?.classList.contains("rpt-footer"))throw Error("HEADER_FOOTER");
    // Split tables into independent measured pieces with identical fixed column widths.
    // Diagnostic markers are measured too. The final renderer uses exactly these nodes.
    const pieces=new Map(),fragments=[],tableHeaders={},headerNodes=new Map(),expected=[];
    const wrap=(...nodes)=>{const e=document.createElement("div");e.className="probe-piece";e.append(...nodes);return e};
-   function measured(e){article.append(e);const rect=e.getBoundingClientRect();if(rect.width<=0||rect.height<=0||e.scrollWidth>e.clientWidth+1)throw Error("PIECE_OVERFLOW");for(const x of e.querySelectorAll("td,th"))if(x.scrollWidth>x.clientWidth+1)throw Error("CELL_OVERFLOW");const height=um(rect.height)+100;e.remove();return height}
+   function measured(e){article.append(e);const rect=e.getBoundingClientRect();if(rect.width<=0||rect.height<=0||e.scrollWidth>e.clientWidth+1)throw Error("PIECE_OVERFLOW "+JSON.stringify({kind:[...e.children].map(n=>n.className),text:e.textContent.slice(0,80),width:rect.width,height:rect.height,scroll:e.scrollWidth,client:e.clientWidth,children:[...e.children].map(n=>({width:n.getBoundingClientRect().width,scroll:n.scrollWidth,client:n.clientWidth}))}));for(const x of e.querySelectorAll("td,th"))if(x.scrollWidth>x.clientWidth+1)throw Error("CELL_OVERFLOW");const height=um(rect.height)+100;e.remove();return height}
    function marker(id){const n=document.createElement("span");n.className="probe-marker";n.textContent=id;return n}
    let seq=0;
    function add(e,meta={}){const id="item-"+(++seq),token="PRB"+String(seq).padStart(5,"0");e.prepend(marker(token));pieces.set(id,e);expected.push(token);fragments.push({id,heightUm:measured(e),...meta});}
@@ -109,7 +112,7 @@ try{
       add(wrap(node,next),{sectionId:node.dataset.modelSectionId});i++;
     }else add(wrap(node),node.dataset.modelSectionId?{sectionId:node.dataset.modelSectionId}:{});
    }
-   window.__probe={article,header:hnode,footer:fnode,pieces,headerNodes,expected};
+   window.__probe={article,header:hnode,footer:fnode,pieces,headerNodes,expected,expectedTables};
    return {headerHeightUm,footerHeightUm,fragments,tableHeaders,expected};
   },{model:c.model,resolved});
   const bound=bindMeasuredPlan(c.model,resolved,{...identity,headerHeightUm:measures.headerHeightUm,footerHeightUm:measures.footerHeightUm,fragments:measures.fragments,tableHeaders:measures.tableHeaders});
@@ -131,6 +134,13 @@ try{
     }
     marks.push([...sheet.querySelectorAll(".probe-marker")].map(e=>e.textContent).filter(t=>/^PRB/.test(t)));
    }
+   const actual=new Map();
+   for(const t of host.querySelectorAll(".rpt-table-wrap[data-section-id]")){
+     const id=t.dataset.sectionId;let rows=actual.get(id);if(!rows){rows=[];actual.set(id,rows)}
+     for(const r of t.querySelectorAll("tbody tr"))rows.push({id:r.dataset.rowId,cells:[...r.cells].map(x=>({id:x.dataset.columnId,canonical:JSON.parse(x.dataset.canonicalCell)}))});
+   }
+   if(JSON.stringify([...actual].map(([tableId,rows])=>({tableId,rows})))!==JSON.stringify(z.expectedTables))throw Error("RENDERED_TABLE_COVERAGE");
+   for(const page of plan.pages)for(const [i,q] of page.placements.entries())if(q.kind==="tableHeader"&&!page.placements.slice(i+1).some(r=>r.kind==="fragment"&&r.tableId===q.tableId))throw Error("ORPHAN_TABLE_HEADER");
    return marks;
   },{plan:bound.plan,pattern:c.style.pattern,economic:c.style.economic});
   assert.deepEqual(rendered.flat(),measures.expected);
