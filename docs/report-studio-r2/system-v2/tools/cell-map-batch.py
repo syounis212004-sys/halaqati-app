@@ -19,10 +19,12 @@ for family in diff.FAMILIES:
             files['UNTESTED']+=1;issues.append((name,'missing marked PDF, manifest, or actual'));continue
         try:
             rows=check.audit(p,m,a);count=Counter(x[0] for x in rows);cells.update(count)
+            doc=check.document_diff(p,a)
+            document_changed=bool(doc['missing'] or doc['extra'] or doc['expected_pages']!=doc['actual_pages'])
             if not rows or count['UNTESTED']:
                 files['UNTESTED']+=1;issues.append((name,dict(count)))
-            elif count['DIFF']:
-                files['DIFF']+=1;issues.append((name,dict(count)))
+            elif count['DIFF'] or document_changed:
+                files['DIFF']+=1;issues.append((name,{'cells':dict(count),'document':doc}))
             else:files['MATCH']+=1
         except Exception as e:
             files['ERROR']+=1;issues.append((name,str(e)))

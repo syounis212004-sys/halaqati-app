@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1796838027.5701485,
-    "seen": 1796885341.3787663,
-    "ast_hash": "d41a6fc958699d49651a016e90317a5b",
+    "mtime": 1796890759.0997853,
+    "seen": 1796890801.1720002,
+    "ast_hash": "2b98a397e385f8acf2a759c755312855",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -6390,9 +6390,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/editor.js": {
-    "mtime": 1796837644.2381008,
-    "seen": 1796885341.3755038,
-    "ast_hash": "5f7c04cdab162eea794ccd2028b1f70d",
+    "mtime": 1796890569.466594,
+    "seen": 1796890801.1709642,
+    "ast_hash": "8a5ae14ad37dcc2b3480263bc849da85",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/template-manager.js": {
@@ -6516,21 +6516,21 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/document-model-adapter.js": {
-    "mtime": 1796837457.1346183,
-    "seen": 1796885341.3755014,
-    "ast_hash": "97fe66f7900f97b63c83171c85aa1bd6",
+    "mtime": 1796890518.0700269,
+    "seen": 1796890801.1709616,
+    "ast_hash": "efbc120e5ab335b526e0c293672460c2",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/cell-map-batch.py": {
-    "mtime": 1796837853.9287033,
-    "seen": 1796885341.3755171,
-    "ast_hash": "bad5c9258e7c6da27f5c0163c28e1404",
+    "mtime": 1796890414.2730052,
+    "seen": 1796890801.1709864,
+    "ast_hash": "225d69ddfe2b31910f93a60b89bd0e6e",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/cell-map-check.py": {
-    "mtime": 1796837948.075455,
-    "seen": 1796885341.3755195,
-    "ast_hash": "14119e6e27d446a829b634230014e4f2",
+    "mtime": 1796890414.2726722,
+    "seen": 1796890801.1709883,
+    "ast_hash": "a6b98b80d35cbb67902a2742ed3b8df7",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/cell-map-generate.cjs": {
@@ -6540,9 +6540,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/cell-map-negative.cjs": {
-    "mtime": 1796885279.653083,
-    "seen": 1796885341.3755221,
-    "ast_hash": "fea8608d11a68efba976fccbe7557527",
+    "mtime": 1796890414.2739508,
+    "seen": 1796890801.1709914,
+    "ast_hash": "bc8310566a58b7eb75b832cf96ad57d8",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/cell-map-probe.cjs": {
@@ -6552,9 +6552,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/editor-extras-check.cjs": {
-    "mtime": 1796837672.9990325,
-    "seen": 1796885341.3755283,
-    "ast_hash": "830dd3e0a7f69854b1e4fc703beca499",
+    "mtime": 1796890569.466777,
+    "seen": 1796890801.1709993,
+    "ast_hash": "5f51ce1ffb17a443353cc96457d41d35",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/individual-route-check.cjs": {
@@ -6570,8 +6570,8 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/system-v2/tools/mobile-table-result.json": {
-    "mtime": 1796837638.9287834,
-    "seen": 1796885341.3755348,
+    "mtime": 1796885341.3715115,
+    "seen": 1796885362.8784988,
     "ast_hash": "b8dd8df4ec0c6ca149e05ae94975543d",
     "semantic_hash": ""
   },
@@ -6627,6 +6627,96 @@
     "mtime": 1796837773.6230257,
     "seen": 1796885341.3788805,
     "ast_hash": "43440a84c75e067cd9fcda657a265ed7",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/style-config-v1.defaults.json": {
+    "mtime": 1796890456.918161,
+    "seen": 1796890801.1709745,
+    "ast_hash": "140de20c3e22ac800db5e6bcd1e633e7",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/style-config-v1.schema.json": {
+    "mtime": 1796890456.918004,
+    "seen": 1796890801.1709764,
+    "ast_hash": "c7dfdcf1e6ecc4ede0ccc75764a95ad1",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/test_style.py": {
+    "mtime": 1796890426.6752527,
+    "seen": 1796890801.1709778,
+    "ast_hash": "f3c4fc7de801cac807e872427baa06c9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/validate_style.py": {
+    "mtime": 1796890426.6742094,
+    "seen": 1796890801.1709793,
+    "ast_hash": "ece000afdcf0ff1561e89aa7acf40442",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/contract-oracle.cjs": {
+    "mtime": 1796890661.2453,
+    "seen": 1796890801.170996,
+    "ast_hash": "1b233b2dfa0b7bbcfc30f65aa09c3d36",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/orphan-regression.cjs": {
+    "mtime": 1796890403.4966521,
+    "seen": 1796890801.1710093,
+    "ast_hash": "6bfb97d62b3fa1ceb9c7170f2254da53",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/test-adapter-p4-fixtures.cjs": {
+    "mtime": 1796890562.3956242,
+    "seen": 1796890801.1710188,
+    "ast_hash": "783830e3afd0eb56da18a9cf8440a821",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/PAGINATION-HANDOFF.md": {
+    "mtime": 1796890450.929846,
+    "seen": 1796890801.1720753,
+    "ast_hash": "3d91b8bcec267c157c2730194da29be6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/ANDROID-HANDOFF.md": {
+    "mtime": 1796890645.2841423,
+    "seen": 1796890801.1720872,
+    "ast_hash": "cfc0c221495c7a8ddd022b450017bd9f",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/ASSETS-LICENSES-EVIDENCE.md": {
+    "mtime": 1796890598.3543582,
+    "seen": 1796890801.1720881,
+    "ast_hash": "84b55660e9bb6e598a2b627acfae0ff9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/FAMILY-COMPONENT-MAP.md": {
+    "mtime": 1796890564.0899043,
+    "seen": 1796890801.1720889,
+    "ast_hash": "d9ee13519f1b785439e57d912b1430e0",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/HANDOFF-INDEX.md": {
+    "mtime": 1796890757.6615496,
+    "seen": 1796890801.1720896,
+    "ast_hash": "6e52e3e7c1d2279d5025b155885edf44",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/README.md": {
+    "mtime": 1796890719.1725752,
+    "seen": 1796890801.1720903,
+    "ast_hash": "b93103e4a607d7f3e9991243ef59ae25",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/README.md": {
+    "mtime": 1796890456.923125,
+    "seen": 1796890801.1720915,
+    "ast_hash": "68959f7587d2d0b6fa1f18f8e8e12c72",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/CONTRACT-COVERAGE-HANDOFF.md": {
+    "mtime": 1796890692.1163864,
+    "seen": 1796890801.1720989,
+    "ast_hash": "850f7dd02d1c70bcf1775516b2ee9075",
     "semantic_hash": ""
   }
 }

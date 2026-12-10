@@ -64,18 +64,21 @@ def audit(marked,manifest_path,actual):
         results.append(('MATCH' if ref==got else 'DIFF',c,{'reference':dict(ref),'observed':dict(got)}))
     return results
 
+def document_diff(marked,actual):
+    """Compare all extractable character positions, excluding injected markers."""
+    expected,_=scan(marked);observed,_=scan(actual)
+    def positions(pages):
+        return Counter((i,*(round(n*2) for n in w[:4]),w[4]) for i,page in enumerate(pages) for w in page)
+    a,b=positions(expected),positions(observed)
+    return {'missing':sum((a-b).values()),'extra':sum((b-a).values()),'expected_pages':len(expected),'actual_pages':len(observed)}
+
 def main():
     if len(sys.argv)!=4: print(__doc__);return 2
     rows=audit(*sys.argv[1:]);counts=Counter(r[0] for r in rows)
     for state,c,detail in rows:
         if state!='MATCH':print(state,c['id'],'section',c['section'],'row',c['row'],'column',c['column'],'DOM value',repr(c['value']),detail)
     print('SUMMARY',dict(counts),'total',len(rows),'note: same-source reference; non-table content and semantics not independently verified')
-    # Position fingerprint over all extractable characters catches added/removed text
-    # outside tagged cells, but does not give those characters a semantic identity.
-    expected,_=scan(sys.argv[1]); observed,_=scan(sys.argv[3])
-    def positions(pages):
-        return Counter((i,*(round(n*2) for n in w[:4]),w[4]) for i,page in enumerate(pages) for w in page)
-    a,b=positions(expected),positions(observed)
-    print('DOCUMENT POSITION DIFF',sum((a-b).values()),sum((b-a).values()),'page-count',len(expected),len(observed))
-    return 1 if counts['DIFF'] or counts['UNTESTED'] or not rows or a!=b or len(expected)!=len(observed) else 0
+    d=document_diff(sys.argv[1],sys.argv[3])
+    print('DOCUMENT POSITION DIFF',d)
+    return 1 if counts['DIFF'] or counts['UNTESTED'] or not rows or d['missing'] or d['extra'] or d['expected_pages']!=d['actual_pages'] else 0
 if __name__=='__main__':sys.exit(main())
