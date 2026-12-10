@@ -150,3 +150,42 @@ jobs:
           name: report-engine-v2-p8-raw-parity
           path: out/p8/
           if-no-files-found: warn
+
+  premium-measured-pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install isolated renderer dependencies
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Actual Premium DOM measurement, shared layout and PDF readback
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-premium-pdf.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2 out/integration/premium-pdf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-measured-pdf
+          path: out/integration/premium-pdf/
+          if-no-files-found: warn
