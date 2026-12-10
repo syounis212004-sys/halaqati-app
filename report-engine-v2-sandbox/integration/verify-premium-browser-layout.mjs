@@ -43,6 +43,22 @@ const css=`
 .sheet .rpt-document{height:100%;background:transparent!important}
 .placed{position:absolute;display:flow-root;box-sizing:border-box;overflow:visible}
 .page-number{direction:ltr;unicode-bidi:isolate;display:block;text-align:center;font-size:10px}
+.repeat-context{font-size:10px;line-height:1.35;border-bottom:1px solid var(--rpt-gold);padding:1mm 0 2mm;margin:0;overflow-wrap:anywhere}
+.repeat-context .rpt-mast{min-height:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:2mm;margin:0 0 1mm;padding:0 0 1mm;border-bottom:1px solid var(--rpt-line)}
+.repeat-context .rpt-mast__copy{max-width:80%;width:auto;margin:0;text-align:start}
+.repeat-context .rpt-mast__title{font-size:18px;line-height:1.3}
+.repeat-context .rpt-mast__subtitle{font-size:9px;margin:0}
+.repeat-context .rpt-logo-text{position:static;display:flex;flex-direction:row;font-size:10px;gap:1mm}
+.repeat-context .rpt-logo-text svg{width:22px;height:22px}
+.repeat-context .rpt-context{display:flex;gap:1mm 3mm;margin:1mm 0;padding:1mm 2mm;border-width:1px;font-size:10px}
+.repeat-context .rpt-context__item{gap:1mm}
+.repeat-context .rpt-warning{padding:1mm 2mm;margin:1mm 0;border-right-width:2px;font-size:10px}
+.repeat-context .rpt-warning__title{font-weight:700}
+.repeat-context .rpt-context dd{overflow-wrap:anywhere}
+.fragment .rpt-context__item{min-width:0;flex-wrap:wrap}
+.fragment .rpt-kpi{min-width:0;overflow-wrap:anywhere}
+.fragment .rpt-kpis{grid-template-columns:repeat(auto-fit,minmax(26mm,1fr))}
+.fragment .rpt-mast__copy{min-width:0}
 /* Measurement host is removed before printing, not hidden during print-media measurement. */
 `;
 const browser=await chromium.launch({headless:true});
@@ -71,7 +87,7 @@ try{
    const meas=shell();root.append(meas);
    const wrap=(nodes)=>{const x=document.createElement("div");x.className="fragment";for(const n of nodes)x.append(n.cloneNode(true));return x};
    const bySection=id=>[...article.children].filter(x=>x.dataset.modelSectionId===id);
-   const header=wrap([...article.children].filter(x=>!x.dataset.modelSectionId&&!x.matches(".rpt-footer")));
+   const header=wrap([...article.children].filter(x=>!x.dataset.modelSectionId&&!x.matches(".rpt-footer")));header.classList.add("repeat-context");
    const footer=wrap([article.querySelector(".rpt-footer")]);const counter=document.createElement("span");counter.className="page-number";counter.textContent="9999 / 9999";footer.append(counter);
    const parts=new Map(),headers=new Map();
    function tablePart(source,row=null,stripe=false){const t=source.cloneNode(true);const table=t.querySelector("table");if(row){table.querySelector("thead")?.remove();table.querySelector("caption")?.remove();table.querySelector("tbody").replaceChildren(row.cloneNode(true));}else table.querySelector("tbody")?.remove();const f=wrap([t]);f.dataset.part=row?"row":"header";f.dataset.stripe=stripe&&style.tableStyle==="striped"?"yes":"no";return f}
@@ -93,6 +109,8 @@ try{
    window.__premiumProbe={root,shell,header,footer,parts,headers,width,height,style};
    return result;
   },{model,style,resolved,expected,identity});
+  fs.writeFileSync(path.join(out,test.name+".measure.json"),JSON.stringify(measurement,null,2));
+  console.log("MEASURE",test.name,JSON.stringify({header:measurement.headerHeightUm,footer:measurement.footerHeightUm,maxFragment:Math.max(...measurement.fragments.map(x=>x.heightUm)),paper:style.paper,orientation:style.orientation}));
   const bound=bindCompleteVerticalPlan(model,resolved,measurement),plan=bound.plan;
   const rendered=await p.evaluate(({plan,patternUrl})=>{
    const {root,shell,header,footer,parts,headers,width,height,style}=window.__premiumProbe;
