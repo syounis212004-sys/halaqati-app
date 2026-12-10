@@ -12,6 +12,9 @@ on:
       - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   cross-phase:
     runs-on: ubuntu-24.04
@@ -116,12 +119,15 @@ jobs:
           mkdir -p out/integration
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config out/integration/style-vectors.json
-          PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: cross-phase-kotlin-junit
-          path: report-engine-v2-sandbox/integration/jvm/build/test-results/test/
+          path: |
+            report-engine-v2-sandbox/integration/jvm/build/test-results/test/
+            out/integration/style-vectors.json
+            out/integration/gradle-*.log
           if-no-files-found: warn
 
   p8-host-parity:
@@ -154,7 +160,7 @@ jobs:
           cp -r pinned-p8/source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/. report-engine-v2-sandbox/integration/pinned-p8-contract/
           git -C pinned-p8 rev-parse HEAD > out/p8/source-commit.txt
           node pinned-p8/report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs --json "$PWD/out/p8/node-p8-results.json"
-          gradle -p report-engine-v2-sandbox/integration/p8-jvm --no-daemon --console=plain run --args="--json $PWD/out/p8/kotlin-p8-results.json"
+          bash report-engine-v2-sandbox/integration/gradle-retry.sh out/p8/gradle -p report-engine-v2-sandbox/integration/p8-jvm --no-daemon --console=plain run --args="--json $PWD/out/p8/kotlin-p8-results.json"
           node pinned-p8/report-engine-v2-sandbox/perf/compare-node-kotlin-p8.mjs out/p8/node-p8-results.json out/p8/kotlin-p8-results.json | tee out/p8/parity-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
