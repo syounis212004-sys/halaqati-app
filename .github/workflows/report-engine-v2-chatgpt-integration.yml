@@ -60,12 +60,16 @@ jobs:
           node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
           node report-engine-v2-sandbox/integration/verify-export-preflight.mjs out/integration/golden.json
+          set -o pipefail
           node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config | tee out/integration/premium-style-layout.json
+          node report-engine-v2-sandbox/integration/verify-complete-vertical-plan.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config | tee out/integration/vertical-coverage.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: premium-style-layout-geometry
-          path: out/integration/premium-style-layout.json
+          path: |
+            out/integration/premium-style-layout.json
+            out/integration/vertical-coverage.json
           if-no-files-found: warn
 
   cross-phase-jvm:
@@ -206,4 +210,43 @@ jobs:
         with:
           name: premium-measured-pdf
           path: out/integration/premium-pdf/
+          if-no-files-found: warn
+
+  premium-browser-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install isolated browser test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/premium-browser" --no-save --package-lock=false playwright@1.56.0
+          "$RUNNER_TEMP/premium-browser/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Measure and render pinned design with P4/P5
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/premium-browser
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/premium-browser/golden.json
+          PREMIUM_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/premium-browser/package.json" node report-engine-v2-sandbox/integration/verify-premium-browser-layout.mjs out/premium-browser/golden.json pinned-premium/docs/report-studio-r2 out/premium-browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-measured-diagnostic-pdfs
+          path: out/premium-browser/
           if-no-files-found: warn
