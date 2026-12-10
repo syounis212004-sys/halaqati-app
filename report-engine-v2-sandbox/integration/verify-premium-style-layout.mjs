@@ -47,3 +47,9 @@ const multi=bindMeasuredPlan(m,r,long).plan;
 assert.equal(multi.pages.flatMap(p=>p.placements).filter(x=>x.rowId).length,121);
 assert.ok(multi.pages.filter(p=>p.placements.some(x=>x.rowId)).every(p=>p.placements.some(x=>x.kind==="tableHeader")));
 console.log(JSON.stringify({status:"PASS",pinnedDesign:env.designCommit,styleHash:r.styleHash,resolvedStyleHash:r.resolvedStyleHash,orphanGeometryPages:2,syntheticLongRows:121,official:false,rendererVerified:false,limits:"simulated dimensions; actual DOM/PDF, full coverage, auth and Kotlin parity pending"},null,2));
+
+if(process.argv[4]){
+ const vectors=[defaults,style,{...defaults,economic:true,logo:"none",paper:"Letter",orientation:"landscape"},r,changed];
+ const {canonicalizeJcs,sha256Hex}=await import("../node/contracts.mjs");
+ fs.writeFileSync(process.argv[4],JSON.stringify(vectors.map(value=>({value,canonical:canonicalizeJcs(value),sha256:sha256Hex(canonicalizeJcs(value))}))));
+}
