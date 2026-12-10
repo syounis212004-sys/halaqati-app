@@ -4,11 +4,13 @@ on:
     branches: [feat/report-engine-v2-chatgpt-integration]
     paths:
       - 'report-engine-v2-sandbox/integration/**'
+      - 'source/app/src/**'
       - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
   pull_request:
     branches: [feat/report-engine-v2-p0-sandbox]
     paths:
       - 'report-engine-v2-sandbox/integration/**'
+      - 'source/app/src/**'
       - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
 permissions:
   contents: read
@@ -261,3 +263,76 @@ jobs:
           name: premium-measured-diagnostic-pdfs
           path: out/premium-browser/
           if-no-files-found: warn
+
+  android-studio-debug:
+    needs: premium-measured-pdf
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: premium-measured-pdf
+          path: out/measured
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare pinned synthetic Studio assets and existing Android fixtures
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/studio
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/studio/golden.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/studio/golden.json out/studio/models.json
+          node report-engine-v2-sandbox/integration/prepare-android-premium.mjs pinned-premium/docs/report-studio-r2 out/studio/models.json source/app/src/debug/assets/report-studio out/measured
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Assemble private debug candidate (no release publication)
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: report-studio-v2-private-debug-apk
+          path: source/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
