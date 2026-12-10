@@ -1,0 +1,340 @@
+name: Report V2 isolated cross-phase gate
+on:
+  push:
+    branches: [feat/report-engine-v2-chatgpt-integration]
+    paths:
+      - 'report-engine-v2-sandbox/integration/**'
+      - 'source/app/src/**'
+      - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
+  pull_request:
+    branches: [feat/report-engine-v2-p0-sandbox]
+    paths:
+      - 'report-engine-v2-sandbox/integration/**'
+      - 'source/app/src/**'
+      - '.github/workflows/report-engine-v2-chatgpt-integration.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cross-phase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 455e809cba452c4eba7432442801403c8ba15b60
+          path: pinned-p1
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 1a07110f60369e225c8bb5c3433226bb5586a7eb
+          path: pinned-p3
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ff660cfe988b11233ce9431229ed2560da26690d
+          path: pinned-p7
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          cp -r pinned-p1/report-engine-v2-sandbox/data report-engine-v2-sandbox/
+          cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          cp -r pinned-p7/report-engine-v2-sandbox/archive report-engine-v2-sandbox/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-integration.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-export-preflight.mjs out/integration/golden.json
+          set -o pipefail
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config | tee out/integration/premium-style-layout.json
+          node report-engine-v2-sandbox/integration/verify-complete-vertical-plan.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config | tee out/integration/vertical-coverage.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-style-layout-geometry
+          path: |
+            out/integration/premium-style-layout.json
+            out/integration/vertical-coverage.json
+          if-no-files-found: warn
+
+  cross-phase-jvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 455e809cba452c4eba7432442801403c8ba15b60
+          path: pinned-p1
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 1a07110f60369e225c8bb5c3433226bb5586a7eb
+          path: pinned-p3
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 091cfc52783b74853199c9c7c57f00aefbe3c3eb
+          path: pinned-p6
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 3a56cb675fee48c076554afe8310f3746b2f6268
+          path: pinned-p2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - run: |
+          cp -r pinned-p1/report-engine-v2-sandbox/data report-engine-v2-sandbox/
+          cp -r pinned-p3/report-engine-v2-sandbox/state report-engine-v2-sandbox/
+          mkdir -p report-engine-v2-sandbox/integration/pinned-p6-source
+          cp pinned-p6/source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/*.kt report-engine-v2-sandbox/integration/pinned-p6-source/
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p report-engine-v2-sandbox/integration/pinned-p2-source
+          cp pinned-p2/source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/*.kt report-engine-v2-sandbox/integration/pinned-p2-source/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2/system-v2/handoff/style-config out/integration/style-vectors.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/integration/golden.json out/integration/models.json
+          INTEGRATION_P2_WIRE="$PWD/out/integration/p2-wire.json" INTEGRATION_MODELS="$PWD/out/integration/models.json" PREMIUM_STYLE_VECTORS="$PWD/out/integration/style-vectors.json" INTEGRATION_GOLDEN="$PWD/out/integration/golden.json" bash report-engine-v2-sandbox/integration/gradle-retry.sh out/integration/gradle -p report-engine-v2-sandbox/integration/jvm --no-daemon --console=plain test
+          node report-engine-v2-sandbox/integration/verify-p2-wire.mjs out/integration/golden.json out/integration/p2-wire.json out/integration/p2-projection.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cross-phase-kotlin-junit
+          path: |
+            report-engine-v2-sandbox/integration/jvm/build/test-results/test/
+            out/integration/style-vectors.json
+            out/integration/p2-wire.json
+            out/integration/p2-projection.json
+            out/integration/gradle-*.log
+          if-no-files-found: warn
+
+  p8-host-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 62885cfe360415840dceb634138d87f1327ee5e9
+          path: pinned-p8
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Run exact pinned benchmark sources in independent host harness
+        run: |
+          set -euo pipefail
+          mkdir -p out/p8 report-engine-v2-sandbox/integration/pinned-p8-host report-engine-v2-sandbox/integration/pinned-p8-contract
+          cp -r pinned-p8/report-engine-v2-sandbox/perf/kotlin-jvm/src/main/kotlin/. report-engine-v2-sandbox/integration/pinned-p8-host/
+          cp -r pinned-p8/source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/. report-engine-v2-sandbox/integration/pinned-p8-contract/
+          git -C pinned-p8 rev-parse HEAD > out/p8/source-commit.txt
+          node pinned-p8/report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs --json "$PWD/out/p8/node-p8-results.json"
+          bash report-engine-v2-sandbox/integration/gradle-retry.sh out/p8/gradle -p report-engine-v2-sandbox/integration/p8-jvm --no-daemon --console=plain run --args="--json $PWD/out/p8/kotlin-p8-results.json"
+          node pinned-p8/report-engine-v2-sandbox/perf/compare-node-kotlin-p8.mjs out/p8/node-p8-results.json out/p8/kotlin-p8-results.json | tee out/p8/parity-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-engine-v2-p8-raw-parity
+          path: out/p8/
+          if-no-files-found: warn
+
+  premium-measured-pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install isolated renderer dependencies
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Actual Premium DOM measurement, shared layout and PDF readback
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/integration
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/integration/golden.json
+          node report-engine-v2-sandbox/integration/verify-premium-pdf.mjs out/integration/golden.json pinned-premium/docs/report-studio-r2 out/integration/premium-pdf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-measured-pdf
+          path: out/integration/premium-pdf/
+          if-no-files-found: warn
+
+  premium-browser-layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install isolated browser test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/premium-browser" --no-save --package-lock=false playwright@1.56.0
+          "$RUNNER_TEMP/premium-browser/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Measure and render pinned design with P4/P5
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/premium-browser
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/premium-browser/golden.json
+          PREMIUM_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/premium-browser/package.json" node report-engine-v2-sandbox/integration/verify-premium-browser-layout.mjs out/premium-browser/golden.json pinned-premium/docs/report-studio-r2 out/premium-browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: premium-measured-diagnostic-pdfs
+          path: out/premium-browser/
+          if-no-files-found: warn
+
+  android-studio-debug:
+    needs: premium-measured-pdf
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: eec22023bd040104b486f7395becabbe7aa04ed6
+          path: pinned-p5
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: a57dad372085454523a1f755c0026da2ac1bc03d
+          path: pinned-premium
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: premium-measured-pdf
+          path: out/measured
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+      - name: Prepare pinned synthetic Studio assets and existing Android fixtures
+        run: |
+          set -euo pipefail
+          cp -r pinned-p5/report-engine-v2-sandbox/layout report-engine-v2-sandbox/
+          mkdir -p out/studio
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/studio/golden.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/studio/golden.json out/studio/models.json
+          node report-engine-v2-sandbox/integration/prepare-android-premium.mjs pinned-premium/docs/report-studio-r2 out/studio/models.json source/app/src/debug/assets/report-studio out/measured out/studio/golden.json
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Assemble private debug candidate (no release publication)
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: report-studio-v2-private-debug-apk
+          path: |
+            source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error

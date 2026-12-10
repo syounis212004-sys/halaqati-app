@@ -405,6 +405,17 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 }
             }
             item { WorkScopeBar(profile.role) }
+            if (BuildConfig.DEBUG && com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) {
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent().setClassName(context.packageName, "com.mohammedsamir.halaqati.reportstudio.ReportStudioDebugActivity")
+                            runCatching { context.startActivity(intent) }.onFailure { message = "بناء الاستوديو التجريبي غير متاح" }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Report Studio V2 · معاينة تجريبية") }
+                }
+            }
             item {
                 ReportTypeSelector(reportView, programReports) { selected ->
                     reportView = selected
