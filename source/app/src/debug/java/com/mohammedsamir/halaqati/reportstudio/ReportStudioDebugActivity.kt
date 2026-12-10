@@ -54,7 +54,7 @@ private val allowed = mapOf(
     "system-v2/paper.svg" to "image/svg+xml", "cairo.ttf" to "font/ttf", "premium/assets/pattern.png" to "image/png"
 )
 private fun localResponse(context:Context, uri:Uri):WebResourceResponse {
-    val p=uri.path?.removePrefix("/")
+    val p=uri.path?.removePrefix("/").orEmpty()
     val mime=allowed[p]
     if (uri.scheme!="https" || uri.host!=ORIGIN || uri.port!=-1 || uri.userInfo!=null || mime==null)
         return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),ByteArrayInputStream(ByteArray(0)))
@@ -160,9 +160,10 @@ private data class PdfPage(val bitmap:Bitmap?,val count:Int,val error:String?=nu
         value=withContext(Dispatchers.IO){
             var f:File?=null
             try{
-                f=File.createTempFile("studio-sample-",".pdf",context.cacheDir)
-                context.assets.open("report-studio/pdf/"+name+".pdf").use{src->f.outputStream().use{dst->src.copyTo(dst)}}
-                val fd=ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY)
+                val local=File.createTempFile("studio-sample-",".pdf",context.cacheDir)
+                f=local
+                context.assets.open("report-studio/pdf/"+name+".pdf").use{src->local.outputStream().use{dst->src.copyTo(dst)}}
+                val fd=ParcelFileDescriptor.open(local,ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer=try{PdfRenderer(fd)}catch(e:Exception){fd.close();throw e}
                 renderer.use{r->
                     require(index in 0 until r.pageCount)
