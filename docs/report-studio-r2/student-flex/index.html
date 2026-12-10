@@ -26,6 +26,7 @@ body{--report-accent:#07583d;--report-accent-soft:#e8f2eb;--report-ink:#173d33;-
 .tablebox{border:0;background:transparent;box-shadow:none}.tablebox table{border-collapse:separate;border-spacing:0;border:1px solid var(--report-grid);border-radius:8px;background:#fff}.tablebox th:first-child{border-top-right-radius:7px}.tablebox th:last-child{border-top-left-radius:7px}.tablebox thead tr:not(:first-child) th{border-top-right-radius:0;border-top-left-radius:0}.tablebox tbody tr:last-child td:first-child{border-bottom-right-radius:7px}.tablebox tbody tr:last-child td:last-child{border-bottom-left-radius:7px}
 @media print{.page:before{top:-13mm;right:-15mm;bottom:-16mm;left:-15mm}}
 
+@media screen{.page:before{position:absolute;inset:0}}
 @media print{body{background:transparent!important}.page{background:transparent!important}.page:before{display:none!important}}
 
 @media print{@page{@bottom-right{content:"حلقاتي · تقرير الطالب";font-family:Cairo,sans-serif;font-size:9px;color:#155b42}@bottom-left{content:counter(page) " / " counter(pages);direction:ltr;unicode-bidi:isolate;font-family:Cairo,sans-serif;font-size:9px;color:#155b42}} .foot{display:none!important}}

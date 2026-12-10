@@ -30,5 +30,6 @@ def main():
    if diff:print(key,'FAIL: ID counts differ',json.dumps(diff,ensure_ascii=False));failed+=1
    else:print(key,'PASS:',len(ids),'ID occurrences;',len(expected),'unique');passed+=1
  print(f'\nTOTAL pass={passed} fail={failed} not_tested={unverified}; expected 57 cases.')
- return 1 if failed else 0
+ # An untested family is an incomplete gate, not a pass.
+ return 1 if failed or unverified else 0
 if __name__=='__main__':sys.exit(main())
