@@ -16,7 +16,8 @@ for(const m of models){
   const p=planSyntheticExport(m,format);
   assert.equal(p.allowed,false);assert.equal(p.official,false);
   assert.ok(p.blockers.includes("TYPED_ADAPTER_AND_ARTIFACT_READBACK_REQUIRED"));
-  if(["csv","xlsx"].includes(format))assert.ok(p.blockers.includes("P6_FULL_DOCUMENT_SECTION_LOSS"));
+  if(format==="csv")assert.ok(p.blockers.includes("P6_FULL_DOCUMENT_SECTION_LOSS"));
+  if(format==="xlsx")assert.ok(p.blockers.includes("P6_WHOLE_DOCUMENT_METADATA_NOT_VERIFIED"));
   if(format==="pdf")assert.ok(p.blockers.includes("UNSUPPORTED_FORMAT"));
  }
 }
