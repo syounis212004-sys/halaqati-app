@@ -24,7 +24,7 @@ alter table public.attendance_records enable row level security;
 create policy own_profile on public.profiles for select to authenticated using(id=auth.uid());
 create policy scope_circle on public.halaqas for select to authenticated using(public.can_manage_halaqa(id));
 create policy scope_session on public.sessions for select to authenticated using(public.can_manage_halaqa(halaqa_id));
-create policy scope_student on public.students for select to authenticated using(exists(select 1 from public.attendance_records a where a.student_id=id));
+create policy scope_student on public.students for select to authenticated using(exists(select 1 from public.attendance_records a where a.student_id=students.id));
 create policy scope_attendance on public.attendance_records for select to authenticated using(exists(select 1 from public.sessions s where s.id=session_id));
 grant select on public.profiles,public.halaqas,public.students,public.sessions,public.attendance_records to authenticated;
 insert into public.profiles values
