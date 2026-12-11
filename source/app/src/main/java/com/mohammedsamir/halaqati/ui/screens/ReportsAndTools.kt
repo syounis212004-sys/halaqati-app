@@ -162,6 +162,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val context = LocalContext.current
     var reportFiltersExpanded by rememberSaveable { mutableStateOf(false) }
     var showStudio by rememberSaveable { mutableStateOf(false) }
+    var showLiveStudio by remember(profile.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var summaryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var detailRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -413,7 +414,11 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                             runCatching { context.startActivity(intent) }.onFailure { message = "بناء الاستوديو التجريبي غير متاح" }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("Report Studio V2 · معاينة تجريبية") }
+                    ) { Text("Report Studio V2 · بيانات اصطناعية") }
+                    OutlinedButton(
+                        onClick = { showLiveStudio = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("استوديو التقارير V2 · معاينة من الخادم") }
                 }
             }
             item {
@@ -646,6 +651,11 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             onDismiss = { showRangePicker = false },
             onConfirm = { startDate, endDate -> from = startDate.toString(); to = endDate.toString(); mode = "custom"; showRangePicker = false },
         )
+    }
+    if (showLiveStudio && BuildConfig.DEBUG && com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) {
+        ModalBottomSheet(onDismissRequest = { showLiveStudio = false }) {
+            ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to)
+        }
     }
     if (showStudio) {
         ModalBottomSheet(onDismissRequest = { showStudio = false }) {
