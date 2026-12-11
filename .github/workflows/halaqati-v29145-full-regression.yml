@@ -158,6 +158,13 @@ jobs:
             printf '%s  %s\n' "$digest" "$jar.part" | sha256sum --check
             mv "$jar.part" "$jar"
           fi
+      - uses: actions/setup-node@v4
+        if: matrix.stage == 'tests'
+        with:
+          node-version: '20'
+      - name: Generate and verify independent P0 golden vectors before Android JVM tests
+        if: matrix.stage == 'tests'
+        run: node report-engine-v2-sandbox/node/verify-p0.mjs docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json
       - name: Run independent Gradle stage
         working-directory: source
         env:

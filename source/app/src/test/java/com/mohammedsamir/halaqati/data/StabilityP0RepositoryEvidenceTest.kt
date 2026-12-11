@@ -9,6 +9,11 @@ import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.model.UserSession
 import com.mohammedsamir.halaqati.plans.SmartPlanEngine
 import com.mohammedsamir.halaqati.quran.QuranCore
+import com.mohammedsamir.halaqati.quran.QuranLocation
+import com.mohammedsamir.halaqati.quran.QuranMetadata
+import com.mohammedsamir.halaqati.quran.QuranRangeRequest
+import com.mohammedsamir.halaqati.quran.QuranSelection
+import com.mohammedsamir.halaqati.quran.QuranTraversalDirection
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -92,7 +97,7 @@ class StabilityP0RepositoryEvidenceTest {
         QuranCore.init(RuntimeEnvironment.getApplication())
         val plan = plan("plan-1","student-1","2027-02-28").put("range_start_surah",57)
             .put("range_start_ayah",1).put("range_end_surah",57).put("range_end_ayah",29)
-            .put("range_start_page",523).put("range_end_page",528)
+            .put("range_start_page",QuranMetadata.pageFor(57,1)).put("range_end_page",QuranMetadata.pageFor(57,29))
         seed(cache,db,JSONArray().put(plan))
         cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-06")
         val offlineToday = LocalDate.parse("2027-01-20")
@@ -111,16 +116,24 @@ class StabilityP0RepositoryEvidenceTest {
         QuranCore.init(RuntimeEnvironment.getApplication())
         val plan = plan("plan-1","student-1").put("range_start_surah",57)
             .put("range_start_ayah",1).put("range_end_surah",57).put("range_end_ayah",29)
-            .put("range_start_page",523).put("range_end_page",528)
+            .put("range_start_page",QuranMetadata.pageFor(57,1)).put("range_end_page",QuranMetadata.pageFor(57,29))
         seed(cache,db,JSONArray().put(plan))
         cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-06")
         val offlineToday = day.plusDays(3)
         val earlier = repo.planSnapshotsForDisplay(offlineToday).snapshots.single()
         cache.put(owner,"sessions","[{\"id\":\"fixture-session\",\"session_date\":\"2026-12-07\",\"status\":\"closed\",\"halaqa_id\":\"fixture-halaqa\"}]")
+        val exact = QuranCore.engine().calculate(QuranRangeRequest(
+            track = "general_hifz", activityType = "new_hifz",
+            selection = QuranSelection.Ayahs(QuranLocation(57,1), QuranLocation(57,9)),
+            direction = QuranTraversalDirection.REVERSE_SURAH_ORDER,
+        )).qcfLineKeys
+        assertTrue("Fixture must represent actual Quran lines", exact.isNotEmpty())
         val body = JSONObject().put("id","local-recitation").put("student_id","student-1")
             .put("session_id","fixture-session").put("plan_id","plan-1").put("activity_type","new_hifz")
             .put("start_surah",57).put("start_ayah",1).put("end_surah",57).put("end_ayah",9)
-            .put("start_page",523).put("end_page",524).put("pages_count",1.0).put("evaluation","excellent")
+            .put("start_page",QuranMetadata.pageFor(57,1)).put("end_page",QuranMetadata.pageFor(57,9))
+            .put("pages_count",exact.size / 15.0).put("evaluation","excellent")
+            .put("selection_data",JSONObject().put("qcf_line_keys",JSONArray(exact)))
         queue.add(owner,"POST","/rest/v1/recitation_entries?on_conflict=id",body.toString(),
             "recitation:fixture-session:student-1:local-recitation",entityTable="recitation_entries",entityId="local-recitation")
         val later = repo.planSnapshotsForDisplay(offlineToday).snapshots.single()
@@ -209,7 +222,7 @@ class StabilityP0RepositoryEvidenceTest {
         QuranCore.init(RuntimeEnvironment.getApplication())
         val json=plan("plan-1","student-1").put("range_start_surah",57).put("range_start_ayah",1)
             .put("range_end_surah",57).put("range_end_ayah",29)
-            .put("range_start_page",523).put("range_end_page",528)
+            .put("range_start_page",QuranMetadata.pageFor(57,1)).put("range_end_page",QuranMetadata.pageFor(57,29))
             .put("settings",JSONObject().put("route_direction","reverse_surahs_forward_ayahs"))
         val row=PlanRow.from(json)
         val engine=call(repo,"toEnginePlan",row) as SmartPlanEngine.Plan
