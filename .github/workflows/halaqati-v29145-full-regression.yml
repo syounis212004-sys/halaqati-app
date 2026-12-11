@@ -1,7 +1,7 @@
 name: Halaqati 2.91.45 — Full regression and signed candidate (no publish)
 on:
   push:
-    branches: [feat/report-release-integration-v29145]
+    branches: [feat/report-release-integration-v29145, feat/report-release-v29145-next]
     paths:
       - '.github/workflows/halaqati-v29145-full-regression.yml'
       - 'source/**'
