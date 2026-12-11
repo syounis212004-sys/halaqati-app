@@ -5239,7 +5239,36 @@ class HalaqatiRepository(
         val start = java.time.LocalDate.parse(from)
         val end = java.time.LocalDate.parse(to)
         require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        if (type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.PLANS) {
+            // Current persisted plan definitions only, never a reconstructed historical duty.
+            val rows = reportStudioSelect(owner, "smart_plans",
+                "select=id,title,scope_type,halaqa_id,student_id,start_date,end_date,plan_type,target_pages,status,students(full_name)" +
+                    "&halaqa_id=eq.$halaqa&start_date=lte.$to&end_date=gte.$from&order=id.asc&limit=1000")
+            val ids = mutableSetOf<String>()
+            return List(rows.length()) { i ->
+                val row = rows.getJSONObject(i)
+                val id = row.getString("id")
+                val planStart = java.time.LocalDate.parse(row.getString("start_date"))
+                val planEnd = java.time.LocalDate.parse(row.getString("end_date"))
+                check(id.isNotBlank() && ids.add(id) && row.getString("halaqa_id") == halaqa &&
+                    !planEnd.isBefore(planStart) && !planStart.isAfter(end) && !planEnd.isBefore(start))
+                val studentId = if (row.isNull("student_id")) "" else row.getString("student_id")
+                val subject = when (row.getString("scope_type")) {
+                    "student" -> {
+                        check(studentId.isNotBlank())
+                        row.getJSONObject("students").getString("full_name").also { check(it.isNotBlank()) }
+                    }
+                    "category" -> "نطاق الفئة".also { check(studentId.isEmpty()) }
+                    "halaqa" -> "نطاق الحلقة".also { check(studentId.isEmpty()) }
+                    else -> error("Unsupported plan scope")
+                }
+                com.mohammedsamir.halaqati.data.report.LiveReportRow(studentId, subject, planStart.toString(),
+                    "تعريف الخطة الحالي: ${row.getString("title")} · النوع: ${row.getString("plan_type")} · إلى: $planEnd · الهدف المسجل: ${row.getString("target_pages")} ص · الحالة: ${row.getString("status")} · ليس مقررًا يوميًا ولا إنجازًا", id)
+            }
+        }
         val (table, fields) = when (type) {
+            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.POINTS ->
+                "recitation_entries" to "points,activity_type"
             com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
                 "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage"
             com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->
@@ -5260,6 +5289,8 @@ class HalaqatiRepository(
                 !date.isBefore(start) && !date.isAfter(end) && session.getString("status") != "cancelled")
             fun recorded(field: String): String = if (!row.has(field) || row.isNull(field)) "غير مسجل" else row.get(field).toString()
             val detail = when (type) {
+                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.POINTS ->
+                    "نقاط التسميع المسجلة: ${recorded("points")} · النشاط: ${recorded("activity_type")} · لا تشمل النقاط الإضافية غير المنسوبة للحلقة"
                 com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
                     "النشاط: ${recorded("activity_type")} · من سورة/آية ${recorded("start_surah")}/${recorded("start_ayah")} إلى ${recorded("end_surah")}/${recorded("end_ayah")} · نطاق صفحات: ${recorded("start_page")}–${recorded("end_page")} · صفحات: ${recorded("pages_count")} · أخطاء: ${recorded("mistakes")} · تلقين: ${recorded("prompts")} · الجودة: ${recorded("safety_percentage")}"
                 com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->

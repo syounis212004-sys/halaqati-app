@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +22,16 @@ class StudioPremiumDraftHtmlTest {
         assertFalse(html.contains("alert('x')"))
         assertTrue(html.contains("&lt;script&gt;"))
         assertTrue(html.contains("script-src 'none'"))
+    }
+
+    @Test fun familySpecificLabelsDoNotImplyOfficialTotals() {
+        val rows = listOf(StudioPremiumRow("نطاق الحلقة", "2026-12-01", "بيانات"))
+        val plans = StudioPremiumDraftHtml.build("الخطط", "حلقة", "", "", rows, type = ReportTypeV2.PLANS)
+        assertTrue(plans.contains("النطاق / الطالب"))
+        assertTrue(plans.contains("بداية الخطة"))
+        assertTrue(plans.contains("ليست مقررًا يوميًا"))
+        val points = StudioPremiumDraftHtml.build("النقاط", "حلقة", "", "", rows, type = ReportTypeV2.POINTS)
+        assertTrue(points.contains("لا تشمل النقاط الإضافية"))
     }
 
     @Test fun emptyReportHasExplicitEmptyState() {

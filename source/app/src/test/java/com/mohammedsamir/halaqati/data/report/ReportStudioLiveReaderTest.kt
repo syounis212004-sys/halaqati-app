@@ -126,6 +126,18 @@ class ReportStudioLiveReaderTest {
         assertFalse(reader.revalidate(draft))
     }
 
+    @Test fun recordedPointsAndPlanDefinitionsAreScopeBoundAndRevalidated() {
+        for (type in listOf(ReportTypeV2.POINTS, ReportTypeV2.PLANS)) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            assertEquals(type, port.requested)
+            assertTrue(reader.revalidate(draft))
+            port.allowed = false
+            assertFalse(reader.revalidate(draft))
+        }
+    }
+
     @Test fun unsupportedFamilyIsRejectedBeforeRead() {
         val port = Port()
         val reader = ReportStudioLiveReader(port)

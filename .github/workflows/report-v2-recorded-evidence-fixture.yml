@@ -1,0 +1,21 @@
+name: Report V2 recorded evidence SQL fixture
+on:
+  push:
+    branches: [feat/report-release-v29145-next]
+    paths:
+      - 'source/migration/proposals/report_v2_recorded_attendance_evidence.sql'
+      - 'source/migration/tests/report_v2_recorded_evidence_*.sql'
+      - 'source/scripts/test-report-v2-recorded-evidence.sh'
+      - '.github/workflows/report-v2-recorded-evidence-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recorded-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash source/scripts/test-report-v2-recorded-evidence.sh

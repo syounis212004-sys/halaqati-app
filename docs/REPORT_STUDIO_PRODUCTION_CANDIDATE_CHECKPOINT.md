@@ -15,3 +15,6 @@ Development only. No production database change or APK publication.
 Base: signed candidate 2.91.44 (99126137; 28/28 jobs). The report catalog now enables four guarded live source previews: attendance, recitation log, recorded recitation matrix and group educational notes. Premium V2 styles are bundled in main assets with a native isolated WebView. The other families and official export/archive remain disabled pending authoritative multi-source contracts and verified server authorization.
 
 Offline plan fix: verified persisted plan evidence may be continued locally past the last synchronized date; cached receipts and outbox are used, without extending the server evidence watermark or restoring historical duty. New regression coverage for extended outage and pending recitation. Full signed release gate remains required; no publication of a partial candidate.
+
+## Next isolated increment (not yet an approved release)
+Adds scoped recorded recitation points and persisted overlapping plan definitions, for six live source preview families. Points exclude unscoped bonuses; plans show definitions only. Awards remains closed because direct SELECT is not established for the authenticated staff scope. Adds a review-only SQL proposal and synthetic fixture for actor-bound recorded attendance evidence; no production migration or official authorization.

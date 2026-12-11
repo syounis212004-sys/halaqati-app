@@ -40,7 +40,7 @@ class LiveReportDraft internal constructor(
     internal val mutationEpoch: Long,
 )
 
-internal val liveEvidenceFamilies = setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP)
+internal val liveEvidenceFamilies = setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS)
 
 /** Recorded cells only; no expected roster or atomic multi-source claim. */
 internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation: List<LiveReportRow>): List<LiveReportRow> {

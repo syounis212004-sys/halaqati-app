@@ -1,5 +1,7 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+
 /** A live, unapproved presentation projection. Never represents a P6 export receipt. */
 internal data class StudioPremiumRow(val studentName: String, val sessionDate: String, val detail: String)
 
@@ -17,7 +19,7 @@ internal object StudioPremiumDraftHtml {
 
     /** CSS is bundled, not supplied by the database. All report text stays in text nodes. */
     fun build(title: String, scope: String, from: String, to: String, rows: List<StudioPremiumRow>,
-              compact: Boolean = false, economic: Boolean = false): String = buildString {
+              compact: Boolean = false, economic: Boolean = false, type: ReportTypeV2? = null): String = buildString {
         append("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>")
         append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
         append("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'self' file:; font-src 'self' file:; img-src 'none'; script-src 'none'\">")
@@ -29,6 +31,11 @@ internal object StudioPremiumDraftHtml {
         append(escape(title))
         append("</h1><p class='rpt-mast__subtitle'>حلقاتي · معاينة مباشرة غير معتمدة</p></div></header>")
         append("<aside class='rpt-warning' role='note'><span class='rpt-warning__title'>غير معتمد</span> لا يمثل لقطة رسمية مكتملة؛ التصدير والأرشفة غير متاحين.</aside>")
+        when (type) {
+            ReportTypeV2.PLANS -> append("<p>تعريفات الخطط الحالية؛ ليست مقررًا يوميًا أو سجلّ إنجاز.</p>")
+            ReportTypeV2.POINTS -> append("<p>نقاط التسميع المسجلة فقط؛ لا تشمل النقاط الإضافية غير المنسوبة للحلقة.</p>")
+            else -> Unit
+        }
         append("<dl class='rpt-context'><div class='rpt-context__item'><dt>النطاق</dt><dd>")
         append(escape(scope))
         append("</dd></div><div class='rpt-context__item'><dt>الفترة</dt><dd>")
@@ -38,7 +45,7 @@ internal object StudioPremiumDraftHtml {
         append("</dd></div></dl>")
         if (rows.isEmpty()) append("<p>لا توجد سجلات متاحة في هذه الفترة.</p>")
         else {
-            append("<div class='rpt-table-wrap'><table class='rpt-table'><thead><tr><th scope='col'>الطالب</th><th scope='col'>تاريخ الجلسة</th><th scope='col'>التفاصيل</th></tr></thead><tbody>")
+            append("<div class='rpt-table-wrap'><table class='rpt-table'><thead><tr><th scope='col'>${if (type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب"}</th><th scope='col'>${if (type == ReportTypeV2.PLANS) "بداية الخطة" else "تاريخ الجلسة"}</th><th scope='col'>التفاصيل</th></tr></thead><tbody>")
             for (row in rows) {
                 append("<tr><td>"); append(escape(row.studentName))
                 append("</td><td>"); append(escape(row.sessionDate))

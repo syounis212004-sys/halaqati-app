@@ -97,7 +97,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                                 title = reportStudioCatalog[result.type].orEmpty(),
                                 scope = scopeName, from = from, to = to,
                                 rows = result.rows.map { StudioPremiumRow(it.studentName, it.sessionDate, it.detail) },
-                                compact = compact, economic = economic,
+                                compact = compact, economic = economic, type = result.type,
                             )
                         }
                         StudioPremiumDraftPreview(html, Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 400.dp))

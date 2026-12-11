@@ -19,7 +19,9 @@ class ReportStudioCatalogTest {
         assertTrue(canOpenStudioLivePreview(ReportTypeV2.RECITATION_LOG, "circle"))
         assertTrue(canOpenStudioLivePreview(ReportTypeV2.RECITATION_MATRIX, "circle"))
         assertTrue(canOpenStudioLivePreview(ReportTypeV2.BEHAVIOR_GROUP, "circle"))
-        ReportTypeV2.entries.filter { it !in setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP) }.forEach {
+        assertTrue(canOpenStudioLivePreview(ReportTypeV2.POINTS, "circle"))
+        assertTrue(canOpenStudioLivePreview(ReportTypeV2.PLANS, "circle"))
+        ReportTypeV2.entries.filter { it !in setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS) }.forEach {
             assertFalse(canOpenStudioLivePreview(it, "circle"))
         }
     }
