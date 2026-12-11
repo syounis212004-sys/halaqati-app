@@ -58,6 +58,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         auth: Boolean = true,
         prefer: String? = null,
         bearerOverride: String? = null,
+        responseRange: ((String?) -> Unit)? = null,
     ): String {
         if (auth && bearerOverride == null && sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
         val connection = connection(url, method, auth, prefer, bearerOverride)
@@ -80,6 +81,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
             val errorCode = json?.optString("error_code")?.takeIf { it.isNotBlank() }
             throw SupabaseException(detail.ifBlank { "HTTP $code" }, code, sqlState, errorCode)
         }
+        responseRange?.invoke(connection.getHeaderField("Content-Range"))
         return text
     }
 
@@ -377,6 +379,18 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
             // A table without an id column cannot be ordered by id: keep the old single request.
             if (e.message.orEmpty().contains("id", ignoreCase = true) && e.message.orEmpty().contains("column", ignoreCase = true)) selectOnce(table, query, auth) else throw e
         }
+    }
+
+    /** Exactly one report read; never pages non-atomically or silently accepts a server cap. */
+    internal fun selectReportStudioComplete(table: String, query: String): JSONArray {
+        var range: String? = null
+        val text = call("${BuildConfig.SUPABASE_URL}/rest/v1/$table?$query",
+            prefer = "count=exact", responseRange = { range = it })
+        val rows = JSONArray(text)
+        check(com.mohammedsamir.halaqati.data.report.ReportStudioReadCount.isComplete(range, rows.length())) {
+            "Report source incomplete or count unavailable"
+        }
+        return rows
     }
 
     fun insert(table: String, obj: JSONObject): JSONArray = JSONArray(

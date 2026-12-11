@@ -5060,6 +5060,60 @@ class HalaqatiRepository(
     }
 
 
+    // Report Studio live draft: no legacy table cache, fallback, cross-account reads or broad scope.
+    internal fun reportStudioSessionBinding(owner: String): String = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online()) { "Report access requires current online account" }
+        val token = checkNotNull(api.currentAccessToken())
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun reportStudioProfile(owner: String): Profile = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online())
+        profileStrictRefresh()
+    }
+
+    private fun reportStudioSelect(owner: String, table: String, query: String): JSONArray =
+        api.withExpectedAccount(owner) {
+            check(currentUserId() == owner && online())
+            withAuthRetry { api.selectReportStudioComplete(table, query) }
+        }
+
+    internal fun reportStudioScopeAllowed(owner: String, halaqa: String): Boolean {
+        // Validate again at the API boundary, not only at the UI.
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val rows = reportStudioSelect(owner, "halaqas", "select=id&active=is.true&id=eq.$halaqa&limit=2")
+        return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
+    }
+
+    internal fun reportStudioAttendance(
+        owner: String, halaqa: String, from: String, to: String,
+    ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
+        val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val start = java.time.LocalDate.parse(from)
+        val end = java.time.LocalDate.parse(to)
+        require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        val rows = reportStudioSelect(owner, "attendance_records",
+            "select=id,student_id,status,students(full_name),sessions!inner(session_date,halaqa_id,status)" +
+                "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
+                "$scope&order=id.asc&limit=1000")
+        val ids = mutableSetOf<String>()
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val s = row.getJSONObject("sessions")
+            val date = java.time.LocalDate.parse(s.getString("session_date"))
+            val status = row.getString("status")
+            check(ids.add(row.getString("id")) && s.getString("halaqa_id") == halaqa &&
+                !date.isBefore(start) && !date.isAfter(end) && s.getString("status") != "cancelled" &&
+                status in setOf("present", "absent", "excused", "late")) { "Invalid report source row" }
+            com.mohammedsamir.halaqati.data.report.LiveAttendanceRow(
+                studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
+                studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
+                sessionDate = date.toString(), status = status,
+            )
+        }
+    }
+
     fun reportRecitations(
         from: String,
         to: String,
