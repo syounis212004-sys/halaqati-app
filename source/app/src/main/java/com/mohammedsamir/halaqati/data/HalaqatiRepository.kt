@@ -69,7 +69,7 @@ data class PlanActivitySnapshot(
     val extraAssignment: SmartPlanEngine.Assignment? = null,
 )
 
-enum class PlanEvidenceState { Complete, StaleComplete, Incomplete, Unavailable }
+enum class PlanEvidenceState { Complete, StaleComplete, LocalContinuation, Incomplete, Unavailable }
 
 /** Only a monthly observation, never a daily assignment or a source of new scoring. */
 data class PlanMonthlyLastKnown(
@@ -618,7 +618,7 @@ class HalaqatiRepository(
 
         val today = now.toLocalDate()
         var delivered = 0
-        val todaySnapshots = planSnapshots(today)
+        val todaySnapshots = planSnapshots(today).filter { it.evidenceState != PlanEvidenceState.LocalContinuation }
         // RC51: stop at the first authentication / rate-limit failure instead of firing one doomed request per student.
         var authStopped = false
         todaySnapshots.forEach { snapshot ->
@@ -2656,7 +2656,7 @@ class HalaqatiRepository(
         val students: List<Student>, val plans: List<PlanRow>, val phases: List<SmartPlanPhaseRow>,
         val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
         val uncoveredStudentPlans: Set<Pair<String, String>> = emptySet(),
-        val priorDayPreview: Boolean = false,
+        val localContinuation: Boolean = false,
     )
 
     private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
@@ -2680,19 +2680,25 @@ class HalaqatiRepository(
     }
 
     private fun localPlanInputs(owner: String, today: LocalDate): LocalPlanInputs? =
-        localPlanInputsForDisplay(owner, today, false)
+        localPlanInputsForDisplay(owner, today, allowLocalContinuation = !online())
 
-    private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowPriorDayPreview: Boolean): LocalPlanInputs? {
+    private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowLocalContinuation: Boolean): LocalPlanInputs? {
         if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
         if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
         val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
-        if (bounds.size != 2 || bounds[0] > today.toString()) return null
-        val priorDayPreview = bounds[1] < today.toString()
-        if (priorDayPreview && (!allowPriorDayPreview || online() ||
-                !SessionScheduleRules.canPreviewPriorEvidence(bounds[1], today))) return null
+        if (bounds.size != 2) return null
+        val (verifiedFrom, verifiedThrough) = runCatching {
+            LocalDate.parse(bounds[0]) to LocalDate.parse(bounds[1])
+        }.getOrNull() ?: return null
+        if (verifiedFrom > verifiedThrough || verifiedFrom > today) return null
+        // A verified, intact local projection remains usable after its last synchronization.
+        // Compute for the requested day with durable recitation receipts and pending writes;
+        // never extend the server coverage watermark or claim that continuation is server-verified.
+        val localContinuation = verifiedThrough < today
+        if (localContinuation && !allowLocalContinuation) return null
         val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
         val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
         val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -2719,7 +2725,7 @@ class HalaqatiRepository(
             }
         }
         if (currentUserId() != owner) return null
-        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered, priorDayPreview)
+        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered, localContinuation)
     }
 
     /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
@@ -2775,7 +2781,7 @@ class HalaqatiRepository(
             .put("month", today.withDayOfMonth(1).toString()).put("day", today.toString()).put("items", items).toString())
     }
 
-    /** No network and no rollover RPC. A null result means the local evidence is incomplete. */
+    /** No network and no rollover RPC. Offline continuation is local only, not a verified server projection. */
     fun cachedPlanSnapshots(today: LocalDate = LocalDate.now()): List<PlanSnapshot>? = synchronized(localPlanCalculationLock) {
         val owner = currentUserId() ?: return@synchronized null
         if (planMemoryValid(today)) return@synchronized planSnapshotMemory.map { it.copy(evidenceState = PlanEvidenceState.StaleComplete) }
@@ -2787,9 +2793,8 @@ class HalaqatiRepository(
             .takeIf { currentUserId() == owner && planSnapshotGeneration.get() == generation }
     }
 
-    /** UI only: never pass partial snapshots to aggregates, reports, awards or the full-result cache. */
-    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false,
-        allowPriorDayPreview: Boolean = false): PlanDisplayBatch {
+    /** UI only: never publish incomplete or locally continued results as verified projections. */
+    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
         if (online()) {
             try { return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet()) }
             catch (e: Exception) {
@@ -2800,8 +2805,7 @@ class HalaqatiRepository(
         return synchronized(localPlanCalculationLock) {
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
             val generation = planSnapshotGeneration.get()
-            // Only a session screen may request the bounded, read-only prior-day preview.
-            val inputs = localPlanInputsForDisplay(owner, today, allowPriorDayPreview) ?: throw IncompletePlanEvidenceException()
+            val inputs = localPlanInputsForDisplay(owner, today, allowLocalContinuation = true) ?: throw IncompletePlanEvidenceException()
             val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
             // Evaluate selection before filtering: an uncovered individual override must not
             // accidentally fall back to its lower-priority category/group plan.
@@ -2841,7 +2845,7 @@ class HalaqatiRepository(
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
         if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
-        if (!forceRefresh && !refreshEvidence && local?.priorDayPreview != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
+        if (!forceRefresh && !refreshEvidence && local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
             if (local == null && online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
                 .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
@@ -2896,7 +2900,7 @@ class HalaqatiRepository(
         val generationAtCompute = planSnapshotGeneration.get()
         val previousMemo = planMemo
         val evidenceState = when {
-            local?.priorDayPreview == true -> PlanEvidenceState.Incomplete
+            local?.localContinuation == true -> PlanEvidenceState.LocalContinuation
             local == null && online() -> PlanEvidenceState.Complete
             else -> PlanEvidenceState.StaleComplete
         }
@@ -3114,7 +3118,7 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (local?.priorDayPreview != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+        if (local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
             (local == null || generationAtCompute == planGenerationAtStart)) {
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
@@ -5170,6 +5174,107 @@ class HalaqatiRepository(
         }
     }
 
+
+    // Report Studio live draft: no legacy table cache, fallback, cross-account reads or broad scope.
+    internal fun reportStudioSessionBinding(owner: String): String = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online()) { "Report access requires current online account" }
+        val token = checkNotNull(api.currentAccessToken())
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun reportStudioProfile(owner: String): Profile = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online())
+        profileStrictRefresh()
+    }
+
+    private fun reportStudioSelect(owner: String, table: String, query: String): JSONArray =
+        api.withExpectedAccount(owner) {
+            check(currentUserId() == owner && online())
+            withAuthRetry { api.selectReportStudioComplete(table, query) }
+        }
+
+    internal fun reportStudioScopeAllowed(owner: String, halaqa: String): Boolean {
+        // Validate again at the API boundary, not only at the UI.
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val rows = reportStudioSelect(owner, "halaqas", "select=id&active=is.true&id=eq.$halaqa&limit=2")
+        return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
+    }
+
+    internal fun reportStudioAttendance(
+        owner: String, halaqa: String, from: String, to: String,
+    ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
+        val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val start = java.time.LocalDate.parse(from)
+        val end = java.time.LocalDate.parse(to)
+        require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        val rows = reportStudioSelect(owner, "attendance_records",
+            "select=id,student_id,session_id,status,students(full_name),sessions!inner(session_date,halaqa_id,status)" +
+                "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
+                "$scope&order=id.asc&limit=1000")
+        val ids = mutableSetOf<String>()
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val s = row.getJSONObject("sessions")
+            val date = java.time.LocalDate.parse(s.getString("session_date"))
+            val status = row.getString("status")
+            check(ids.add(row.getString("id")) && s.getString("halaqa_id") == halaqa &&
+                !date.isBefore(start) && !date.isAfter(end) && s.getString("status") != "cancelled" &&
+                status in setOf("present", "absent", "excused", "late")) { "Invalid report source row" }
+            com.mohammedsamir.halaqati.data.report.LiveAttendanceRow(
+                studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
+                studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
+                sessionDate = date.toString(), status = status,
+                recordId = row.getString("id"), sessionId = row.getString("session_id"),
+            )
+        }
+    }
+
+    // Source evidence only; no inference of missing plans, rubric scores or official attendance.
+    internal fun reportStudioEvidence(
+        owner: String, halaqa: String, from: String, to: String,
+        type: com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2,
+    ): List<com.mohammedsamir.halaqati.data.report.LiveReportRow> {
+        val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val start = java.time.LocalDate.parse(from)
+        val end = java.time.LocalDate.parse(to)
+        require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        val (table, fields) = when (type) {
+            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage"
+            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->
+                "student_daily_notes" to "behavior,behavior_score"
+            else -> error("Unsupported evidence family")
+        }
+        val rows = reportStudioSelect(owner, table,
+            "select=id,student_id,session_id,$fields,students!inner(full_name),sessions!inner(session_date,halaqa_id,status)" +
+                "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
+                "$scope&order=id.asc&limit=1000")
+        val ids = mutableSetOf<String>()
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val session = row.getJSONObject("sessions")
+            val date = java.time.LocalDate.parse(session.getString("session_date"))
+            val id = row.getString("id")
+            check(id.isNotBlank() && ids.add(id) && session.getString("halaqa_id") == halaqa &&
+                !date.isBefore(start) && !date.isAfter(end) && session.getString("status") != "cancelled")
+            fun recorded(field: String): String = if (!row.has(field) || row.isNull(field)) "غير مسجل" else row.get(field).toString()
+            val detail = when (type) {
+                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
+                    "النشاط: ${recorded("activity_type")} · من سورة/آية ${recorded("start_surah")}/${recorded("start_ayah")} إلى ${recorded("end_surah")}/${recorded("end_ayah")} · نطاق صفحات: ${recorded("start_page")}–${recorded("end_page")} · صفحات: ${recorded("pages_count")} · أخطاء: ${recorded("mistakes")} · تلقين: ${recorded("prompts")} · الجودة: ${recorded("safety_percentage")}"
+                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->
+                    "السلوك المسجل: ${recorded("behavior")} · الدرجة المسجلة: ${recorded("behavior_score")}"
+                else -> error("Unsupported evidence family")
+            }
+            com.mohammedsamir.halaqati.data.report.LiveReportRow(
+                studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
+                studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
+                sessionDate = date.toString(),
+                detail = detail,
+                recordId = id, sessionId = row.getString("session_id"),
+            )
+        }
+    }
 
     fun reportRecitations(
         from: String,

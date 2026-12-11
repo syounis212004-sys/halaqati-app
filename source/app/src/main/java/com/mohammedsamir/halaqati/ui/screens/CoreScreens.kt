@@ -2399,7 +2399,7 @@ private fun SessionRosterScreen(
         }
     }
     fun loadSessionPlans(forceRefresh: Boolean = false): com.mohammedsamir.halaqati.data.PlanDisplayBatch =
-        AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh, allowPriorDayPreview = true)
+        AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh)
 
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
         try {
@@ -3009,19 +3009,9 @@ private fun SessionRosterScreen(
                                 planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
                                     val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
-                                        val preview = snapshots.filter { it.evidenceState == com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete }
-                                        val confirmed = snapshots - preview.toSet()
-                                        if (confirmed.isNotEmpty()) SessionSmartPlanCard(confirmed, session.date, session.type, tathbitStudent) { activity, snapshot ->
+                                        // Ordinary plan engine result: a local continuation is actionable in an open session.
+                                        SessionSmartPlanCard(snapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
                                             selected = SessionRecitationTarget(student, activity, snapshot)
-                                        }
-                                        if (preview.isNotEmpty()) {
-                                            StateNotice("معاينة المقرر من آخر مزامنة؛ قد يتغير بعد الاتصال. سجّل التسميع الفعلي يدويًا.", "info")
-                                            val allowed = SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, false)
-                                            preview.flatMap { it.activities }.filter { it.key in allowed && it.scheduledToday }.forEach { activity ->
-                                                activity.assignment?.let { duty ->
-                                                    Text("${activity.label}: ${planAssignmentText(duty)}", style = MaterialTheme.typography.bodyMedium)
-                                                }
-                                            }
                                         }
                                     } else if (isProgramSession) {
                                         StateNotice("جلسة ${sessionTypeAr(session.type)} مستقلة عن تقدم خطة الحفظ الأساسية.", "info")

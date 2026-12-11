@@ -88,6 +88,56 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(3, (0 until 3).count { initial.getJSONObject(it).optString("end_date")=="2026-12-31" })
         println("REGRESSION_PASS BUG-02/12 future plan preserves local evidence inputs")
     }
+    @Test fun verifiedHistoryKeepsCurrentPlansUsableAfterWeeksOffline() = withRepo { repo,cache,_,db ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        val plan = plan("plan-1","student-1","2027-02-28").put("range_start_surah",57)
+            .put("range_start_ayah",1).put("range_end_surah",57).put("range_end_ayah",29)
+            .put("range_start_page",523).put("range_end_page",528)
+        seed(cache,db,JSONArray().put(plan))
+        cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-06")
+        val offlineToday = LocalDate.parse("2027-01-20")
+        val batch = repo.planSnapshotsForDisplay(offlineToday)
+        assertEquals(emptySet<String>(),batch.unavailableStudentIds)
+        val snap = batch.snapshots.single()
+        assertEquals("plan-1",snap.plan.id)
+        assertEquals(PlanEvidenceState.LocalContinuation,snap.evidenceState)
+        assertNotNull(snap.activities.first { it.key == "hifz" }.assignment)
+        assertEquals("plan-1",repo.planSnapshots(offlineToday).single().plan.id)
+        // Local calculation does not extend the server's verified watermark.
+        assertEquals("2026-06-01|2026-12-06",cache.get(owner,"plans:evidence-range:v1"))
+        assertTrue(repo.planSnapshotsForDisplay(LocalDate.parse("2027-03-01")).snapshots.isEmpty())
+    }
+    @Test fun offlineContinuationUsesPendingRecitationRatherThanStoredHistoricalAssignment() = withRepo { repo,cache,queue,db ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        val plan = plan("plan-1","student-1").put("range_start_surah",57)
+            .put("range_start_ayah",1).put("range_end_surah",57).put("range_end_ayah",29)
+            .put("range_start_page",523).put("range_end_page",528)
+        seed(cache,db,JSONArray().put(plan))
+        cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-06")
+        val offlineToday = day.plusDays(3)
+        val earlier = repo.planSnapshotsForDisplay(offlineToday).snapshots.single()
+        cache.put(owner,"sessions","[{\"id\":\"fixture-session\",\"session_date\":\"2026-12-07\",\"status\":\"closed\",\"halaqa_id\":\"fixture-halaqa\"}]")
+        val body = JSONObject().put("id","local-recitation").put("student_id","student-1")
+            .put("session_id","fixture-session").put("plan_id","plan-1").put("activity_type","new_hifz")
+            .put("start_surah",57).put("start_ayah",1).put("end_surah",57).put("end_ayah",9)
+            .put("start_page",523).put("end_page",524).put("pages_count",1.0).put("evaluation","excellent")
+        queue.add(owner,"POST","/rest/v1/recitation_entries?on_conflict=id",body.toString(),
+            "recitation:fixture-session:student-1:local-recitation",entityTable="recitation_entries",entityId="local-recitation")
+        val later = repo.planSnapshotsForDisplay(offlineToday).snapshots.single()
+        assertEquals(PlanEvidenceState.LocalContinuation,later.evidenceState)
+        assertEquals("local-recitation",later.lastRecitation?.id)
+        assertTrue(later.progress.completed > earlier.progress.completed)
+        assertEquals(1,queue.all(owner).size)
+        assertEquals("2026-06-01|2026-12-06",cache.get(owner,"plans:evidence-range:v1"))
+    }
+    @Test fun offlineContinuationStillRejectsMissingOrMalformedEvidence() = withRepo { repo,cache,_,db ->
+        seed(cache,db,JSONArray().put(plan("plan-1","student-1")))
+        cache.put(owner,"plans:evidence-range:v1","2026-06-01|broken")
+        assertNull(repo.cachedPlanSnapshots(day.plusDays(1)))
+        cache.put(owner,"plans:evidence-range:v1","2026-06-01|2026-12-06")
+        cache.invalidate(owner,"plan-evidence:nov-dec-2026:v1")
+        assertNull(repo.cachedPlanSnapshots(day.plusDays(1)))
+    }
     @Test fun backdatedPlanDoesNotHideCertifiedOtherStudent() = withRepo { repo,cache,_,db ->
         QuranCore.init(RuntimeEnvironment.getApplication())
         seed(cache,db,JSONArray().put(plan("plan-1","student-1")).put(plan("plan-2","student-2").put("start_date","2026-11-01")))

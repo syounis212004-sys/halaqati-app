@@ -1,0 +1,176 @@
+{
+  "description": "Synthetic only, not production data. Expected span is independent injected test oracle, not a claim about actual Quran mapping.",
+  "period": {
+    "from": "2025-01-01",
+    "to": "2025-01-31"
+  },
+  "students": [
+    {
+      "id": "S1",
+      "status": "active",
+      "history": "member",
+      "expectedSessionKeys": [
+        "M1",
+        "M2",
+        "M3"
+      ]
+    },
+    {
+      "id": "S2",
+      "status": "withdrawn",
+      "history": "member_in_period",
+      "expectedSessionKeys": [
+        "M1",
+        "M2",
+        "M3"
+      ]
+    },
+    {
+      "id": "S3",
+      "status": "active",
+      "history": "member",
+      "expectedSessionKeys": [
+        "M1",
+        "M2",
+        "M3"
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "id": "M1",
+      "date": "2025-01-01",
+      "held": true
+    },
+    {
+      "id": "M2",
+      "date": "2025-01-01",
+      "held": true
+    },
+    {
+      "id": "M3",
+      "date": "2025-01-02",
+      "held": true
+    }
+  ],
+  "recitations": [
+    {
+      "id": "R1",
+      "student": "S1",
+      "session": "M1",
+      "activity": "sard",
+      "startPage": 604,
+      "endPage": 594,
+      "pages": "9.5",
+      "spanOracleLines": 142
+    },
+    {
+      "id": "R2",
+      "student": "S1",
+      "session": "M1",
+      "activity": "sard",
+      "startPage": 604,
+      "endPage": 594,
+      "pages": "9.5",
+      "spanOracleLines": 142
+    },
+    {
+      "id": "R3",
+      "student": "S2",
+      "session": "M1",
+      "activity": "hifz",
+      "pages": "2.5"
+    },
+    {
+      "id": "R4",
+      "student": "S3",
+      "session": "M1",
+      "activity": "tathbit",
+      "pages": "2",
+      "quality": "90"
+    },
+    {
+      "id": "R5",
+      "student": "S3",
+      "session": "M2",
+      "activity": "tathbit",
+      "pages": "1",
+      "quality": "60"
+    },
+    {
+      "id": "R6",
+      "student": "S3",
+      "session": "M2",
+      "activity": "tathbit",
+      "pages": "5",
+      "quality": null
+    }
+  ],
+  "attendance": [
+    {
+      "student": "S1",
+      "session": "M1",
+      "status": "present"
+    },
+    {
+      "student": "S1",
+      "session": "M2",
+      "status": "absent"
+    },
+    {
+      "student": "S2",
+      "session": "M1",
+      "status": "excused"
+    },
+    {
+      "student": "S3",
+      "session": "M1",
+      "status": "present"
+    },
+    {
+      "student": "S3",
+      "session": "M2",
+      "status": "present"
+    },
+    {
+      "student": "S3",
+      "session": "M3",
+      "status": "present"
+    }
+  ],
+  "expect": {
+    "historicalRoster": 3,
+    "activeRoster": 2,
+    "legacySardPages": "0",
+    "sardWorkload": "19",
+    "sardAchievementLines": 142,
+    "displaySardAchievement": "9.47",
+    "tathbitWorkload": "8",
+    "tathbitQualityWeighted": "80",
+    "evaluatedCount": 2,
+    "absentRecords": 1,
+    "excusedRecords": 1,
+    "s1BothPresentAndAbsentSameDay": true,
+    "s3PresentWithoutRecitationM3": true,
+    "heldDays": 2,
+    "heldSessions": 3,
+    "unrecordedRecords": 3,
+    "inconsistentRecords": 1,
+    "attendanceRateDenominator": 9,
+    "recordedAttendanceCount": 6,
+    "unrecordedKeys": [
+      "S1:M3",
+      "S2:M2",
+      "S2:M3"
+    ],
+    "inconsistentKeys": [
+      "S2:M1"
+    ],
+    "historicalExpectedByStudent": {
+      "S1": 3,
+      "S2": 3,
+      "S3": 3
+    },
+    "activeExpectedDenominator": 6
+  }
+}

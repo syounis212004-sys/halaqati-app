@@ -1,0 +1,6 @@
+/* Live draft uses the approved Premium V2 CSS, without synthetic JS or external images. */
+body { margin: 0; background: #eef2ef; }
+.rpt-document { width: 100%; min-height: 0; box-shadow: none; }
+.rpt-document:before { display: none; }
+.rpt-mast__copy { grid-row: auto; max-width: 100%; }
+.rpt-table-wrap::before { display: none; }
