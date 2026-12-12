@@ -1,0 +1,32 @@
+name: Report V2 scoped logo asset gate
+on:
+  push:
+    branches: [feat/report-engine-v2-r4-asset-boundary]
+    paths:
+      - 'report-engine-v2-sandbox/integration/logo-asset-boundary.mjs'
+      - 'report-engine-v2-sandbox/integration/verify-logo-asset-boundary.mjs'
+      - '.github/workflows/report-engine-v2-r4-asset-boundary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  logo-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          set -euo pipefail
+          mkdir -p out/assets
+          node report-engine-v2-sandbox/integration/verify-logo-asset-boundary.mjs | tee out/assets/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-logo-asset-verification
+          path: out/assets/
+          if-no-files-found: warn
