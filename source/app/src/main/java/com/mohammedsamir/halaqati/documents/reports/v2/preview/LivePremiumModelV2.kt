@@ -10,7 +10,7 @@ import java.time.Instant
 /** Diagnostic DocumentModel for actual RLS-visible records. Never a ReportSnapshot, export
  * receipt, official metric or proof of historical roster. No account token/ID enters the DOM. */
 internal object LivePremiumModelV2 {
-    const val WATERMARK = "معاينة سجلات مباشرة — غير معتمدة للتصدير"
+    const val WATERMARK = "مسودة سجلات مباشرة — غير معتمدة رسميًا"
     private fun text(s: String): Map<String, Any?> {
         require(s.length <= 4000) { "TEXT_TOO_LONG" }
         return mapOf("kind" to "text", "value" to s)

@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.export
 
 import com.mohammedsamir.halaqati.domain.report.v2.ReportCanonicalHasherV2
+import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
 import com.mohammedsamir.halaqati.documents.reports.v2.export.*
 
 /** Shared typed P4 -> P6 conversion. Always private draft staging, never publication authority. */
@@ -53,23 +54,44 @@ internal object DocumentModelP6BridgeV2 {
         return ExportSectionV2.TableSection(id(t.s("id")),t.s("title"),cols,rows,sums)
     }
     fun adaptSynthetic(model:Map<String,Any?>, snapshot:Map<String,Any?>):Plan =
-        adapt(model,snapshot,synthetic=true)
+        adapt(model,snapshot,mode="synthetic")
 
     /** Only the internal compact projector generates this model from its candidate snapshot. */
     internal fun adaptCompactDraft(model:Map<String,Any?>, snapshot:Map<String,Any?>):Plan =
-        adapt(model,snapshot,synthetic=false)
+        adapt(model,snapshot,mode="compact")
 
-    private fun adapt(model:Map<String,Any?>, snapshot:Map<String,Any?>, synthetic:Boolean):Plan {
+    /** Self-hash binds the diagnostic presentation, not permission or official provenance. */
+    internal fun adaptLiveDiagnostic(modelJson:String):Plan {
+        require(modelJson.length<=8_000_000)
+        val m=MinimalJsonParser(modelJson).parse().obj()
+        require(ReportCanonicalHasherV2.canonicalizeJcs(m)==modelJson)
+        val hash=ReportCanonicalHasherV2.sha256Hex("live-diagnostic-v1:"+ReportCanonicalHasherV2.canonicalizeJcs(m-"contentHash"))
+        require(hash==m.s("contentHash")){"MODEL_HASH_MISMATCH"}
+        val p=m["provenance"].obj()
+        require(p.s("snapshotState")=="partial"&&p.s("consistencyState")=="unverified"&&!p.b("pendingLocalEdits"))
+        require(p.list("warningCodes")==listOf("LIVE_DIAGNOSTIC_ONLY"))
+        val source=mapOf("reportType" to m.s("reportType"),"contentHash" to hash,
+            "state" to "partial","consistency" to mapOf("state" to "unverified"),"pendingLocalEdits" to false,
+            "period" to p["period"].obj(),"engineVersion" to "v2.0",
+            "contractRevision" to 2,"metricVersion" to "recorded-evidence-v1")
+        return adapt(m,source,mode="diagnostic")
+    }
+
+    private fun adapt(model:Map<String,Any?>, snapshot:Map<String,Any?>, mode:String):Plan {
         val family=model.s("reportType")
         require(model.s("version")=="0.1"&&family!="guardian"){"GUARDIAN_OR_UNSUPPORTED_MODEL"}
         require(snapshot.s("reportType")==family&&snapshot.s("contentHash")==model.s("contentHash")){"SOURCE_MISMATCH"}
         val p=model["provenance"].obj(); val period=p["period"].obj()
         require(p.s("watermarkText").isNotBlank()){"DRAFT_MARKER_REQUIRED"}
-        if(synthetic)require(p.s("scopeAlias")=="عينة اصطناعية"){"SYNTHETIC_ONLY"}
-        else require(family=="summary_compact" && p.s("scopeAlias")=="النطاق المحدد" && p.s("watermarkText")==CompactReportProjectionV2.DRAFT){"COMPACT_DRAFT_ONLY"}
+        when(mode){
+            "synthetic" -> require(p.s("scopeAlias")=="عينة اصطناعية"){"SYNTHETIC_ONLY"}
+            "compact" -> require(family=="summary_compact"&&p.s("scopeAlias")=="النطاق المحدد"&&p.s("watermarkText")==CompactReportProjectionV2.DRAFT){"COMPACT_DRAFT_ONLY"}
+            "diagnostic" -> require(family in setOf("summary_compact","recitation_matrix","recitation_log","plans","attendance","behavior_group","points")&&p.s("watermarkText")=="مسودة سجلات مباشرة — غير معتمدة رسميًا"&&p.s("snapshotState")=="partial"&&p.s("consistencyState")=="unverified"){"LIVE_DIAGNOSTIC_ONLY"}
+            else -> error("UNSUPPORTED_CONVERSION_MODE")
+        }
         require(p.s("snapshotState")==snapshot.s("state")&&p.s("consistencyState")==snapshot["consistency"].obj().s("state")&&p.b("pendingLocalEdits")==snapshot.b("pendingLocalEdits")&&period==snapshot["period"].obj()){"SOURCE_PROVENANCE_MISMATCH"}
         val sections=model.list("sections").map{it.obj()};unique(sections.map{id(it.s("id"))})
-        val marker=if(synthetic)"SYNTHETIC_ONLY" else "STAGED_CANDIDATE_ONLY"
+        val marker=when(mode){"synthetic"->"SYNTHETIC_ONLY";"compact"->"STAGED_CANDIDATE_ONLY";else->"LIVE_DIAGNOSTIC_ONLY"}
         require(sections.any { it["kind"]=="notice"&&it["code"]==marker }){"DRAFT_MARKER"}
         val tables=mutableListOf<ExportSectionV2.TableSection>();val extras=mutableListOf<ExportSectionV2>();val kpis=mutableListOf<ExportKpiV2>();val signatures=mutableListOf<String>()
         for(s in sections) when(s.s("kind")) {
@@ -88,7 +110,7 @@ internal object DocumentModelP6BridgeV2 {
             contractRevision=(snapshot["contractRevision"] as Number).toInt(),metricVersion=snapshot.s("metricVersion"),contentHash=model.s("contentHash"),
             snapshotState=p.s("snapshotState"),consistencyState=p.s("consistencyState"),pendingLocalEdits=p.b("pendingLocalEdits"),asOf=p.s("generatedAtUtc"),
             warningCodes=p.list("warningCodes").map{it as String},watermarkText=p.s("watermarkText"),redactedFieldCodes=p.list("redactedFieldCodes").map{it as String},locale=model.s("locale"),direction=model.s("direction"))
-        val payload=ExportTableV2(id=primary.id,title=model.s("title"),columns=primary.columns,rows=primary.rows,summaryRows=primary.summaryRows,provenance=prov,
+        val payload=ExportTableV2(id=primary.id,title=if(mode=="diagnostic")model.s("title")+" — "+primary.title else model.s("title"),columns=primary.columns,rows=primary.rows,summaryRows=primary.summaryRows,provenance=prov,
             kpis=kpis.toList(),additionalSections=extras.filterNot{it===primary},signatureLabels=signatures.toList())
         return Plan(payload,ReportCanonicalHasherV2.sha256Hex(ReportCanonicalHasherV2.canonicalizeJcs(model)),sections.map{it.s("id")},tables.map{it.id})
     }

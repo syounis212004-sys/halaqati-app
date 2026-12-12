@@ -19,7 +19,7 @@ function model(type,n){
  return {version:"0.1",reportType:type,contentHash:"a".repeat(64),title:"معاينة "+type,locale:"ar",direction:"rtl",
   provenance:{period:{from:"2026-12-01",to:"2026-12-31",timezone:"Asia/Gaza"},scopeAlias:"حلقة اختبار",snapshotState:"partial",
   consistencyState:"unverified",pendingLocalEdits:false,warningCodes:["LIVE_DIAGNOSTIC_ONLY"],generatedAtUtc:"2026-12-12T00:00:00Z",
-  displayTimezone:"Asia/Gaza",watermarkText:"معاينة سجلات مباشرة — غير معتمدة للتصدير",redactedFieldCodes:[]},
+  displayTimezone:"Asia/Gaza",watermarkText:"مسودة سجلات مباشرة — غير معتمدة رسميًا",redactedFieldCodes:[]},
   sections:[{kind:"notice",id:"diagnostic",severity:"draft_watermark",code:"LIVE_DIAGNOSTIC_ONLY",message:"اختبار غير معتمد"},
     {kind:"kpis",id:"kpis",items:[{id:"count",label:"السجلات المرئية",cell:{kind:"integer",value:n}}]},
     {kind:"table",id:"records",title:"سجلات الاختبار",columns:[column("name","الطالب"),column("date","التاريخ"),column("detail","التفاصيل")],rows}]};

@@ -197,4 +197,32 @@ class ReportStudioLiveReaderTest {
             reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
         }
     }
+
+    @Test fun liveOfficeUsesSameModelAndMarksEveryWorksheet(){
+        val reader=ReportStudioLiveReader(Port(),{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل المختصر","حلقة اختبار")
+        fun entries(bytes:ByteArray):Map<String,String>{
+            val result=linkedMapOf<String,String>()
+            java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use{zip->
+                while(true){val e=zip.nextEntry?:break;result[e.name]=zip.readBytes().toString(Charsets.UTF_8);zip.closeEntry()}
+            }
+            return result
+        }
+        val exporter=com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticOfficeExportV2
+        val x=exporter.render(model,com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX)
+        val d=exporter.render(model,com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.DOCX)
+        val sheets=entries(x.bytes)
+        val mark="مسودة سجلات مباشرة — غير معتمدة رسميًا"
+        for(i in listOf(1,3)){
+            val sheet=sheets.getValue("xl/worksheets/sheet"+i+".xml")
+            assertTrue(sheet.contains(mark))
+            assertTrue(sheet.contains("autoFilter ref=\"A2:C3\""))
+            assertTrue(sheet.contains("r=\"A3\""))
+        }
+        assertTrue(entries(d.bytes).getValue("word/document.xml").contains(mark))
+        assertTrue(x.manifest.draftWatermarked&&d.manifest.draftWatermarked)
+        assertTrue(x.manifest.includesAllRows&&d.manifest.includesAllRows)
+        assertThrows(IllegalArgumentException::class.java){exporter.render(model.replace("unverified","verified"),com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX)}
+    }
 }
