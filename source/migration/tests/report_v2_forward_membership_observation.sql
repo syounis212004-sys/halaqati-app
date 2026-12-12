@@ -76,3 +76,38 @@ do $denied$ begin
 end $denied$;
 reset role;
 select 'PASS forward observation baseline, transfer/track, insert/delete, rollback, revision invalidation and private ACL';
+
+-- Rehearse private artifact staging, integrity and revocation. Never official.
+\ir ../proposals/report_v2_server_archive_stage.sql
+do $archive$
+declare rev bigint; aid uuid; payload bytea:=convert_to('synthetic draft bytes','UTF8');
+ h text:=repeat('a',64); digest text; acct uuid:=fixture_id(1); circle uuid:=fixture_id(11);
+begin
+ select revision into strict rev from halaqati_report_v2_private.scope_revision where singleton;
+ digest:=encode(sha256(payload),'hex');
+ aid:=halaqati_report_v2_private.stage_artifact(acct,circle,rev,h,h,h,h,'pdf',digest,payload);
+ if halaqati_report_v2_private.read_stage(aid,acct,circle,h,rev) is distinct from payload
+ or halaqati_report_v2_private.read_stage(aid,fixture_id(2),circle,h,rev) is not null
+ or halaqati_report_v2_private.read_stage(aid,acct,fixture_id(13),h,rev) is not null
+ or halaqati_report_v2_private.read_stage(aid,acct,circle,repeat('b',64),rev) is not null
+ then raise exception 'archive binding failed'; end if;
+ begin
+  perform halaqati_report_v2_private.stage_artifact(acct,circle,rev,h,h,h,h,'pdf',repeat('0',64),payload);
+  raise exception 'tampered artifact accepted';
+ exception when check_violation then null; end;
+ begin
+  update halaqati_report_v2_private.staged_artifact set artifact_bytes=payload where id=aid;
+  raise exception 'archive mutation accepted';
+ exception when object_not_in_prerequisite_state then null; end;
+ if has_table_privilege('authenticated','halaqati_report_v2_private.staged_artifact','SELECT')
+ or has_function_privilege('anon','halaqati_report_v2_private.read_stage(uuid,uuid,uuid,text,bigint)','EXECUTE')
+ or has_function_privilege('authenticated','halaqati_report_v2_private.stage_artifact(uuid,uuid,bigint,text,text,text,text,text,text,bytea)','EXECUTE')
+ then raise exception 'archive private ACL failed'; end if;
+ update public.students set track_code='archive-revision-change' where id=fixture_id(21);
+ if halaqati_report_v2_private.read_stage(aid,acct,circle,h,rev) is not null then raise exception 'stale archive read'; end if;
+ begin
+  perform halaqati_report_v2_private.stage_artifact(acct,circle,rev,h,h,h,h,'pdf',digest,payload);
+  raise exception 'stale stage accepted';
+ exception when object_not_in_prerequisite_state then null; end;
+end $archive$;
+select 'PASS internal archive stage integrity, immutable bytes, binding, ACL and scope invalidation';

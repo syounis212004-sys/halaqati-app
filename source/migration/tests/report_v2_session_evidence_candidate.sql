@@ -3,6 +3,9 @@
 \ir phase_four_independent_scope.sql
 
 -- The fixture predates the new read interface; extend only its synthetic schema.
+alter table public.student_halaqa_memberships add column id uuid default gen_random_uuid() not null;
+alter table public.student_halaqa_memberships add primary key(id);
+alter table public.student_halaqa_memberships add column membership_type text not null default 'participant';
 alter table public.attendance_records add column id uuid default gen_random_uuid() not null;
 alter table public.attendance_records add primary key(id);
 insert into public.recitation_entries(id,session_id,student_id,activity_type,pages_count)
