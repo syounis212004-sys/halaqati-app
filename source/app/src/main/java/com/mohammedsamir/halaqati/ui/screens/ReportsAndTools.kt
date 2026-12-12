@@ -41,6 +41,7 @@ import com.mohammedsamir.halaqati.ui.components.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Dialog
 import androidx.core.app.NotificationManagerCompat
@@ -82,6 +84,7 @@ import com.mohammedsamir.halaqati.documents.DocumentExportPhase
 import com.mohammedsamir.halaqati.documents.DocumentExportManager
 import com.mohammedsamir.halaqati.documents.HtmlDocumentPreview
 import com.mohammedsamir.halaqati.documents.LiveDocumentPreview
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import com.mohammedsamir.halaqati.documents.ReportDocumentType
 import com.mohammedsamir.halaqati.documents.ReportHtmlRenderer
 import com.mohammedsamir.halaqati.documents.VectorDocumentRenderer
@@ -159,17 +162,23 @@ private data class ReportLoadBundle(
 
 @Composable
 fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+    key(profile.id, profile.role) {
+        ReportStudioContent(profile, pending, onRefresh)
+    }
+}
+
+@Composable
+private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val context = LocalContext.current
-    var reportFiltersExpanded by rememberSaveable { mutableStateOf(false) }
+    var reportFiltersExpanded by remember(profile.id) { mutableStateOf(false) }
     var showStudio by rememberSaveable { mutableStateOf(false) }
-    var showLiveStudio by remember(profile.id) { mutableStateOf(false) }
+    var showExport by remember(profile.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var summaryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var detailRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var notesRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var absenceRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var reportStudents by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var reportView by rememberSaveable(profile.id) { mutableStateOf(ReportDocumentType.HALAQA) }
     var mode by rememberSaveable(profile.id) { mutableStateOf("month") }
     var track by rememberSaveable(profile.id) { mutableStateOf("all") }
     var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -180,7 +189,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var reportPdfBusy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var reportStyle by remember {
+    var reportStyle by remember(profile.id) {
         mutableStateOf(
             NativeReportStyle(
                 title = ReportDocumentType.title(ReportDocumentType.HALAQA),
@@ -198,6 +207,17 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val reportKind = rememberWorkKind()
     val reportMode by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsState()
     val programReports = com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role) && reportKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM
+    var reportView by rememberSaveable(profile.id, programReports) { mutableStateOf(ReportDocumentType.HALAQA) }
+    val staff = com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)
+    var family by rememberSaveable(profile.id, programReports) {
+        mutableStateOf(if (programReports) ReportTypeV2.PROGRAM else ReportTypeV2.SUMMARY_COMPACT)
+    }
+    val extended = staff && family.document(programReports) == null
+    val document = !extended || programReports || family !in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)
+    val styleKey = if (extended) "studio-" + family.wireName else reportView
+    val preferences = remember(profile.id, profile.role, programReports) {
+        ReportPreferences(context, profile.id, profile.role.toString(), programReports)
+    }
     val hifzColumns = setOf("hifz", "tathbit", "review", "sard")
     fun reportTitleFor(type: String): String = if (programReports) when (type) {
         ReportDocumentType.ATTENDANCE -> "تقرير الحضور"
@@ -206,13 +226,15 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     } else ReportDocumentType.title(type)
     fun reportColumnsFor(type: String): Set<String> = defaultReportColumns(type).let { cols -> if (programReports) cols.filterNot { it in hifzColumns }.toSet() else cols }
     LaunchedEffect(profile.id, reportMode.selectedId) { if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) halaqaId = reportMode.selectedId ?: "all" }
-    LaunchedEffect(programReports) {
+    LaunchedEffect(programReports, family) {
         if (programReports) {
             track = "all"
             if (reportView !in listOf(ReportDocumentType.ATTENDANCE, ReportDocumentType.RECITATIONS, ReportDocumentType.HALAQA)) reportView = ReportDocumentType.HALAQA
             if (sessionType !in listOf("all", "tajweed", "tilawah", "test", "lesson")) sessionType = "all"
         }
-        reportStyle = reportStyle.copy(title = reportTitleFor(reportView), visibleColumns = reportColumnsFor(reportView))
+        reportStyle = preferences.load(styleKey, NativeReportStyle(
+            title = if (extended) reportStudioCatalog.getValue(family) else reportTitleFor(reportView),
+            visibleColumns = reportColumnsFor(reportView)))
     }
 
     var reportInitialized by remember { mutableStateOf(false) }
@@ -221,6 +243,11 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     fun halaqaLabel(): String = if (halaqaId == "all") (if (programReports) "جميع البرامج" else "جميع الحلقات") else {
         halaqas.firstOrNull { it.optString("id") == halaqaId }?.optString("name", "حلقة") ?: "حلقة"
     }
+
+    fun savedTime(raw: String): String = runCatching {
+        java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy، HH:mm", java.util.Locale("ar")))
+    }.getOrDefault("")
 
     fun applyMode(value: String) {
         when (value) {
@@ -254,7 +281,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             if (saved != null) {
                 summaryRows = saved.summary
                 detailRows = saved.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
-                message = "نسخة محفوظة للملخص والتسميع · يجري تحديث بقية البيانات · ${saved.savedAt}"
+                message = "نسخة محفوظة للملخص والتسميع · يجري تحديث بقية البيانات · ${savedTime(saved.savedAt)}"
             }
             val currentSummary = withContext(Dispatchers.IO) {
                 AppGraph.repo.reportSummary(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
@@ -300,7 +327,7 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             if (cached != null) {
                 summaryRows = cached.summary
                 detailRows = cached.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
-                message = "تعذر الوصول للخادم؛ نسخة محفوظة للملخص والتسميع فقط · ${cached.savedAt}"
+                message = "تعذر الوصول للخادم؛ نسخة محفوظة للملخص والتسميع فقط · ${savedTime(cached.savedAt)}"
             } else {
                 message = "تعذر تجهيز التقرير: ${e.message ?: "خطأ"}"
             }
@@ -309,7 +336,37 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
 
     // RC42: this account's own centre / halaqa logos; the bundled ones are only a fallback for the administrator.
     val ownLogos = remember(profile.id) { runCatching { NativeCertificate.loadAssets(context, profile.id) }.getOrDefault(NativeCertificateAssets()) }
-    val reportHtml = remember(reportView, summaryRows, detailRows, notesRows, absenceRows, reportStudents, reportStyle, from, to, track, halaqaId, halaqas, ownLogos) {
+    fun exportSubtitle(): String = if (programReports) "الفترة: $from — $to · ${halaqaLabel()}" else "الفترة: $from — $to · ${when (track) { "general_hifz" -> "الحفظ العام"; "tathbit" -> "التثبيت"; else -> "جميع المسارات" }} · ${halaqaLabel()}"
+
+    var retry by remember { mutableIntStateOf(0) }
+    val request = StudioRequest(profile.id, family, reportScopeIds, from, to, track, sessionType, programReports)
+    var extra by remember(request, retry) { mutableStateOf<NativeReportExport.Table?>(null) }
+    var errorLoading by remember(request, retry) { mutableStateOf(false) }
+    var student by remember(request) { mutableStateOf<String?>(null) }
+    val individual = family in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
+    LaunchedEffect(request, retry, document) {
+        if (!extended || !document || request.circles.isEmpty()) return@LaunchedEffect
+        try {
+            val result = withContext(Dispatchers.IO) { request.load(AppGraph.repo) }
+            check(AppGraph.repo.currentUserId() == profile.id)
+            extra = result
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            errorLoading = true
+        }
+    }
+    val names = remember(extra) { extra?.studentIds.orEmpty().distinct() }
+    val target = student?.takeIf { it in names } ?: names.firstOrNull()
+    val table = remember(extra, target) {
+        extra?.let { data ->
+            if (individual) data.copy(rows = data.rows.filterIndexed { index, _ -> data.studentIds[index] == target })
+            else data
+        }
+    }
+    val reportHtml = if (extended) remember(table, request, reportStyle, halaqaLabel()) {
+        table?.studioHtml(reportStyle, exportSubtitle()).orEmpty()
+    } else remember(reportView, summaryRows, detailRows, notesRows, absenceRows, reportStudents, reportStyle, from, to, track, halaqaId, halaqas, ownLogos) {
         runCatching {
             ReportHtmlRenderer.build(
                 context = context,
@@ -334,14 +391,12 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     }
 
     fun exportTable(): NativeReportExport.Table =
-        when (reportView) {
+        if (extended) checkNotNull(table) else when (reportView) {
             ReportDocumentType.RECITATIONS -> NativeReportExport.matrixTable(detailRows, absenceRows)
             ReportDocumentType.WEEKLY -> NativeReportExport.weeklyTable(detailRows)
             else -> NativeReportExport.table(summaryRows, details = false, program = programReports)
         }
     fun exportTitle(): String = exportTitleForReport(reportView, reportStyle)
-    fun exportSubtitle(): String = if (programReports) "الفترة: $from — $to · ${halaqaLabel()}" else "الفترة: $from — $to · ${when (track) { "general_hifz" -> "الحفظ العام"; "tathbit" -> "التثبيت"; else -> "جميع المسارات" }} · ${halaqaLabel()}"
-
     val createReportXlsx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
         if (uri != null) scope.launch {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportXlsx(context, uri, exportTable(), exportTitle()) } }
@@ -371,305 +426,375 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 (0 until data.length()).mapNotNull { data.optJSONObject(it) }.filter { it.optBoolean("active", true) }
             }
         }.onSuccess { halaqas = it }
-        reload()
         reportInitialized = true
     }
     // The kind or halaqa chosen in the scope bar changes the data set: prepare it again.
-    LaunchedEffect(programReports, halaqaId, reportScopeIds) { if (reportInitialized) reload() }
+    LaunchedEffect(reportInitialized, extended, programReports, halaqaId, reportScopeIds, from, to, track, sessionType, mode) { if (reportInitialized && !extended) reload() }
 
     val totalPages = summaryRows.sumOf { it.optDouble("total_pages", 0.0) }
     val totalPresent = summaryRows.sumOf { it.optInt("present", 0) + it.optInt("late", 0) }
     val totalAbsent = summaryRows.sumOf { it.optInt("absent", 0) }
-    val hasPreviewData = when (reportView) {
+    val hasPreviewData = if (extended) !table?.rows.isNullOrEmpty() else when (reportView) {
         ReportDocumentType.RECITATIONS, ReportDocumentType.WEEKLY -> detailRows.isNotEmpty()
         else -> summaryRows.isNotEmpty()
     }
-    val hasReportData = !loading && hasPreviewData
+    val hasReportData = if (extended) hasPreviewData else !loading && hasPreviewData
 
-    Column {
-        AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "التقارير", onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending)
-        ReportStudioScrollableSurface(
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            monthComparison?.let { cmp ->
-                item {
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("هذا الشهر مقابل الشهر الماضي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            MonthComparisonRow("الحفظ / التثبيت", cmp.previousPages, cmp.currentPages, " ص", positiveUp = true)
-                            HorizontalDivider()
-                            MonthComparisonRow("الغياب", cmp.previousAbsent.toDouble(), cmp.currentAbsent.toDouble(), "", positiveUp = false)
-                            HorizontalDivider()
-                            MonthComparisonRow("السلامة", cmp.previousSafety, cmp.currentSafety, "%", positiveUp = true)
-                        }
-                    }
-                }
-            }
-            item { WorkScopeBar(profile.role) }
-            if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) {
-                item {
-                    if (BuildConfig.DEBUG) OutlinedButton(
-                        onClick = {
-                            val intent = Intent().setClassName(context.packageName, "com.mohammedsamir.halaqati.reportstudio.ReportStudioDebugActivity")
-                            runCatching { context.startActivity(intent) }.onFailure { message = "بناء الاستوديو التجريبي غير متاح" }
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("Report Studio V2 · بيانات اصطناعية") }
-                    OutlinedButton(
-                        onClick = { showLiveStudio = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("استوديو التقارير V2 · معاينة من الخادم") }
-                }
-            }
-            item {
-                ReportTypeSelector(reportView, programReports) { selected ->
-                    reportView = selected
-                    reportStyle = reportStyle.copy(
-                        title = reportTitleFor(selected),
-                        visibleColumns = reportColumnsFor(selected),
-                    )
-                }
-            }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("الفترة ونطاق البيانات", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { reportFiltersExpanded = !reportFiltersExpanded }) {
-                                Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp)); Text(if (reportFiltersExpanded) "إخفاء" else "تعديل")
-                            }
-                            IconButton(onClick = { showStudio = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.Palette, contentDescription = "تخصيص شكل التقرير")
-                            }
-                        }
-                        if (!reportFiltersExpanded) Text(exportSubtitle(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (reportFiltersExpanded) {
-                        ChipLine(items = listOf("day" to "يوم محدد", "month" to "شهر محدد", "custom" to "فترة")) { pair, itemModifier ->
-                            ProFilterChip(selected = mode == pair.first, onClick = { applyMode(pair.first) }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
-                        }
-                        OutlinedButton(
-                            onClick = { applyMode(mode) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                        ) {
-                            Icon(Icons.Default.DateRange, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                when (mode) {
-                                    "day" -> "اليوم المختار: $from"
-                                    "month" -> "الشهر المختار: ${certificateMonthLabel(runCatching { YearMonth.from(LocalDate.parse(from)) }.getOrDefault(YearMonth.now()).toString())}"
-                                    else -> "الفترة: $from ← $to"
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(Icons.Default.EditCalendar, contentDescription = null)
-                        }
-                        if (!programReports) {
-                            Text("المسار", style = MaterialTheme.typography.labelLarge)
-                            ChipLine(items = listOf("all" to "جميع المسارات", "general_hifz" to "الحفظ العام", "tathbit" to "التثبيت")) { pair, itemModifier ->
-                                ProFilterChip(selected = track == pair.first, onClick = { track = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
-                            }
-                        }
-                        HalaqatiLazySelectField(
-                            label = "الحلقة",
-                            selectedKey = halaqaId,
-                            options = listOf("all" to (if (programReports) "جميع البرامج" else "جميع الحلقات")) + halaqas
-                                .filter { com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(it.optString("halaqa_type", "regular")) == programReports }
-                                .map { it.optString("id") to it.optString("name", "حلقة") },
-                            onSelected = { halaqaId = it; com.mohammedsamir.halaqati.data.AppGraph.halaqaScope.select(com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId, it.takeIf { id -> id != "all" }) },
-                            modifier = Modifier.fillMaxWidth(),
-                            searchable = halaqas.size > 8,
-                        )
-                        Text("نوع اللقاء", style = MaterialTheme.typography.labelLarge)
-                        ChipLine(items = if (programReports) listOf("all" to "كل الأنواع", "tilawah" to "تلاوة", "tajweed" to "تجويد", "test" to "اختبار", "lesson" to "درس") else listOf("all" to "كل الأنواع", "tasmee" to "تسميع", "sard" to "سرد", "review" to "مراجعة", "test" to "اختبار", "tilawah" to "تلاوة", "tajweed" to "تجويد", "lesson" to "درس", "other" to "أخرى")) { pair, itemModifier ->
-                            ProFilterChip(selected = sessionType == pair.first, onClick = { sessionType = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
-                        }
-                        }
-                        Button(onClick = { scope.launch { reload() } }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("تجهيز التقرير")
-                        }
-                        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (message.isNotBlank()) StateNotice(message, if (message.startsWith("تعذر")) "error" else if (message.startsWith("تم")) "success" else "info")
-                    }
-                }
-            }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("معاينة التقرير · A4", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("راجع تنسيق التقرير قبل الحفظ أو المشاركة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            OutlinedButton(onClick = { previewExpanded = true }) {
-                                Icon(Icons.Default.OpenInFull, contentDescription = null)
-                                Spacer(Modifier.width(5.dp)); Text("تكبير")
-                            }
-                        }
-                        if (hasPreviewData) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("${(previewZoom * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily)
-                                Slider(value = previewZoom, onValueChange = { previewZoom = it }, valueRange = .75f..1.2f, modifier = Modifier.weight(1f))
-                            }
-                            HtmlDocumentPreview(
+    val live = staff && halaqaId in reportScopeIds && canOpenStudioLivePreview(family, halaqaId)
+
+    val actions: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().testTag(REPORT_STUDIO_LAST_OPTION_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.mohammedsamir.halaqati.ui.components.NourSectionTitle("التصدير والمشاركة")
+            if (!hasReportData) Text("تُفعَّل الأزرار بعد تجهيز تقرير فيه بيانات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(
+                onClick = {
+                    DocumentExportManager.launch {
+                        if (reportPdfBusy) return@launch
+                        reportPdfBusy = true
+                        message = "جاري إنشاء PDF كامل ثم حفظه في Downloads/Halaqati/Reports…"
+                        try {
+                            val orientation = if (reportStyle.orientation == ReportOrientation.PORTRAIT) DocumentOrientation.PORTRAIT else DocumentOrientation.LANDSCAPE
+                            val fileName = "${safeReportFileName(exportTitle())}_${from}_إلى_${to}.pdf"
+                            val result = VectorDocumentRenderer.saveHtmlPdfToDownloads(
+                                context = context,
                                 html = reportHtml,
-                                zoom = previewZoom,
-                                modifier = Modifier.fillMaxWidth().height(if (reportStyle.orientation == ReportOrientation.PORTRAIT) 600.dp else 470.dp),
+                                fileName = fileName,
+                                subdirectory = "Reports",
+                                documentName = exportTitle(),
+                                orientation = orientation,
+                                onProgress = { phase -> message = phase.arabicLabel },
                             )
-                        } else {
-                            // RC95: a 600dp blank page looked broken before the report was prepared; say what to do instead.
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = 200.dp).clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)).padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-                            ) {
-                                com.mohammedsamir.halaqati.ui.components.NourIconBadge(Icons.Default.Description, tone = "success", size = 56.dp)
-                                Text(if (loading) "جاري تجهيز التقرير…" else "لا توجد معاينة بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(if (loading) "تظهر صفحة A4 هنا بعد اكتمال التحميل." else "اختر الفترة والحلقة ثم اضغط «تجهيز التقرير». إن بقيت فارغة فلا توجد بيانات في هذه الفترة.",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            }
+                            val kb = kotlin.math.max(1L, result.bytes / 1024L)
+                            val modeLabel = if (result.engine.contains("fallback")) "وضع التوافق" else "PDF متجهي"
+                            message = "تم حفظ PDF فعليًا في Downloads/Halaqati/Reports · ${kb} KB · $modeLabel"
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            message = "تعذر إنشاء PDF: ${e.message ?: "خطأ"}"
+                        } finally { reportPdfBusy = false }
+                    }
+                },
+                enabled = hasReportData && !reportPdfBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            ) { Icon(Icons.Default.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text(if (reportPdfBusy) "جاري إنشاء PDF…" else "PDF A4") }
+            ResponsiveChipGrid(items = listOf("excel", "word", "image", "share"), minItemWidth = 130.dp, maxColumns = 2) { action, itemModifier ->
+                OutlinedButton(
+                    onClick = {
+                        when (action) {
+                            "excel" -> createReportXlsx.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.xlsx")
+                            "word" -> createReportWord.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.doc")
+                            "image" -> createReportPng.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.png")
+                            else -> NativeReportExport.shareText(context, exportTable(), exportTitle(), exportSubtitle())
                         }
-                    }
-                }
-            }
-            item {
-                Column(Modifier.fillMaxWidth().testTag(REPORT_STUDIO_LAST_OPTION_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.mohammedsamir.halaqati.ui.components.NourSectionTitle("التصدير والمشاركة")
-                    if (!hasReportData) Text("تُفعَّل الأزرار بعد تجهيز تقرير فيه بيانات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(
-                        onClick = {
-                            DocumentExportManager.launch {
-                                if (reportPdfBusy) return@launch
-                                reportPdfBusy = true
-                                message = "جاري إنشاء PDF كامل ثم حفظه في Downloads/Halaqati/Reports…"
-                                try {
-                                    val orientation = if (reportStyle.orientation == ReportOrientation.PORTRAIT) DocumentOrientation.PORTRAIT else DocumentOrientation.LANDSCAPE
-                                    val fileName = "${safeReportFileName(exportTitle())}_${from}_إلى_${to}.pdf"
-                                    val result = VectorDocumentRenderer.saveHtmlPdfToDownloads(
-                                        context = context,
-                                        html = reportHtml,
-                                        fileName = fileName,
-                                        subdirectory = "Reports",
-                                        documentName = exportTitle(),
-                                        orientation = orientation,
-                                        onProgress = { phase -> message = phase.arabicLabel },
-                                    )
-                                    val kb = kotlin.math.max(1L, result.bytes / 1024L)
-                                    val modeLabel = if (result.engine.contains("fallback")) "وضع التوافق" else "PDF متجهي"
-                                    message = "تم حفظ PDF فعليًا في Downloads/Halaqati/Reports · ${kb} KB · $modeLabel"
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    message = "تعذر إنشاء PDF: ${e.message ?: "خطأ"}"
-                                } finally { reportPdfBusy = false }
-                            }
-                        },
-                        enabled = hasReportData && !reportPdfBusy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    ) { Icon(Icons.Default.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text(if (reportPdfBusy) "جاري إنشاء PDF…" else "PDF A4") }
-                    ResponsiveChipGrid(items = listOf("excel", "word", "image", "share"), minItemWidth = 130.dp, maxColumns = 2) { action, itemModifier ->
-                        OutlinedButton(
-                            onClick = {
-                                when (action) {
-                                    "excel" -> createReportXlsx.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.xlsx")
-                                    "word" -> createReportWord.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.doc")
-                                    "image" -> createReportPng.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.png")
-                                    else -> NativeReportExport.shareText(context, exportTable(), exportTitle(), exportSubtitle())
-                                }
-                            },
-                            enabled = hasReportData,
-                            modifier = itemModifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Icon(when(action){"excel"->Icons.Default.TableView;"word"->Icons.Default.Description;"image"->Icons.Default.Image;else->Icons.Default.Share}, null)
-                            Spacer(Modifier.width(6.dp)); Text(when(action){"excel"->"Excel";"word"->"Word";"image"->"صورة";else->"مشاركة"})
-                        }
-                    }
-                }
-            }
-            if (loading && summaryRows.isEmpty() && detailRows.isEmpty()) item { LoadingSkeleton(rows = 4) }
-            if (!loading && !hasReportData) item { EmptyState(if (reportView == ReportDocumentType.RECITATIONS) "لا توجد تسميعات في الفترة المحددة" else "لا توجد بيانات للتقرير المحدد") }
-            if (summaryRows.isNotEmpty() && reportView != ReportDocumentType.RECITATIONS) {
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) { MetricCard("الطلاب", summaryRows.size.toString(), "ضمن الفلاتر") }
-                        Box(Modifier.weight(1f)) { MetricCard("الصفحات", formatNumber(totalPages), "جميع الأنشطة") }
-                    }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) { MetricCard("الحضور", totalPresent.toString(), "حاضر + متأخر") }
-                        Box(Modifier.weight(1f)) { MetricCard("الغياب", totalAbsent.toString(), "بدون المعذور") }
-                    }
-                }
-                itemsIndexed(summaryRows.take(300), key = { _, item -> item.optString("student_id").ifBlank { item.optString("student_name") } }, contentType = { _, _ -> "report_summary" }) { index, item ->
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = { OneLineName("${index + 1}. ${item.optString("student_name", "طالب")}", fontWeight = FontWeight.Bold) },
-                            supportingContent = {
-                                val hifzTarget = if (item.has("hifz_target_pages") && !item.isNull("hifz_target_pages")) " / ${formatNumber(item.optDouble("hifz_target_pages", 0.0))}" else ""
-                                val sardTarget = if (item.has("sard_target_pages") && !item.isNull("sard_target_pages")) " / ${formatNumber(item.optDouble("sard_target_pages", 0.0))}" else ""
-                                Text("${item.optString("category_name").ifBlank { "بدون فئة" }} · حفظ ${formatNumber(item.optDouble("hifz_pages", 0.0))}$hifzTarget · تثبيت ${formatNumber(item.optDouble("tathbit_pages", 0.0))} · سرد ${formatNumber(item.optDouble("sard_pages", 0.0))}$sardTarget · ${formatNumber(item.optDouble("points", 0.0))} نقطة · ${item.optString("quality_label", "—")}")
-                            },
-                        )
-                    }
-                }
-            }
-            if (reportView == ReportDocumentType.RECITATIONS) {
-                items(detailRows.take(1000), key = { item -> item.optString("id").ifBlank { "${item.optString("student_id")}:${item.optString("created_at")}" } }, contentType = { "report_detail" }) { item ->
-                    val student = item.optJSONObject("students")
-                    val session = item.optJSONObject("sessions")
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = { OneLineName(student?.optString("full_name") ?: "طالب") },
-                            supportingContent = { Text("${session?.optString("session_date").orEmpty()} · ${activityAr(item.optString("activity_type"))} · ${formatNumber(item.optDouble("pages_count", 0.0))} صفحة · ${evaluationAr(item.optString("evaluation"))}") },
-                        )
-                    }
+                    },
+                    enabled = hasReportData,
+                    modifier = itemModifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(when(action){"excel"->Icons.Default.TableView;"word"->Icons.Default.Description;"image"->Icons.Default.Image;else->Icons.Default.Share}, null)
+                    Spacer(Modifier.width(6.dp)); Text(when(action){"excel"->"Excel";"word"->"Word";"image"->"صورة";else->"مشاركة"})
                 }
             }
         }
-    }
 
-    if (showDayPicker) {
-        HalaqatiDatePickerDialog(
-            initial = runCatching { LocalDate.parse(from) }.getOrDefault(LocalDate.now()),
-            title = "اختر اليوم",
-            onDismiss = { showDayPicker = false },
-            onConfirm = { selected -> from = selected.toString(); to = selected.toString(); mode = "day"; showDayPicker = false },
-        )
     }
-    if (showMonthPicker) {
-        HalaqatiMonthPickerDialog(
-            initial = runCatching { YearMonth.from(LocalDate.parse(from)) }.getOrDefault(YearMonth.now()),
-            onDismiss = { showMonthPicker = false },
-            onConfirm = { selected -> from = selected.atDay(1).toString(); to = selected.atEndOfMonth().toString(); mode = "month"; showMonthPicker = false },
-        )
-    }
-    if (showRangePicker) {
-        HalaqatiDateRangePickerDialog(
-            initialStart = runCatching { LocalDate.parse(from) }.getOrDefault(LocalDate.now()),
-            initialEnd = runCatching { LocalDate.parse(to) }.getOrDefault(LocalDate.now()),
-            onDismiss = { showRangePicker = false },
-            onConfirm = { startDate, endDate -> from = startDate.toString(); to = endDate.toString(); mode = "custom"; showRangePicker = false },
-        )
-    }
-    if (showLiveStudio && com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) {
-        ModalBottomSheet(onDismissRequest = { showLiveStudio = false }) {
-            ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to)
+    StudioTheme {
+        Column {
+            AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "حلقاتي", onRefresh = { if (extended) retry++ else scope.launch { reload() }; onRefresh() }, pending = pending)
+            ReportStudioScrollableSurface(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StudioHeading(Modifier.weight(1f))
+                        var appearance by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton({ appearance = true }) {
+                                Icon(androidx.compose.material.icons.Icons.Default.Brightness6, "المظهر")
+                            }
+                            DropdownMenu(appearance, { appearance = false }) {
+                                for ((value, label) in listOf(ThemeMode.SYSTEM to "تلقائي", ThemeMode.DARK to "داكن", ThemeMode.LIGHT to "فاتح")) {
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        AppGraph.uiPreferences.update { it.copy(themeMode = value) }
+                                        appearance = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+                item { WorkScopeBar(profile.role) }
+                item {
+                    StudioScopeCard(halaqaLabel(), exportSubtitle().substringBeforeLast(" · ")) {
+                        reportFiltersExpanded = true
+                    }
+                }
+                if (staff) item {
+                    StudioPicker(family, programReports, preferences) { choice ->
+                        family = choice
+                        choice.document(programReports)?.let { type ->
+                            reportView = type
+                            reportStyle = preferences.load(type, NativeReportStyle(
+                                title = reportTitleFor(type), visibleColumns = reportColumnsFor(type)))
+                        }
+                    }
+                } else item {
+                    ReportTypeSelector(reportView, programReports) { selected ->
+                        reportView = selected
+                        reportStyle = preferences.load(selected, NativeReportStyle(
+                            title = reportTitleFor(selected),
+                            visibleColumns = reportColumnsFor(selected),
+                        ))
+                    }
+                }
+
+                if (!extended && live && track == "all" && sessionType == "all") {
+                    item {
+                        if (document) {
+                            var showRecords by remember(family) { mutableStateOf(false) }
+                            OutlinedButton({ showRecords = !showRecords }, Modifier.fillMaxWidth()) {
+                                Text(if (showRecords) "إخفاء السجلات المباشرة" else "استعراض السجلات المباشرة")
+                            }
+                            if (showRecords) ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to, family)
+                        } else ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to, family)
+                    }
+                }
+                if (!document) item { Text("اختر برنامجًا من مبدّل الحلقات لعرض بيانات الدورة") }
+                if (extended && document) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(reportStudioCatalog.getValue(family), fontWeight = FontWeight.Bold)
+                        when {
+                            request.circles.isEmpty() -> Text("اختر حلقة ضمن نطاق حسابك")
+                            errorLoading -> {
+                                Text("تعذر التحقق من السجلات. تحقق من الاتصال والمزامنة وصلاحيات الحلقة.")
+                                OutlinedButton({ retry++ }) { Text("إعادة المحاولة") }
+                            }
+                            extra == null -> LoadingSkeleton(rows = 3)
+                            table?.rows.isNullOrEmpty() -> Text("لا توجد سجلات مطابقة لهذه الفترة")
+                            individual -> HalaqatiLazySelectField(
+                                label = "الطالب", selectedKey = target.orEmpty(),
+                                options = names.map { id -> id to extra!!.rows[extra!!.studentIds.indexOf(id)][if (family == ReportTypeV2.INDIVIDUAL) 1 else 0] },
+                                onSelected = { student = it }, modifier = Modifier.fillMaxWidth(), searchable = true)
+                        }
+                    }
+                }
+                if (document && (!extended || hasPreviewData)) {
+                if (!extended) item {
+                    Column {
+                            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (message.isNotBlank()) StateNotice(message, if (message.startsWith("تعذر")) "error" else if (message.startsWith("تم")) "success" else "info")
+
+                    }
+                }
+                item {
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (reportStyle.orientation == ReportOrientation.PORTRAIT) "معاينة التقرير · A4 عمودي" else "معاينة التقرير · A4 أفقي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("راجع تنسيق التقرير قبل الحفظ أو المشاركة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                OutlinedButton(onClick = { previewExpanded = true }) {
+                                    Icon(Icons.Default.OpenInFull, contentDescription = null)
+                                    Spacer(Modifier.width(5.dp)); Text("تكبير")
+                                }
+                            }
+                            if (hasPreviewData) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("${(previewZoom * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily)
+                                    Slider(value = previewZoom, onValueChange = { previewZoom = it }, valueRange = .75f..1.2f, modifier = Modifier.weight(1f))
+                                }
+                                HtmlDocumentPreview(
+                                    html = reportHtml,
+                                    zoom = previewZoom,
+                                    modifier = Modifier.fillMaxWidth().height(if (reportStyle.orientation == ReportOrientation.PORTRAIT) 600.dp else 470.dp),
+                                )
+                            } else {
+                                // RC95: a 600dp blank page looked broken before the report was prepared; say what to do instead.
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(min = 200.dp).clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)).padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                                ) {
+                                    com.mohammedsamir.halaqati.ui.components.NourIconBadge(Icons.Default.Description, tone = "success", size = 56.dp)
+                                    Text(if (loading) "جاري تجهيز التقرير…" else "لا توجد معاينة بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(if (loading) "تظهر صفحة A4 هنا بعد اكتمال التحميل." else "اختر الفترة والحلقة ثم اضغط «تطبيق». إن بقيت فارغة فلا توجد بيانات في هذه الفترة.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!extended) monthComparison?.let { cmp ->
+                    item {
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("هذا الشهر مقابل الشهر الماضي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                MonthComparisonRow("الحفظ / التثبيت", cmp.previousPages, cmp.currentPages, " ص", positiveUp = true)
+                                HorizontalDivider()
+                                MonthComparisonRow("الغياب", cmp.previousAbsent.toDouble(), cmp.currentAbsent.toDouble(), "", positiveUp = false)
+                                HorizontalDivider()
+                                MonthComparisonRow("السلامة", cmp.previousSafety, cmp.currentSafety, "%", positiveUp = true)
+                            }
+                        }
+                    }
+                }
+
+                if (!extended && loading && summaryRows.isEmpty() && detailRows.isEmpty()) item { LoadingSkeleton(rows = 4) }
+                if (!extended && !loading && !hasReportData) item { EmptyState(if (reportView == ReportDocumentType.RECITATIONS) "لا توجد تسميعات في الفترة المحددة" else "لا توجد بيانات للتقرير المحدد") }
+                if (!extended && summaryRows.isNotEmpty() && reportView != ReportDocumentType.RECITATIONS) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) { MetricCard("الطلاب", summaryRows.size.toString(), "ضمن الفلاتر") }
+                            Box(Modifier.weight(1f)) { MetricCard("الصفحات", formatNumber(totalPages), "جميع الأنشطة") }
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) { MetricCard("الحضور", totalPresent.toString(), "حاضر + متأخر") }
+                            Box(Modifier.weight(1f)) { MetricCard("الغياب", totalAbsent.toString(), "بدون المعذور") }
+                        }
+                    }
+                    itemsIndexed(summaryRows.take(300), key = { _, item -> item.optString("student_id").ifBlank { item.optString("student_name") } }, contentType = { _, _ -> "report_summary" }) { index, item ->
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            ListItem(
+                                headlineContent = { OneLineName("${index + 1}. ${item.optString("student_name", "طالب")}", fontWeight = FontWeight.Bold) },
+                                supportingContent = {
+                                    val hifzTarget = if (item.has("hifz_target_pages") && !item.isNull("hifz_target_pages")) " / ${formatNumber(item.optDouble("hifz_target_pages", 0.0))}" else ""
+                                    val sardTarget = if (item.has("sard_target_pages") && !item.isNull("sard_target_pages")) " / ${formatNumber(item.optDouble("sard_target_pages", 0.0))}" else ""
+                                    Text("${item.optString("category_name").ifBlank { "بدون فئة" }} · حفظ ${formatNumber(item.optDouble("hifz_pages", 0.0))}$hifzTarget · تثبيت ${formatNumber(item.optDouble("tathbit_pages", 0.0))} · سرد ${formatNumber(item.optDouble("sard_pages", 0.0))}$sardTarget · ${formatNumber(item.optDouble("points", 0.0))} نقطة · ${item.optString("quality_label", "—")}")
+                                },
+                            )
+                        }
+                    }
+                }
+                if (!extended && reportView == ReportDocumentType.RECITATIONS) {
+                    items(detailRows.take(1000), key = { item -> item.optString("id").ifBlank { "${item.optString("student_id")}:${item.optString("created_at")}" } }, contentType = { "report_detail" }) { item ->
+                        val student = item.optJSONObject("students")
+                        val session = item.optJSONObject("sessions")
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            ListItem(
+                                headlineContent = { OneLineName(student?.optString("full_name") ?: "طالب") },
+                                supportingContent = { Text("${session?.optString("session_date").orEmpty()} · ${activityAr(item.optString("activity_type"))} · ${formatNumber(item.optDouble("pages_count", 0.0))} صفحة · ${evaluationAr(item.optString("evaluation"))}") },
+                            )
+                        }
+                    }
+                }
+                }
+            }
+            if (document) Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ showStudio = true }, Modifier.heightIn(min = 48.dp)) { Text("تخصيص") }
+                Button({ showExport = true }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = hasPreviewData) {
+                    Text("معاينة وتصدير")
+                }
+            }
+        }
+        if (document && showExport && hasPreviewData) {
+            ModalBottomSheet(onDismissRequest = { showExport = false }) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Button({ showExport = false; previewExpanded = true }, Modifier.fillMaxWidth()) { Text("معاينة كاملة") }
+                    actions()
+                }
+            }
+        }
+        var draftMode by remember(reportFiltersExpanded) { mutableStateOf(mode) }
+        var draftTrack by remember(reportFiltersExpanded) { mutableStateOf(track) }
+        var draftSessionType by remember(reportFiltersExpanded) { mutableStateOf(sessionType) }
+        var draftHalaqaId by remember(reportFiltersExpanded) { mutableStateOf(halaqaId) }
+        var draftFrom by remember(reportFiltersExpanded) { mutableStateOf(from) }
+        var draftTo by remember(reportFiltersExpanded) { mutableStateOf(to) }
+        if (reportFiltersExpanded) {
+            ModalBottomSheet(onDismissRequest = { reportFiltersExpanded = false }) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("الفترة ونطاق البيانات", style = MaterialTheme.typography.titleLarge)
+                    ChipLine(items = listOf("day" to "يوم محدد", "month" to "شهر محدد", "custom" to "فترة")) { pair, itemModifier ->
+                        ProFilterChip(selected = draftMode == pair.first, onClick = { applyMode(pair.first) }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                    }
+                    OutlinedButton(
+                        onClick = { applyMode(draftMode) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                    ) {
+                        Icon(Icons.Default.DateRange, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when (draftMode) {
+                                "day" -> "اليوم المختار: $draftFrom"
+                                "month" -> "الشهر المختار: ${certificateMonthLabel(runCatching { YearMonth.from(LocalDate.parse(draftFrom)) }.getOrDefault(YearMonth.now()).toString())}"
+                                else -> "الفترة: $draftFrom ← $draftTo"
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.Default.EditCalendar, contentDescription = null)
+                    }
+                    if (!programReports) {
+                        Text("المسار", style = MaterialTheme.typography.labelLarge)
+                        ChipLine(items = listOf("all" to "جميع المسارات", "general_hifz" to "الحفظ العام", "tathbit" to "التثبيت")) { pair, itemModifier ->
+                            ProFilterChip(selected = draftTrack == pair.first, onClick = { draftTrack = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        }
+                    }
+                    HalaqatiLazySelectField(
+                        label = "الحلقة",
+                        selectedKey = draftHalaqaId,
+                        options = listOf("all" to (if (programReports) "جميع البرامج" else "جميع الحلقات")) + halaqas
+                            .filter { com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(it.optString("halaqa_type", "regular")) == programReports }
+                            .map { it.optString("id") to it.optString("name", "حلقة") },
+                        onSelected = { draftHalaqaId = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        searchable = halaqas.size > 8,
+                    )
+                    Text("نوع اللقاء", style = MaterialTheme.typography.labelLarge)
+                    ChipLine(items = if (programReports) listOf("all" to "كل الأنواع", "tilawah" to "تلاوة", "tajweed" to "تجويد", "test" to "اختبار", "lesson" to "درس") else listOf("all" to "كل الأنواع", "tasmee" to "تسميع", "sard" to "سرد", "review" to "مراجعة", "test" to "اختبار", "tilawah" to "تلاوة", "tajweed" to "تجويد", "lesson" to "درس", "other" to "أخرى")) { pair, itemModifier ->
+                        ProFilterChip(selected = draftSessionType == pair.first, onClick = { draftSessionType = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                    }
+
+                    Button({
+                        reportFiltersExpanded = false
+                        AppGraph.halaqaScope.select(AppGraph.store.load()?.userId, draftHalaqaId.takeIf { it != "all" })
+                        mode = draftMode
+                        track = draftTrack
+                        sessionType = draftSessionType
+                        halaqaId = draftHalaqaId
+                        from = draftFrom
+                        to = draftTo
+                    }, Modifier.fillMaxWidth()) { Text("تطبيق") }
+                }
+            }
+        }
+        if (showDayPicker) {
+            HalaqatiDatePickerDialog(
+                initial = runCatching { LocalDate.parse(draftFrom) }.getOrDefault(LocalDate.now()),
+                title = "اختر اليوم",
+                onDismiss = { showDayPicker = false },
+                onConfirm = { selected -> draftFrom = selected.toString(); draftTo = selected.toString(); draftMode = "day"; showDayPicker = false },
+            )
+        }
+        if (showMonthPicker) {
+            HalaqatiMonthPickerDialog(
+                initial = runCatching { YearMonth.from(LocalDate.parse(draftFrom)) }.getOrDefault(YearMonth.now()),
+                onDismiss = { showMonthPicker = false },
+                onConfirm = { selected -> draftFrom = selected.atDay(1).toString(); draftTo = selected.atEndOfMonth().toString(); draftMode = "month"; showMonthPicker = false },
+            )
+        }
+        if (showRangePicker) {
+            HalaqatiDateRangePickerDialog(
+                initialStart = runCatching { LocalDate.parse(draftFrom) }.getOrDefault(LocalDate.now()),
+                initialEnd = runCatching { LocalDate.parse(draftTo) }.getOrDefault(LocalDate.now()),
+                onDismiss = { showRangePicker = false },
+                onConfirm = { startDate, endDate -> draftFrom = startDate.toString(); draftTo = endDate.toString(); draftMode = "custom"; showRangePicker = false },
+            )
         }
     }
-    if (showStudio) {
+    if (document && showStudio) {
         ModalBottomSheet(onDismissRequest = { showStudio = false }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ReportStudioControls(style = reportStyle, reportType = reportView, onChange = { reportStyle = it })
+                ReportStudioControls(style = reportStyle, reportType = styleKey, onChange = { reportStyle = it; preferences.save(styleKey, it) })
                 Button(onClick = { showStudio = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تم", fontWeight = FontWeight.Bold) }
             }
         }
     }
 
-    if (previewExpanded) {
+    if (document && previewExpanded && hasPreviewData) {
         Dialog(onDismissRequest = { previewExpanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

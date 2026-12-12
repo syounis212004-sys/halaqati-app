@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
 
 /** Golden-master compatible report exports: Excel, Word, image and shareable text. */
 object NativeReportExport {
-    data class Table(val headers: List<String>, val rows: List<List<String>>)
+    data class Table(val headers: List<String>, val rows: List<List<String>>, val studentIds: List<String> = emptyList())
 
     fun table(source: List<JSONObject>, details: Boolean, program: Boolean = false): Table {
         return if (details) {

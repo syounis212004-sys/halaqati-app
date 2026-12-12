@@ -1,8 +1,6 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,10 +24,8 @@ import kotlinx.coroutines.withContext
 
 /** Network-only candidate. No legacy cache, synthetic fallback or official export. */
 @Composable
-internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String) {
-    key(accountId, scopeId, from, to) {
-        var query by remember { mutableStateOf("") }
-        var selected by remember { mutableStateOf<ReportTypeV2?>(null) }
+internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2) {
+    key(accountId, scopeId, from, to, selected) {
         var attempt by remember { mutableIntStateOf(0) }
         var draft by remember { mutableStateOf<LiveReportDraft?>(null) }
         var loading by remember { mutableStateOf(false) }
@@ -39,7 +35,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         LaunchedEffect(selected, attempt) {
             draft = null
             failed = false
-            val reportType = selected ?: return@LaunchedEffect
+            val reportType = selected
             if (!canOpenStudioLivePreview(reportType, scopeId)) return@LaunchedEffect
             loading = true
             try {
@@ -58,50 +54,31 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
             }
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("استوديو التقارير V2", style = MaterialTheme.typography.titleLarge)
-            Text("السجلات المصدرية المتاحة للحساب · قراءة مباشرة غير معتمدة · التصدير والأرشفة مغلقان",
-                color = MaterialTheme.colorScheme.error)
-            Text("$scopeName · $from — $to")
-            if (selected == null) {
-                OutlinedTextField(query, { query = it.take(80) }, label = { Text("البحث في 19 تقريرًا") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (scopeId == "all" || scopeId.isBlank()) Text("اختر حلقة واحدة من فلاتر التقارير قبل تحميل المعاينة.")
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(reportStudioCatalog.entries.filter { it.value.contains(query) || it.key.wireName.contains(query, true) }.toList(),
-                        key = { it.key.wireName }) { (type, title) ->
-                        val enabled = canOpenStudioLivePreview(type, scopeId)
-                        OutlinedButton(onClick = { selected = type }, enabled = enabled,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text(if (enabled) title else "$title · غير متاح حاليًا")
-                        }
+            Text("سجلات مباشرة · للمعاينة فقط", color = MaterialTheme.colorScheme.primary)
+            Row {
+                TextButton(onClick = { draft = null; attempt++ }, enabled = !loading) { Text("تحديث من الخادم") }
+            }
+            Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                failed -> Text("تعذر التحقق من البيانات أو الصلاحيات. لا تُعرض نسخة محفوظة.", color = MaterialTheme.colorScheme.error)
+                draft != null && AppGraph.repo.currentUserId() == accountId -> {
+                    val result = checkNotNull(draft)
+                    if (result.rows.isEmpty()) { Text("لا توجد سجلات في هذه الفترة"); return@Column }
+                    Text("عدد السجلات: ${result.rows.size}", modifier = Modifier.testTag("StudioLiveAttendanceCount"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
+                        FilterChip(selected = economic, onClick = { economic = !economic }, label = { Text("اقتصادي") })
                     }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { selected = null; draft = null }) { Text("العائلات") }
-                    TextButton(onClick = { draft = null; attempt++ }, enabled = !loading) { Text("تحديث من الخادم") }
-                }
-                Text(selected?.let { reportStudioCatalog[it] }.orEmpty(), fontWeight = FontWeight.Bold)
-                when {
-                    loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    failed -> Text("تعذر التحقق من البيانات أو الصلاحيات. لا تُعرض نسخة محفوظة.", color = MaterialTheme.colorScheme.error)
-                    draft != null && AppGraph.repo.currentUserId() == accountId -> {
-                        val result = checkNotNull(draft)
-                        Text("عدد السجلات: ${result.rows.size}", modifier = Modifier.testTag("StudioLiveAttendanceCount"))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
-                            FilterChip(selected = economic, onClick = { economic = !economic }, label = { Text("اقتصادي") })
-                        }
-                        val html = remember(result, compact, economic, scopeName) {
-                            StudioPremiumDraftHtml.build(
-                                title = reportStudioCatalog[result.type].orEmpty(),
-                                scope = scopeName, from = from, to = to,
-                                rows = result.rows.map { StudioPremiumRow(it.studentName, it.sessionDate, it.detail) },
-                                compact = compact, economic = economic, type = result.type,
-                            )
-                        }
-                        StudioPremiumDraftPreview(html, Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 400.dp))
+                    val html = remember(result, compact, economic, scopeName) {
+                        StudioPremiumDraftHtml.build(
+                            title = reportStudioCatalog[result.type].orEmpty(),
+                            scope = scopeName, from = from, to = to,
+                            rows = result.rows.map { StudioPremiumRow(it.studentName, it.sessionDate, it.detail) },
+                            compact = compact, economic = economic, type = result.type,
+                        )
                     }
+                    StudioPremiumDraftPreview(html, Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 400.dp))
                 }
             }
         }

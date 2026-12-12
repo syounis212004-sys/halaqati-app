@@ -102,6 +102,19 @@ class ReportStudioLiveReader internal constructor(
         require(first.toString() == from && last.toString() == to && !last.isBefore(first)) { "Invalid report period" }
     }
 
+    internal fun <T> checkedRead(account: String, circles: Set<String>, from: String, to: String, read: () -> T): T {
+        require(circles.isNotEmpty())
+        val binding = port.binding(account)
+        val epoch = port.mutationEpoch()
+        val roles = circles.associateWith {
+            validateScope(account, it, from, to)
+            authorize(account, it, binding, epoch)
+        }
+        val result = read()
+        roles.forEach { (id, role) -> check(authorize(account, id, binding, epoch) == role) }
+        return result
+    }
+
     fun readAttendance(accountId: String, halaqaId: String, from: String, to: String): LiveAttendanceDraft {
         validateScope(accountId, halaqaId, from, to)
         val binding = port.binding(accountId)
