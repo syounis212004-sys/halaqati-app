@@ -62,7 +62,10 @@ def main():
         if count != 1:
             raise RuntimeError("Unexpected CLI configuration; refusing to start")
         # Explicit project id makes Docker selection deterministic and local-only.
-        raw, projects = re.subn(r'(?m)^project_id\s*=.*
+        raw, projects = re.subn(r"(?m)^project_id\s*=.*$", 'project_id = "' + work.name + '"', raw)
+        if projects != 1:
+            raise RuntimeError("Unexpected project ID config")
+        config.write_text(raw)
         # Copy only checked-in SQL, no dumps, no credentials, no production rows.
         for rel in ("source/migration", "docs/audits/stability-p0-r2-20261206"):
             shutil.copytree(ROOT / rel, work / rel,

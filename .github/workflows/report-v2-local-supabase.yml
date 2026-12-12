@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Compile Python rehearsal before starting containers
+        run: python3 -m py_compile scripts/report-v2-local-supabase.py
       - uses: supabase/setup-cli@v3
         with:
           version: '2.75.0'
