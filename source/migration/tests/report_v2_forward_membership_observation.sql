@@ -153,3 +153,55 @@ begin
  then raise exception 'private historical evidence leaked'; end if;
 end $valid_time$;
 select 'PASS effective membership evidence, non-overlap, exact boundaries, unknown gaps, no obligation inference and private ACL';
+
+-- Private review state is deliberately not a publication receipt.
+\ir ../proposals/report_v2_archive_review_gate.sql
+do $review$
+declare rev bigint; aid uuid; payload bytea:=convert_to('synthetic review artifact','UTF8');
+ h text:=repeat('a',64); digest text; owner_actor uuid:=fixture_id(1); author uuid:=fixture_id(3); circle uuid:=fixture_id(11);
+ b jsonb;
+begin
+ select revision into strict rev from halaqati_report_v2_private.scope_revision where singleton;
+ digest:=encode(sha256(payload),'hex');
+ aid:=halaqati_report_v2_private.stage_artifact(author,circle,rev,h,h,h,h,'pdf',digest,payload);
+ perform set_config('fixture.actor',owner_actor::text,true);
+ begin
+  perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',digest);
+  raise exception 'missing source proof accepted';
+ exception when object_not_in_prerequisite_state then null; end;
+ begin
+  insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin)
+  values(aid,'fixture-verifier',h,true,false,true,true,'independent_server_verifier');
+  raise exception 'incomplete proof accepted';
+ exception when check_violation then null; end;
+ -- ONLY a synthetic test verifier creates this proof. No production verifier is wired.
+ insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin)
+ values(aid,'fixture-verifier',h,true,true,true,true,'independent_server_verifier');
+ perform set_config('fixture.actor',fixture_id(4)::text,true);
+ begin
+  perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',digest);
+  raise exception 'unauthorized review accepted';
+ exception when insufficient_privilege then null; end;
+ perform set_config('fixture.actor',owner_actor::text,true);
+ begin
+  perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',repeat('0',64));
+  raise exception 'wrong artifact hash accepted';
+ exception when insufficient_privilege then null; end;
+ b:=halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',digest);
+ if b is distinct from '{"status":"review_accepted","official":false,"published":false}'::jsonb
+ then raise exception 'review is not publication'; end if;
+ begin
+  perform halaqati_report_v2_private.review_staged_artifact(aid,'review_rejected','scope_mismatch',digest);
+  raise exception 'review replay accepted';
+ exception when unique_violation then null; end;
+ begin
+  update halaqati_report_v2_private.archive_review_decision set decision='review_rejected' where artifact_id=aid;
+  raise exception 'decision rewritten';
+ exception when object_not_in_prerequisite_state then null; end;
+ if has_table_privilege('authenticated','halaqati_report_v2_private.archive_source_attestation','INSERT')
+ or has_table_privilege('authenticated','halaqati_report_v2_private.archive_review_decision','SELECT')
+ or has_function_privilege('authenticated','halaqati_report_v2_private.review_staged_artifact(uuid,text,text,text)','EXECUTE')
+ then raise exception 'client review access leaked'; end if;
+ perform set_config('fixture.actor','',true);
+end $review$;
+select 'PASS private review gate, missing/incomplete proof denial, role/hash binding, replay/immutability, not published';
