@@ -10,19 +10,21 @@ const {chromium}=require("playwright");
 const root="source/app/src/main/assets/documents/premium-live";
 const font="docs/report-studio-r2/cairo.ttf";
 const mime={html:"text/html",js:"text/javascript",css:"text/css",svg:"image/svg+xml",png:"image/png",ttf:"font/ttf"};
-const types=["summary_compact","recitation_matrix","recitation_log","plans","attendance","behavior_group","points"];
+const types=["summary_compact","recitation_matrix","recitation_log","plans","attendance","behavior_group","points",
+ "summary_analytic","weekly","monthly","individual","student_trend","behavior_individual",
+ "leaders","awards","program","course_completion","competition","guardian"];
 const payload='<img src="https://bad.invalid/pixel" onerror="window.BAD=true"><script>window.BAD=true</script>';
 const text=value=>({kind:"text",value});
 const column=(id,label)=>({id,label,kind:"text",unit:null,requiredContext:id==="name",repeatOnHorizontalSplit:id==="name"});
 function model(type,n){
- const rows=Array.from({length:n},(_,i)=>({id:"r"+i,cells:{name:text(i===0?payload:"طالب اختبار "+i),date:text("2026-12-01"),detail:text("سجل تجريبي "+i)}}));
+ const rows=Array.from({length:n},(_,i)=>({id:"r"+i,cells:{name:text(type==="guardian"||i===0?payload:"طالب اختبار "+i),date:text("2026-12-01"),detail:text("سجل تجريبي "+i)}}));
  return {version:"0.1",reportType:type,contentHash:"a".repeat(64),title:"معاينة "+type,locale:"ar",direction:"rtl",
   provenance:{period:{from:"2026-12-01",to:"2026-12-31",timezone:"Asia/Gaza"},scopeAlias:"حلقة اختبار",snapshotState:"partial",
-  consistencyState:"unverified",pendingLocalEdits:false,warningCodes:["LIVE_DIAGNOSTIC_ONLY"],generatedAtUtc:"2026-12-12T00:00:00Z",
+  consistencyState:"unverified",pendingLocalEdits:false,warningCodes:type==="guardian"?["LIVE_DIAGNOSTIC_ONLY","SINGLE_CHILD_PREVIEW"]:["LIVE_DIAGNOSTIC_ONLY"],generatedAtUtc:"2026-12-12T00:00:00Z",
   displayTimezone:"Asia/Gaza",watermarkText:"مسودة سجلات مباشرة — غير معتمدة رسميًا",redactedFieldCodes:[]},
   sections:[{kind:"notice",id:"diagnostic",severity:"draft_watermark",code:"LIVE_DIAGNOSTIC_ONLY",message:"اختبار غير معتمد"},
     {kind:"kpis",id:"kpis",items:[{id:"count",label:"السجلات المرئية",cell:{kind:"integer",value:n}}]},
-    {kind:"table",id:"records",title:"سجلات الاختبار",columns:[column("name","الطالب"),column("date","التاريخ"),column("detail","التفاصيل")],rows}]};
+    {kind:"table",id:type==="guardian"?"recorded-guardian":"records",title:"سجلات الاختبار",columns:[column("name","الطالب"),column("date","التاريخ"),column("detail","التفاصيل")],rows}]};
 }
 fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
 const results=[];
@@ -52,10 +54,10 @@ async function probe(type,n,paged,landscape,width){
   assert.equal(evidence.state,"ready",JSON.stringify(evidence));assert.equal(evidence.mode,paged?"paged":"continuous");
   assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);
   assert.ok(evidence.noExecutable&&evidence.requestCleared&&evidence.diagnostic);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
-  // Same adapter must reject a fabricated official state, unsupported guardian or synthetic-only mode.
+  // Same adapter must reject a fabricated official state, unscoped guardian model or missing watermark.
   const rejected=await p.evaluate(m=>{
     const test=x=>{try{HalaqatiLiveDocumentAdapter.render(x,{diagnosticOnly:true});return false}catch{return true}};
-    return [test({...m,reportType:"guardian"}),test({...m,provenance:{...m.provenance,snapshotState:"fresh"}}),
+    return [test({...m,reportType:"guardian",provenance:{...m.provenance,warningCodes:["LIVE_DIAGNOSTIC_ONLY"]}}),test({...m,provenance:{...m.provenance,snapshotState:"fresh"}}),
       test({...m,provenance:{...m.provenance,watermarkText:null}})];
   },m);assert.ok(rejected.every(Boolean));
   if(paged){
@@ -72,6 +74,7 @@ async function probe(type,n,paged,landscape,width){
 }
 try{
  for(const type of types)await probe(type,3,false,false,393);
+ await probe("guardian",75,true,false,393);
  await probe("attendance",0,false,false,320);
  await probe("summary_compact",121,true,false,393);
  await probe("recitation_log",200,true,true,430);

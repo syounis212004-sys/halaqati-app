@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt": {
-    "mtime": 1797062513.3056695,
-    "seen": 1797063736.4926796,
-    "ast_hash": "ce45c76351cd85a62ebbdbef04eb97d6",
+    "mtime": 1797078928.2683964,
+    "seen": 1797078997.9602547,
+    "ast_hash": "742e2f0f11881b0befa80e60d3bec4f7",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/ImportRules.kt": {
@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt": {
-    "mtime": 1797063735.3902705,
-    "seen": 1797063736.4931858,
-    "ast_hash": "20005fc7d1516e981eee3707cd15e4a5",
+    "mtime": 1797079012.7718894,
+    "seen": 1797079116.3751566,
+    "ast_hash": "e06c8e0661944c0d158b27a58f29af27",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RewardFlow.kt": {
@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1797063722.4563963,
-    "seen": 1797063736.4940596,
-    "ast_hash": "02d524099508895435383b01c19ada7a",
+    "mtime": 1797078970.7549436,
+    "seen": 1797078997.9674811,
+    "ast_hash": "05439b187ee81dd61a8c36a9bf6ad179",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -4698,9 +4698,9 @@
     "semantic_hash": ""
   },
   "source/migration/tests/phase_four_independent_scope.sql": {
-    "mtime": 1797062513.338093,
-    "seen": 1797063736.493667,
-    "ast_hash": "f33aeff64e3b144300ec61cbe91884b3",
+    "mtime": 1797078770.8933218,
+    "seen": 1797078997.9608886,
+    "ast_hash": "4b0e75ac0e324f31c0927c126697f23a",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/EducationOutboxPersistenceTest.kt": {
@@ -5490,9 +5490,9 @@
     "semantic_hash": ""
   },
   "source/scripts/v29136-report-contract-check.py": {
-    "mtime": 1797062513.3417938,
-    "seen": 1797063736.4940362,
-    "ast_hash": "94060839ff308d676d03f576f8737af9",
+    "mtime": 1797079131.106349,
+    "seen": 1797079136.680269,
+    "ast_hash": "935632896ee513576d6db17c0503aa54",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-03-v29136-report-engine.md": {
@@ -6348,9 +6348,9 @@
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/build.gradle.kts": {
-    "mtime": 1797062513.302622,
-    "seen": 1797063736.4925697,
-    "ast_hash": "2a2e3c39390e098d54e71fa235d56578",
+    "mtime": 1797069181.455432,
+    "seen": 1797078997.9601233,
+    "ast_hash": "ae05f93efd5de68a2075d13e5be41f31",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/settings.gradle.kts": {
@@ -6365,16 +6365,10 @@
     "ast_hash": "cfce38ed0dccf453407ad803a0c336b7",
     "semantic_hash": ""
   },
-  "report-engine-v2-sandbox/integration/jvm/src/main/kotlin/ReportCoordinator.kt": {
-    "mtime": 1797062513.302949,
-    "seen": 1797063736.4925747,
-    "ast_hash": "733ea41c5743240bd2727ff74793d449",
-    "semantic_hash": ""
-  },
   "report-engine-v2-sandbox/integration/jvm/src/main/kotlin/SyntheticP6Bridge.kt": {
-    "mtime": 1797062513.302949,
-    "seen": 1797063736.4925764,
-    "ast_hash": "f9cf48d66ac53e5fe237f1c939d96e6d",
+    "mtime": 1797078649.0464587,
+    "seen": 1797078997.9601285,
+    "ast_hash": "7ae8ab361ab17b15a27a2bef2d0dfeeb",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/src/test/kotlin/CoordinatorSecurityRegressionTest.kt": {
@@ -6390,9 +6384,9 @@
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/src/test/kotlin/P2AttendanceWireTest.kt": {
-    "mtime": 1797062513.3031433,
-    "seen": 1797063736.492582,
-    "ast_hash": "d406e63085445d44f0ec7b8c158e4dcb",
+    "mtime": 1797078649.0464587,
+    "seen": 1797078997.960133,
+    "ast_hash": "99d1806fabb806dbd66e8aee8e5c6434",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/src/test/kotlin/P6CoverageProbeTest.kt": {
@@ -6414,9 +6408,9 @@
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/jvm/src/test/kotlin/ReportCoordinatorTest.kt": {
-    "mtime": 1797062513.3031433,
-    "seen": 1797063736.4925964,
-    "ast_hash": "9073f17d8bf8ac9b98dd70a03fa3b296",
+    "mtime": 1797078649.050459,
+    "seen": 1797078997.960139,
+    "ast_hash": "be8b360acfbdc4d91c0f6493c75e6ada",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/integration/p8-jvm/build.gradle.kts": {
@@ -6528,9 +6522,9 @@
     "semantic_hash": ""
   },
   "source/app/src/debug/java/com/mohammedsamir/halaqati/reportspike/integration/SyntheticP6Bridge.kt": {
-    "mtime": 1797062513.3053534,
-    "seen": 1797063736.4926505,
-    "ast_hash": "f9cf48d66ac53e5fe237f1c939d96e6d",
+    "mtime": 1797078649.050459,
+    "seen": 1797078997.960223,
+    "ast_hash": "7ae8ab361ab17b15a27a2bef2d0dfeeb",
     "semantic_hash": ""
   },
   "source/app/src/debug/java/com/mohammedsamir/halaqati/reportstudio/ReportStudioDebugActivity.kt": {
@@ -6546,9 +6540,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportStudioLiveReader.kt": {
-    "mtime": 1797063629.3174129,
-    "seen": 1797063736.4927595,
-    "ast_hash": "69de3f97e8981a22df78c04247e0b7f5",
+    "mtime": 1797078975.333151,
+    "seen": 1797078997.960317,
+    "ast_hash": "e7b3d8375dd355cc4f99a8222ac51970",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/archive/AndroidDraftArchiveV2.kt": {
@@ -6588,9 +6582,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/XlsxStreamingWriterV2.kt": {
-    "mtime": 1797062513.3108943,
-    "seen": 1797063736.4927917,
-    "ast_hash": "1d836df3c94357b8bfaf829777abdef8",
+    "mtime": 1797078649.0570815,
+    "seen": 1797078997.9603395,
+    "ast_hash": "c84455019c0418637377c06c839b590b",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/StudioPremiumDraftHtml.kt": {
@@ -6624,15 +6618,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioLivePreview.kt": {
-    "mtime": 1797063031.405775,
-    "seen": 1797063736.4931798,
-    "ast_hash": "8f2f6c4f2da8ea2bb7125f89f047bdc7",
+    "mtime": 1797078909.316561,
+    "seen": 1797078997.9605563,
+    "ast_hash": "de1d5ed61b7f1235660641034dda461d",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/report/ReportStudioLiveReaderTest.kt": {
-    "mtime": 1797062513.3244412,
-    "seen": 1797063736.4933364,
-    "ast_hash": "893954a347ea76147bf9de1f0db1e55e",
+    "mtime": 1797078975.333942,
+    "seen": 1797078997.960656,
+    "ast_hash": "33cc94fa4e862085d8e1c139e081a853",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/StudioPremiumDraftHtmlTest.kt": {
@@ -6648,9 +6642,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioCatalogTest.kt": {
-    "mtime": 1797062513.330279,
-    "seen": 1797063736.4934213,
-    "ast_hash": "7c368ad489e28b7e9fa2c99c39202274",
+    "mtime": 1797078778.6769643,
+    "seen": 1797078997.9607136,
+    "ast_hash": "9facea0d09d7d49f6a074cfd290d34ba",
     "semantic_hash": ""
   },
   "source/scripts/run-report-studio-device-tests.sh": {
@@ -6843,6 +6837,1068 @@
     "mtime": 1797062513.3417938,
     "seen": 1797063736.4940233,
     "ast_hash": "38686cf7d5ce9bbe909c4cf717da50ac",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/student-flex/style-options.js": {
+    "mtime": 1797069181.1779644,
+    "seen": 1797078997.9600172,
+    "ast_hash": "06da806facfaa540cd79aaa87271bba7",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/components.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.96002,
+    "ast_hash": "f6d2475914a8856a1a6fd05be58af28c",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/document-model-adapter.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.960022,
+    "ast_hash": "5ad2054b1c8545d170fcb2fe7cf00749",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/editor.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9600236,
+    "ast_hash": "967e7957e63098023cade6c84d216623",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-analytics.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.960025,
+    "ast_hash": "0f070f641aae29f724cb3814b107c9d3",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-education.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9600263,
+    "ast_hash": "c402a13386e61e772589a23f1d3a2259",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-programs.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9600275,
+    "ast_hash": "d44e9d33dee563639da198e6408a4331",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/families-recitation.js": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9600284,
+    "ast_hash": "f1ebab7b487445efa2b0f44b455ab869",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/style-config-v1.defaults.json": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600298,
+    "ast_hash": "09b492aca85855a2695a4ee45f7f1341",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/style-config-v1.schema.json": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600313,
+    "ast_hash": "6d0b5ea2040de10038951cc122b6d5ef",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/test_style.py": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600322,
+    "ast_hash": "f3c4fc7de801cac807e872427baa06c9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/validate_style.py": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600332,
+    "ast_hash": "ece000afdcf0ff1561e89aa7acf40442",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/optional-order.js": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600348,
+    "ast_hash": "eff41d37599756ab7e52fbed0120c41a",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/pdf-audit.json": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9600358,
+    "ast_hash": "f2836914d1633182e64da4f6db4fcebe",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/style-config-schema.js": {
+    "mtime": 1797069181.4459713,
+    "seen": 1797078997.960038,
+    "ast_hash": "03ae1a3b8953e493d9f0030b492116f9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/style-config.js": {
+    "mtime": 1797069181.4459713,
+    "seen": 1797078997.9600394,
+    "ast_hash": "6d723aa387b10586efbb581fae0b35bc",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/template-manager.js": {
+    "mtime": 1797069181.4459713,
+    "seen": 1797078997.9600403,
+    "ast_hash": "a39d7240f3bd10b188f84af2427128eb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/adapter-order-integration.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600415,
+    "ast_hash": "ffe20003193c8c18e40527f7aa349d45",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/adapter-semantic-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600422,
+    "ast_hash": "4e9d18209db0490222171ecb8823ddfc",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/audit.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600434,
+    "ast_hash": "fa4a50763fdf45d53622265830c63a14",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/cell-map-batch.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600446,
+    "ast_hash": "225d69ddfe2b31910f93a60b89bd0e6e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/cell-map-check.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600458,
+    "ast_hash": "a6b98b80d35cbb67902a2742ed3b8df7",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/cell-map-generate.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600468,
+    "ast_hash": "cecf7aeed9f667a91d99d5a8c6d44767",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/cell-map-negative.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.960048,
+    "ast_hash": "bc8310566a58b7eb75b832cf96ad57d8",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/cell-map-probe.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.960049,
+    "ast_hash": "8ec7f6eab8fb58a14a56f1c4b2936f94",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/center-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600499,
+    "ast_hash": "4b12242d147fba49f1ce4716212e89ff",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/contract-oracle.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600515,
+    "ast_hash": "2b7e44a9875e8f5b616b784382ad19d5",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/editor-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600523,
+    "ast_hash": "f30f30e8b3548b17cecfc754f2b4b4b9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/editor-extras-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600534,
+    "ast_hash": "5f51ce1ffb17a443353cc96457d41d35",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/individual-route-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600549,
+    "ast_hash": "a21e3a2d2246a07246db93860c290bcb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/matrix.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.960056,
+    "ast_hash": "cda1947962c6cc94b293846a78fd6713",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/mobile-table-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600573,
+    "ast_hash": "eb7bab26b28e5bfd867afd96fc39e71a",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/mobile-table-result.json": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600587,
+    "ast_hash": "b8dd8df4ec0c6ca149e05ae94975543d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/optimize.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.96006,
+    "ast_hash": "a2f6e532e1f275a64bb872e3f35d12a3",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/optional-order-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600616,
+    "ast_hash": "d15dcc5c40c74559b696364eadaadab4",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/orphan-regression.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600627,
+    "ast_hash": "6bfb97d62b3fa1ceb9c7170f2254da53",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/pagination-probe.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.960064,
+    "ast_hash": "1c41093548cd64ee56805a4aafb1b706",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/pdf-position-diff.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600656,
+    "ast_hash": "33446f9ed8e9359963204c69a08080fd",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/render-extras.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600668,
+    "ast_hash": "8d85619d602a4d1b08f9f9618bd27c75",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/render.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600675,
+    "ast_hash": "e52409852cc5f44383dd180b321942f6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/student-decoration-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600685,
+    "ast_hash": "1a10f51a6e712ca915c302f6b6e4a730",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/style-components-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600701,
+    "ast_hash": "8c7ded653a71c7f37cd0d1b10e3cac79",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/style-integration-check.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600713,
+    "ast_hash": "821f0792319e1d6c5ce3f743ccd3c42d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/style-schema-parity.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.960073,
+    "ast_hash": "b10038de2778ade60d1bb73a5beabfeb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/test-adapter-p4-fixtures.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600742,
+    "ast_hash": "0aef8d238a8628b19ace167191349bdf",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/test-document-model-adapter.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600756,
+    "ast_hash": "12423d9114f31bddf2eb6218f8c143fb",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/test_audit.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600768,
+    "ast_hash": "278c16bfc0d9d43a40be467a54df9813",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/viewport.cjs": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600785,
+    "ast_hash": "d1889c5bdc6d1dd7edb8cf9e293f3901",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/verify-family-ids.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600794,
+    "ast_hash": "5c8e53d5b7e0f2e076ee6650a2fd1832",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/verify-matrix.py": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600806,
+    "ast_hash": "68224c8c2707c5517fb7d71b0bf9b1c2",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/viewport-audit.json": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9600816,
+    "ast_hash": "317743cd962296d5cfd864b22830555e",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/archive/archive.mjs": {
+    "mtime": 1797069181.4548388,
+    "seen": 1797078997.960093,
+    "ast_hash": "c8d29950e8b14b11b9715cfe48984e64",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/archive/verify-archive.mjs": {
+    "mtime": 1797069181.4548388,
+    "seen": 1797078997.9600942,
+    "ast_hash": "c362b22aa9410cd856c2794e36683bae",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/boundary.mjs": {
+    "mtime": 1797069181.454986,
+    "seen": 1797078997.9600964,
+    "ast_hash": "982b47023d2b008e2e1fe1068ec4ca18",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/jvm/build.gradle.kts": {
+    "mtime": 1797069181.454986,
+    "seen": 1797078997.9600976,
+    "ast_hash": "718c7e53c268dbf9e78fc0d6ed727a93",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/jvm/settings.gradle.kts": {
+    "mtime": 1797069181.4553385,
+    "seen": 1797078997.9600985,
+    "ast_hash": "4f828988cf417580237704469242c826",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/jvm/src/test/kotlin/ReportDataCoreTest.kt": {
+    "mtime": 1797069181.455432,
+    "seen": 1797078997.9600992,
+    "ast_hash": "5c50e3cc7b90509f2b612a38ce760df0",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/verify-boundary.mjs": {
+    "mtime": 1797069181.455432,
+    "seen": 1797078997.9601007,
+    "ast_hash": "c4048d7cf3b116b32fb5e92d776a2092",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/integration/jvm/src/test/kotlin/SessionEvidenceDecoderV2Test.kt": {
+    "mtime": 1797069181.455432,
+    "seen": 1797078997.96014,
+    "ast_hash": "4e657c8670d84b72d2f4313fc530355b",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/integration/verify-live-premium-host.mjs": {
+    "mtime": 1797078975.6161482,
+    "seen": 1797078997.9601512,
+    "ast_hash": "7bcd8f31f11603aa3d3d8ee440fa7056",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/catalog-projection.mjs": {
+    "mtime": 1797069181.455432,
+    "seen": 1797078997.9601579,
+    "ast_hash": "cddcd599e81d0b3bc6ef716e4609afa6",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/column-groups.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.960159,
+    "ast_hash": "c4b7a75d5d9ff3b2474532ebc1ca9229",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/document-model.schema.json": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601598,
+    "ast_hash": "570a0f0b4a68144dfc50ca24c9534094",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/layout-plan.schema.json": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.960161,
+    "ast_hash": "ec5bb9c67c235cc0abc3519b3bd57a87",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/matrix-plan.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601622,
+    "ast_hash": "6ab16e56854f2195850d415976bbefa7",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/measured-plan.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601634,
+    "ast_hash": "dcbed60f1bf22bc0d4a56077bc6f59ac",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/planner.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.960164,
+    "ast_hash": "7d566cff646935f89e9037d55533006b",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-catalog-pdf.py": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601648,
+    "ast_hash": "22f2fb4c0d09d64d10ff4dde3be162bd",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-catalog.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601657,
+    "ast_hash": "9dcf3510a5b72f1714a377997f6546ee",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-column-groups.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601672,
+    "ast_hash": "b3b601ef329b6fae52de671b896b10c7",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-measured-plan.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601684,
+    "ast_hash": "f14681198788437d142149aa0e6a2a27",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-model-schema.py": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601698,
+    "ast_hash": "74eeb3892521633c14e4d100b44e5db6",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-planner.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601705,
+    "ast_hash": "ffcc5122f3c0f90e1dc033776bc6ad4e",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/verify-rendered-pdf.py": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601715,
+    "ast_hash": "e8941ce6c8390acd114c9dfdd0d77b39",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/compare-node-kotlin-p8.mjs": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9601755,
+    "ast_hash": "37f01103b9400a47fb575f755241ce19",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/kotlin-jvm/build.gradle.kts": {
+    "mtime": 1797069181.4578905,
+    "seen": 1797078997.960177,
+    "ast_hash": "4c42fca3234209126ff2cc328124952e",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/kotlin-jvm/settings.gradle.kts": {
+    "mtime": 1797069181.4580426,
+    "seen": 1797078997.9601784,
+    "ast_hash": "2f8fa15ec2a218c7590377e12f0f87b8",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/kotlin-jvm/src/main/kotlin/com/mohammedsamir/halaqati/perf/ReportPerformanceV2HostMain.kt": {
+    "mtime": 1797069181.4582014,
+    "seen": 1797078997.96018,
+    "ast_hash": "ca39e4a4c48439d0ba4d6e26774b8c34",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/run-p8-benchmarks.mjs": {
+    "mtime": 1797069181.4582014,
+    "seen": 1797078997.9601812,
+    "ast_hash": "2dc262a6c8eec374b457cfaf48b95772",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/state/jvm/build.gradle.kts": {
+    "mtime": 1797069181.4589717,
+    "seen": 1797078997.9601839,
+    "ast_hash": "718c7e53c268dbf9e78fc0d6ed727a93",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/state/jvm/settings.gradle.kts": {
+    "mtime": 1797069181.459037,
+    "seen": 1797078997.960185,
+    "ast_hash": "d44de5614a764652759b8d016669850e",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/state/jvm/src/test/kotlin/ReportStateCoreTest.kt": {
+    "mtime": 1797069181.459229,
+    "seen": 1797078997.9601867,
+    "ast_hash": "06a4c046231c4e9cfb2dce89c44728c5",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/state/state.mjs": {
+    "mtime": 1797069181.459229,
+    "seen": 1797078997.9601874,
+    "ast_hash": "fb927081fb5b7cebaf56ae03c60953de",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/state/verify-state.mjs": {
+    "mtime": 1797069181.459229,
+    "seen": 1797078997.9601884,
+    "ast_hash": "b2c205362fa38ca94b9728dd8c94f73d",
+    "semantic_hash": ""
+  },
+  "source/app/src/androidTest/java/com/mohammedsamir/halaqati/reportstudio/LivePremiumPdfDeviceTest.kt": {
+    "mtime": 1797079086.5367568,
+    "seen": 1797079116.3746324,
+    "ast_hash": "c3dc2112ffb85cadb0a87f8456e2f4bc",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportOutcomes.kt": {
+    "mtime": 1797078882.7064302,
+    "seen": 1797078997.9603145,
+    "ast_hash": "78fd707a8511b103c962d593ca31b5e8",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportSessionScope.kt": {
+    "mtime": 1797078852.912058,
+    "seen": 1797078997.9603157,
+    "ast_hash": "2fe80cc48e2e8d6af3bc0a89129a9897",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/CompactReportProjectionV2.kt": {
+    "mtime": 1797078649.0570815,
+    "seen": 1797078997.9603307,
+    "ast_hash": "a9715133e4314710a33fcee1f0cd1f24",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/DocumentModelP6BridgeV2.kt": {
+    "mtime": 1797078919.3105404,
+    "seen": 1797078997.9603329,
+    "ast_hash": "63bf58b219571b2c7c69e09db37c3aef",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/LiveDiagnosticOfficeExportV2.kt": {
+    "mtime": 1797078649.0570815,
+    "seen": 1797078997.960338,
+    "ast_hash": "27e35732df951bdbf1fb67e81e1e7ce9",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LiveDiagnosticDownloadV2.kt": {
+    "mtime": 1797078761.4446058,
+    "seen": 1797078997.9603405,
+    "ast_hash": "5212cf9598389f285b851774cd96bfdd",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LivePremiumModelV2.kt": {
+    "mtime": 1797078975.6164212,
+    "seen": 1797078997.9603415,
+    "ast_hash": "3694b12323fd87ae6f7f10932f0a944b",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/SessionEvidenceDecoderV2.kt": {
+    "mtime": 1797069181.459229,
+    "seen": 1797078997.9603477,
+    "ast_hash": "8cbfec6e3b3faa2f6e511f2216b07f73",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/AttendanceMetricsV2.kt": {
+    "mtime": 1797078649.0570815,
+    "seen": 1797078997.9603486,
+    "ast_hash": "1cd590fb75f8b0e9ea68ae86d5ae81f3",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/BehaviorAndPointsAnalyticsV2.kt": {
+    "mtime": 1797069181.4643846,
+    "seen": 1797078997.9603498,
+    "ast_hash": "4072a48d8ee46796cb790802f7e5ba66",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/PlanMetricsV2.kt": {
+    "mtime": 1797069181.4643846,
+    "seen": 1797078997.9603505,
+    "ast_hash": "13ebe281396584ba46f75df95bfd8732",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/Qcf4LayoutOracleV2.kt": {
+    "mtime": 1797069181.4643846,
+    "seen": 1797078997.9603515,
+    "ast_hash": "1c8357d898bceb83f005f0870666b4d7",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/ReportAnalyticsV2.kt": {
+    "mtime": 1797069181.4643846,
+    "seen": 1797078997.9603527,
+    "ast_hash": "2aeae3c2732cb88378608df8500c1c54",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/integration/ReportCoordinator.kt": {
+    "mtime": 1797069181.4643846,
+    "seen": 1797078997.9603539,
+    "ast_hash": "ae1f1adcaaeb0f60315d5df1ae156af5",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/integration/ReportDataCore.kt": {
+    "mtime": 1797069181.4650722,
+    "seen": 1797078997.9603546,
+    "ast_hash": "cc61d4cf62ff8e89058963009dfdbc42",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/integration/ReportStateCore.kt": {
+    "mtime": 1797069181.4650722,
+    "seen": 1797078997.9603558,
+    "ast_hash": "db2012043ddcce12e886c1cde595f485",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumDocumentPreview.kt": {
+    "mtime": 1797078909.3059857,
+    "seen": 1797078997.9605234,
+    "ast_hash": "b36161f1f3bf922cfcb5fa831e0ba8bd",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumImageV2.kt": {
+    "mtime": 1797078909.3126447,
+    "seen": 1797078997.9605248,
+    "ast_hash": "fec79802491c180c3dbdef906fc45e72",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumPdfDraftV2.kt": {
+    "mtime": 1797078909.3076224,
+    "seen": 1797078997.9605255,
+    "ast_hash": "b938f4f097f947ac09b8430f5937fcba",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumStyle.kt": {
+    "mtime": 1797078909.3040764,
+    "seen": 1797078997.960527,
+    "ast_hash": "ae08f960478ff2db536f98c3de748e57",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/data/report/ReportSessionScopeTest.kt": {
+    "mtime": 1797078852.9143822,
+    "seen": 1797078997.9606543,
+    "ast_hash": "b7485e08f652a8d358948ba783f866e3",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LivePremiumModelV2Test.kt": {
+    "mtime": 1797078984.4713767,
+    "seen": 1797078997.9606566,
+    "ast_hash": "4fdddf389d79a3352a7cad0381ac76d0",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/PlanAndBehaviorAnalyticsV2Test.kt": {
+    "mtime": 1797069181.4650722,
+    "seen": 1797078997.96066,
+    "ast_hash": "0d752457d38c9e49c95d64a36d3c11ce",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/ReportAnalyticsV2Test.kt": {
+    "mtime": 1797069181.4656968,
+    "seen": 1797078997.960661,
+    "ast_hash": "6e5d3024496e241e481c5d104fb10899",
+    "semantic_hash": ""
+  },
+  "source/migration/proposals/report_v2_session_evidence_candidate.sql": {
+    "mtime": 1797069181.4656968,
+    "seen": 1797078997.9608495,
+    "ast_hash": "a3a1b5754ab6daec7ce1099e11650657",
+    "semantic_hash": ""
+  },
+  "source/migration/tests/report_v2_scope_rehearsal.sql": {
+    "mtime": 1797078799.559039,
+    "seen": 1797078997.9608953,
+    "ast_hash": "5c49131507c0781b7f6e06678f22c8b0",
+    "semantic_hash": ""
+  },
+  "source/migration/tests/report_v2_session_evidence_candidate.sql": {
+    "mtime": 1797069181.4656968,
+    "seen": 1797078997.960896,
+    "ast_hash": "65044a3192e5954cdc3ab1a5050d10bb",
+    "semantic_hash": ""
+  },
+  "source/scripts/run-live-premium-pdf-device.sh": {
+    "mtime": 1797079086.5370662,
+    "seen": 1797079116.375899,
+    "ast_hash": "6f556d4502cbd82684275c9a119e5ce2",
+    "semantic_hash": ""
+  },
+  "source/scripts/verify-report-v2-cutover.py": {
+    "mtime": 1797069181.4656968,
+    "seen": 1797078997.9674478,
+    "ast_hash": "f8a9598203902442c5948350a42b2701",
+    "semantic_hash": ""
+  },
+  "source/scripts/verify_live_premium_pdf.py": {
+    "mtime": 1797078750.8945055,
+    "seen": 1797078997.9674492,
+    "ast_hash": "ca7a1109e5b935b30af9e8f7d058ab02",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/README.md": {
+    "mtime": 1797069181.069962,
+    "seen": 1797078997.9675882,
+    "ast_hash": "0cc8fcbf3067f34c29b83fdca8e32e68",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/index.html": {
+    "mtime": 1797069181.0939627,
+    "seen": 1797078997.9675903,
+    "ast_hash": "f794ba0e27714a6723fdb7c2fb40c82d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium-v2/README.md": {
+    "mtime": 1797069181.0939627,
+    "seen": 1797078997.967592,
+    "ast_hash": "4ed4b35bf51693e7d406fa5cc1663a1d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium-v2/index.html": {
+    "mtime": 1797069181.1008236,
+    "seen": 1797078997.9675937,
+    "ast_hash": "eda19ec02d64116550f1383b82546127",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/SOURCES.md": {
+    "mtime": 1797069181.1019628,
+    "seen": 1797078997.967595,
+    "ast_hash": "b5cd27e81a459cc8b0ece45d4dd3f453",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/assets/MATERIAL-LICENSE.txt": {
+    "mtime": 1797069181.1089108,
+    "seen": 1797078997.967597,
+    "ast_hash": "175792518e4ac015ab6696d16c4f607e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/assets/PATTERN-LICENSE.txt": {
+    "mtime": 1797069181.1090646,
+    "seen": 1797078997.9675984,
+    "ast_hash": "656794db31cb22d719dc5be493ad0aae",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/premium/index.html": {
+    "mtime": 1797069181.1090646,
+    "seen": 1797078997.9675996,
+    "ast_hash": "73a68e2784cbd7b7fd043937e157a8a4",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/reference-faithful/index.html": {
+    "mtime": 1797069181.109963,
+    "seen": 1797078997.967601,
+    "ast_hash": "a8b0ab6e16095e850c47aa0e9ae2ef26",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/reference-inspired/index.html": {
+    "mtime": 1797069181.1259634,
+    "seen": 1797078997.9676027,
+    "ast_hash": "8ebc2ec9c8d475d343002e2cbf52c081",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/CAIRO-OFL.txt": {
+    "mtime": 1797069181.131974,
+    "seen": 1797078997.967604,
+    "ast_hash": "a81af1f762d65aae385547bc9d408788",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/README.md": {
+    "mtime": 1797069181.1336632,
+    "seen": 1797078997.9676054,
+    "ast_hash": "5494a16998b61c1ee7e54fc0b58b9f0e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/RECITATION-REVIEW.md": {
+    "mtime": 1797069181.1336632,
+    "seen": 1797078997.967607,
+    "ast_hash": "39ae1731c4cc22e925456150a803570d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/a/index.html": {
+    "mtime": 1797069181.1336632,
+    "seen": 1797078997.9676087,
+    "ast_hash": "31e4812b7ee4331756fa7b45980daeff",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/a/print.html": {
+    "mtime": 1797069181.133903,
+    "seen": 1797078997.9676101,
+    "ast_hash": "d19244bdfc47c294ccf2d96eba2f4ac2",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/b/index.html": {
+    "mtime": 1797069181.1419637,
+    "seen": 1797078997.9676113,
+    "ast_hash": "48baac4318395e8a71ef26da0b56271d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/b/print.html": {
+    "mtime": 1797069181.1461673,
+    "seen": 1797078997.9676125,
+    "ast_hash": "c69a19f49182858c13b5cd8c9edc094d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/c/index.html": {
+    "mtime": 1797069181.1461673,
+    "seen": 1797078997.9676135,
+    "ast_hash": "b731f1464c445a12e8ecd7904ab4124d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/c/print.html": {
+    "mtime": 1797069181.146457,
+    "seen": 1797078997.9676147,
+    "ast_hash": "b731f1464c445a12e8ecd7904ab4124d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/d/index.html": {
+    "mtime": 1797069181.146457,
+    "seen": 1797078997.967616,
+    "ast_hash": "a7409196387458c70cf8058a294df038",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/d/print.html": {
+    "mtime": 1797069181.1466913,
+    "seen": 1797078997.9676173,
+    "ast_hash": "a7409196387458c70cf8058a294df038",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/e/index.html": {
+    "mtime": 1797069181.1466913,
+    "seen": 1797078997.9676185,
+    "ast_hash": "3fb5d743c0830e4741fa5a6898709f29",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/e/print.html": {
+    "mtime": 1797069181.1469233,
+    "seen": 1797078997.9676201,
+    "ast_hash": "8f351f489e394b27c29a32a61d444239",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/sprint/index.html": {
+    "mtime": 1797069181.1469233,
+    "seen": 1797078997.967621,
+    "ast_hash": "97fa38d522b95108ea88374422eb568f",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/student-flex/README.md": {
+    "mtime": 1797069181.1582263,
+    "seen": 1797078997.9676225,
+    "ast_hash": "83cb2a5366de6b7e5d33ce99a7966bf0",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/student-flex/index.html": {
+    "mtime": 1797069181.162136,
+    "seen": 1797078997.9676237,
+    "ast_hash": "34c7c10f1b6112b987e27f5c1f06e22f",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/ANDROID-INTEGRATION.md": {
+    "mtime": 1797069181.1779644,
+    "seen": 1797078997.9676251,
+    "ast_hash": "3a3429907d0c86d1aab5264adc6da7bf",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/CONTRACT-MAPPING.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676266,
+    "ast_hash": "57bb59e8ee7ada1ae5c0bcf26a197fa0",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/EDITOR-LAYOUT-SPRINT.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967628,
+    "ast_hash": "e765201bff8535bf6872a64a914f5743",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/HARDENING-EVIDENCE.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.96763,
+    "ast_hash": "a29be40544adae72d620af5dd34d2d9e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/PAGINATION-HANDOFF.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967631,
+    "ast_hash": "3d91b8bcec267c157c2730194da29be6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/README.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967633,
+    "ast_hash": "db52f771aaa5743235fa4a86b93a438c",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STATUS.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967634,
+    "ast_hash": "95d40bb8c571737c54649b61821039e1",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STYLE-CONFIG-EXPERIMENT.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967635,
+    "ast_hash": "69039b1c7704e9ab3ce7be66195bf7d6",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STYLE-GUIDE.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676368,
+    "ast_hash": "08ccd7b093755229d6604a2db8dee1f8",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/STYLE-V1-INTEGRATION.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676383,
+    "ast_hash": "d243d11450643a017ce3104cc6efd2a2",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/cell-map-audit.txt": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676392,
+    "ast_hash": "bfafb3282327e1f02b8a95d1a6fc2355",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/center-audit.txt": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676409,
+    "ast_hash": "571294bf31f9432f15fa54bcfba328ad",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/center.html": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967642,
+    "ast_hash": "3ca193250097e6ce3b0956ad39c0ec4d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/editor-audit.txt": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.967644,
+    "ast_hash": "d30d092c8bda44b7a21f483b0ca9c7dc",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/family-ids-audit.txt": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676454,
+    "ast_hash": "d64f14a591176b59c44f0efa70f18d13",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/ANDROID-HANDOFF.md": {
+    "mtime": 1797069181.1828144,
+    "seen": 1797078997.9676464,
+    "ast_hash": "cfc0c221495c7a8ddd022b450017bd9f",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/ASSETS-LICENSES-EVIDENCE.md": {
+    "mtime": 1797069181.1846938,
+    "seen": 1797078997.9676478,
+    "ast_hash": "84b55660e9bb6e598a2b627acfae0ff9",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/FAMILY-COMPONENT-MAP.md": {
+    "mtime": 1797069181.1846938,
+    "seen": 1797078997.967649,
+    "ast_hash": "d9ee13519f1b785439e57d912b1430e0",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/HANDOFF-INDEX.md": {
+    "mtime": 1797069181.1846938,
+    "seen": 1797078997.9676504,
+    "ast_hash": "6e52e3e7c1d2279d5025b155885edf44",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/README.md": {
+    "mtime": 1797069181.1846938,
+    "seen": 1797078997.9676516,
+    "ast_hash": "b93103e4a607d7f3e9991243ef59ae25",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/handoff/style-config/README.md": {
+    "mtime": 1797069181.1846938,
+    "seen": 1797078997.9676528,
+    "ast_hash": "1f541639a60c4bd29671abbaaf17e174",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/index.html": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.967654,
+    "ast_hash": "cfd566dd5cd7da91bafc7f1ea1721ced",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/matrix-audit.txt": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.967655,
+    "ast_hash": "e729d010dfcafb17615dfce9ba875f99",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/matrix-stress.html": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.967656,
+    "ast_hash": "0d8a684f07afd3d21eb84212f045cb6d",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/optimization-audit.txt": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.9676569,
+    "ast_hash": "74cf465dc7c2efee1b0afa7a04050735",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/pdf-audit-summary.txt": {
+    "mtime": 1797069181.1851003,
+    "seen": 1797078997.967658,
+    "ast_hash": "fc87e414e24e7cf59e2d8915d3bb7996",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/CONTRACT-COVERAGE-HANDOFF.md": {
+    "mtime": 1797069181.4459713,
+    "seen": 1797078997.9676592,
+    "ast_hash": "850f7dd02d1c70bcf1775516b2ee9075",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/PAGINATION-PROBE-EVIDENCE.md": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9676604,
+    "ast_hash": "43440a84c75e067cd9fcda657a265ed7",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/tools/README.md": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9676616,
+    "ast_hash": "861f2e5be6f49fdaee2ac3617a597097",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/system-v2/viewport-summary.txt": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.9676628,
+    "ast_hash": "2ec04bee5bac708c87230d238eb532ba",
+    "semantic_hash": ""
+  },
+  "docs/report-v2-production-cutover-checkpoint.md": {
+    "mtime": 1797079104.5505104,
+    "seen": 1797079116.3762722,
+    "ast_hash": "2c7e9e37b5e53d80349a3c3275583fd6",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/archive/README.md": {
+    "mtime": 1797069181.4519274,
+    "seen": 1797078997.967733,
+    "ast_hash": "dd361728e5bac4abbb5c2d442cb8807b",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/data/O8-O19-decision.md": {
+    "mtime": 1797069181.4548388,
+    "seen": 1797078997.9677348,
+    "ast_hash": "86f205e509ad68d54af18e8f209e67d1",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/layout/document-model-interop-draft.md": {
+    "mtime": 1797069181.4565272,
+    "seen": 1797078997.9677377,
+    "ast_hash": "fc40e15029c35e5cb27874cd5c4e29b2",
+    "semantic_hash": ""
+  },
+  "report-engine-v2-sandbox/perf/p8-isolated-baseline-report.md": {
+    "mtime": 1797069181.4582014,
+    "seen": 1797078997.9677386,
+    "ast_hash": "409bca2fa261722c0c0dd3dbefb7dade",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/data/report/ReportOutcomesTest.kt": {
+    "mtime": 1797079015.1121538,
+    "seen": 1797079116.375262,
+    "ast_hash": "81819424a42a2dc78dbae83418f2ca38",
     "semantic_hash": ""
   }
 }

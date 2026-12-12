@@ -15,12 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
-import com.mohammedsamir.halaqati.data.HalaqatiRepository
-import com.mohammedsamir.halaqati.data.report.LiveReportDraft
-import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2
-import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
-import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -91,7 +86,7 @@ internal object LivePremiumPdfDraftV2 {
         }
     }
 
-    internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean):Staged=withContext(Dispatchers.IO){
+    internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle()):Staged=withContext(Dispatchers.IO){
         val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(modelJson)
         check(!plan.official&&plan.table.provenance.requiresDraftWatermark)
         val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
@@ -108,7 +103,7 @@ internal object LivePremiumPdfDraftV2 {
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                     translationX=-(w+4000).toFloat()
                 }
-                val view=createLivePremiumWebView(owner,modelJson,compact,economic,true,landscape,zoom=false)
+                val view=createLivePremiumWebView(owner,modelJson,compact,economic,true,landscape,zoom=false,style=style)
                 try{
                     view.settings.useWideViewPort=true;view.settings.loadWithOverviewMode=false
                     host.addView(view,FrameLayout.LayoutParams(w,h))
@@ -138,21 +133,5 @@ internal object LivePremiumPdfDraftV2 {
             check(bytes.copyOfRange(0,5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
             Staged(bytes,expected)
         }finally{file.delete()}
-    }
-
-    suspend fun save(context:Context,repo:HalaqatiRepository,draft:LiveReportDraft,title:String,scopeName:String,
-        modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean):String=withContext(Dispatchers.IO){
-        val reader=ReportStudioLiveReader(repo)
-        val jobContext=coroutineContext
-        fun verify(){
-            jobContext.ensureActive()
-            check(repo.currentUserId()==draft.accountId&&reader.revalidate(draft)){"REPORT_CHANGED"}
-            jobContext.ensureActive()
-        }
-        verify()
-        check(LivePremiumModelV2.build(draft,title,scopeName)==modelJson){"PREVIEW_CHANGED"}
-        val staged=stage(context,modelJson,compact,economic,landscape)
-        verify()
-        LiveDiagnosticDownloadV2.publish(context,draft,staged.bytes,"pdf","application/pdf",::verify)
     }
 }

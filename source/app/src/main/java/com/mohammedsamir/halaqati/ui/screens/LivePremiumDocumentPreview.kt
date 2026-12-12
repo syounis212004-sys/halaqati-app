@@ -30,12 +30,12 @@ private val liveAssets = mapOf(
 )
 internal object LivePremiumRequest {
     /** External script response, not HTML injection, URL data or a JavaScript bridge. */
-    fun script(modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean=false,landscape:Boolean=false):String {
+    fun script(modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean=false,landscape:Boolean=false,style:LivePremiumStyle=LivePremiumStyle()):String {
         require(modelJson.length <= 8_000_000)
         val quoted = ReportCanonicalHasherV2.canonicalizeJcs(modelJson)
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         return "window.HALAQATI_LIVE_REQUEST={model:JSON.parse(" + quoted +
-            "),compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + "};"
+            "),style:" + style.json() + ",compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + "};"
     }
 }
 private fun reject(status:Int=403) = WebResourceResponse("text/plain","UTF-8",status,
@@ -58,8 +58,8 @@ private fun localLiveResponse(context:Context, uri:Uri, method:String, script:St
 
 /** Same isolated local-only renderer for screen preview and private measured PDF staging. */
 @SuppressLint("SetJavaScriptEnabled")
-internal fun createLivePremiumWebView(context:Context,modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean,landscape:Boolean,zoom:Boolean=true):WebView {
-    val script=LivePremiumRequest.script(modelJson,compact,economic,paged,landscape)
+internal fun createLivePremiumWebView(context:Context,modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean,landscape:Boolean,zoom:Boolean=true,style:LivePremiumStyle=LivePremiumStyle()):WebView {
+    val script=LivePremiumRequest.script(modelJson,compact,economic,paged,landscape,style=style)
     return WebView(context).apply {
         settings.javaScriptEnabled=true
         settings.domStorageEnabled=false
@@ -84,10 +84,10 @@ internal fun createLivePremiumWebView(context:Context,modelJson:String,compact:B
 }
 
 @Composable
-internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economic:Boolean,modifier:Modifier,paged:Boolean=false,landscape:Boolean=false) {
-    key(modelJson,compact,economic,paged,landscape) {
+internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economic:Boolean,modifier:Modifier,paged:Boolean=false,landscape:Boolean=false,style:LivePremiumStyle=LivePremiumStyle()) {
+    key(modelJson,compact,economic,paged,landscape,style) {
         AndroidView(modifier=modifier,factory={ context ->
-            createLivePremiumWebView(context,modelJson,compact,economic,paged,landscape)
+            createLivePremiumWebView(context,modelJson,compact,economic,paged,landscape,style=style)
         },onRelease={view->view.stopLoading();view.destroy()})
     }
 }

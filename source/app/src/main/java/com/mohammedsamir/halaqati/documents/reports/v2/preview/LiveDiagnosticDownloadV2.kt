@@ -36,10 +36,19 @@ internal object LiveDiagnosticDownloadV2 {
 
     /** Private evidence bytes only; the verifier must reread the bound account, scope and records. */
     internal suspend fun publish(context:Context,draft:LiveReportDraft,bytes:ByteArray,extension:String,mime:String,
-        verify:()->Unit):String = withContext(Dispatchers.IO) {
+        verify:()->Unit):String = publishWithUri(context,draft,bytes,extension,mime,verify).name
+
+    internal data class Published(val name:String,val uri:android.net.Uri)
+
+    internal suspend fun publishWithUri(context:Context,draft:LiveReportDraft,bytes:ByteArray,extension:String,mime:String,
+        verify:()->Unit):Published = withContext(Dispatchers.IO) {
         if(Build.VERSION.SDK_INT<29)error("ANDROID_10_REQUIRED")
         require(bytes.isNotEmpty()&&bytes.size<=32*1024*1024)
-        require(extension in setOf("xlsx","docx","pdf"))
+        require(when(extension) {
+            "png" -> mime == "image/png" && bytes.take(8) == listOf<Byte>(-119,80,78,71,13,10,26,10)
+            "pdf" -> mime == "application/pdf"
+            else -> extension in setOf("xlsx","docx")
+        })
         verify()
         val jobContext=coroutineContext
         jobContext.ensureActive()
@@ -79,7 +88,7 @@ internal object LiveDiagnosticDownloadV2 {
             verify()
             jobContext.ensureActive()
             check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)==1)
-            name
+            Published(name,uri)
         }catch(t:Throwable){
             runCatching{resolver.delete(uri,null,null)}
             throw t

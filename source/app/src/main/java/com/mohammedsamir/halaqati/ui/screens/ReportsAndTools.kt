@@ -85,8 +85,6 @@ import com.mohammedsamir.halaqati.documents.DocumentExportManager
 import com.mohammedsamir.halaqati.documents.HtmlDocumentPreview
 import com.mohammedsamir.halaqati.documents.LiveDocumentPreview
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
-import com.mohammedsamir.halaqati.documents.ReportDocumentType
-import com.mohammedsamir.halaqati.documents.ReportHtmlRenderer
 import com.mohammedsamir.halaqati.documents.VectorDocumentRenderer
 import com.mohammedsamir.halaqati.quran.QuranCore
 import com.mohammedsamir.halaqati.quran.QuranMetadata
@@ -149,17 +147,6 @@ internal fun ReportStudioScrollableSurface(
     )
 }
 
-private data class ReportLoadBundle(
-    val summary: JSONArray,
-    val details: JSONArray,
-    val notes: JSONArray,
-    val students: List<Student>,
-    val previousSummary: JSONArray,
-    /** student id -> halaqa ids of the student's active extra memberships (programs / courses). */
-    val memberHalaqas: Map<String, List<String>> = emptyMap(),
-    val absences: JSONArray = JSONArray(),
-)
-
 @Composable
 fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     key(profile.id, profile.role) {
@@ -171,14 +158,6 @@ fun ReportsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
 private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val context = LocalContext.current
     var reportFiltersExpanded by remember(profile.id) { mutableStateOf(false) }
-    var showStudio by rememberSaveable { mutableStateOf(false) }
-    var showExport by remember(profile.id) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var summaryRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var detailRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var notesRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var absenceRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var reportStudents by remember { mutableStateOf<List<Student>>(emptyList()) }
     var mode by rememberSaveable(profile.id) { mutableStateOf("month") }
     var track by rememberSaveable(profile.id) { mutableStateOf("all") }
     var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -186,79 +165,29 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     var sessionType by rememberSaveable(profile.id) { mutableStateOf("all") }
     var from by rememberSaveable(profile.id) { mutableStateOf(YearMonth.now().atDay(1).toString()) }
     var to by rememberSaveable(profile.id) { mutableStateOf(YearMonth.now().atEndOfMonth().toString()) }
-    var loading by remember { mutableStateOf(false) }
-    var reportPdfBusy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    var reportStyle by remember(profile.id) {
-        mutableStateOf(
-            NativeReportStyle(
-                title = ReportDocumentType.title(ReportDocumentType.HALAQA),
-                visibleColumns = defaultReportColumns(ReportDocumentType.HALAQA),
-            ),
-        )
-    }
-    var monthComparison by remember { mutableStateOf<MonthComparison?>(null) }
     var showDayPicker by remember { mutableStateOf(false) }
     var showMonthPicker by remember { mutableStateOf(false) }
     var showRangePicker by remember { mutableStateOf(false) }
-    var previewExpanded by remember { mutableStateOf(false) }
-    var previewZoom by remember { mutableFloatStateOf(1f) }
-    // RC27.10: reports follow the work mode. Programs: attendance, evaluation results, course report (no hifz/sard/tathbit).
     val reportKind = rememberWorkKind()
     val reportMode by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsState()
     val programReports = com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role) && reportKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM
-    var reportView by rememberSaveable(profile.id, programReports) { mutableStateOf(ReportDocumentType.HALAQA) }
     val staff = com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)
     var family by rememberSaveable(profile.id, programReports) {
-        mutableStateOf(if (programReports) ReportTypeV2.PROGRAM else ReportTypeV2.SUMMARY_COMPACT)
+        mutableStateOf(if (!staff) ReportTypeV2.GUARDIAN else if (programReports) ReportTypeV2.PROGRAM else ReportTypeV2.SUMMARY_COMPACT)
     }
-    val extended = staff && family.document(programReports) == null
-    val document = !extended || programReports || family !in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)
-    val styleKey = if (extended) "studio-" + family.wireName else reportView
+    val wholeScope = family in setOf(ReportTypeV2.GUARDIAN, ReportTypeV2.COMPETITION, ReportTypeV2.PLANS)
+    val allowTrack = staff && !programReports && !wholeScope
+    val allowSession = staff && !wholeScope && family != ReportTypeV2.AWARDS
+    val activeTrack = if (allowTrack) track else "all"
+    val activeSession = if (allowSession) sessionType else "all"
     val preferences = remember(profile.id, profile.role, programReports) {
         ReportPreferences(context, profile.id, profile.role.toString(), programReports)
     }
-    val hifzColumns = setOf("hifz", "tathbit", "review", "sard")
-    fun reportTitleFor(type: String): String = if (programReports) when (type) {
-        ReportDocumentType.ATTENDANCE -> "تقرير الحضور"
-        ReportDocumentType.RECITATIONS -> "نتائج التقييم"
-        else -> "تقرير الدورة"
-    } else ReportDocumentType.title(type)
-    fun reportColumnsFor(type: String): Set<String> = defaultReportColumns(type).let { cols -> if (programReports) cols.filterNot { it in hifzColumns }.toSet() else cols }
     LaunchedEffect(profile.id, reportMode.selectedId) { if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) halaqaId = reportMode.selectedId ?: "all" }
-    LaunchedEffect(programReports, family) {
-        if (programReports) {
-            track = "all"
-            if (reportView !in listOf(ReportDocumentType.ATTENDANCE, ReportDocumentType.RECITATIONS, ReportDocumentType.HALAQA)) reportView = ReportDocumentType.HALAQA
-            if (sessionType !in listOf("all", "tajweed", "tilawah", "test", "lesson")) sessionType = "all"
-        }
-        reportStyle = preferences.load(styleKey, NativeReportStyle(
-            title = if (extended) reportStudioCatalog.getValue(family) else reportTitleFor(reportView),
-            visibleColumns = reportColumnsFor(reportView)))
-    }
-
-    var reportInitialized by remember { mutableStateOf(false) }
     val reportScopeIds = com.mohammedsamir.halaqati.plans.ReportScopeRules.ids(reportKind, halaqaId, reportMode.typeById)
-    var reportRequest by remember { mutableIntStateOf(0) }
-    // Candidate cutover: these families use the new diagnostic preview, never a silent
-    // fallback to legacy rendering/export. Other families are not yet migrated.
-    val v2LiveRoute = staff && family in com.mohammedsamir.halaqati.data.report.liveEvidenceFamilies
-    LaunchedEffect(v2LiveRoute, family) {
-        showStudio=false; showExport=false; previewExpanded=false
-        if (v2LiveRoute) {
-            reportRequest++
-            summaryRows=emptyList(); detailRows=emptyList(); notesRows=emptyList()
-            absenceRows=emptyList(); reportStudents=emptyList(); monthComparison=null; loading=false
-        }
-    }
     fun halaqaLabel(): String = if (halaqaId == "all") (if (programReports) "جميع البرامج" else "جميع الحلقات") else {
         halaqas.firstOrNull { it.optString("id") == halaqaId }?.optString("name", "حلقة") ?: "حلقة"
     }
-
-    fun savedTime(raw: String): String = runCatching {
-        java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy، HH:mm", java.util.Locale("ar")))
-    }.getOrDefault("")
 
     fun applyMode(value: String) {
         when (value) {
@@ -268,250 +197,21 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
         }
     }
 
-    suspend fun reload() {
-        if (v2LiveRoute) return
-        val request = ++reportRequest
-        val selectedIds = reportScopeIds
-        val selectedHalaqa = halaqaId
-        val selectedTrack = if (programReports) "all" else track
-        val selectedType = sessionType
-        val selectedMode = mode
-        val start = runCatching { LocalDate.parse(from) }.getOrNull()
-        val end = runCatching { LocalDate.parse(to) }.getOrNull()
-        // Clear before a new request: failed or slow scope switches cannot display a previous report.
-        summaryRows = emptyList(); detailRows = emptyList(); notesRows = emptyList()
-        absenceRows = emptyList(); reportStudents = emptyList(); monthComparison = null
-        if (start == null || end == null || start > end) { loading = false; message = "تأكد من تاريخ البداية والنهاية"; return }
-        if (selectedIds.isEmpty()) { loading = false; message = "اختر نطاقًا متاحًا للتقرير"; return }
-        val cacheKey = NativeReportCache.key(profile.id, start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType) +
-            "|scope-v2|" + com.mohammedsamir.halaqati.plans.ReportScopeRules.cachePart(selectedIds)
-        loading = true
-        message = ""
-        try {
-            val saved = withContext(Dispatchers.IO) { NativeReportCache.load(context, cacheKey) }
-            if (request != reportRequest) return
-            if (saved != null) {
-                summaryRows = saved.summary
-                detailRows = saved.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
-                message = "نسخة محفوظة للملخص والتسميع · يجري تحديث بقية البيانات · ${savedTime(saved.savedAt)}"
-            }
-            val currentSummary = withContext(Dispatchers.IO) {
-                AppGraph.repo.reportSummary(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
-            }
-            if (request != reportRequest || AppGraph.repo.currentUserId() != profile.id) return
-            summaryRows = (0 until currentSummary.length()).mapNotNull { currentSummary.optJSONObject(it) }
-            message = "تم تجهيز الملخص · يجري تحديث التفاصيل"
-            val bundle = withContext(Dispatchers.IO) {
-                val details = AppGraph.repo.reportRecitations(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
-                val notes = AppGraph.repo.reportNotes(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
-                val allStudents = if (selectedHalaqa == "all") AppGraph.repo.students().filter { it.status == "active" }
-                    else AppGraph.repo.studentsForHalaqa(selectedHalaqa)
-                val memberRows = AppGraph.repo.studentHalaqaMemberships().let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
-                val memberHalaqas = memberRows.filter { it.optString("status") == "active" }
-                    .groupBy({ it.optString("student_id") }, { it.optString("halaqa_id") })
-                val previousSummary = if (selectedMode == "month") {
-                    val prev = YearMonth.from(start).minusMonths(1)
-                    AppGraph.repo.reportSummary(prev.atDay(1).toString(), prev.atEndOfMonth().toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
-                } else JSONArray()
-                val absences = AppGraph.repo.reportAbsences(start.toString(), end.toString(), selectedTrack, selectedHalaqa, selectedType, scopedHalaqaIds = selectedIds)
-                ReportLoadBundle(currentSummary, details, notes, allStudents, previousSummary, memberHalaqas, absences)
-            }
-            if (request != reportRequest) return
-            fun scopedRows(rows: JSONArray) = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-                .filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
-            summaryRows = (0 until bundle.summary.length()).mapNotNull { bundle.summary.optJSONObject(it) }
-            detailRows = scopedRows(bundle.details)
-            notesRows = scopedRows(bundle.notes)
-            absenceRows = scopedRows(bundle.absences)
-            reportStudents = bundle.students.filter { com.mohammedsamir.halaqati.plans.ReportScopeRules.contains(it.halaqaId, bundle.memberHalaqas[it.id].orEmpty(), selectedIds) }
-            monthComparison = if (selectedMode == "month") buildMonthComparison(bundle.summary, bundle.previousSummary) else null
-            val summaryForCache = summaryRows
-            val detailsForCache = detailRows
-            withContext(Dispatchers.IO) { NativeReportCache.save(context, cacheKey, summaryForCache, detailsForCache) }
-            if (request != reportRequest) return
-            message = "تم تجهيز البيانات: ${summaryRows.size} طالب · ${detailRows.size} تسميع · ${notesRows.size} متابعة"
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (request != reportRequest) return
-            val cached = withContext(Dispatchers.IO) { NativeReportCache.load(context, cacheKey) }
-            if (request != reportRequest) return
-            if (cached != null) {
-                summaryRows = cached.summary
-                detailRows = cached.details.filter { it.optJSONObject("sessions")?.optString("halaqa_id") in selectedIds }
-                message = "تعذر الوصول للخادم؛ نسخة محفوظة للملخص والتسميع فقط · ${savedTime(cached.savedAt)}"
-            } else {
-                message = "تعذر تجهيز التقرير: ${e.message ?: "خطأ"}"
-            }
-        } finally { if (request == reportRequest) loading = false }
-    }
-
-    // RC42: this account's own centre / halaqa logos; the bundled ones are only a fallback for the administrator.
-    val ownLogos = remember(profile.id) { runCatching { NativeCertificate.loadAssets(context, profile.id) }.getOrDefault(NativeCertificateAssets()) }
-    fun exportSubtitle(): String = if (programReports) "الفترة: $from — $to · ${halaqaLabel()}" else "الفترة: $from — $to · ${when (track) { "general_hifz" -> "الحفظ العام"; "tathbit" -> "التثبيت"; else -> "جميع المسارات" }} · ${halaqaLabel()}"
+    fun exportSubtitle(): String = if (programReports) "الفترة: $from — $to · ${halaqaLabel()}" else "الفترة: $from — $to · ${when (activeTrack) { "general_hifz" -> "الحفظ العام"; "tathbit" -> "التثبيت"; else -> "جميع المسارات" }} · ${halaqaLabel()}"
 
     var retry by remember { mutableIntStateOf(0) }
-    val request = StudioRequest(profile.id, family, reportScopeIds, from, to, track, sessionType, programReports)
-    var extra by remember(request, retry) { mutableStateOf<NativeReportExport.Table?>(null) }
-    var errorLoading by remember(request, retry) { mutableStateOf(false) }
-    var student by remember(request) { mutableStateOf<String?>(null) }
-    val individual = family in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
-    LaunchedEffect(request, retry, document, v2LiveRoute) {
-        if (v2LiveRoute || !extended || !document || request.circles.isEmpty()) return@LaunchedEffect
-        try {
-            val result = withContext(Dispatchers.IO) { request.load(AppGraph.repo) }
-            check(AppGraph.repo.currentUserId() == profile.id)
-            extra = result
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            errorLoading = true
-        }
-    }
-    val names = remember(extra) { extra?.studentIds.orEmpty().distinct() }
-    val target = student?.takeIf { it in names } ?: names.firstOrNull()
-    val table = remember(extra, target) {
-        extra?.let { data ->
-            if (individual) data.copy(rows = data.rows.filterIndexed { index, _ -> data.studentIds[index] == target })
-            else data
-        }
-    }
-    val reportHtml = if (v2LiveRoute) "" else if (extended) remember(table, request, reportStyle, halaqaLabel()) {
-        table?.studioHtml(reportStyle, exportSubtitle()).orEmpty()
-    } else remember(reportView, summaryRows, detailRows, notesRows, absenceRows, reportStudents, reportStyle, from, to, track, halaqaId, halaqas, ownLogos) {
-        runCatching {
-            ReportHtmlRenderer.build(
-                context = context,
-                reportType = reportView,
-                summaryRows = summaryRows,
-                detailRows = detailRows,
-                notesRows = notesRows,
-                students = reportStudents,
-                style = reportStyle,
-                from = from,
-                to = to,
-                track = track,
-                halaqaLabel = halaqaLabel(),
-                teacherName = if (reportStyle.includeTeacher) profile.fullName.orEmpty() else "",
-                centerLogoData = ownLogos.centerLogo,
-                halaqaLogoData = ownLogos.halaqaLogo,
-                builtInLogos = com.mohammedsamir.halaqati.documents.LogoPolicy.builtIn,
-                absences = absenceRows,
-                fullRoster = halaqaId != "all",
-            )
-        }.getOrElse { "<html dir='rtl'><body><p>${it.message ?: "تعذر إنشاء المعاينة"}</p><script>window.__HALAQATI_READY__=true</script></body></html>" }
-    }
-
-    fun exportTable(): NativeReportExport.Table =
-        if (extended) checkNotNull(table) else when (reportView) {
-            ReportDocumentType.RECITATIONS -> NativeReportExport.matrixTable(detailRows, absenceRows)
-            ReportDocumentType.WEEKLY -> NativeReportExport.weeklyTable(detailRows)
-            else -> NativeReportExport.table(summaryRows, details = false, program = programReports)
-        }
-    fun exportTitle(): String = exportTitleForReport(reportView, reportStyle)
-    val createReportXlsx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
-        if (!v2LiveRoute && uri != null) scope.launch {
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportXlsx(context, uri, exportTable(), exportTitle()) } }
-                .onSuccess { message = "تم تصدير التقرير Excel" }
-                .onFailure { message = "تعذر تصدير Excel: ${it.message ?: "خطأ"}" }
-        }
-    }
-    val createReportWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/msword")) { uri ->
-        if (!v2LiveRoute && uri != null) scope.launch {
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportWord(context, uri, exportTable(), exportTitle(), exportSubtitle()) } }
-                .onSuccess { message = "تم تصدير التقرير Word" }
-                .onFailure { message = "تعذر تصدير Word: ${it.message ?: "خطأ"}" }
-        }
-    }
-    val createReportPng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        if (!v2LiveRoute && uri != null) scope.launch {
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportPng(context, uri, exportTable(), exportTitle(), exportSubtitle()) } }
-                .onSuccess { message = "تم تصدير التقرير صورة PNG" }
-                .onFailure { message = "تعذر تصدير الصورة: ${it.message ?: "خطأ"}" }
-        }
-    }
-
-    LaunchedEffect(profile.id) {
+    LaunchedEffect(profile.id, retry) {
+        if (!staff) return@LaunchedEffect
         com.mohammedsamir.halaqati.ui.runCatchingCancellable {
             withContext(Dispatchers.IO) {
                 val data = AppGraph.repo.table("halaqas", "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200")
                 (0 until data.length()).mapNotNull { data.optJSONObject(it) }.filter { it.optBoolean("active", true) }
             }
         }.onSuccess { halaqas = it }
-        reportInitialized = true
-    }
-    // The kind or halaqa chosen in the scope bar changes the data set: prepare it again.
-    LaunchedEffect(reportInitialized, extended, programReports, halaqaId, reportScopeIds, from, to, track, sessionType, mode, v2LiveRoute) { if (reportInitialized && !extended && !v2LiveRoute) reload() }
-
-    val totalPages = summaryRows.sumOf { it.optDouble("total_pages", 0.0) }
-    val totalPresent = summaryRows.sumOf { it.optInt("present", 0) + it.optInt("late", 0) }
-    val totalAbsent = summaryRows.sumOf { it.optInt("absent", 0) }
-    val hasPreviewData = if (v2LiveRoute) false else if (extended) !table?.rows.isNullOrEmpty() else when (reportView) {
-        ReportDocumentType.RECITATIONS, ReportDocumentType.WEEKLY -> detailRows.isNotEmpty()
-        else -> summaryRows.isNotEmpty()
-    }
-    val hasReportData = if (extended) hasPreviewData else !loading && hasPreviewData
-
-    val live = staff && halaqaId in reportScopeIds && canOpenStudioLivePreview(family, halaqaId)
-
-    val actions: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().testTag(REPORT_STUDIO_LAST_OPTION_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            com.mohammedsamir.halaqati.ui.components.NourSectionTitle("التصدير والمشاركة")
-            if (!hasReportData) Text("تُفعَّل الأزرار بعد تجهيز تقرير فيه بيانات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(
-                onClick = {
-                    DocumentExportManager.launch {
-                        if (reportPdfBusy) return@launch
-                        reportPdfBusy = true
-                        message = "جاري إنشاء PDF كامل ثم حفظه في Downloads/Halaqati/Reports…"
-                        try {
-                            val orientation = if (reportStyle.orientation == ReportOrientation.PORTRAIT) DocumentOrientation.PORTRAIT else DocumentOrientation.LANDSCAPE
-                            val fileName = "${safeReportFileName(exportTitle())}_${from}_إلى_${to}.pdf"
-                            val result = VectorDocumentRenderer.saveHtmlPdfToDownloads(
-                                context = context,
-                                html = reportHtml,
-                                fileName = fileName,
-                                subdirectory = "Reports",
-                                documentName = exportTitle(),
-                                orientation = orientation,
-                                onProgress = { phase -> message = phase.arabicLabel },
-                            )
-                            val kb = kotlin.math.max(1L, result.bytes / 1024L)
-                            val modeLabel = if (result.engine.contains("fallback")) "وضع التوافق" else "PDF متجهي"
-                            message = "تم حفظ PDF فعليًا في Downloads/Halaqati/Reports · ${kb} KB · $modeLabel"
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            message = "تعذر إنشاء PDF: ${e.message ?: "خطأ"}"
-                        } finally { reportPdfBusy = false }
-                    }
-                },
-                enabled = hasReportData && !reportPdfBusy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-            ) { Icon(Icons.Default.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text(if (reportPdfBusy) "جاري إنشاء PDF…" else "PDF A4") }
-            ResponsiveChipGrid(items = listOf("excel", "word", "image", "share"), minItemWidth = 130.dp, maxColumns = 2) { action, itemModifier ->
-                OutlinedButton(
-                    onClick = {
-                        when (action) {
-                            "excel" -> createReportXlsx.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.xlsx")
-                            "word" -> createReportWord.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.doc")
-                            "image" -> createReportPng.launch("${safeReportFileName(exportTitle())}_${from}_إلى_${to}.png")
-                            else -> NativeReportExport.shareText(context, exportTable(), exportTitle(), exportSubtitle())
-                        }
-                    },
-                    enabled = hasReportData,
-                    modifier = itemModifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Icon(when(action){"excel"->Icons.Default.TableView;"word"->Icons.Default.Description;"image"->Icons.Default.Image;else->Icons.Default.Share}, null)
-                    Spacer(Modifier.width(6.dp)); Text(when(action){"excel"->"Excel";"word"->"Word";"image"->"صورة";else->"مشاركة"})
-                }
-            }
-        }
-
     }
     StudioTheme {
         Column {
-            AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "حلقاتي", onRefresh = { if (v2LiveRoute || extended) retry++ else scope.launch { reload() }; onRefresh() }, pending = pending)
+            AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "حلقاتي", onRefresh = { retry++; onRefresh() }, pending = pending)
             ReportStudioScrollableSurface(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -532,180 +232,31 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                         }
                     }
                 }
-                item { WorkScopeBar(profile.role) }
+                if (staff) item { WorkScopeBar(profile.role) }
                 item {
-                    StudioScopeCard(halaqaLabel(), exportSubtitle().substringBeforeLast(" · ")) {
+                    StudioScopeCard(if (staff) halaqaLabel() else "الأبناء المرتبطون بالحساب", exportSubtitle().substringBeforeLast(" · ")) {
                         reportFiltersExpanded = true
                     }
                 }
                 if (staff) item {
                     StudioPicker(family, programReports, preferences) { choice ->
                         family = choice
-                        choice.document(programReports)?.let { type ->
-                            reportView = type
-                            reportStyle = preferences.load(type, NativeReportStyle(
-                                title = reportTitleFor(type), visibleColumns = reportColumnsFor(type)))
-                        }
-                    }
-                } else item {
-                    ReportTypeSelector(reportView, programReports) { selected ->
-                        reportView = selected
-                        reportStyle = preferences.load(selected, NativeReportStyle(
-                            title = reportTitleFor(selected),
-                            visibleColumns = reportColumnsFor(selected),
-                        ))
-                    }
-                }
-
-                if (v2LiveRoute) {
-                    item {
-                        ElevatedCard(Modifier.fillMaxWidth()) {
-                            if (live && track == "all" && sessionType == "all") {
-                                ReportStudioLivePreview(profile.id,halaqaId,halaqaLabel(),from,to,family,refresh=retry)
-                            } else Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Text("معاينة Premium V2",fontWeight=FontWeight.Bold)
-                                Text("اختر حلقة واحدة وجميع المسارات وأنواع اللقاءات لعرض السجلات المباشرة. النطاق المجمّع والفلاتر الأخرى لم تُعتمد بعد.")
-                                OutlinedButton({reportFiltersExpanded=true}){Text("تعديل النطاق")}
-                            }
-                        }
-                    }
-                }
-                if (!document) item { Text("اختر برنامجًا من مبدّل الحلقات لعرض بيانات الدورة") }
-                if (!v2LiveRoute && extended && document) item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(reportStudioCatalog.getValue(family), fontWeight = FontWeight.Bold)
-                        when {
-                            request.circles.isEmpty() -> Text("اختر حلقة ضمن نطاق حسابك")
-                            errorLoading -> {
-                                Text("تعذر التحقق من السجلات. تحقق من الاتصال والمزامنة وصلاحيات الحلقة.")
-                                OutlinedButton({ retry++ }) { Text("إعادة المحاولة") }
-                            }
-                            extra == null -> LoadingSkeleton(rows = 3)
-                            table?.rows.isNullOrEmpty() -> Text("لا توجد سجلات مطابقة لهذه الفترة")
-                            individual -> HalaqatiLazySelectField(
-                                label = "الطالب", selectedKey = target.orEmpty(),
-                                options = names.map { id -> id to extra!!.rows[extra!!.studentIds.indexOf(id)][if (family == ReportTypeV2.INDIVIDUAL) 1 else 0] },
-                                onSelected = { student = it }, modifier = Modifier.fillMaxWidth(), searchable = true)
-                        }
-                    }
-                }
-                if (!v2LiveRoute && document && (!extended || hasPreviewData)) {
-                if (!extended) item {
-                    Column {
-                            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            if (message.isNotBlank()) StateNotice(message, if (message.startsWith("تعذر")) "error" else if (message.startsWith("تم")) "success" else "info")
-
                     }
                 }
                 item {
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(if (reportStyle.orientation == ReportOrientation.PORTRAIT) "معاينة التقرير · A4 عمودي" else "معاينة التقرير · A4 أفقي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("راجع تنسيق التقرير قبل الحفظ أو المشاركة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                OutlinedButton(onClick = { previewExpanded = true }) {
-                                    Icon(Icons.Default.OpenInFull, contentDescription = null)
-                                    Spacer(Modifier.width(5.dp)); Text("تكبير")
-                                }
-                            }
-                            if (hasPreviewData) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("${(previewZoom * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily)
-                                    Slider(value = previewZoom, onValueChange = { previewZoom = it }, valueRange = .75f..1.2f, modifier = Modifier.weight(1f))
-                                }
-                                HtmlDocumentPreview(
-                                    html = reportHtml,
-                                    zoom = previewZoom,
-                                    modifier = Modifier.fillMaxWidth().height(if (reportStyle.orientation == ReportOrientation.PORTRAIT) 600.dp else 470.dp),
-                                )
-                            } else {
-                                // RC95: a 600dp blank page looked broken before the report was prepared; say what to do instead.
-                                Column(
-                                    Modifier.fillMaxWidth().heightIn(min = 200.dp).clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)).padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-                                ) {
-                                    com.mohammedsamir.halaqati.ui.components.NourIconBadge(Icons.Default.Description, tone = "success", size = 56.dp)
-                                    Text(if (loading) "جاري تجهيز التقرير…" else "لا توجد معاينة بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(if (loading) "تظهر صفحة A4 هنا بعد اكتمال التحميل." else "اختر الفترة والحلقة ثم اضغط «تطبيق». إن بقيت فارغة فلا توجد بيانات في هذه الفترة.",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                }
-                            }
+                    ElevatedCard(Modifier.fillMaxWidth().testTag(REPORT_STUDIO_LAST_OPTION_TAG)) {
+                        if (profile.role == UserRole.GUARDIAN) {
+                            GuardianPremiumPreview(profile.id, from, to, retry)
+                        } else if (!programReports && family in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)) {
+                            Text("اختر برنامجًا من مبدّل الحلقات لعرض سجلات الدورة", Modifier.padding(16.dp))
+                        } else if (staff && halaqaId in reportScopeIds && canOpenStudioLivePreview(family, halaqaId)) {
+                            ScopedPremiumPreview(profile.id, halaqaId, halaqaLabel(), from, to, family,
+                                retry, activeTrack, activeSession)
+                        } else Column(Modifier.padding(16.dp)) {
+                            Text("اختر حلقة أو برنامجًا واحدًا ضمن صلاحياتك لعرض التقرير")
+                            OutlinedButton({ reportFiltersExpanded = true }) { Text("تعديل النطاق") }
                         }
                     }
-                }
-                if (!extended) monthComparison?.let { cmp ->
-                    item {
-                        ElevatedCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("هذا الشهر مقابل الشهر الماضي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                MonthComparisonRow("الحفظ / التثبيت", cmp.previousPages, cmp.currentPages, " ص", positiveUp = true)
-                                HorizontalDivider()
-                                MonthComparisonRow("الغياب", cmp.previousAbsent.toDouble(), cmp.currentAbsent.toDouble(), "", positiveUp = false)
-                                HorizontalDivider()
-                                MonthComparisonRow("السلامة", cmp.previousSafety, cmp.currentSafety, "%", positiveUp = true)
-                            }
-                        }
-                    }
-                }
-
-                if (!extended && loading && summaryRows.isEmpty() && detailRows.isEmpty()) item { LoadingSkeleton(rows = 4) }
-                if (!extended && !loading && !hasReportData) item { EmptyState(if (reportView == ReportDocumentType.RECITATIONS) "لا توجد تسميعات في الفترة المحددة" else "لا توجد بيانات للتقرير المحدد") }
-                if (!extended && summaryRows.isNotEmpty() && reportView != ReportDocumentType.RECITATIONS) {
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MetricCard("الطلاب", summaryRows.size.toString(), "ضمن الفلاتر") }
-                            Box(Modifier.weight(1f)) { MetricCard("الصفحات", formatNumber(totalPages), "جميع الأنشطة") }
-                        }
-                    }
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MetricCard("الحضور", totalPresent.toString(), "حاضر + متأخر") }
-                            Box(Modifier.weight(1f)) { MetricCard("الغياب", totalAbsent.toString(), "بدون المعذور") }
-                        }
-                    }
-                    itemsIndexed(summaryRows.take(300), key = { _, item -> item.optString("student_id").ifBlank { item.optString("student_name") } }, contentType = { _, _ -> "report_summary" }) { index, item ->
-                        ElevatedCard(Modifier.fillMaxWidth()) {
-                            ListItem(
-                                headlineContent = { OneLineName("${index + 1}. ${item.optString("student_name", "طالب")}", fontWeight = FontWeight.Bold) },
-                                supportingContent = {
-                                    val hifzTarget = if (item.has("hifz_target_pages") && !item.isNull("hifz_target_pages")) " / ${formatNumber(item.optDouble("hifz_target_pages", 0.0))}" else ""
-                                    val sardTarget = if (item.has("sard_target_pages") && !item.isNull("sard_target_pages")) " / ${formatNumber(item.optDouble("sard_target_pages", 0.0))}" else ""
-                                    Text("${item.optString("category_name").ifBlank { "بدون فئة" }} · حفظ ${formatNumber(item.optDouble("hifz_pages", 0.0))}$hifzTarget · تثبيت ${formatNumber(item.optDouble("tathbit_pages", 0.0))} · سرد ${formatNumber(item.optDouble("sard_pages", 0.0))}$sardTarget · ${formatNumber(item.optDouble("points", 0.0))} نقطة · ${item.optString("quality_label", "—")}")
-                                },
-                            )
-                        }
-                    }
-                }
-                if (!extended && reportView == ReportDocumentType.RECITATIONS) {
-                    items(detailRows.take(1000), key = { item -> item.optString("id").ifBlank { "${item.optString("student_id")}:${item.optString("created_at")}" } }, contentType = { "report_detail" }) { item ->
-                        val student = item.optJSONObject("students")
-                        val session = item.optJSONObject("sessions")
-                        ElevatedCard(Modifier.fillMaxWidth()) {
-                            ListItem(
-                                headlineContent = { OneLineName(student?.optString("full_name") ?: "طالب") },
-                                supportingContent = { Text("${session?.optString("session_date").orEmpty()} · ${activityAr(item.optString("activity_type"))} · ${formatNumber(item.optDouble("pages_count", 0.0))} صفحة · ${evaluationAr(item.optString("evaluation"))}") },
-                            )
-                        }
-                    }
-                }
-                }
-            }
-            if (!v2LiveRoute && document) Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ showStudio = true }, Modifier.heightIn(min = 48.dp)) { Text("تخصيص") }
-                Button({ showExport = true }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = hasPreviewData) {
-                    Text("معاينة وتصدير")
-                }
-            }
-        }
-        if (!v2LiveRoute && document && showExport && hasPreviewData) {
-            ModalBottomSheet(onDismissRequest = { showExport = false }) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    Button({ showExport = false; previewExpanded = true }, Modifier.fillMaxWidth()) { Text("معاينة كاملة") }
-                    actions()
                 }
             }
         }
@@ -738,30 +289,34 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                         )
                         Icon(Icons.Default.EditCalendar, contentDescription = null)
                     }
-                    if (!programReports) {
+                    if (allowTrack) {
                         Text("المسار", style = MaterialTheme.typography.labelLarge)
                         ChipLine(items = listOf("all" to "جميع المسارات", "general_hifz" to "الحفظ العام", "tathbit" to "التثبيت")) { pair, itemModifier ->
                             ProFilterChip(selected = draftTrack == pair.first, onClick = { draftTrack = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
                         }
                     }
-                    HalaqatiLazySelectField(
-                        label = "الحلقة",
-                        selectedKey = draftHalaqaId,
-                        options = listOf("all" to (if (programReports) "جميع البرامج" else "جميع الحلقات")) + halaqas
-                            .filter { com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(it.optString("halaqa_type", "regular")) == programReports }
-                            .map { it.optString("id") to it.optString("name", "حلقة") },
-                        onSelected = { draftHalaqaId = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        searchable = halaqas.size > 8,
-                    )
-                    Text("نوع اللقاء", style = MaterialTheme.typography.labelLarge)
-                    ChipLine(items = if (programReports) listOf("all" to "كل الأنواع", "tilawah" to "تلاوة", "tajweed" to "تجويد", "test" to "اختبار", "lesson" to "درس") else listOf("all" to "كل الأنواع", "tasmee" to "تسميع", "sard" to "سرد", "review" to "مراجعة", "test" to "اختبار", "tilawah" to "تلاوة", "tajweed" to "تجويد", "lesson" to "درس", "other" to "أخرى")) { pair, itemModifier ->
-                        ProFilterChip(selected = draftSessionType == pair.first, onClick = { draftSessionType = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                    if (staff) {
+                        HalaqatiLazySelectField(
+                            label = "الحلقة",
+                            selectedKey = draftHalaqaId,
+                            options = listOf("all" to (if (programReports) "جميع البرامج" else "جميع الحلقات")) + halaqas
+                                .filter { com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(it.optString("halaqa_type", "regular")) == programReports }
+                                .map { it.optString("id") to it.optString("name", "حلقة") },
+                            onSelected = { draftHalaqaId = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            searchable = halaqas.size > 8,
+                        )
                     }
+                    if (allowSession) {
+                        Text("نوع اللقاء", style = MaterialTheme.typography.labelLarge)
+                        ChipLine(items = if (programReports) listOf("all" to "كل الأنواع", "tilawah" to "تلاوة", "tajweed" to "تجويد", "test" to "اختبار", "lesson" to "درس") else listOf("all" to "كل الأنواع", "tasmee" to "تسميع", "sard" to "سرد", "review" to "مراجعة", "test" to "اختبار", "tilawah" to "تلاوة", "tajweed" to "تجويد", "lesson" to "درس", "other" to "أخرى")) { pair, itemModifier ->
+                            ProFilterChip(selected = draftSessionType == pair.first, onClick = { draftSessionType = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        }
 
+                    }
                     Button({
                         reportFiltersExpanded = false
-                        AppGraph.halaqaScope.select(AppGraph.store.load()?.userId, draftHalaqaId.takeIf { it != "all" })
+                        if (staff) AppGraph.halaqaScope.select(AppGraph.store.load()?.userId, draftHalaqaId.takeIf { it != "all" })
                         mode = draftMode
                         track = draftTrack
                         sessionType = draftSessionType
@@ -796,31 +351,43 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
             )
         }
     }
-    if (!v2LiveRoute && document && showStudio) {
-        ModalBottomSheet(onDismissRequest = { showStudio = false }) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ReportStudioControls(style = reportStyle, reportType = styleKey, onChange = { reportStyle = it; preferences.save(styleKey, it) })
-                Button(onClick = { showStudio = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تم", fontWeight = FontWeight.Bold) }
-            }
-        }
-    }
+}
 
-    if (!v2LiveRoute && document && previewExpanded && hasPreviewData) {
-        Dialog(onDismissRequest = { previewExpanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("معاينة التقرير", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { previewExpanded = false }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق") }
+
+@Composable
+private fun GuardianPremiumPreview(account: String, from: String, to: String, refresh: Int) {
+    val epoch by AppGraph.repo.localMutationEpoch.collectAsState()
+    key(account, refresh, epoch) {
+        var children by remember { mutableStateOf<List<Student>?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        var selected by remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                withContext(Dispatchers.IO) {
+                    AppGraph.repo.guardianChildren(forceRefresh = true, requireFresh = true)
+                }
+            }.onSuccess {
+                if (AppGraph.repo.currentUserId() == account) children = it
+            }.onFailure { failed = true }
+        }
+        val roster = children.orEmpty()
+        when {
+            failed -> Text("تعذر التحقق من ارتباط الأبناء بالحساب", Modifier.padding(16.dp))
+            children == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            roster.isEmpty() -> Text("لا يوجد أبناء مرتبطون بالحساب", Modifier.padding(16.dp))
+            else -> {
+                HalaqatiLazySelectField(
+                    label = "الابن", selectedKey = selected, options = roster.map { it.id to it.fullName },
+                    onSelected = { selected = it }, modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    searchable = roster.size > 8,
+                )
+                roster.singleOrNull { it.id == selected }?.let { child ->
+                    val circle = child.halaqaId
+                    if (circle.isNullOrBlank()) Text("لم تُحدّد حلقة لهذا الطالب")
+                    else key(child.id) {
+                        ReportStudioLivePreview(account, circle, child.fullName, from, to,
+                            ReportTypeV2.GUARDIAN, refresh, child.id)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${(previewZoom * 100).toInt()}%")
-                        Slider(value = previewZoom, onValueChange = { previewZoom = it }, valueRange = .75f..1.2f, modifier = Modifier.weight(1f))
-                    }
-                    HtmlDocumentPreview(html = reportHtml, zoom = previewZoom, modifier = Modifier.fillMaxWidth().weight(1f))
                 }
             }
         }
@@ -828,190 +395,49 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
 }
 
 @Composable
-private fun ReportTypeSelector(selected: String, programMode: Boolean, onSelected: (String) -> Unit) {
-    val options = if (programMode) listOf(
-        Triple(ReportDocumentType.ATTENDANCE, "تقرير الحضور", Icons.Default.FactCheck),
-        Triple(ReportDocumentType.RECITATIONS, "نتائج التقييم", Icons.Default.MenuBook),
-        Triple(ReportDocumentType.HALAQA, "تقرير الدورة", Icons.Default.Assessment),
-    ) else listOf(
-        Triple(ReportDocumentType.HALAQA, "التقرير الشامل", Icons.Default.Assessment),
-        Triple(ReportDocumentType.LEADERS, "الأوائل", Icons.Default.EmojiEvents),
-        Triple(ReportDocumentType.POINTS, "النقاط", Icons.Default.Leaderboard),
-        Triple(ReportDocumentType.ATTENDANCE, "الحضور", Icons.Default.FactCheck),
-        Triple(ReportDocumentType.RECITATIONS, "التسميعات", Icons.Default.MenuBook),
-        Triple(ReportDocumentType.WEEKLY, "أسبوعي", Icons.Default.DateRange),
-        Triple(ReportDocumentType.STUDENTS, "أولياء الأمور", Icons.Default.Person),
-    )
-    // RC64: one horizontal row (scroll sideways) instead of a tall stack of chips, so the preview is reachable without a long scroll.
-    androidx.compose.foundation.layout.Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        options.forEach { (value, label, icon) ->
-            ProFilterChip(
-                selected = selected == value,
-                onClick = { onSelected(value) },
-                label = label,
-                leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                showCheckIcon = false,
-            )
-        }
-    }
-}
-
-private fun exportTitleForReport(reportView: String, style: NativeReportStyle): String = style.title.ifBlank { ReportDocumentType.title(reportView) }
-private fun safeReportFileName(value: String): String = value.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(80).ifBlank { "تقرير_حلقتي" }
-
-@Composable
-private fun ReportLivePreview(
-    style: NativeReportStyle,
-    detailsMode: Boolean,
-    summaryRows: List<JSONObject>,
-    detailRows: List<JSONObject>,
-    from: String,
-    to: String,
-    track: String,
+private fun ScopedPremiumPreview(
+    account: String, scope: String, name: String, from: String, to: String, type: ReportTypeV2,
+    refresh: Int, track: String, sessionType: String,
 ) {
-    val primary = androidx.compose.ui.graphics.Color(style.primaryColor)
-    val ink = androidx.compose.ui.graphics.Color(style.textColor)
-    val ratio = if (style.orientation == ReportOrientation.LANDSCAPE) 1.414f else .707f
-    val columnLabels = if (detailsMode) {
-        listOf("rank" to "#", "student" to "الطالب", "date" to "التاريخ", "activity" to "النوع", "pages" to "الصفحات", "evaluation" to "التقييم", "safety" to "الأمان")
-    } else {
-        listOf("rank" to "#", "student" to "الطالب", "category" to "الفئة", "hifz" to "الحفظ", "tathbit" to "التثبيت", "review" to "المراجعة", "sard" to "السرد", "attendance" to "الحضور", "absence" to "الغياب", "points" to "النقاط")
-    }.filter { it.first in style.visibleColumns }.take(6)
-    val previewRows = if (detailsMode) detailRows.take(3) else summaryRows.take(3)
-    val trackLabel = when (track) { "general_hifz" -> "الحفظ العام"; "tathbit" -> "التثبيت"; else -> "جميع المسارات" }
-
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Visibility, contentDescription = null, tint = primary)
-                Spacer(Modifier.width(8.dp))
-                Text("المعاينة المباشرة", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text(if (style.orientation == ReportOrientation.LANDSCAPE) "A4 أفقي" else "A4 رأسي", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth().aspectRatio(ratio.coerceIn(.62f, 1.5f)),
-                color = androidx.compose.ui.graphics.Color.White,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(style.title.ifBlank { "تقرير حلقتي" }, color = primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text("$trackLabel · $from — $to · خط ${style.fontFamily} ${(style.fontScale * 100).toInt()}%", color = ink, style = MaterialTheme.typography.labelSmall)
-                    HorizontalDivider(color = primary.copy(alpha = .35f))
-                    if (columnLabels.isEmpty()) {
-                        Text("اختر عمودًا واحدًا على الأقل للمعاينة", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            columnLabels.forEach { (_, label) ->
-                                Text(label, color = primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 1)
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .45f))
-                        if (previewRows.isEmpty()) {
-                            Text("بعد تجهيز التقرير ستظهر هنا عينة من البيانات قبل الحفظ.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            previewRows.forEachIndexed { index, row ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    columnLabels.forEach { (key, _) ->
-                                        val value = if (detailsMode) reportDetailPreviewValue(row, index, key) else reportSummaryPreviewValue(row, index, key)
-                                        Text(value, color = ink, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 1)
-                                    }
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .22f))
-                            }
-                        }
+    val epoch by AppGraph.repo.localMutationEpoch.collectAsState()
+    key(account, scope, from, to, type, refresh, track, sessionType, epoch) {
+        val individual = type in com.mohammedsamir.halaqati.data.report.studentEvidenceFamilies
+        var selected by remember { mutableStateOf<String?>(null) }
+        var choices by remember { mutableStateOf(emptyMap<String, String>()) }
+        var loading by remember { mutableStateOf(individual) }
+        var failed by remember { mutableStateOf(false) }
+        if (individual) {
+            LaunchedEffect(Unit) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader(AppGraph.repo)
+                            .studentChoices(account, scope, from, to, type, track, sessionType)
                     }
-                    Spacer(Modifier.weight(1f))
-                    Text(style.footer, color = ink.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
+                }.onSuccess { if (AppGraph.repo.currentUserId() == account) choices = it }
+                    .onFailure { failed = true }
+                loading = false
+            }
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                failed -> Text("تعذر تحميل الطلاب. حدّث الصفحة أو راجع النطاق المحدد.", Modifier.padding(16.dp))
+                choices.isEmpty() -> Text("لا توجد سجلات طلاب في الفترة المحددة", Modifier.padding(16.dp))
+                else -> HalaqatiLazySelectField(
+                    label = "الطالب", selectedKey = selected.orEmpty(), options = choices.toList(),
+                    onSelected = { selected = it }, modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    searchable = true,
+                )
             }
         }
+        val hasPreviewData = !individual || selected in choices.keys
+        if (!loading && hasPreviewData) key(selected) {
+            ReportStudioLivePreview(account, scope, name, from, to, type, refresh, selected, track, sessionType)
+        }
     }
-}
-
-private fun reportSummaryPreviewValue(row: JSONObject, index: Int, key: String): String = when (key) {
-    "rank" -> (index + 1).toString()
-    "student" -> row.optString("student_name", "طالب")
-    "category" -> row.optString("category_name").ifBlank { "—" }
-    "hifz" -> formatNumber(row.optDouble("hifz_pages", 0.0))
-    "tathbit" -> formatNumber(row.optDouble("tathbit_pages", 0.0))
-    "review" -> formatNumber(row.optDouble("review_pages", 0.0))
-    "sard" -> formatNumber(row.optDouble("sard_pages", 0.0))
-    "attendance" -> (row.optInt("present", 0) + row.optInt("late", 0)).toString()
-    "absence" -> row.optInt("absent", 0).toString()
-    "points" -> formatNumber(row.optDouble("points", 0.0))
-    else -> "—"
-}
-
-private fun reportDetailPreviewValue(row: JSONObject, index: Int, key: String): String = when (key) {
-    "rank" -> (index + 1).toString()
-    "student" -> row.optJSONObject("students")?.optString("full_name") ?: "طالب"
-    "date" -> row.optJSONObject("sessions")?.optString("session_date").orEmpty()
-    "activity" -> activityAr(row.optString("activity_type"))
-    "pages" -> formatNumber(row.optDouble("pages_count", 0.0))
-    "evaluation" -> evaluationAr(row.optString("evaluation"))
-    "safety" -> "${row.optDouble("safety_percentage", 0.0).toInt()}%"
-    else -> "—"
-}
-
-private fun activityAr(value: String) = when (value) {
-    "new_hifz" -> "حفظ"
-    "review_near" -> "مراجعة قريبة"
-    "review_far" -> "مراجعة بعيدة"
-    "sard" -> "سرد"
-    "tilawah" -> "تلاوة"
-    "test" -> "اختبار"
-    else -> value
-}
-
-private fun evaluationAr(value: String) = when (value) {
-    "excellent" -> "ممتاز"
-    "very_good" -> "جيد جدًا"
-    "good" -> "جيد"
-    "repeat" -> "إعادة"
-    "not_rated" -> "غير مقيم"
-    else -> value
 }
 
 private fun formatNumber(value: Double): String =
     if (value % 1.0 == 0.0) value.toInt().toString() else "%.2f".format(java.util.Locale.US, value).trimEnd('0').trimEnd('.')
 
-data class NativeReportCacheEntry(
-    val summary: List<JSONObject>,
-    val details: List<JSONObject>,
-    val savedAt: String,
-)
-
-object NativeReportCache {
-    // Keep the existing preview API; storage now uses account-scoped Room.
-
-    fun key(userId: String, from: String, to: String, track: String, halaqaId: String, sessionType: String): String =
-        listOf(userId, from, to, track, halaqaId, sessionType).joinToString("|")
-
-    fun save(context: Context, key: String, summary: List<JSONObject>, details: List<JSONObject>) {
-        val root = JSONObject()
-            .put("version", 1)
-            .put("saved_at", java.time.Instant.now().toString())
-            .put("summary", JSONArray().apply { summary.forEach { put(it) } })
-            .put("details", JSONArray().apply { details.forEach { put(it) } })
-        val raw = root.toString()
-        if (raw.length <= 3_800_000) AppGraph.repo.writeReportPreview(key, raw)
-    }
-
-    fun load(context: Context, key: String): NativeReportCacheEntry? {
-        val raw = AppGraph.repo.readReportPreview(key) ?: return null
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        if (root.optInt("version") != 1) return null
-        val summaryArray = root.optJSONArray("summary") ?: return null
-        val detailArray = root.optJSONArray("details") ?: return null
-        val summary = (0 until summaryArray.length()).mapNotNull { summaryArray.optJSONObject(it) }
-        val details = (0 until detailArray.length()).mapNotNull { detailArray.optJSONObject(it) }
-        return NativeReportCacheEntry(summary, details, root.optString("saved_at", "نسخة محلية"))
-    }
-}
 
 data class NativeCertificateStyle(
     val template: String = "emerald",
@@ -3475,7 +2901,7 @@ private fun buildMonthComparison(current: JSONArray, previous: JSONArray): Month
 }
 
 @Composable
-private fun <T> ChipLine(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
+internal fun <T> ChipLine(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { content(it, Modifier) }
     }

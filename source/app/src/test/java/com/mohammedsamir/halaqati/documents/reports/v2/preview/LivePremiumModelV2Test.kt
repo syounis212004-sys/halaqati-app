@@ -1,0 +1,73 @@
+package com.mohammedsamir.halaqati.documents.reports.v2.preview
+
+import com.mohammedsamir.halaqati.data.report.LiveReportDraft
+import com.mohammedsamir.halaqati.data.report.LiveReportRow
+import com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.model.UserRole
+import org.junit.Assert.*
+import org.junit.Test
+
+class LivePremiumModelV2Test {
+    private val attendance = LiveReportRow(studentId = "private-student", studentName = "علي",
+        sessionDate = "2025-12-31", detail = "حاضر", sourceKind = "attendance")
+    private val recitation = attendance.copy(sessionDate = "2026-01-01", detail = "مراجعة", sourceKind = "recitation")
+    private fun render(type: ReportTypeV2, rows: List<LiveReportRow>, student: String? = null, role: UserRole = UserRole.TEACHER): String {
+        val draft = LiveReportDraft(accountId = "private-account", halaqaId = "private-circle", from = "2025-12-01",
+            to = "2026-01-31", type = type, readAtMillis = 100L, rows = rows, binding = "private-token",
+            role = role, mutationEpoch = 1L, studentId = student)
+        return LivePremiumModelV2.build(draft, "سجل", "حلقة")
+    }
+
+    @Test fun periodsFollowIsoWeeksAndCalendarMonthsWithoutLosingRecords() {
+        val rows = listOf(recitation, attendance)
+        val weekly = render(ReportTypeV2.WEEKLY, rows)
+        assertTrue(weekly.contains("2026-W01"))
+        val monthly = render(ReportTypeV2.MONTHLY, rows)
+        assertTrue(monthly.contains("\"2025-12\"") && monthly.contains("\"2026-01\""))
+        for (model in listOf(weekly, monthly, render(ReportTypeV2.SUMMARY_ANALYTIC, rows))) {
+            assertFalse(model.contains("private-"))
+            val plan = DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+            assertTrue(plan.table.provenance.requiresDraftWatermark)
+            assertEquals(listOf("period-counts", "recorded-attendance", "recorded-recitation"), plan.tableIds)
+        }
+    }
+
+    @Test fun personalReportsRequireSelectedStudentAndMatchingEvidence() {
+        for (type in listOf(ReportTypeV2.STUDENT_TREND, ReportTypeV2.INDIVIDUAL, ReportTypeV2.BEHAVIOR_INDIVIDUAL)) {
+            val row = if (type == ReportTypeV2.BEHAVIOR_INDIVIDUAL) attendance.copy(sourceKind = "behavior") else attendance
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(row)) }
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(row), "different") }
+            val model = render(type, listOf(row), row.studentId)
+            assertFalse(model.contains("private-"))
+            assertFalse(DocumentModelP6BridgeV2.adaptLiveDiagnostic(model).official)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            render(ReportTypeV2.WEEKLY, listOf(attendance.copy(sourceKind = "unknown")))
+        }
+    }
+
+    @Test fun guardianPreviewRejectsMixedChildrenAndOfficeConversion() {
+        val child = attendance.copy(sourceKind = "guardian")
+        val type = ReportTypeV2.GUARDIAN
+        val model = render(type, listOf(child), child.studentId, UserRole.GUARDIAN)
+        assertTrue(model.contains("SINGLE_CHILD_PREVIEW"))
+        assertTrue(render(type, emptyList(), child.studentId, UserRole.GUARDIAN).contains("EMPTY_VISIBLE_RECORDS"))
+        assertFalse(model.contains("private-"))
+        assertThrows(IllegalArgumentException::class.java) { DocumentModelP6BridgeV2.adaptLiveDiagnostic(model) }
+        assertThrows(IllegalArgumentException::class.java) {
+            render(type, listOf(child, child.copy(studentId = "other")), child.studentId, UserRole.GUARDIAN)
+        }
+        assertThrows(IllegalArgumentException::class.java) { render(type, listOf(attendance), child.studentId, UserRole.GUARDIAN) }
+        assertTrue(render(type, listOf(attendance), child.studentId).contains("recorded-attendance"))
+    }
+
+    @Test fun outcomesAreWatermarkedAndRestrictedToTheirSource() {
+        for (type in listOf(ReportTypeV2.LEADERS, ReportTypeV2.AWARDS, ReportTypeV2.PROGRAM,
+                ReportTypeV2.COURSE_COMPLETION, ReportTypeV2.COMPETITION)) {
+            val model = render(type, listOf(attendance.copy(sourceKind = type.wireName)))
+            assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(model).table.provenance.requiresDraftWatermark)
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(attendance)) }
+        }
+    }
+}

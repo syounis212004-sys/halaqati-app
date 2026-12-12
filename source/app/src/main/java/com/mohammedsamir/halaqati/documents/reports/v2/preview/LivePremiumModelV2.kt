@@ -3,9 +3,14 @@ package com.mohammedsamir.halaqati.documents.reports.v2.preview
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.LiveReportRow
 import com.mohammedsamir.halaqati.data.report.liveEvidenceFamilies
+import com.mohammedsamir.halaqati.data.report.studentEvidenceFamilies
 import com.mohammedsamir.halaqati.domain.report.v2.ReportCanonicalHasherV2
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.model.UserRole
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.IsoFields
 
 /** Diagnostic DocumentModel for actual RLS-visible records. Never a ReportSnapshot, export
  * receipt, official metric or proof of historical roster. No account token/ID enters the DOM. */
@@ -20,22 +25,66 @@ internal object LivePremiumModelV2 {
         "id" to id, "label" to label, "kind" to "text", "unit" to null,
         "requiredContext" to context, "repeatOnHorizontalSplit" to context
     )
-    private fun table(id: String, title: String, rows: List<LiveReportRow>, plan: Boolean = false): Map<String, Any?> = mapOf(
+    private fun table(id: String, title: String, rows: List<LiveReportRow>, nameLabel: String = "الطالب", dateLabel: String = "تاريخ الجلسة"): Map<String, Any?> = mapOf(
         "kind" to "table", "id" to id, "title" to title,
-        "columns" to listOf(column("name", if (plan) "النطاق / الطالب" else "الطالب", true),
-            column("date", if (plan) "بداية الخطة" else "تاريخ الجلسة", true), column("detail", "التفاصيل")),
+        "columns" to listOf(column("name", nameLabel, true),
+            column("date", dateLabel, true), column("detail", "التفاصيل")),
         "rows" to rows.mapIndexed { i, row ->
             mapOf("id" to "$id-$i", "cells" to mapOf("name" to text(row.studentName),
                 "date" to text(row.sessionDate), "detail" to text(row.detail)))
         }
     )
 
+    private fun periodCounts(draft: LiveReportDraft): Map<String, Any?> {
+        val periods = draft.rows.groupBy { row ->
+            val day = LocalDate.parse(row.sessionDate)
+            when (draft.type) {
+                ReportTypeV2.WEEKLY -> {
+                    val week = day.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR).toString().padStart(2, '0')
+                    "${day.get(IsoFields.WEEK_BASED_YEAR)}-W$week"
+                }
+                ReportTypeV2.MONTHLY -> YearMonth.from(day).toString()
+                else -> day.toString()
+            }
+        }.toSortedMap()
+        return mapOf(
+            "kind" to "table", "id" to "period-counts", "title" to "عدد السجلات المرئية حسب الفترة",
+            "columns" to listOf(column("period", "الفترة", true),
+                column("attendance", "سجلات الحضور") + ("kind" to "integer"),
+                column("recitation", "سجلات التسميع") + ("kind" to "integer")),
+            "rows" to periods.entries.mapIndexed { i, (period, rows) ->
+                mapOf("id" to "period-$i", "cells" to mapOf(
+                    "period" to text(period),
+                    "attendance" to integer(rows.count { it.sourceKind == "attendance" }),
+                    "recitation" to integer(rows.count { it.sourceKind == "recitation" })
+                ))
+            }
+        )
+    }
+
     fun build(draft: LiveReportDraft, title: String, scope: String): String {
         require(draft.type in liveEvidenceFamilies && draft.rows.size < 1000)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
+        if (draft.type in studentEvidenceFamilies) {
+            require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
+        }
+        if (draft.type in setOf(ReportTypeV2.LEADERS, ReportTypeV2.AWARDS, ReportTypeV2.PROGRAM,
+                ReportTypeV2.COURSE_COMPLETION, ReportTypeV2.COMPETITION)) {
+            require(draft.rows.all { it.sourceKind == draft.type.wireName })
+        }
         val sections = mutableListOf<Map<String, Any?>>()
         val notice = when (draft.type) {
             ReportTypeV2.SUMMARY_COMPACT -> "يعرض الحضور والتسميع المسجلين فقط. ليست هذه قائمة الطلاب الكاملة أو لقطة متسقة؛ لا تُحسب نسب الحضور أو إنجاز الخطط من هذه السجلات."
+            ReportTypeV2.GUARDIAN -> "معاينة لولي الأمر تخص الطالب المحدد فقط. تعرض السجلات المرئية دون ترتيب أو مقارنة مع طلاب آخرين."
+            ReportTypeV2.WEEKLY -> "أسابيع تبدأ يوم الاثنين. الأعداد للسجلات المرئية ضمن الفترة المختارة فقط، وليست نسبًا للحضور أو الإنجاز."
+            ReportTypeV2.MONTHLY -> "الأعداد للشهور الميلادية ضمن الفترة المختارة فقط. لا يُستنتج منها اكتمال الحضور أو إنجاز الخطة."
+            ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.STUDENT_TREND -> "الأعداد اليومية للسجلات المرئية فقط. لا تمثل تقييمًا للإنجاز أو نسبة حضور، ولا تُعرض أيام بلا سجلات."
+            ReportTypeV2.INDIVIDUAL -> "سجلات الطالب المرئية فقط. النقاط تخص التسميع ولا تشمل الإضافات غير المنسوبة للحلقة."
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL -> "التقييمات التربوية المسجلة للطالب المحدد فقط، وليست تقييمًا نهائيًا."
+            ReportTypeV2.LEADERS -> "الترتيب حسب نقاط التسميع المرصودة في الحلقة فقط، مع تساوي المراكز عند تساوي النقاط."
+            ReportTypeV2.AWARDS -> "الفائزون المعتمدون في الأشهر المتقاطعة مع الفترة المختارة."
+            ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> "الحضور والتقييمات المسجلة للبرنامج فقط. لا تثبت إكمال الدورة أو استحقاق شهادة."
+            ReportTypeV2.COMPETITION -> "النتائج النهائية للمسابقات المتقاطعة مع الفترة لطلاب الحلقة الأساسيين حاليًا. لا تثبت العضوية التاريخية أو ترتيبًا خاصًا بالحلقة."
             ReportTypeV2.PLANS -> "تعريفات الخطط الحالية المتقاطعة مع الفترة، وليست مقررًا يوميًا تاريخيًا أو إنجازًا."
             ReportTypeV2.POINTS -> "نقاط التسميع المسجلة فقط؛ لا تشمل النقاط الإضافية غير المنسوبة للحلقة."
             ReportTypeV2.RECITATION_MATRIX -> "تجميع للسجلات المرصودة لكل طالب ولقاء؛ لا يمثل العضوية التاريخية أو الحضور المتوقع."
@@ -43,30 +92,62 @@ internal object LivePremiumModelV2 {
         }
         sections.add(mapOf("kind" to "notice","id" to "diagnostic","severity" to "draft_watermark",
             "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice))
-        if (draft.type == ReportTypeV2.SUMMARY_COMPACT) {
-            require(draft.rows.all { it.sourceKind in setOf("attendance","recitation") })
-            val attendance = draft.rows.filter { it.sourceKind == "attendance" }
-            val recitations = draft.rows.filter { it.sourceKind == "recitation" }
-            sections.add(mapOf("kind" to "kpis","id" to "recorded-counts","items" to listOf(
-                mapOf("id" to "visible-students","label" to "طلاب لهم سجلات مرئية","cell" to integer(draft.rows.map { it.studentId }.filter { it.isNotBlank() }.distinct().size)),
-                mapOf("id" to "attendance-records","label" to "سجلات الحضور","cell" to integer(attendance.size)),
-                mapOf("id" to "recitation-records","label" to "سجلات التسميع","cell" to integer(recitations.size))
-            )))
-            sections.add(table("recorded-attendance","الحضور المسجل",attendance))
-            sections.add(table("recorded-recitation","التسميع المسجل",recitations))
+        val sources = when (draft.type) {
+            ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,
+            ReportTypeV2.MONTHLY, ReportTypeV2.STUDENT_TREND -> listOf("attendance", "recitation")
+            ReportTypeV2.GUARDIAN -> when (draft.role) {
+                UserRole.GUARDIAN -> listOf("guardian")
+                UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER -> listOf("attendance", "recitation", "behavior")
+                else -> throw IllegalArgumentException("GUARDIAN_PREVIEW_DENIED")
+            }
+            ReportTypeV2.INDIVIDUAL -> listOf("attendance", "recitation", "behavior", "points")
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL -> listOf("behavior")
+            else -> emptyList()
+        }
+        if (sources.isNotEmpty()) {
+            val labels = mapOf("guardian" to "متابعة الطالب", "attendance" to "الحضور المسجل", "recitation" to "التسميع المسجل",
+                "behavior" to "التقييمات التربوية", "points" to "نقاط التسميع")
+            val grouped = draft.rows.groupBy { it.sourceKind }
+            require(grouped.keys.all { it in sources })
+            val counts = sources.map { source ->
+                mapOf("id" to "$source-records", "label" to "عدد سجلات " + labels.getValue(source),
+                    "cell" to integer(grouped[source].orEmpty().size))
+            }.toMutableList()
+            if (draft.type in setOf(ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC)) {
+                counts.add(0, mapOf("id" to "visible-students", "label" to "طلاب لهم سجلات مرئية",
+                    "cell" to integer(draft.rows.map { it.studentId }.filter { it.isNotBlank() }.distinct().size)))
+            }
+            sections.add(mapOf("kind" to "kpis", "id" to "recorded-counts", "items" to counts))
+            if (draft.type in setOf(ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.STUDENT_TREND,
+                    ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)) sections.add(periodCounts(draft))
+            for (source in sources) {
+                sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+            }
         } else {
             sections.add(mapOf("kind" to "kpis","id" to "recorded-counts","items" to listOf(
                 mapOf("id" to "record-count","label" to "السجلات المرئية","cell" to integer(draft.rows.size))
             )))
-            sections.add(table("records","السجلات المتاحة",draft.rows,draft.type == ReportTypeV2.PLANS))
+            val dateLabel = when (draft.type) {
+                ReportTypeV2.PLANS -> "بداية الخطة"
+                ReportTypeV2.LEADERS -> "الفترة"
+                ReportTypeV2.AWARDS -> "الشهر"
+                ReportTypeV2.COMPETITION -> "تاريخ المسابقة"
+                ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> "التاريخ"
+                else -> "تاريخ الجلسة"
+            }
+            sections.add(table("records", "السجلات المتاحة", draft.rows,
+                nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
+                dateLabel = dateLabel))
         }
         if (draft.rows.isEmpty()) sections.add(mapOf("kind" to "notice","id" to "empty","severity" to "info",
             "code" to "EMPTY_VISIBLE_RECORDS","message" to "لا توجد سجلات مرئية مطابقة لهذا الطلب؛ لا يعني ذلك عدم وجود طلاب أو جلسات."))
+        val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
+            listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,
             "title" to title,"locale" to "ar","direction" to "rtl","provenance" to mapOf(
                 "period" to mapOf("from" to draft.from,"to" to draft.to,"timezone" to "Asia/Gaza"),
                 "scopeAlias" to scope,"snapshotState" to "partial","consistencyState" to "unverified",
-                "pendingLocalEdits" to false,"warningCodes" to listOf("LIVE_DIAGNOSTIC_ONLY"),
+                "pendingLocalEdits" to false,"warningCodes" to warningCodes,
                 "generatedAtUtc" to Instant.ofEpochMilli(draft.readAtMillis).toString(),
                 "displayTimezone" to "Asia/Gaza","watermarkText" to WATERMARK,"redactedFieldCodes" to emptyList<String>()),
             "sections" to sections)

@@ -86,7 +86,15 @@ internal object DocumentModelP6BridgeV2 {
         when(mode){
             "synthetic" -> require(p.s("scopeAlias")=="عينة اصطناعية"){"SYNTHETIC_ONLY"}
             "compact" -> require(family=="summary_compact"&&p.s("scopeAlias")=="النطاق المحدد"&&p.s("watermarkText")==CompactReportProjectionV2.DRAFT){"COMPACT_DRAFT_ONLY"}
-            "diagnostic" -> require(family in setOf("summary_compact","recitation_matrix","recitation_log","plans","attendance","behavior_group","points")&&p.s("watermarkText")=="مسودة سجلات مباشرة — غير معتمدة رسميًا"&&p.s("snapshotState")=="partial"&&p.s("consistencyState")=="unverified"){"LIVE_DIAGNOSTIC_ONLY"}
+            "diagnostic" -> require(
+                family in setOf(
+                    "summary_compact", "summary_analytic", "recitation_matrix", "recitation_log",
+                    "weekly", "monthly", "plans", "individual", "student_trend", "attendance",
+                    "behavior_individual", "behavior_group", "points", "leaders", "awards",
+                    "program", "course_completion", "competition"
+                ) && p.s("watermarkText") == "مسودة سجلات مباشرة — غير معتمدة رسميًا" &&
+                    p.s("snapshotState") == "partial" && p.s("consistencyState") == "unverified"
+            ) { "LIVE_DIAGNOSTIC_ONLY" }
             else -> error("UNSUPPORTED_CONVERSION_MODE")
         }
         require(p.s("snapshotState")==snapshot.s("state")&&p.s("consistencyState")==snapshot["consistency"].obj().s("state")&&p.b("pendingLocalEdits")==snapshot.b("pendingLocalEdits")&&period==snapshot["period"].obj()){"SOURCE_PROVENANCE_MISMATCH"}

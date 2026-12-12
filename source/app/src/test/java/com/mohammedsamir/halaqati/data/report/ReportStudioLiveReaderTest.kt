@@ -19,24 +19,31 @@ class ReportStudioLiveReaderTest {
         var frozen = false
         var rows = listOf(validRow)
         var reads = 0
+        var ignoreStudentFilter = false
+        val filters = mutableListOf<Pair<String, String>>()
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
         var requested: ReportTypeV2? = null
         var onRead: () -> Unit = {}
+        override fun guardianChoices(accountId: String, halaqaId: String) = reportRows.associate { it.studentId to it.studentName }
+        override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
+            reportRows.map { it.copy(sourceKind = "guardian") }
         override fun binding(accountId: String) = marker
         override fun profile(accountId: String) = Profile(account, "test", role, "approved", frozen = frozen)
         override fun scopeAllowed(accountId: String, halaqaId: String) = allowed
         override fun pending(accountId: String) = pending
         override fun mutationEpoch() = epoch
-        override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2): List<LiveReportRow> {
+        override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?): List<LiveReportRow> {
+            filters.add(track to sessionType)
             reads++
             requested = type
             onRead()
-            return reportRows
+            return reportRows.filter { ignoreStudentFilter || studentId == null || studentId == it.studentId }
         }
-        override fun attendance(accountId: String, halaqaId: String, from: String, to: String): List<LiveAttendanceRow> {
+        override fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String, sessionType: String, studentId: String?): List<LiveAttendanceRow> {
+            filters.add(track to sessionType)
             reads++
             onRead()
-            return rows
+            return rows.filter { ignoreStudentFilter || studentId == null || studentId == it.studentId }
         }
     }
     private fun read(reader: ReportStudioLiveReader) =
@@ -138,7 +145,7 @@ class ReportStudioLiveReaderTest {
         }
     }
 
-    @Test fun unsupportedFamilyIsRejectedBeforeRead() {
+    @Test fun guardianWithoutChildIsRejectedBeforeRead() {
         val port = Port()
         val reader = ReportStudioLiveReader(port)
         assertThrows(IllegalArgumentException::class.java) {
@@ -169,6 +176,81 @@ class ReportStudioLiveReaderTest {
         assertTrue(cells.any { it.studentId == "other" && it.recordId == "b" })
         assertTrue(cells.any { it.sessionId == "s1" && it.recordId == "a,r1" })
         assertTrue(cells.any { it.sessionId == "s2" && it.recordId == "r2" })
+    }
+
+    @Test fun periodReportsKeepBothRecordedSourcesAndRejectRevocationBetweenReads() {
+        for (type in listOf(ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            fun readPeriod() = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            assertEquals(listOf("attendance", "recitation"), readPeriod().rows.map { it.sourceKind })
+            port.onRead = { port.allowed = false }
+            assertThrows(IllegalStateException::class.java) { readPeriod() }
+            assertEquals(3, port.reads)
+        }
+    }
+
+    @Test fun singleStudentEvidenceBindsSelectionAndFiltersAcrossEveryRead() {
+        val student = "12345678-1234-1234-1234-123456789aaa"
+        for ((type, kinds) in mapOf(
+            ReportTypeV2.INDIVIDUAL to listOf("attendance", "recitation", "behavior", "points"),
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL to listOf("behavior"),
+            ReportTypeV2.STUDENT_TREND to listOf("attendance", "recitation"),
+        )) {
+            val port = Port()
+            port.rows += validRow.copy(studentId = student)
+            port.reportRows += port.reportRows.single().copy(studentId = student)
+            val reader = ReportStudioLiveReader(port)
+            assertThrows(IllegalArgumentException::class.java) {
+                reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            }
+            assertEquals(0, port.reads)
+            val choices = reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", type, "tathbit", "review")
+            assertEquals(setOf("student", student), choices.keys)
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type, student, "tathbit", "review")
+            assertEquals(kinds, draft.rows.map { it.sourceKind })
+            assertTrue(draft.rows.all { it.studentId == student })
+            assertTrue(reader.revalidate(draft))
+            assertEquals(setOf("tathbit" to "review"), port.filters.toSet())
+            port.reportRows = emptyList()
+            assertFalse(reader.revalidate(draft))
+        }
+    }
+
+    @Test fun outcomesRevalidateAndGuardianCannotReadOtherFamiliesOrChildren() {
+        val child = "12345678-1234-1234-1234-123456789aaa"
+        val port = Port()
+        val reader = ReportStudioLiveReader(port)
+        for (type in listOf(ReportTypeV2.COMPETITION, ReportTypeV2.LEADERS, ReportTypeV2.AWARDS,
+            ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)) {
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            assertEquals(type, port.requested)
+            assertTrue(reader.revalidate(draft))
+        }
+        port.role = UserRole.GUARDIAN
+        port.allowed = false
+        port.reportRows = listOf(port.reportRows.single().copy(studentId = child))
+        fun guardian() = reader.readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN, child)
+        assertEquals(setOf(child), reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN).keys)
+        val draft = guardian()
+        assertEquals("guardian", draft.rows.single().sourceKind)
+        assertTrue(reader.revalidate(draft))
+        assertThrows(IllegalStateException::class.java) { read(reader) }
+        port.reportRows += port.reportRows.single().copy(studentId = "other")
+        assertThrows(IllegalStateException::class.java) { guardian() }
+        port.pending = 1
+        assertFalse(reader.revalidate(draft))
+    }
+
+    @Test fun rejectCrossStudentRecordsFromScopedStaffQuery() {
+        val child = "12345678-1234-1234-1234-123456789aaa"
+        val port = Port()
+        port.ignoreStudentFilter = true
+        port.reportRows += port.reportRows.single().copy(studentId = child)
+        val reader = ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java) {
+            reader.readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN, child)
+        }
     }
 
     @Test fun compactLivePreviewKeepsEvidenceSeparateAndNonOfficial() {

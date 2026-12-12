@@ -255,6 +255,10 @@ jobs:
             rm -rf "$image_dir"
           done
           exit 1
+      - name: Install independent PDF reader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
       - name: Print PDF with actual Android WebView, using same-run APKs
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -266,6 +270,12 @@ jobs:
           script: bash source/scripts/run-live-premium-pdf-device.sh
       - uses: actions/upload-artifact@v4
         if: always()
+        id: device-output
         with:
           name: cutover-android-premium-pdf
           path: out/cutover/device-result/
+          if-no-files-found: error
+      - name: Link the verified synthetic device output
+        env:
+          ARTIFACT_URL: ${{ steps.device-output.outputs.artifact-url }}
+        run: echo "[Download Android PDF, PNG and checks]($ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"

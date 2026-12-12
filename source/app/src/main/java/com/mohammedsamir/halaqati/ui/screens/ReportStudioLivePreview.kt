@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 
 /** Network-only candidate. No legacy cache, synthetic fallback or official export. */
 @Composable
-internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2, refresh: Int = 0) {
+internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2, refresh: Int = 0, studentId: String? = null, track: String = "all", sessionType: String = "all") {
     val mutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
     key(accountId, scopeId, from, to, selected, refresh, mutationEpoch) {
         val context=LocalContext.current
@@ -53,7 +53,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
             try {
                 val result = withContext(Dispatchers.IO) {
                     val reader = ReportStudioLiveReader(AppGraph.repo)
-                    reader.readReport(accountId, scopeId, from, to, reportType).takeIf { reader.revalidate(it) }
+                    reader.readReport(accountId, scopeId, from, to, reportType, studentId, track, sessionType).takeIf { reader.revalidate(it) }
                 }
                 if (result == null || AppGraph.repo.currentUserId() != accountId) failed = true
                 else draft = result
@@ -66,8 +66,8 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
             }
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Premium V2 · سجلات مباشرة للمعاينة فقط", color = MaterialTheme.colorScheme.primary)
-            Text("يمكن حفظ السجلات كمسودة واضحة الوسم؛ التصدير الرسمي والأرشفة غير متاحين.", style = MaterialTheme.typography.bodySmall)
+            Text("Premium V2 · سجلات مباشرة", color = MaterialTheme.colorScheme.primary)
+            Text("هذه السجلات مسودة للمراجعة، ولا تُحفظ في الأرشيف الرسمي.", style = MaterialTheme.typography.bodySmall)
             Row {
                 TextButton(onClick = { draft = null; saveMessage=""; attempt++ }, enabled = !loading && !saving) { Text("تحديث من الخادم") }
             }
@@ -86,24 +86,67 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                         FilterChip(selected = paged, enabled = !saving, onClick = { paged = !paged }, label = { Text("صفحات A4") })
                         if (paged) FilterChip(selected = landscape, enabled = !saving, onClick = { landscape = !landscape }, label = { Text("أفقي") })
                     }
+                    var style by remember { mutableStateOf(LivePremiumStyle()) }
+                    var customize by remember { mutableStateOf(false) }
+                    OutlinedButton({ customize = true }, enabled = !saving) { Text("تخصيص التصميم") }
+                    if (customize) PremiumStyleDialog(style, { customize = false }) { style = it; customize = false }
                     val model = remember(result, scopeName) {
                         runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
                     }
                     if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
                     else {
-                        LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape)
-                        if(android.os.Build.VERSION.SDK_INT>=29) {
-                            OutlinedButton(enabled=!saving&&paged,modifier=Modifier.fillMaxWidth(),onClick={
-                                saving=true;saveMessage=""
+                        LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape,style=style)
+                        if (selected == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
+                        else if(android.os.Build.VERSION.SDK_INT>=29) {
+                            var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
+                            val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
+                            fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
+                                if (saving) return
+                                saving = true
+                                saveMessage = ""
                                 exportScope.launch {
                                     try {
-                                        val name=LivePremiumPdfDraftV2.save(context,AppGraph.repo,result,reportStudioCatalog.getValue(result.type),scopeName,model,compact,economic,landscape)
-                                        saveMessage="حُفظت مسودة PDF في Downloads/Halaqati/ReportDrafts: "+name
-                                    } catch(e:CancellationException){throw e}
-                                    catch(_:Exception){draft=null;failed=true;saveMessage="تعذر حفظ PDF المقاس أو تغيرت الصلاحيات."}
-                                    finally{saving=false}
+                                        val name = LivePremiumImageV2.publish(
+                                            context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
+                                            scopeName, model, compact, economic, landscape, imagePage, share, style,
+                                        )
+                                        saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
+                                    } catch (e: LivePremiumImageV2.PageOutOfRange) {
+                                        saveMessage = "عدد صفحات التقرير ${e.count}، اختر رقمًا ضمن هذا النطاق."
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        draft = null
+                                        failed = true
+                                    } finally {
+                                        saving = false
+                                    }
                                 }
-                            }){Text(if(paged)"حفظ مسودة PDF A4" else "فعّل صفحات A4 لحفظ مسودة PDF")}
+                            }
+                            if (paged) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
+                                        onClick = { saveMeasuredDraft(null, false) }) { Text("حفظ PDF") }
+                                    OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
+                                        onClick = { saveMeasuredDraft(null, true) }) { Text("حفظ ومشاركة PDF") }
+                                }
+                                OutlinedTextField(
+                                    value = pageText,
+                                    onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) pageText = it },
+                                    enabled = !saving, singleLine = true, isError = page == null,
+                                    label = { Text("رقم الصفحة لحفظها كصورة") },
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
+                                        onClick = { page?.let { saveMeasuredDraft(it, false) } }) { Text("حفظ PNG") }
+                                    OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
+                                        onClick = { page?.let { saveMeasuredDraft(it, true) } }) { Text("حفظ ومشاركة الصورة") }
+                                }
+                            } else Text("فعّل صفحات A4 لحفظ ومشاركة مسودة PDF أو صورة الصفحة.", style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
                                     OutlinedButton(enabled=!saving,onClick={

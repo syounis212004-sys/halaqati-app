@@ -1,0 +1,98 @@
+package com.mohammedsamir.halaqati.ui.screens
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.mohammedsamir.halaqati.data.HalaqatiRepository
+import com.mohammedsamir.halaqati.data.report.LiveReportDraft
+import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
+import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
+import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/** Rasterize a complete, watermarked A4 page at 144 dpi, independent of preview zoom. */
+internal object LivePremiumImageV2 {
+    class PageOutOfRange(val count: Int) : IllegalArgumentException()
+
+    fun render(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int): ByteArray {
+        if (index !in 0 until staged.pageCount) throw PageOutOfRange(staged.pageCount)
+        val file = File.createTempFile("draft-page-", ".pdf", context.cacheDir)
+        try {
+            file.writeBytes(staged.bytes)
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = try { PdfRenderer(descriptor) } catch (e: Throwable) {
+                descriptor.close()
+                throw e
+            }
+            renderer.use {
+                check(it.pageCount == staged.pageCount)
+                it.openPage(index).use { page ->
+                    check(page.width in 1..845 && page.height in 1..845)
+                    val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val out = ByteArrayOutputStream()
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                        return out.toByteArray()
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** A null page means the complete PDF. Only a published URI may leave the app. */
+    suspend fun publish(
+        context: Context, repo: HalaqatiRepository, draft: LiveReportDraft,
+        title: String, scopeName: String, modelJson: String, compact: Boolean,
+        economic: Boolean, landscape: Boolean, imagePage: Int?, share: Boolean, style: LivePremiumStyle = LivePremiumStyle(),
+    ): String = withContext(Dispatchers.IO) {
+        require(draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        val reader = ReportStudioLiveReader(repo)
+        val job = coroutineContext
+        fun verify() {
+            job.ensureActive()
+            check(repo.currentUserId() == draft.accountId && reader.revalidate(draft))
+            job.ensureActive()
+        }
+        verify()
+        check(LivePremiumModelV2.build(draft, title, scopeName) == modelJson)
+        val staged = LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
+        job.ensureActive()
+        val bytes = if (imagePage == null) staged.bytes else render(context, staged, imagePage - 1)
+        val mime = if (imagePage == null) "application/pdf" else "image/png"
+        val saved = LiveDiagnosticDownloadV2.publishWithUri(
+            context, draft, bytes, if (imagePage == null) "pdf" else "png", mime, ::verify
+        )
+        if (share) {
+            verify()
+            withContext(Dispatchers.Main.immediate) {
+                check(repo.currentUserId() == draft.accountId)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, saved.uri)
+                    clipData = ClipData.newRawUri(saved.name, saved.uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                try {
+                    context.startActivity(Intent.createChooser(send, "مشاركة مسودة التقرير"))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    Unit
+                }
+            }
+        }
+        saved.name
+    }
+}
