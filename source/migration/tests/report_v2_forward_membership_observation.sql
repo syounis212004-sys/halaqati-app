@@ -111,3 +111,45 @@ begin
  exception when object_not_in_prerequisite_state then null; end;
 end $archive$;
 select 'PASS internal archive stage integrity, immutable bytes, binding, ACL and scope invalidation';
+
+-- Effective-time evidence is separate from system observation and obligation.
+\ir ../proposals/report_v2_effective_membership_evidence.sql
+do $valid_time$
+declare student uuid:=fixture_id(21); h uuid:=fixture_id(11); h2 uuid:=fixture_id(13); reviewer uuid:=fixture_id(1);
+ x jsonb; item uuid;
+begin
+ x:=halaqati_report_v2_private.effective_primary_at(student,'2026-11-01');
+ if x is distinct from '{"state":"unknown","attendanceObligation":"unknown","official":false}'::jsonb
+ then raise exception 'system observation was incorrectly treated as historical evidence'; end if;
+ insert into halaqati_report_v2_private.effective_primary_membership(student_id,circle_id,effective_period,evidence_kind,evidence_hash,reviewed_by)
+ values(student,h,daterange('2026-11-01','2026-12-01','[)'),'verified_historical_roster',repeat('a',64),reviewer)
+ returning id into item;
+ insert into halaqati_report_v2_private.effective_primary_membership(student_id,circle_id,effective_period,evidence_kind,evidence_hash,reviewed_by)
+ values(student,h2,daterange('2026-12-01','2027-01-01','[)'),'documented_transfer',repeat('b',64),reviewer);
+ if halaqati_report_v2_private.effective_primary_at(student,'2026-11-30')->>'circleId' is distinct from h::text
+ or halaqati_report_v2_private.effective_primary_at(student,'2026-12-01')->>'circleId' is distinct from h2::text
+ or halaqati_report_v2_private.effective_primary_at(student,'2026-10-31')->>'state' is distinct from 'unknown'
+ or halaqati_report_v2_private.effective_primary_at(student,'2027-01-01')->>'state' is distinct from 'unknown'
+ or halaqati_report_v2_private.effective_primary_at(student,'2026-12-01')->>'attendanceObligation' is distinct from 'unknown'
+ or halaqati_report_v2_private.effective_primary_at(student,'2026-12-01')->>'official' is distinct from 'false'
+ then raise exception 'as-of boundaries or historical semantics wrong'; end if;
+ begin
+  insert into halaqati_report_v2_private.effective_primary_membership(student_id,circle_id,effective_period,evidence_kind,evidence_hash,reviewed_by)
+  values(student,h2,daterange('2026-11-15','2026-12-05','[)'),'documented_transfer',repeat('c',64),reviewer);
+  raise exception 'overlapping primary evidence accepted';
+ exception when exclusion_violation then null; end;
+ begin
+  insert into halaqati_report_v2_private.effective_primary_membership(student_id,circle_id,effective_period,evidence_kind,evidence_hash,reviewed_by)
+  values(student,h,daterange('2027-01-01',null,'[)'),'documented_enrollment',repeat('d',64),reviewer);
+  raise exception 'unbounded coverage accepted';
+ exception when check_violation then null; end;
+ begin
+  update halaqati_report_v2_private.effective_primary_membership set circle_id=h2 where id=item;
+  raise exception 'history silently rewritten';
+ exception when object_not_in_prerequisite_state then null; end;
+ if has_table_privilege('authenticated','halaqati_report_v2_private.effective_primary_membership','SELECT')
+ or has_function_privilege('anon','halaqati_report_v2_private.effective_primary_at(uuid,date)','EXECUTE')
+ or has_function_privilege('authenticated','halaqati_report_v2_private.effective_primary_at(uuid,date)','EXECUTE')
+ then raise exception 'private historical evidence leaked'; end if;
+end $valid_time$;
+select 'PASS effective membership evidence, non-overlap, exact boundaries, unknown gaps, no obligation inference and private ACL';
