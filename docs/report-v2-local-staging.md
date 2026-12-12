@@ -15,3 +15,9 @@ References:
 - https://www.postgresql.org/docs/17/rangetypes.html
 - https://supabase.com/docs/guides/storage/security/access-control
 - https://supabase.com/docs/guides/storage/serving/downloads
+
+## Private Storage rehearsal and cache policy
+
+The local stack creates a unique private bucket and uses only its disposable server credential. It verifies SHA-256 after server download, duplicate upload rejection with x-upsert:false, anonymous/public URL denial, teacher/guardian direct access denial and teacher upload denial. It does not deploy a cloud bucket or implement official publication.
+
+Supabase documents that cached authenticated downloads may outlive permission changes or logout. Official reports must use a trusted server endpoint, recheck current account/session/scope on each request, serve through server-only Storage, and send Cache-Control: private, no-store. Never give a client the server credential or a durable object URL. Already downloaded files cannot be remotely revoked. References: https://supabase.com/kb/troubleshooting/storage-private-bucket-files-still-accessible-after-remove-access-or-logout and https://supabase.com/docs/guides/storage/security/access-control.

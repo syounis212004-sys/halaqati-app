@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic local Supabase rehearsal: real Auth JWT, PostgREST, PG17, no hosted project."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,49 @@ def api(base, path, key, token=None, payload=None):
             return e.code, {k: err[k] for k in ('code', 'message') if k in err}
         except (ValueError, TypeError):
             return e.code, {}
+
+def storage_request(base, path, key, token=None, payload=None, mime="application/octet-stream"):
+    headers = {"apikey": key, "Content-Type": mime, "Cache-Control": "no-store",
+               "x-upsert": "false"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(base + path, headers=headers, data=payload,
+                                method="GET" if payload is None else "POST")
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, b""
+
+def check_private_storage(base, anon, service, teacher, guardian):
+    bucket = "report-v2-fixture-" + uuid.uuid4().hex[:12]
+    status, _ = api(base, "/storage/v1/bucket", service, service,
+                    {"id": bucket, "name": bucket, "public": False,
+                     "file_size_limit": 8388608, "allowed_mime_types": ["application/pdf"]})
+    assert status in (200, 201), f"Private bucket create failed: HTTP {status}"
+    payload = b"%PDF-1.4\nSynthetic private rehearsal only\n%%EOF\n"
+    digest = hashlib.sha256(payload).hexdigest()
+    name = uuid.uuid4().hex + "/" + digest + ".pdf"
+    object_path = "/storage/v1/object/" + bucket + "/" + name
+    download_path = "/storage/v1/object/authenticated/" + bucket + "/" + name
+    status, _ = storage_request(base, object_path, service, service, payload, "application/pdf")
+    assert status in (200, 201), f"Private object upload failed: HTTP {status}"
+    status, _ = storage_request(base, object_path, service, service, b"replacement", "application/pdf")
+    assert status in (400, 409), f"Immutable name overwrite was not refused: HTTP {status}"
+    status, contents = storage_request(base, download_path, service, service)
+    assert status == 200 and hashlib.sha256(contents).hexdigest() == digest, "Server read/hash mismatch"
+    for token in (teacher, guardian, None):
+        status, _ = storage_request(base, download_path, anon, token)
+        assert status in (400, 401, 403, 404), f"Client direct object read exposed: HTTP {status}"
+    status, _ = storage_request(base, "/storage/v1/object/public/" + bucket + "/" + name, anon)
+    assert status in (400, 401, 403, 404), f"Public URL exposed private object: HTTP {status}"
+    status, _ = storage_request(base, "/storage/v1/object/" + bucket + "/client.pdf",
+                                anon, teacher, payload, "application/pdf")
+    assert status in (400, 401, 403, 404), "Client upload into private archive accepted"
+    print("PASS private Storage: server hash, duplicate rejection, teacher/guardian/anon read and client upload denial")
 
 def main():
     with tempfile.TemporaryDirectory(prefix="report-v2-local-") as directory:
@@ -103,7 +147,7 @@ def main():
             psql("-f", str(work / "source/migration/tests/report_v2_atomic_special_candidate.sql"))
             # The final SQL test deliberately transfers the student away. Restore only the
             # synthetic fixture for a positive staff transport test, not a production row.
-            psql("-c", "update public.students set halaqa_id=fixture_id(11) where id=fixture_id(21);")
+            psql("-c", "update public.students set halaqa_id=fixture_id(11) where id=fixture_id(21); update public.recitation_entries set activity_type='new_hifz' where activity_type='hifz';")
             # Create two real local Auth users, not fabricated hosted accounts.
             def actor(label, role):
                 email = label + "-" + uuid.uuid4().hex + "@example.invalid"
@@ -120,6 +164,8 @@ def main():
                 return actor_id, session["access_token"]
             teacher_id, teacher = actor("teacher", "teacher")
             _, guardian = actor("guardian", "guardian")
+            # Independent of the report RPC test. A private bucket has no client policies.
+            check_private_storage(base, anon, service, teacher, guardian)
             circle = "00000000-0000-0000-0000-000000000011"
             foreign = "00000000-0000-0000-0000-000000000013"
             psql("-v", "actor=" + teacher_id, "-v", "circle=" + circle,
@@ -141,6 +187,7 @@ def main():
                 time.sleep(1)
             assert status == 200 and result.get("status") == "diagnostic" and result.get("official") is False, f"Staff RPC failed: HTTP {status}, {result.get('code')}, {result.get('message')}, status={result.get('status')}"
             assert len(result["sessions"]) >= 1, "Vacuous staff test"
+            assert any(row["activity"] == "new_hifz" for row in result["recitations"]), "Production activity value not exercised"
             status, result = api(base, endpoint, anon, teacher, dict(request, p_halaqa=foreign))
             assert status == 200 and result == {"status": "denied", "official": False}, "Foreign circle exposed"
             status, result = api(base, endpoint, anon, guardian, request)
