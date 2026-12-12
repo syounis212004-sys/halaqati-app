@@ -12,6 +12,7 @@ function valid(m,id){
  return m&&UUID.test(id)&&m.artifactId===id&&HASH.test(m.sha256)&&m.objectName===id+"/"+m.sha256&&Object.hasOwn(MIME,m.format)
  &&Number.isSafeInteger(m.byteCount)&&m.byteCount>0&&m.byteCount<=LIMIT&&typeof m.scopeRevision==="string"&&/^[1-9][0-9]{0,18}$/.test(m.scopeRevision);
 }
+function validClaim(m,id){return valid(m,id)&&typeof m.sourceRevision==='string'&&/^[1-9][0-9]{0,18}$/.test(m.sourceRevision);}
 function same(a,b){return ["artifactId","sha256","objectName","format","byteCount","scopeRevision"].every(k=>a[k]===b[k]);}
 function hexBytes(h,n){
  if(typeof h!=="string"||h.length!==n*2||!/^[0-9a-f]+$/.test(h))throw Error("INVALID_BYTES");
@@ -22,14 +23,14 @@ async function verified(bytes,m){return bytes instanceof Uint8Array&&bytes.lengt
 export async function publishReviewed(id,port){
  try{
   if(!UUID.test(id))return false;
-  const m=structuredClone(await port.claim(id));if(!valid(m,id))return false;
+  const m=structuredClone(await port.claim(id));if(!validClaim(m,id))return false;
   const bytes=hexBytes(m.bytesHex,m.byteCount);if(!await verified(bytes,m))return false;
   // A duplicate immutable path is only accepted if server re-read proves exact bytes.
   await port.putIfAbsent(m.objectName,bytes,MIME[m.format]);
   const stored=await port.get(m.objectName,m.byteCount);
   if(!await verified(stored,m))return false;
-  const latest=structuredClone(await port.claim(id));if(!valid(latest,id)||!same(m,latest))return false;
-  const result=await port.commit(id,m.sha256,m.scopeRevision);
+  const latest=structuredClone(await port.claim(id));if(!validClaim(latest,id)||!same(m,latest)||m.sourceRevision!==latest.sourceRevision)return false;
+  const result=await port.commit(id,m.sha256,m.scopeRevision,m.sourceRevision);
   return result?.published===true&&result.artifactId===id;
  }catch{return false;}
 }

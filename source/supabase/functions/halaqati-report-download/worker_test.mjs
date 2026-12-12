@@ -3,7 +3,7 @@ import {createDownloadHandler,publishReviewed,digest} from "./worker.mjs";
 const id="00000000-0000-0000-0000-000000000001",bytes=new Uint8Array([37,80,68,70,45,49]);
 const hash=await digest(bytes);
 const manifest={artifactId:id,objectName:id+"/"+hash,sha256:hash,byteCount:bytes.length,format:"pdf",scopeRevision:"8"};
-const claim={...manifest,bytesHex:Buffer.from(bytes).toString("hex")};
+const claim={...manifest,sourceRevision:"4",bytesHex:Buffer.from(bytes).toString("hex")};
 let stored=null,commits=0,allowed=true,checks=0;
 const port={claim:async()=>claim,putIfAbsent:async(name,b)=>{if(!stored)stored=b.slice();},
 get:async()=>stored?.slice(),commit:async()=>{commits++;return {artifactId:id,published:true}},
@@ -14,6 +14,8 @@ assert.equal(await publishReviewed(id,{...port,claim:async()=>null}),false);
 assert.equal(await publishReviewed(id,{...port,claim:async()=>({...claim,bytesHex:"00".repeat(bytes.length)})}),false);
 assert.equal(await publishReviewed(id,{...port,get:async()=>new Uint8Array(bytes.length)}),false);
 let reads=0;assert.equal(await publishReviewed(id,{...port,claim:async()=>++reads===1?claim:{...claim,scopeRevision:"9"}}),false);
+reads=0;assert.equal(await publishReviewed(id,{...port,claim:async()=>++reads===1?claim:{...claim,sourceRevision:"5"}}),false);
+assert.equal(await publishReviewed(id,{...port,claim:async()=>({...claim,sourceRevision:null})}),false);
 assert.equal(commits,2);
 const request=(body={artifactId:id},token="Bearer test.jwt.token")=>new Request("https://example.invalid",{method:"POST",headers:{Authorization:token},body:JSON.stringify(body)});
 const handler=createDownloadHandler(port);

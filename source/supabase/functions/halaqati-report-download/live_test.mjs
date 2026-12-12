@@ -23,7 +23,13 @@ assert.equal((await handler(request(other))).status,404,"Other teacher gained ac
 assert.equal((await handler(request(guardian))).status,404,"Guardian gained access");
 const direct=await fetch(base+"/storage/v1/object/authenticated/halaqati-report-v2-private/"+claim.objectName,{headers:{apikey:anon,Authorization:"Bearer "+author}});
 assert.ok(!direct.ok,"Direct object bypass");
+// New assertion: source changes invalidate pending publication, not an existing
+// historical archive. Scope revision remains a separate revocation gate.
+sql("insert into public.recitation_entries values(1);");
+assert.equal(await port.claim(id),null,"Old source proof claim accepted");
+assert.equal(await publishReviewed(id,port),false,"Old source proof republished");
+assert.equal((await handler(request(author))).status,200,"Historical archive lost after content update");
 sql("update halaqati_report_v2_private.scope_revision set revision=revision+1;");
 assert.equal((await handler(request(author))).status,404,"Old revision served");
 assert.equal(await publishReviewed(id,port),false,"Old revision republished");
-console.log("PASS new live archive: actual reviewed stage-to-Storage publication, retry, requester-only delivery, direct object denial, stale revision denial");
+console.log("PASS new live archive: actual reviewed stage-to-Storage publication, retry, requester-only delivery, direct object denial, stale source proof denial, historical archive preservation and scope revocation");

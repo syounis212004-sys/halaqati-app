@@ -49,7 +49,7 @@ def main():
             # Synthetic source proof is intentionally seeded only here; no production attestor.
             artifact=psql("-Atq","-v","author="+author,"-v","reviewer="+reviewer,input="""
 select halaqati_report_v2_private.stage_artifact(:'author','00000000-0000-0000-0000-000000000011',1,repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),'pdf',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex'),convert_to('%PDF-1.4 synthetic fixture','UTF8')) as artifact \\gset
-insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin) values (:'artifact','fixture-verifier',repeat('e',64),true,true,true,true,'independent_server_verifier');
+insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin,source_revision,verified_snapshot_hash) values (:'artifact','fixture-verifier',repeat('e',64),true,true,true,true,'independent_server_verifier',1,repeat('b',64));
 select set_config('request.jwt.claim.sub',:'reviewer',false) as unused \\gset
 select halaqati_report_v2_private.review_staged_artifact(:'artifact','review_accepted','verified',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex')) as unused \\gset
 select :'artifact';
