@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import {createDownloadHandler,publishReviewed,digest} from "./worker.mjs";
+const id="00000000-0000-0000-0000-000000000001",bytes=new Uint8Array([37,80,68,70,45,49]);
+const hash=await digest(bytes);
+const manifest={artifactId:id,objectName:id+"/"+hash,sha256:hash,byteCount:bytes.length,format:"pdf",scopeRevision:"8"};
+const claim={...manifest,bytesHex:Buffer.from(bytes).toString("hex")};
+let stored=null,commits=0,allowed=true,checks=0;
+const port={claim:async()=>claim,putIfAbsent:async(name,b)=>{if(!stored)stored=b.slice();},
+get:async()=>stored?.slice(),commit:async()=>{commits++;return {artifactId:id,published:true}},
+authenticate:async()=>true,authorize:async()=>{checks++;return allowed?manifest:null;}};
+assert.equal(await publishReviewed(id,port),true);assert.equal(commits,1);
+assert.equal(await publishReviewed(id,port),true);assert.equal(commits,2);
+assert.equal(await publishReviewed(id,{...port,claim:async()=>null}),false);
+assert.equal(await publishReviewed(id,{...port,claim:async()=>({...claim,bytesHex:"00".repeat(bytes.length)})}),false);
+assert.equal(await publishReviewed(id,{...port,get:async()=>new Uint8Array(bytes.length)}),false);
+let reads=0;assert.equal(await publishReviewed(id,{...port,claim:async()=>++reads===1?claim:{...claim,scopeRevision:"9"}}),false);
+assert.equal(commits,2);
+const request=(body={artifactId:id},token="Bearer test.jwt.token")=>new Request("https://example.invalid",{method:"POST",headers:{Authorization:token},body:JSON.stringify(body)});
+const handler=createDownloadHandler(port);
+const ok=await handler(request());assert.equal(ok.status,200);assert.equal(ok.headers.get("cache-control"),"private, no-store");assert.deepEqual(new Uint8Array(await ok.arrayBuffer()),bytes);assert.equal(checks,2);
+assert.equal((await handler(request({artifactId:id,objectName:"forged"}))).status,404);
+assert.equal((await handler(request({artifactId:id},""))).status,404);
+assert.equal((await handler(request({artifactId:"x".repeat(300)}))).status,404);
+allowed=false;assert.equal((await handler(request())).status,404);allowed=true;
+assert.equal((await createDownloadHandler({...port,get:async()=>new Uint8Array(bytes.length)})(request())).status,404);
+let calls=0;assert.equal((await createDownloadHandler({...port,authorize:async()=>++calls===1?manifest:null})(request())).status,404);
+calls=0;assert.equal((await createDownloadHandler({...port,authenticate:async()=>++calls===1})(request())).status,404);
+calls=0;assert.equal((await createDownloadHandler({...port,authorize:async()=>++calls===1?manifest:{...manifest,scopeRevision:"9"}})(request())).status,404);
+assert.equal((await createDownloadHandler({...port,authorize:async()=>({...manifest,objectName:"../foreign"})})(request())).status,404);
+console.log("PASS new archive transport: review-only publication, verified bytes, idempotent path, double live auth, revocation, tampering and no-store");
