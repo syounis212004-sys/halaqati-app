@@ -92,6 +92,15 @@ internal object LivePremiumModelV2 {
         }
         sections.add(mapOf("kind" to "notice","id" to "diagnostic","severity" to "draft_watermark",
             "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice))
+        if (draft.type != ReportTypeV2.GUARDIAN) {
+            com.mohammedsamir.halaqati.data.report.recordedCounts(draft.rows)?.let { observed ->
+                sections.add(mapOf("kind" to "kpis", "id" to "closed-sessions", "items" to listOf(
+                    mapOf("id" to "closed-recorded", "label" to "حالات الحضور والغياب في اللقاءات المنتهية", "cell" to integer(observed.recorded)),
+                    mapOf("id" to "closed-attended", "label" to "حاضر أو متأخر دون تعارض مرصود", "cell" to integer(observed.attended)),
+                    mapOf("id" to "closed-conflicts", "label" to "تعارضات السجلات المعروضة", "cell" to integer(observed.conflicts)),
+                )))
+            }
+        }
         val sources = when (draft.type) {
             ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,
             ReportTypeV2.MONTHLY, ReportTypeV2.STUDENT_TREND -> listOf("attendance", "recitation")

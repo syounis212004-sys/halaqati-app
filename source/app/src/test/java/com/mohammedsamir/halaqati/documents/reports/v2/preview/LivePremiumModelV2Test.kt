@@ -70,4 +70,19 @@ class LivePremiumModelV2Test {
             assertThrows(IllegalArgumentException::class.java) { render(type, listOf(attendance)) }
         }
     }
+
+    @Test fun recordedP2CountsUseClosedSessionsAndKeepUnknownObligationsOutOfAbsence() {
+        val row = attendance.copy(sessionId = "one", closedAttendance = "late")
+        val conflict = recitation.copy(sessionId = "two", recordId = "r2")
+        val model = render(ReportTypeV2.SUMMARY_ANALYTIC, listOf(
+            row, row.copy(sessionId = "two", sessionDate = conflict.sessionDate, closedAttendance = "absent"),
+            conflict, attendance.copy(sessionId = "open"),
+        ))
+        val counts = com.mohammedsamir.halaqati.data.report.recordedCounts(listOf(row, row.copy(sessionId = "two", sessionDate = conflict.sessionDate, closedAttendance = "absent"), conflict, attendance))
+        assertEquals(com.mohammedsamir.halaqati.data.report.RecordedCounts(1, 1, 2), counts)
+        assertTrue(model.contains("closed-attended"))
+        assertTrue(model.contains("closed-conflicts"))
+        assertFalse(model.contains("expectedAttendanceRate"))
+        assertFalse(render(ReportTypeV2.ATTENDANCE, listOf(attendance)).contains("closed-attended"))
+    }
 }

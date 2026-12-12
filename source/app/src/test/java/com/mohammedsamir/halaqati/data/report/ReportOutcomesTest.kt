@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], manifest = Config.NONE)
+@Config(sdk = [35], application = android.app.Application::class)
 class ReportOutcomesTest {
     private val day = LocalDate.parse("2026-08-09")
 

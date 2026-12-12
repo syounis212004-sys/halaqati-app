@@ -5266,6 +5266,7 @@ class HalaqatiRepository(
                 studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
                 sessionDate = date.toString(), status = status,
                 recordId = row.getString("id"), sessionId = row.getString("session_id"),
+                sessionClosed = s.getString("status") == "closed",
             )
         }
     }

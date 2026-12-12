@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.util.Collections
 import java.util.concurrent.CancellationException
 
-data class LiveAttendanceRow(val studentId: String, val studentName: String, val sessionDate: String, val status: String, val recordId: String = "", val sessionId: String = "")
+data class LiveAttendanceRow(val studentId: String, val studentName: String, val sessionDate: String, val status: String, val recordId: String = "", val sessionId: String = "", val sessionClosed: Boolean = false)
 
 /** In-memory, recorded-attendance draft only. Not a complete roster, authorized snapshot or export receipt. */
 class LiveAttendanceDraft internal constructor(
@@ -25,7 +25,7 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record")
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null)
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -219,7 +219,8 @@ class ReportStudioLiveReader internal constructor(
                 else -> error("Invalid attendance status")
             }
             LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
-                detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance")
+                detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
+                closedAttendance = if (it.sessionClosed) it.status else null)
         }
         // Each request is RLS-scoped. Multiple requests cannot establish an atomic snapshot.
         val source = when (type) {

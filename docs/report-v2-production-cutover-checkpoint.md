@@ -61,3 +61,9 @@ No changes to Supabase, release signing, current production branch or app runtim
 - The shared draft model drives PDF, PNG, XLSX and DOCX. Android 10+ PDF and PNG sharing follows verified MediaStore publication. A4 style settings affect the preview and measured print path. No official archive or release.
 - Isolated PostgreSQL 17 rehearsal uses synthetic foundation tables, RC21, checked-in restrictive policies and audited helpers. The complete remote baseline is absent. No production changes. Current links do not prove historic membership. Course records do not prove completion. Separate reads and revalidation do not constitute an atomic snapshot. P2 verified snapshot integration is outstanding.
 - Run source/scripts/verify-report-v2-cutover.py, the PostgreSQL rehearsal, Android unit tests and API 35 PDF job. Inspect the new device artifact before considering release. The live browser fixture exercises all 19 with synthetic rows, not a signed-in Android end-to-end test.
+
+## Checkpoint 8 — recorded metrics and validation
+
+- RecordedAttendanceProjection.kt runs P2 for closed sessions with visible attendance. Unknown historic obligations stay unknown. It produces observed counts and conflicts only, never an expected-attendance percentage. No archive publication, verified snapshot, or production database update.
+- Local synthetic Kotlin models passed through the live browser host for 19 types. Chromium printed 18 types (59 pages at wide margins and 12 px). Guardian was preview only. The P6 writers produced 36 Office files checked for XML, the Arabic fixture name and watermark. These are not real-account tests.
+- The original negative legacy gate is unchanged. The separate v29136 bounded-cache check checks account isolation and forbids cached fallback in the new network route. The outcome JSON Robolectric tests use Android Application to avoid initializing production AndroidKeyStore.
