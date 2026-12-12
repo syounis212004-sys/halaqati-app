@@ -94,7 +94,7 @@ internal object AtomicSessionSourceV2 {
         check(q.family in setOf("individual","behavior","guardian_staff")||behavior.isEmpty())
         check(q.family!="behavior"||(attendance.isEmpty()&&recitations.isEmpty()))
         check(q.family!="points"||attendance.isEmpty())
-        check(recitations.all{q.family in setOf("individual","points","program")||it.fields["points"]==null})
+        check(recitations.all{q.family in setOf("session","individual","points","program")||it.fields["points"]==null})
         check(recitations.all{q.family=="program"||it.fields["programScore"]==null})
         check(behavior.map{it.id}.distinct().size==behavior.size)
         check(attendance.size+recitations.size+behavior.size<=10000)

@@ -26,7 +26,7 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null)
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null)
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -255,7 +255,7 @@ class ReportStudioLiveReader internal constructor(
             }
             LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
                 detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
-                closedAttendance = if (it.sessionClosed) it.status else null)
+                closedAttendance = if (it.sessionClosed) it.status else null, recordedAttendance=it.status)
         }
         // Each request is RLS-scoped. Multiple requests cannot establish an atomic snapshot.
         val source = when (type) {

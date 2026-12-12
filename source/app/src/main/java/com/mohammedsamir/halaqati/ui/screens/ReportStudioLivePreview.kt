@@ -237,7 +237,7 @@ private fun MonthlyColumnsDialog(initial:MonthlyColumnsV2,onDismiss:()->Unit,onA
                     TextButton(onClick={columns=columns.toMutableList().apply{add(index+1,removeAt(index))}},enabled=index>=0&&index<columns.lastIndex){Text("↓")}
                 }
             }
-            TextButton({columns=MonthlyColumnV2.entries.toList();reverse=true}){Text("استعادة الافتراضي")}
+            TextButton({columns=MonthlyColumnV2.defaults;reverse=true}){Text("استعادة الافتراضي")}
         }
     },confirmButton={TextButton({onApply(MonthlyColumnsV2(columns.toList(),reverse))}){Text("تطبيق")}},
         dismissButton={TextButton(onDismiss){Text("إلغاء")}})

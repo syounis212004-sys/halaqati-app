@@ -26,7 +26,8 @@ internal fun AtomicSessionSourceV2.Evidence.recitationRows()=recitations.map{r->
         "النشاط: ${r.activity} · من سورة/آية ${value("startSurah")}/${value("startAyah")} إلى ${value("endSurah")}/${value("endAyah")} · نطاق صفحات: ${value("startPage")}–${value("endPage")} · صفحات: ${value("pages")} · أخطاء: ${value("mistakes")} · تلقين: ${value("prompts")} · الجودة: ${value("quality")}",
         r.id,r.session.id,"recitation",quranRange=RecordedQuranRangeV2(r.activity,
             r.fields["startSurah"]?.toIntOrNull(),r.fields["startAyah"]?.toIntOrNull(),
-            r.fields["endSurah"]?.toIntOrNull(),r.fields["endAyah"]?.toIntOrNull()))
+            r.fields["endSurah"]?.toIntOrNull(),r.fields["endAyah"]?.toIntOrNull(),r.fields["pages"],r.fields["mistakes"],
+            r.fields["prompts"],r.fields["points"],r.fields["quality"],r.evaluation,r.scoringVersion))
 }
 internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:Boolean=false):List<LiveReportRow>{
     require(type in atomicSessionFamilies)
@@ -34,7 +35,7 @@ internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:B
     val r=recitationRows()
     val ar=a.map{v->
         val label=when(v.status){"present"->"حاضر";"absent"->"غائب";"late"->"متأخر";"excused"->"بعذر";else->error("INVALID_ATTENDANCE")}
-        LiveReportRow(v.studentId,v.studentName,v.sessionDate,label,v.recordId,v.sessionId,"attendance",v.status.takeIf{v.sessionClosed})
+        LiveReportRow(v.studentId,v.studentName,v.sessionDate,label,v.recordId,v.sessionId,"attendance",v.status.takeIf{v.sessionClosed},recordedAttendance=v.status)
     }
     val br=behavior.map{v->LiveReportRow(v.student,v.name,v.session.date,
         "السلوك المسجل: "+(v.behavior?:"غير مسجل")+" · الدرجة المسجلة: "+(v.score?:"غير مسجل"),v.id,v.session.id,

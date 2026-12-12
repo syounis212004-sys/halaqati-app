@@ -36,7 +36,7 @@ with valid as materialized (
  select r.id,r.session_id,r.student_id,r.activity_type::text as activity,
  r.start_surah::text,r.start_ayah::text,r.end_surah::text,r.end_ayah::text,
  r.start_page::text,r.end_page::text,r.pages_count::text,r.mistakes::text,r.prompts::text,r.safety_percentage::text,r.evaluation::text,r.scoring_version::text,
- case when p_family in ('individual','points','program') then r.points::text end as points,
+ case when p_family in ('session','individual','points','program') then r.points::text end as points,
  case when p_family='program' and jsonb_typeof(r.selection_data#>'{tilawah_assessment,overall_score}')='number' then r.selection_data#>>'{tilawah_assessment,overall_score}' end as program_score
  from public.recitation_entries r join sessions s on s.id=r.session_id
  where p_family<>'behavior' and (p_student is null or r.student_id=p_student) order by r.id limit 10001

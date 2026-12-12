@@ -5403,7 +5403,7 @@ class HalaqatiRepository(
             ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                 "recitation_entries" to "points,activity_type"
             ReportTypeV2.RECITATION_LOG ->
-                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage"
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version"
             ReportTypeV2.BEHAVIOR_GROUP ->
                 "student_daily_notes" to "behavior,behavior_score"
             else -> error("Unsupported evidence family")
@@ -5444,10 +5444,12 @@ class HalaqatiRepository(
                 detail = detail,
                 recordId = id, sessionId = row.getString("session_id"),
                 quranRange = if(type==ReportTypeV2.RECITATION_LOG) {
-                    fun endpoint(key:String):Int? = if(row.isNull(key))null else row.get(key).toString().toIntOrNull()
+                    fun value(key:String):String? = if(row.isNull(key))null else row.get(key).toString()
+                    fun endpoint(key:String):Int?=value(key)?.toIntOrNull()
                     com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
                         row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
-                        endpoint("end_surah"),endpoint("end_ayah"))
+                        endpoint("end_surah"),endpoint("end_ayah"),value("pages_count"),value("mistakes"),value("prompts"),
+                        value("points"),value("safety_percentage"),value("evaluation"),value("scoring_version"))
                 } else null,
             )
         }

@@ -90,7 +90,7 @@ internal object LivePremiumModelV2 {
 
     private fun monthlyTable(draft:LiveReportDraft, config:MonthlyColumnsV2):Map<String,Any?> {
         val cols=listOf(column("name","الطالب",true),column("month","الشهر",true))+config.columns.map{c->
-            column(c.name.lowercase(),c.label)+("kind" to if(c.ordinal<4)"text" else "integer")
+            column(c.name.lowercase(),c.label)+("kind" to c.cellKind)
         }
         fun endpoint(loc:com.mohammedsamir.halaqati.quran.QuranLocation?):Map<String,Any?> =
             if(loc==null)mapOf("kind" to "missing","reason" to "غير مثبت")
@@ -105,6 +105,12 @@ internal object LivePremiumModelV2 {
                 MonthlyColumnV2.ATTENDANCE->integer(r.attendance)
                 MonthlyColumnV2.RECITATIONS->integer(r.recitations)
                 MonthlyColumnV2.INCOMPLETE->integer(r.incomplete)
+                else->{
+                    val v=r.metrics[c]
+                    if(v==null)mapOf("kind" to "missing","reason" to "غير مثبت")
+                    else if(c.cellKind=="integer")integer(v.toInt())
+                    else mapOf("kind" to "decimal","value" to v,"display" to com.mohammedsamir.halaqati.domain.report.v2.analytics.ReportAnalyticsV2.formatDisplay(v),"unit" to null)
+                }
             }}
             mapOf("id" to "monthly-range-$i","cells" to cells)
         }
@@ -162,7 +168,7 @@ internal object LivePremiumModelV2 {
                 "code" to "MONTHLY_RECORDED_RANGE","message" to
                 ("الحدود للسجلات المرئية ضمن الشهر والفترة المحددة، وليست بداية أو نهاية خطة معتمدة. "+
                 (if(monthly.reverseSurahs)"المسار: السور تنازليًا والآيات تصاعديًا." else "المسار: السور والآيات تصاعديًا.")+
-                " لا يُستنتج موضع قرآني من عدد الصفحات. النطاق لا يثبت اتصال الحفظ أو اجتيازه.")))
+                " لا يُستنتج موضع قرآني من عدد الصفحات. النطاق لا يثبت اتصال الحفظ أو اجتيازه. الصفحات الإضافية مجاميع مسجلة وليست إنجاز الخطة، والنقاط من التسميع فقط.")))
             sections.add(monthlyTable(draft,monthly))
         }
         val sources = when (draft.type) {

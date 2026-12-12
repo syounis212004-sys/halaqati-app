@@ -120,4 +120,23 @@ class LivePremiumModelV2Test {
                 com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2.decode(raw))
         }
     }
+
+    @Test fun optionalMonthlyMetricsAreTypedAndDoNotInventMissingPointsOrQuality(){
+        val range=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",114,1,114,6,
+            pages="2.5",mistakes="2",prompts="1",points="12.5",quality="90",evaluation="good",scoringVersion="v4")
+        val rows=listOf(recitation.copy(quranRange=range),recitation.copy(quranRange=range.copy(pages="0.5",quality="30",points=null)),
+            attendance.copy(sessionDate=recitation.sessionDate,recordedAttendance="present"))
+        val columns=listOf("HIFZ_PAGES","HIFZ_QUALITY","POINTS","PRESENT","ABSENT").map{com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.valueOf(it)}
+        val draft=LiveReportDraft("a","b","2026-01-01","2026-01-31",ReportTypeV2.MONTHLY,100L,rows,"token",UserRole.TEACHER,1L)
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(columns)
+        val values=com.mohammedsamir.halaqati.data.report.monthlyRangesV2(rows,config).single().metrics
+        assertEquals("3",values[columns[0]])
+        assertEquals("80",values[columns[1]])
+        assertNull(values[columns[2]])
+        assertEquals("1",values[columns[3]])
+        assertEquals("0",values[columns[4]])
+        val model=LivePremiumModelV2.build(draft,"شهري","حلقة",config)
+        val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("name","month","hifz_pages","hifz_quality","points","present","absent"),plan.table.columns.map{it.id})
+    }
 }
