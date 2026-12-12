@@ -67,7 +67,21 @@ jobs:
           export P1_GOLDEN="$PWD/out/cutover/golden.json" P3_GOLDEN="$PWD/out/cutover/golden.json"
           export INTEGRATION_GOLDEN="$PWD/out/cutover/golden.json" INTEGRATION_MODELS="$PWD/out/cutover/models.json"
           export INTEGRATION_P2_WIRE="$PWD/out/cutover/p2-wire.json" PREMIUM_STYLE_VECTORS="$PWD/out/cutover/style.json"
-          bash report-engine-v2-sandbox/integration/gradle-retry.sh out/cutover/gradle -p "report-engine-v2-sandbox/$PHASE/jvm" --no-daemon --console=plain test
+          # Same Maven Central mirror already used by the Android compile lane.
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.pluginManagement.repositories.gradlePluginPortal()
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          allprojects {
+            repositories {
+              maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
+            }
+          }
+          GRADLE
+          bash report-engine-v2-sandbox/integration/gradle-retry.sh out/cutover/gradle -p "report-engine-v2-sandbox/$PHASE/jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" --no-daemon --console=plain test
           if [ "$PHASE" = integration ]; then
             node report-engine-v2-sandbox/integration/verify-p2-wire.mjs out/cutover/golden.json out/cutover/p2-wire.json out/cutover/p2-projection.json
           fi
