@@ -15,6 +15,10 @@ import com.mohammedsamir.halaqati.documents.reports.v2.preview.StudioPremiumDraf
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.StudioPremiumRow
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
+import com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2
+import kotlinx.coroutines.launch
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
@@ -28,6 +32,10 @@ import kotlinx.coroutines.withContext
 internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2, refresh: Int = 0) {
     val mutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
     key(accountId, scopeId, from, to, selected, refresh, mutationEpoch) {
+        val context=LocalContext.current
+        val exportScope=rememberCoroutineScope()
+        var saving by remember { mutableStateOf(false) }
+        var saveMessage by remember { mutableStateOf("") }
         var attempt by remember { mutableIntStateOf(0) }
         var draft by remember { mutableStateOf<LiveReportDraft?>(null) }
         var loading by remember { mutableStateOf(false) }
@@ -59,9 +67,9 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Premium V2 · سجلات مباشرة للمعاينة فقط", color = MaterialTheme.colorScheme.primary)
-            Text("هذه معاينة غير مكتملة؛ التصدير والأرشفة غير متاحين حتى اعتماد المحرك الجديد.", style = MaterialTheme.typography.bodySmall)
+            Text("يمكن حفظ السجلات كمسودة واضحة الوسم؛ التصدير الرسمي والأرشفة غير متاحين.", style = MaterialTheme.typography.bodySmall)
             Row {
-                TextButton(onClick = { draft = null; attempt++ }, enabled = !loading) { Text("تحديث من الخادم") }
+                TextButton(onClick = { draft = null; saveMessage=""; attempt++ }, enabled = !loading && !saving) { Text("تحديث من الخادم") }
             }
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
             when {
@@ -82,7 +90,29 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                         runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
                     }
                     if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
-                    else LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape)
+                    else {
+                        LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape)
+                        if(android.os.Build.VERSION.SDK_INT>=29) {
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
+                                    OutlinedButton(enabled=!saving,onClick={
+                                        saving=true;saveMessage=""
+                                        exportScope.launch {
+                                            try {
+                                                val name=LiveDiagnosticDownloadV2.saveOffice(context,AppGraph.repo,result,
+                                                    reportStudioCatalog.getValue(result.type),scopeName,model,format)
+                                                saveMessage="حُفظت المسودة في Downloads/Halaqati/ReportDrafts: "+name
+                                            } catch(e:CancellationException){throw e}
+                                            catch(_:Exception){draft=null;failed=true;saveMessage="تعذر الحفظ أو تغيرت البيانات والصلاحيات."}
+                                            finally{saving=false}
+                                        }
+                                    }){Text("مسودة "+label)}
+                                }
+                            }
+                        } else Text("حفظ المسودة في التنزيلات يتطلب Android 10 أو أحدث.",style=MaterialTheme.typography.bodySmall)
+                        if(saving)LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if(saveMessage.isNotBlank())Text(saveMessage,style=MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
