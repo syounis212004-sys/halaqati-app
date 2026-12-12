@@ -43,13 +43,28 @@ create function public.rc_awards_v2_snapshot(p_month date,p_halaqa uuid,p_track 
  select jsonb_build_object('month',p_month,'halaqa_id',p_halaqa,'track',p_track,'run_id',case when p_track='general_hifz' then 1 else 2 end,
  'status','approved','rows',jsonb_build_array(jsonb_build_object('student_id',public.fixture_id(21),'name','Synthetic winner','winner',true,'rank',1,'private','no-contact-leak')))
 $$;
+-- Private domain scope fixture mimics only the real interface, deliberately returns both contests from the list.
+create schema competition_v2_private;
+revoke all on schema competition_v2_private from public,anon,authenticated;
+create table competition_v2_private.config(singleton boolean primary key,enabled boolean);
+insert into competition_v2_private.config values(true,true);
+create table competition_v2_private.contests(id uuid primary key,approval_status text,run_status text,result_version integer);
+insert into competition_v2_private.contests values
+ (public.fixture_id(91),'approved','finalized',1),(public.fixture_id(92),'approved','finalized',1);
+create table competition_v2_private.scopes(contest_id uuid,halaqa_id uuid);
+insert into competition_v2_private.scopes values
+ (public.fixture_id(91),public.fixture_id(11)),(public.fixture_id(92),public.fixture_id(13));
+create function competition_v2_private.scope_allowed(uuid) returns boolean language sql stable as $$
+ select public.can_manage_halaqa($1)
+$$;
 create function public.contest_v2_list() returns jsonb language sql stable as $$
- select jsonb_build_array(jsonb_build_object('id',public.fixture_id(91),'name','Synthetic contest','starts_on','2026-11-01','ends_on','2026-11-20','run_status','finalized'))
+ select jsonb_build_array(jsonb_build_object('id',public.fixture_id(91),'name','Synthetic contest','starts_on','2026-11-01','ends_on','2026-11-20','run_status','finalized','approval_status','approved','result_version',1),
+ jsonb_build_object('id',public.fixture_id(92),'name','Foreign contest','starts_on','2026-11-01','ends_on','2026-11-20','run_status','finalized','approval_status','approved','result_version',1))
 $$;
 create function public.contest_v2_results(p_contest uuid,p_after_student uuid,p_limit integer) returns jsonb language sql stable as $$
  select case when p_after_student is null then jsonb_build_object('rows',jsonb_build_array(
  jsonb_build_object('student_key',public.fixture_id(21),'name_snapshot','Synthetic winner','rank',1,'points',12)), 'result_version',1,'next_after',public.fixture_id(21))
- else jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('student_key',public.fixture_id(22),'name_snapshot','Other circle student','rank',2,'points',3)), 'result_version',1,'next_after',null) end
+ else jsonb_build_object('rows',jsonb_build_array(jsonb_build_object('student_key',public.fixture_id(22),'name_snapshot','Other circle student','rank',2,'points',3)), 'result_version',case when current_setting('fixture.bad_result_version',true)='yes' then 2 else 1 end,'next_after',null) end
 $$;
 \ir ../proposals/report_v2_atomic_special_candidate.sql
 set role authenticated;
@@ -64,7 +79,16 @@ begin
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','awards');
  if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%no-contact-leak%' then raise exception 'award projection wrong'; end if;
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','competition');
- if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%Other circle student%' then raise exception 'competition scope/pagination wrong'; end if;
+ if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%Other circle student%' or b::text like '%Foreign contest%' then raise exception 'competition scope/pagination wrong'; end if;
+ if halaqati_report_v2_competition_api.has_final_scope(public.fixture_id(92),h,1) is not false
+ or halaqati_report_v2_competition_api.has_final_scope(public.fixture_id(91),h,2) is not false
+ or has_schema_privilege('authenticated','competition_v2_private','USAGE')
+ or has_function_privilege('anon','halaqati_report_v2_competition_api.has_final_scope(uuid,uuid,integer)','EXECUTE')
+ then raise exception 'competition scope/ACL proof wrong'; end if;
+ perform set_config('fixture.bad_result_version','yes',true);
+ b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','competition');
+ if b is distinct from '{"status":"source_unavailable","official":false}'::jsonb then raise exception 'mixed version pages accepted'; end if;
+ perform set_config('fixture.bad_result_version','no',true);
  foreach family in array array['plans','awards','competition'] loop
   perform set_config('fixture.actor',public.fixture_id(5)::text,true);
   if public.report_v2_atomic_special_candidate(h,f,t,'all','all',family)->>'status' is distinct from 'denied' then raise exception 'guardian staff endpoint accepted'; end if;

@@ -1,6 +1,25 @@
 -- Review-only: remaining staff family sources in a single statement.
 -- Calls existing STABLE awards/competition domain endpoints as caller, never direct private table reads.
 begin;
+-- Dedicated non-exposed schema; do not grant access to the existing competition private schema.
+create schema halaqati_report_v2_competition_api;
+revoke all on schema halaqati_report_v2_competition_api from public,anon,authenticated;
+grant usage on schema halaqati_report_v2_competition_api to authenticated;
+-- Minimal yes/no domain-scope proof. No private result or participant data leaves this function.
+create function halaqati_report_v2_competition_api.has_final_scope(p_contest uuid,p_circle uuid,p_version integer)
+returns boolean language sql stable security definer set search_path='' as $scope$
+ select auth.uid() is not null
+ and coalesce(public."current_role"()::text in ('admin','supervisor','teacher'),false)
+ and coalesce(public.can_manage_halaqa(p_circle),false)
+ and exists(select 1 from public.halaqas h where h.id=p_circle and h.active and public.assoc_ok(h.association_id))
+ and coalesce(competition_v2_private.scope_allowed(p_circle),false)
+ and exists(select 1 from competition_v2_private.config where singleton and enabled)
+ and exists(select 1 from competition_v2_private.contests c join competition_v2_private.scopes s on s.contest_id=c.id
+   where c.id=p_contest and s.halaqa_id=p_circle and c.approval_status='approved'
+   and c.run_status in ('finalized','archived') and c.result_version=p_version and p_version>0)
+$scope$;
+revoke all on function halaqati_report_v2_competition_api.has_final_scope(uuid,uuid,integer) from public,anon,authenticated;
+grant execute on function halaqati_report_v2_competition_api.has_final_scope(uuid,uuid,integer) to authenticated;
 create function public.report_v2_atomic_special_candidate(p_halaqa uuid,p_from date,p_to date,p_track text,p_kind text,p_family text)
 returns jsonb language sql stable security invoker set search_path='' as $body$
 with recursive valid as materialized (
@@ -71,7 +90,9 @@ with recursive valid as materialized (
  select public.contest_v2_list() as data from allowed where p_family='competition'
 ), contests as materialized (
  select c from contests_raw x cross join lateral jsonb_array_elements(x.data) c
- where c->>'run_status' in ('finalized','archived') and (c->>'starts_on')::date<=p_to and (c->>'ends_on')::date>=p_from
+ where c->>'run_status' in ('finalized','archived') and c->>'approval_status'='approved'
+ and (c->>'starts_on')::date<=p_to and (c->>'ends_on')::date>=p_from
+ and halaqati_report_v2_competition_api.has_final_scope((c->>'id')::uuid,p_halaqa,(c->>'result_version')::integer)
 ), pages(contest,depth,data) as (
  select c,1,public.contest_v2_results((c->>'id')::uuid,null,200) from contests
  union all
@@ -133,6 +154,9 @@ select case
  or (select count(*) from rows_out)>=1000 then jsonb_build_object('status','limit_exceeded','official',false)
  when exists(select 1 from snapshots where data->>'halaqa_id' is distinct from circle::text or data->>'track' is distinct from track or data->>'month' is distinct from month::text or data->>'status' is null)
  or exists(select 1 from plans where subject is null or end_date<start_date or (scope_type='student') is distinct from (student_id is not null))
+ or exists(select 1 from pages where jsonb_typeof(data->'rows') is distinct from 'array'
+  or (jsonb_array_length(data->'rows')>0 and data->>'result_version' is distinct from contest->>'result_version')
+  or (data->>'next_after' is not null and jsonb_array_length(data->'rows')=0))
  or exists(select 1 from phase_evidence where phase_from>phase_to)
  or exists(select 1 from goal_evidence where period_end<period_start)
  or exists(select 1 from rows_out where id is null or name is null or detail is null or day is null)

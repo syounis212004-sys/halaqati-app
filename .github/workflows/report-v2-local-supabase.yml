@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: report-v2-local-supabase-${{ github.ref }}
+  group: report-v2-local-supabase-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   local-stack:
