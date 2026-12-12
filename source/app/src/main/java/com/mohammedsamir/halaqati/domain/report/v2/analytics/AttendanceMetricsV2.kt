@@ -33,6 +33,7 @@ enum class ResolvedAttendanceStateV2(val wireName: String) {
     EXCUSED("excused"),
     UNRECORDED("unrecorded"),
     NOT_EXPECTED("not_expected"),
+    UNKNOWN("unknown"),
 }
 
 enum class AttendanceConflictReasonV2(val wireName: String) {
@@ -49,7 +50,11 @@ data class AttendanceStudentInputV2(
     val studentId: String,
     val active: Boolean,
     val expectedSessionKeys: Set<String>,
-)
+    /** Held sessions for which membership/obligation cannot be established. */
+    val unknownExpectedSessionKeys: Set<String> = emptySet(),
+) {
+    init { require(expectedSessionKeys.intersect(unknownExpectedSessionKeys).isEmpty()) { "Overlapping expected and unknown sessions" } }
+}
 
 data class AttendanceSessionInputV2(
     val sessionId: String,
@@ -80,7 +85,9 @@ data class AttendanceCellV2(
     val inconsistent: Boolean,
     val conflictReasons: List<AttendanceConflictReasonV2>,
     val attendedWithoutRecitation: Boolean,
+    val expectedKnown: Boolean = true,
 ) {
+    val expectationWireName: String get() = if (!expectedKnown) "unknown" else if (expected) "yes" else "no"
     val cellKey: String get() = "$studentId:$sessionId"
 }
 
@@ -105,6 +112,7 @@ data class StudentAttendanceSummaryV2(
     val expectedAttendanceRate: MetricValueV2,
     val recordedAttendanceRate: MetricValueV2,
     val cells: List<AttendanceCellV2>,
+    val unknownExpectedCount: Int = 0,
 )
 
 data class AttendanceAggregateSummaryV2(
@@ -129,6 +137,7 @@ data class AttendanceAggregateSummaryV2(
     val expectedAttendanceRate: MetricValueV2,
     val recordedAttendanceRate: MetricValueV2,
     val byStudent: Map<String, StudentAttendanceSummaryV2>,
+    val unknownExpectedCount: Int = 0,
 )
 
 /**
@@ -140,6 +149,8 @@ data class AttendanceAggregateSummaryV2(
  * - Same-day multi-session independence: multiple sessions on the same ISO date never overwrite each other.
  * - Same-session conflict detection: flags `inconsistent` when `absent`/`excused` co-occurs with recitation
  *   in the same `(studentId, sessionId)` (or duplicate conflicting attendance statuses), while preserving BOTH records.
+ * - Unknown historic membership never becomes not_expected or unrecorded. Observed records remain visible;
+ *   expected attendance rate is unknown, while recorded-only rate retains its own denominator.
  * - Zero-denominator protection: returns `not_applicable` (`value = null`) when denominator is 0.
  */
 object AttendanceMetricsV2 {
@@ -176,6 +187,7 @@ object AttendanceMetricsV2 {
         val expectedByStudent = LinkedHashMap<String, Int>(eligibleStudents.size)
 
         var totalExpected = 0
+        var totalUnknownExpected = 0
         var totalRecorded = 0
         var totalPresent = 0
         var totalLate = 0
@@ -196,6 +208,7 @@ object AttendanceMetricsV2 {
             }
 
             var sExpected = 0
+            var sUnknownExpected = 0
             var sRecorded = 0
             var sPresent = 0
             var sLate = 0
@@ -223,6 +236,9 @@ object AttendanceMetricsV2 {
 
                 val isHeld = session.sessionId in heldSessionIds
                 val isExpected = isHeld && (session.sessionId in student.expectedSessionKeys)
+                val isUnknownExpected = isHeld && (session.sessionId in student.unknownExpectedSessionKeys)
+                if (isExpected) sExpected++
+                if (isUnknownExpected) sUnknownExpected++
 
                 val conflictReasons = mutableListOf<AttendanceConflictReasonV2>()
                 if (distinctStatuses.size > 1) {
@@ -230,20 +246,20 @@ object AttendanceMetricsV2 {
                 }
 
                 val resolvedState: ResolvedAttendanceStateV2 = when {
-                    !isExpected -> {
+                    !isExpected && !isUnknownExpected -> {
                         sNotExpected++
                         ResolvedAttendanceStateV2.NOT_EXPECTED
                     }
 
+                    statuses.isEmpty() && isUnknownExpected -> ResolvedAttendanceStateV2.UNKNOWN
+
                     statuses.isEmpty() -> {
-                        sExpected++
                         sUnrecorded++
                         sUnrecordedKeys.add("${student.studentId}:${session.sessionId}")
                         ResolvedAttendanceStateV2.UNRECORDED
                     }
 
                     else -> {
-                        sExpected++
                         sRecorded++
                         // Preserve first recorded status; any conflicting duplicate is flagged in conflictReasons.
                         val primaryStatus = statuses.first()
@@ -287,7 +303,7 @@ object AttendanceMetricsV2 {
                     sInconsistentKeys.add("${student.studentId}:${session.sessionId}")
                 }
 
-                val attendedWithoutRecitation = isExpected &&
+                val attendedWithoutRecitation = (isExpected || isUnknownExpected) &&
                     (resolvedState == ResolvedAttendanceStateV2.PRESENT || resolvedState == ResolvedAttendanceStateV2.LATE) &&
                     recIds.isEmpty()
                 if (attendedWithoutRecitation) {
@@ -307,6 +323,7 @@ object AttendanceMetricsV2 {
                         inconsistent = inconsistent,
                         conflictReasons = conflictReasons,
                         attendedWithoutRecitation = attendedWithoutRecitation,
+                        expectedKnown = !isUnknownExpected,
                     ),
                 )
             }
@@ -332,7 +349,7 @@ object AttendanceMetricsV2 {
                 unrecordedKeys = sUnrecordedKeys,
                 inconsistentKeys = sInconsistentKeys,
                 attendedWithoutRecitationKeys = sAttendedNoRecitationKeys,
-                expectedAttendanceRate = buildRateMetric(
+                expectedAttendanceRate = if (sUnknownExpected > 0) unknownExpectedRate(sExpected, sUnknownExpected, sRecorded) else buildRateMetric(
                     numerator = effectivePresent,
                     denominator = sExpected,
                     sampleCount = sExpected.toLong(),
@@ -343,18 +360,20 @@ object AttendanceMetricsV2 {
                 recordedAttendanceRate = buildRateMetric(
                     numerator = effectivePresent,
                     denominator = sRecorded,
-                    sampleCount = sExpected.toLong(),
+                    sampleCount = (sExpected.toLong() + sUnknownExpected),
                     evaluatedCount = sRecorded.toLong(),
                     policy = policy,
                     zeroReason = "ZERO_RECORDED_ATTENDANCE",
                 ),
                 cells = sCells,
+                unknownExpectedCount = sUnknownExpected,
             )
 
             studentSummaries[student.studentId] = sSummary
             expectedByStudent[student.studentId] = sExpected
 
             totalExpected += sExpected
+            totalUnknownExpected += sUnknownExpected
             totalRecorded += sRecorded
             totalPresent += sPresent
             totalLate += sLate
@@ -391,7 +410,7 @@ object AttendanceMetricsV2 {
             inconsistentKeys = allInconsistentKeys,
             attendedWithoutRecitationKeys = allAttendedNoRecitationKeys,
             expectedByStudent = expectedByStudent,
-            expectedAttendanceRate = buildRateMetric(
+            expectedAttendanceRate = if (totalUnknownExpected > 0) unknownExpectedRate(totalExpected, totalUnknownExpected, totalRecorded) else buildRateMetric(
                 numerator = totalEffectivePresent,
                 denominator = totalExpected,
                 sampleCount = totalExpected.toLong(),
@@ -402,14 +421,21 @@ object AttendanceMetricsV2 {
             recordedAttendanceRate = buildRateMetric(
                 numerator = totalEffectivePresent,
                 denominator = totalRecorded,
-                sampleCount = totalExpected.toLong(),
+                sampleCount = totalExpected.toLong() + totalUnknownExpected,
                 evaluatedCount = totalRecorded.toLong(),
                 policy = policy,
                 zeroReason = "ZERO_RECORDED_ATTENDANCE",
             ),
             byStudent = studentSummaries,
+            unknownExpectedCount = totalUnknownExpected,
         )
     }
+
+    private fun unknownExpectedRate(expected: Int, unknown: Int, recorded: Int) = MetricValueV2(
+        state = MetricStateV2.UNKNOWN, value = null, unit = "percent",
+        sampleCount = expected.toLong() + unknown, evaluatedCount = recorded.toLong(),
+        reasonCode = "EXPECTED_MEMBERSHIP_UNKNOWN",
+    )
 
     private fun buildRateMetric(
         numerator: Int,
