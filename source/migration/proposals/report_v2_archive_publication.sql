@@ -105,4 +105,27 @@ create function public.report_v2_download_authorize(p_id uuid) returns jsonb lan
 revoke all on function public.report_v2_publication_claim(uuid),public.report_v2_publication_commit(uuid,text,text,text),public.report_v2_download_authorize(uuid) from public,anon,authenticated,service_role;
 grant execute on function public.report_v2_publication_claim(uuid),public.report_v2_publication_commit(uuid,text,text,text) to service_role;
 grant execute on function public.report_v2_download_authorize(uuid) to authenticated;
+-- List the newest 100 authorized historical files. No storage path or source data exposed.
+create function halaqati_report_v2_publish_api.list_archive(p_circle uuid)
+returns jsonb language sql stable security definer set search_path='' as $$
+ select coalesce(jsonb_agg(jsonb_build_object('artifactId',x.artifact_id,'circleId',p_circle,
+ 'format',x.format,'sha256',x.artifact_hash,'byteCount',x.byte_count,'publishedAt',x.published_at)
+ order by x.published_at desc,x.artifact_id desc),'[]'::jsonb)
+ from (
+  select p.artifact_id,a.format,p.artifact_hash,p.byte_count,p.published_at
+  from halaqati_report_v2_private.published_artifact p
+  join halaqati_report_v2_private.staged_artifact a on a.id=p.artifact_id
+  where a.account_id=auth.uid() and a.circle_id=p_circle
+  and halaqati_report_v2_publish_api.authorize_download(p.artifact_id) is not null
+  order by p.published_at desc,p.artifact_id desc limit 100
+ ) x
+$$;
+revoke all on function halaqati_report_v2_publish_api.list_archive(uuid) from public,anon,authenticated,service_role;
+grant execute on function halaqati_report_v2_publish_api.list_archive(uuid) to authenticated;
+create function public.report_v2_archive_list(p_circle uuid)
+returns jsonb language sql stable security invoker set search_path='' as $$
+ select halaqati_report_v2_publish_api.list_archive(p_circle)
+$$;
+revoke all on function public.report_v2_archive_list(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.report_v2_archive_list(uuid) to authenticated;
 commit;

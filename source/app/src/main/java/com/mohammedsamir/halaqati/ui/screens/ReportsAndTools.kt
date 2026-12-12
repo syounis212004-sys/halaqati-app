@@ -233,6 +233,9 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                     }
                 }
                 if (staff) item { WorkScopeBar(profile.role) }
+                if (staff && halaqaId in reportScopeIds && halaqaId != "all") item {
+                    ReviewedReportsArchiveCard(profile.id,halaqaId,retry)
+                }
                 item {
                     StudioScopeCard(if (staff) halaqaLabel() else "الأبناء المرتبطون بالحساب", exportSubtitle().substringBeforeLast(" · ")) {
                         reportFiltersExpanded = true
