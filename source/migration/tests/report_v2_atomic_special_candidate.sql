@@ -8,6 +8,29 @@ grant select on public.smart_plans to authenticated;
 create policy fixture_plan_scope on public.smart_plans for select to authenticated using(public.can_manage_halaqa(halaqa_id));
 insert into public.smart_plans values(public.fixture_id(81),public.fixture_id(11),public.fixture_id(21),'Synthetic plan','student','2026-10-01','2026-11-20','hifz',10,'active'),
  (public.fixture_id(82),public.fixture_id(13),null,'Foreign plan','halaqa','2026-11-01','2026-11-30','hifz',20,'active');
+create table public.smart_plan_phases(id uuid primary key,plan_id uuid,phase_type text,start_date date,end_date date);
+create table public.smart_plan_phase_states(phase_id uuid,student_id uuid,status text,start_date_override date,end_date_override date,completed_at timestamptz,frozen_completed_pages numeric,frozen_target_pages numeric);
+create table public.student_goals(id uuid primary key,student_id uuid,period_start date,period_end date,target_hifz_pages numeric,target_sard_pages numeric,target_review_pages numeric);
+alter table public.smart_plan_phases enable row level security;
+alter table public.smart_plan_phase_states enable row level security;
+alter table public.student_goals enable row level security;
+grant select on public.smart_plan_phases,public.smart_plan_phase_states,public.student_goals to authenticated;
+-- Deliberately permissive fixture: explicit source scope must still exclude other students.
+create policy fixture_phase on public.smart_plan_phases for select to authenticated using(true);
+create policy fixture_state on public.smart_plan_phase_states for select to authenticated using(true);
+create policy fixture_goals on public.student_goals for select to authenticated using(true);
+insert into public.smart_plan_phases values
+ (public.fixture_id(101),public.fixture_id(81),'hifz','2026-11-01','2026-11-05'),
+ (public.fixture_id(102),public.fixture_id(81),'sard','2026-10-25','2026-11-03'),
+ (public.fixture_id(103),public.fixture_id(81),'tathbit','2026-11-06','2026-11-12');
+insert into public.smart_plan_phase_states values
+ (public.fixture_id(101),public.fixture_id(21),'completed',null,null,'2026-11-06',8,10),
+ (public.fixture_id(102),public.fixture_id(21),'completed',null,null,'2026-11-04',4,5),
+ (public.fixture_id(103),public.fixture_id(21),'completed',null,null,'2026-11-13',0,5),
+ (public.fixture_id(101),public.fixture_id(22),'completed',null,null,'2026-11-06',99,100);
+insert into public.student_goals values
+ (public.fixture_id(104),public.fixture_id(21),'2026-11-01','2026-11-30',10,4,2),
+ (public.fixture_id(105),public.fixture_id(22),'2026-11-01','2026-11-30',999,999,999);
 create function public.rc_awards_v2_snapshot(p_month date,p_halaqa uuid,p_track text) returns jsonb language sql stable as $$
  select jsonb_build_object('month',p_month,'halaqa_id',p_halaqa,'track',p_track,'run_id',case when p_track='general_hifz' then 1 else 2 end,
  'status','approved','rows',jsonb_build_array(jsonb_build_object('student_id',public.fixture_id(21),'name','Synthetic winner','winner',true,'rank',1,'private','no-contact-leak')))
@@ -27,7 +50,7 @@ declare b jsonb; h uuid:=public.fixture_id(11); f date:='2026-11-01'; t date:='2
 begin
  perform set_config('fixture.actor',public.fixture_id(1)::text,true);
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','plans');
- if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%Foreign plan%' then raise exception 'plan scope wrong'; end if;
+ if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>5 or b::text like '%Foreign plan%' or b::text like '%999%' or b::text like '%99.00%' or b::text not like '%80.00%' or b::text not like '%فترة جزئية%' or b::text not like '%صفر مشكوك فيه%' or b::text not like '%هدف طالب مسجل%' then raise exception 'plan scope wrong'; end if;
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','awards');
  if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%no-contact-leak%' then raise exception 'award projection wrong'; end if;
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','competition');
@@ -39,5 +62,16 @@ begin
   if public.report_v2_atomic_special_candidate(h,f,t,'all','all',family)->>'status' is distinct from 'denied' then raise exception 'foreign staff accepted'; end if;
  end loop;
 end $special$;
+reset role;
+-- A transfer is not proof of historical membership; do not disclose personal plan or goal data.
+update public.students set halaqa_id=public.fixture_id(13) where id=public.fixture_id(21);
+set role authenticated;
+do $transfer$
+declare b jsonb;
+begin
+ perform set_config('fixture.actor',public.fixture_id(1)::text,true);
+ b:=public.report_v2_atomic_special_candidate(public.fixture_id(11),'2026-11-01','2026-11-30','all','all','plans');
+ if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>0 then raise exception 'transferred student plan leak'; end if;
+end $transfer$;
 reset role;
 select 'PASS special family scope, plan, award redaction, competition pagination and isolation (synthetic domain RPCs)';

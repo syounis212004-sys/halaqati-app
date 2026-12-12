@@ -20,7 +20,28 @@ with recursive valid as materialized (
  case when p.scope_type='student' then s.full_name when p.scope_type='category' then 'نطاق الفئة' when p.scope_type='halaqa' then 'نطاق الحلقة' end as subject
  from public.smart_plans p join allowed a on a.id=p.halaqa_id
  left join public.students s on s.id=p.student_id
- where p_family='plans' and p.start_date<=p_to and p.end_date>=p_from order by p.id limit 1000
+ where p_family='plans' and p.start_date<=p_to and p.end_date>=p_from
+ and (p.scope_type<>'student' or s.halaqa_id=a.id) order by p.id limit 1000
+), phase_evidence as materialized (
+ -- Only individual plans with current, explicitly matched circle membership.
+ -- Frozen values are recorded evidence, not an approved report or a historical roster.
+ select ph.id, p.id as plan_id,p.student_id,p.subject,ph.phase_type,st.status,
+ coalesce(st.start_date_override,ph.start_date) as phase_from,
+ coalesce(st.end_date_override,ph.end_date) as phase_to,
+ st.completed_at,st.frozen_completed_pages as done,st.frozen_target_pages as target
+ from plans p join public.smart_plan_phases ph on ph.plan_id=p.id
+ join public.smart_plan_phase_states st on st.phase_id=ph.id and st.student_id=p.student_id
+ where p.scope_type='student'
+ and coalesce(st.start_date_override,ph.start_date)<=p_to
+ and coalesce(st.end_date_override,ph.end_date)>=p_from
+ order by ph.id limit 1000
+), goal_evidence as materialized (
+ select g.id,g.student_id,s.full_name,g.period_start,g.period_end,
+ g.target_hifz_pages,g.target_sard_pages,g.target_review_pages
+ from allowed a join public.students s on s.halaqa_id=a.id
+ join public.student_goals g on g.student_id=s.id
+ where p_family='plans' and g.period_start<=p_to and g.period_end>=p_from
+ order by g.id limit 1000
 ), award_scopes as materialized (
  select d::date as month,t.track,a.id as circle from allowed a
  cross join lateral generate_series(date_trunc('month',p_from::timestamp),date_trunc('month',p_to::timestamp),interval '1 month') d
@@ -54,6 +75,27 @@ with recursive valid as materialized (
  'تعريف الخطة الحالي: '||title||' · النوع: '||plan_type||' · إلى: '||end_date||' · الهدف المسجل: '||coalesce(pages,'غير مسجل')||' ص · الحالة: '||status||' · ليس مقررًا يوميًا ولا إنجازًا' as detail
  from plans
  union all
+ select 'phase:'||id::text,student_id::text,subject,greatest(phase_from,p_from)::text,
+ 'مرحلة '||phase_type||' ('||phase_from||' – '||phase_to||') · '||
+ case
+ when phase_from<p_from or phase_to>p_to then 'فترة جزئية: نسبة الإنجاز غير متاحة'
+ when phase_from>phase_to or status is distinct from 'completed' or completed_at is null
+ then 'لا توجد مرحلة مكتملة موثقة'
+ when done is null or target is null or done<=0 or target<=0
+ or done::text in ('NaN','Infinity','-Infinity') or target::text in ('NaN','Infinity','-Infinity')
+ then 'القيمة المجمّدة ناقصة أو صفر مشكوك فيه: نسبة الإنجاز غير متاحة'
+ else 'إنجاز مجمّد مسجل: '||done||' / '||target||' ص · '||
+ round(done*100/target,2)||'% (غير معتمد للتقرير الرسمي)'
+ end
+ from phase_evidence
+ union all
+ select 'goal:'||id::text,student_id::text,full_name,greatest(period_start,p_from)::text,
+ 'هدف طالب مسجل ('||period_start||' – '||period_end||') · حفظ: '||coalesce(target_hifz_pages::text,'غير مسجل')||
+ ' ص · سرد: '||coalesce(target_sard_pages::text,'غير مسجل')||
+ ' ص · مراجعة: '||coalesce(target_review_pages::text,'غير مسجل')||
+ ' ص · '||case when period_start<p_from or period_end>p_to then 'سياق فقط؛ لا تقسيم نسبي للهدف' else 'هدف مسجل؛ الإنجاز غير مثبت' end
+ from goal_evidence
+ union all
  select run_id||':'||(r->>'student_id'),r->>'student_id',r->>'name',greatest(p_from,month)::text,
  'تكريم معتمد لشهر '||to_char(month,'YYYY-MM')||' · المسار '||track||' · المركز '||(r->>'rank')
  from award_rows
@@ -65,11 +107,13 @@ with recursive valid as materialized (
 select case
  when (select ok from valid) is not true then jsonb_build_object('status','invalid_request','official',false)
  when not exists(select 1 from allowed) then jsonb_build_object('status','denied','official',false)
- when (select count(*) from plans)>=1000 or (select count(*) from roster)>=1000 or exists(select 1 from contests_raw where jsonb_array_length(data)>=100)
+ when (select count(*) from plans)>=1000 or (select count(*) from phase_evidence)>=1000 or (select count(*) from goal_evidence)>=1000 or (select count(*) from roster)>=1000 or exists(select 1 from contests_raw where jsonb_array_length(data)>=100)
  or exists(select 1 from pages where depth=5 and data->>'next_after' is not null)
  or (select count(*) from rows_out)>=1000 then jsonb_build_object('status','limit_exceeded','official',false)
  when exists(select 1 from snapshots where data->>'halaqa_id' is distinct from circle::text or data->>'track' is distinct from track or data->>'month' is distinct from month::text or data->>'status' is null)
  or exists(select 1 from plans where subject is null or end_date<start_date or (scope_type='student') is distinct from (student_id is not null))
+ or exists(select 1 from phase_evidence where phase_from>phase_to)
+ or exists(select 1 from goal_evidence where period_end<period_start)
  or exists(select 1 from rows_out where id is null or name is null or detail is null or day is null)
  or (select count(*) from rows_out)<>(select count(distinct id) from rows_out)
  then jsonb_build_object('status','source_unavailable','official',false)
