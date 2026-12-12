@@ -5250,8 +5250,13 @@ class HalaqatiRepository(
                 check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
                 check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
                 val profile=reportStudioProfile(owner)
-                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
-                check(reportStudioScopeAllowed(owner,request.circle))
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile))
+                if(request.family=="guardian") {
+                    check(profile.role==UserRole.GUARDIAN&&request.student!=null&&reportStudioGuardianChoices(owner,request.circle).containsKey(request.student))
+                } else {
+                    check(profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                    check(reportStudioScopeAllowed(owner,request.circle))
+                }
                 return profile.role
             }
             val before=verify()
@@ -5259,6 +5264,30 @@ class HalaqatiRepository(
                 .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
                 .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL).put("p_family",request.family))}
             val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
+            check(verify()==before)
+            result
+        }
+    }
+
+    internal fun readAtomicSpecialCandidate(owner:String,request:com.mohammedsamir.halaqati.data.report.AtomicSpecialRequestV2):
+        com.mohammedsamir.halaqati.data.report.AtomicSpecialEvidenceV2? {
+        if(!BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED)return null
+        check(BuildConfig.DEBUG&&!BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true))
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner);val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                check(reportStudioScopeAllowed(owner,request.circle))
+                return profile.role
+            }
+            val before=verify()
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_special_candidate",JSONObject().put("p_halaqa",request.circle)
+                .put("p_from",request.from).put("p_to",request.to).put("p_track",request.track)
+                .put("p_kind",request.kind).put("p_family",request.type.wireName))}
+            val result=com.mohammedsamir.halaqati.data.report.decodeAtomicSpecialV2(raw,request)
             check(verify()==before)
             result
         }

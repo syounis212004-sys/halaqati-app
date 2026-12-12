@@ -34,7 +34,8 @@ internal object AtomicSessionSourceV2 {
     fun decode(raw:String,q:Request):Evidence {
         require(uuid.matches(q.circle)&&(q.student==null||uuid.matches(q.student)))
         require(q.track in setOf("all","general_hifz","tathbit")&&(q.kind=="all"||q.kind in kinds))
-        require(q.family in setOf("session","individual","behavior","points","program"))
+        require(q.family in setOf("session","individual","behavior","points","program","guardian","guardian_staff"))
+        require(q.family!="guardian"||(q.student!=null&&q.track=="all"&&q.kind=="all"))
         val from=date(q.from);val to=date(q.to)
         require(ChronoUnit.DAYS.between(from,to) in 0L..366L)
         require(raw.length<=8_000_000)
@@ -90,7 +91,7 @@ internal object AtomicSessionSourceV2 {
             val score=row["score"]?.let{(it as? String)?.also{v->check(number.matches(v))}?:error("INVALID_BEHAVIOR_SCORE")}
             Behavior(id(row,"recordId"),byId.getValue(id(row,"sessionId")),student,name,row["behavior"]?.let{text(row,"behavior")},score)
         }
-        check(q.family in setOf("individual","behavior")||behavior.isEmpty())
+        check(q.family in setOf("individual","behavior","guardian_staff")||behavior.isEmpty())
         check(q.family!="behavior"||(attendance.isEmpty()&&recitations.isEmpty()))
         check(q.family!="points"||attendance.isEmpty())
         check(recitations.all{q.family in setOf("individual","points","program")||it.fields["points"]==null})

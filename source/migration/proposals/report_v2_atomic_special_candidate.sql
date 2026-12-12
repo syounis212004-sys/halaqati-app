@@ -1,0 +1,83 @@
+-- Review-only: remaining staff family sources in a single statement.
+-- Calls existing STABLE awards/competition domain endpoints as caller, never direct private table reads.
+begin;
+create function public.report_v2_atomic_special_candidate(p_halaqa uuid,p_from date,p_to date,p_track text,p_kind text,p_family text)
+returns jsonb language sql stable security invoker set search_path='' as $body$
+with recursive valid as materialized (
+ select p_halaqa is not null and p_from is not null and p_to is not null and isfinite(p_from) and isfinite(p_to)
+ and p_from<=p_to and case when isfinite(p_from) and isfinite(p_to) then p_to-p_from<=366 else false end
+ and p_family in ('plans','awards','competition') and p_kind='all'
+ and (p_track='all' or p_family='awards' and p_track in ('general_hifz','tathbit'))
+ and (p_family<>'awards' or case when isfinite(p_from) and isfinite(p_to) then date_trunc('month',p_to::timestamp)<=date_trunc('month',p_from::timestamp)+interval '11 months' else false end) as ok
+), allowed as materialized (
+ select h.id,h.halaqa_type from public.halaqas h where (select ok from valid) is true
+ and h.id=p_halaqa and h.active and auth.uid() is not null
+ and public."current_role"()::text in ('admin','supervisor','teacher')
+ and public.can_manage_halaqa(h.id) and public.assoc_ok(h.association_id)
+ and (p_family<>'awards' or p_track='all' or coalesce(nullif(h.halaqa_type,''),'regular')='regular')
+), plans as materialized (
+ select p.id,p.title,p.scope_type,p.student_id,p.start_date,p.end_date,p.plan_type,p.target_pages::text as pages,p.status,
+ case when p.scope_type='student' then s.full_name when p.scope_type='category' then 'نطاق الفئة' when p.scope_type='halaqa' then 'نطاق الحلقة' end as subject
+ from public.smart_plans p join allowed a on a.id=p.halaqa_id
+ left join public.students s on s.id=p.student_id
+ where p_family='plans' and p.start_date<=p_to and p.end_date>=p_from order by p.id limit 1000
+), award_scopes as materialized (
+ select d::date as month,t.track,a.id as circle from allowed a
+ cross join lateral generate_series(date_trunc('month',p_from::timestamp),date_trunc('month',p_to::timestamp),interval '1 month') d
+ cross join lateral unnest(case when coalesce(nullif(a.halaqa_type,''),'regular')<>'regular' then array['program']
+ when p_track='all' then array['general_hifz','tathbit'] else array[p_track] end) t(track)
+ where p_family='awards'
+), snapshots as materialized (
+ select s.*,public.rc_awards_v2_snapshot(s.month,s.circle,s.track) as data from award_scopes s
+), award_rows as materialized (
+ select x.month,x.track,x.data->>'run_id' as run_id,r
+ from snapshots x cross join lateral jsonb_array_elements(case when x.data->>'status'='approved' then x.data->'rows' else '[]'::jsonb end) r
+ where r->'winner'='true'::jsonb
+), roster as materialized (
+ select s.id from public.students s join allowed a on a.id=s.halaqa_id
+ where p_family='competition' and s.status='active' order by s.id limit 1000
+), contests_raw as materialized (
+ select public.contest_v2_list() as data from allowed where p_family='competition'
+), contests as materialized (
+ select c from contests_raw x cross join lateral jsonb_array_elements(x.data) c
+ where c->>'run_status' in ('finalized','archived') and (c->>'starts_on')::date<=p_to and (c->>'ends_on')::date>=p_from
+), pages(contest,depth,data) as (
+ select c,1,public.contest_v2_results((c->>'id')::uuid,null,200) from contests
+ union all
+ select contest,depth+1,public.contest_v2_results((contest->>'id')::uuid,(data->>'next_after')::uuid,200)
+ from pages where data->>'next_after' is not null and depth<5
+), contest_rows as materialized (
+ select contest,r from pages cross join lateral jsonb_array_elements(data->'rows') r
+ join roster on roster.id::text=r->>'student_key'
+), rows_out as materialized (
+ select id::text as id,student_id::text as student,subject as name,start_date::text as day,
+ 'تعريف الخطة الحالي: '||title||' · النوع: '||plan_type||' · إلى: '||end_date||' · الهدف المسجل: '||coalesce(pages,'غير مسجل')||' ص · الحالة: '||status||' · ليس مقررًا يوميًا ولا إنجازًا' as detail
+ from plans
+ union all
+ select run_id||':'||(r->>'student_id'),r->>'student_id',r->>'name',greatest(p_from,month)::text,
+ 'تكريم معتمد لشهر '||to_char(month,'YYYY-MM')||' · المسار '||track||' · المركز '||(r->>'rank')
+ from award_rows
+ union all
+ select (contest->>'id')||':'||(r->>'student_key'),r->>'student_key',r->>'name_snapshot',least(p_to,(contest->>'ends_on')::date)::text,
+ (contest->>'name')||' ('||(contest->>'starts_on')||' – '||(contest->>'ends_on')||') · المركز العام '||coalesce(r->>'rank','غير مصنف')||' · النقاط '||(r->>'points')||' · طلاب الحلقة الأساسية الحاليون'
+ from contest_rows
+)
+select case
+ when (select ok from valid) is not true then jsonb_build_object('status','invalid_request','official',false)
+ when not exists(select 1 from allowed) then jsonb_build_object('status','denied','official',false)
+ when (select count(*) from plans)>=1000 or (select count(*) from roster)>=1000 or exists(select 1 from contests_raw where jsonb_array_length(data)>=100)
+ or exists(select 1 from pages where depth=5 and data->>'next_after' is not null)
+ or (select count(*) from rows_out)>=1000 then jsonb_build_object('status','limit_exceeded','official',false)
+ when exists(select 1 from snapshots where data->>'halaqa_id' is distinct from circle::text or data->>'track' is distinct from track or data->>'month' is distinct from month::text or data->>'status' is null)
+ or exists(select 1 from plans where subject is null or end_date<start_date or (scope_type='student') is distinct from (student_id is not null))
+ or exists(select 1 from rows_out where id is null or name is null or detail is null or day is null)
+ or (select count(*) from rows_out)<>(select count(distinct id) from rows_out)
+ then jsonb_build_object('status','source_unavailable','official',false)
+ else jsonb_build_object('status','diagnostic','official',false,'readMethod','single_statement','scopeId',p_halaqa,
+ 'from',p_from,'to',p_to,'track',p_track,'sessionType',p_kind,'family',p_family,
+ 'rows',coalesce((select jsonb_agg(jsonb_build_object('id',id,'studentId',student,'name',name,'date',day,'detail',detail) order by day,id) from rows_out),'[]'::jsonb))
+ end
+$body$;
+revoke all on function public.report_v2_atomic_special_candidate(uuid,date,date,text,text,text) from public,anon,authenticated;
+grant execute on function public.report_v2_atomic_special_candidate(uuid,date,date,text,text,text) to authenticated;
+commit;

@@ -141,7 +141,9 @@ internal object LivePremiumModelV2 {
             else -> "سجلات مرئية عبر الصلاحيات الحالية؛ لا تثبت اكتمال العضوية التاريخية أو اتساق كل المصادر."
         }
         val sourceNote=if(draft.atomicFingerprint==null)"" else
-            " قرئت سجلات الجلسات في استعلام واحد؛ العضوية التاريخية غير مثبتة، وفلتر المسار يعتمد الحالة الحالية المرئية. مجموع الصفحات المرصودة ليس إنجازًا فريدًا للخطة؛ الجودة للسجلات المقيمة ذات الوزن الموجب فقط وبإصدار تقييم متجانس."
+            if(draft.type in com.mohammedsamir.halaqati.data.report.atomicSpecialFamilies)
+                " قرئت مصادر التقرير ضمن استعلام واحد؛ لا يثبت ذلك اكتمال العضوية التاريخية أو اعتماد المستند."
+            else " قرئت سجلات الجلسات في استعلام واحد؛ العضوية التاريخية غير مثبتة، وفلتر المسار يعتمد الحالة الحالية المرئية. مجموع الصفحات المرصودة ليس إنجازًا فريدًا للخطة؛ الجودة للسجلات المقيمة ذات الوزن الموجب فقط وبإصدار تقييم متجانس."
         sections.add(mapOf("kind" to "notice","id" to "diagnostic","severity" to "draft_watermark",
             "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice+sourceNote))
         if (draft.type != ReportTypeV2.GUARDIAN &&

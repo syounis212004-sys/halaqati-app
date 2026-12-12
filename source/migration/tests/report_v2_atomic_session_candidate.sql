@@ -7,6 +7,10 @@ alter table public.recitation_entries
  add column start_page numeric,add column end_page numeric,add column mistakes integer,add column prompts integer,add column safety_percentage numeric,add column evaluation text,add column scoring_version text default 'v4';
 alter table public.recitation_entries add column points numeric,add column selection_data jsonb;
 alter table public.student_daily_notes add column id uuid default gen_random_uuid(),add column behavior text,add column behavior_score smallint,add column private_comment text;
+-- Synthetic fixture adds guardian-link read permission with explicit ownership RLS.
+alter table public.student_guardians enable row level security;
+grant select on public.student_guardians to authenticated;
+create policy report_fixture_guardian_link on public.student_guardians for select to authenticated using(guardian_id=auth.uid());
 \ir ../proposals/report_v2_atomic_session_candidate.sql
 -- Explicit fixtures for two same-day sessions, cancelled session, transfer, filters and missing identity.
 update public.sessions set status='closed' where id=fixture_id(31);
@@ -97,3 +101,31 @@ begin
 end $program$;
 reset role;
 select 'PASS atomic session evidence: scope, closed/cancelled, same day, filters, transfer and family-specific redaction';
+
+-- Restore synthetic guardian assignment removed during the earlier revocation test.
+insert into public.student_guardians(student_id,guardian_id) values(fixture_id(21),fixture_id(5));
+set role authenticated;
+do $guardian$
+declare b jsonb; h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30';
+begin
+ perform set_config('fixture.actor',fixture_id(5)::text,true);
+ b:=public.report_v2_atomic_session_candidate(h,f,t,'all','all',fixture_id(21),'guardian');
+ if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'attendance')<>2
+ or jsonb_array_length(b->'behavior')<>0 or b::text like '%never-return%'
+ or exists(select 1 from jsonb_array_elements(b->'recitations') x where x->>'points' is not null)
+ then raise exception 'guardian restricted projection failed: %',b->>'status'; end if;
+ if public.report_v2_atomic_session_candidate(h,f,t,'all','all',fixture_id(22),'guardian')->>'status' is distinct from 'denied'
+ or public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'guardian')->>'status' is distinct from 'invalid_request'
+ then raise exception 'guardian sibling or all-child query accepted'; end if;
+ perform set_config('fixture.actor',fixture_id(1)::text,true);
+ if public.report_v2_atomic_session_candidate(h,f,t,'all','all',fixture_id(21),'guardian')->>'status' is distinct from 'denied'
+ then raise exception 'guardian endpoint accepted staff role'; end if;
+end $guardian$;
+reset role;
+delete from public.student_guardians where guardian_id=fixture_id(5);
+set role authenticated;
+do $revoked_guardian$ begin
+ perform set_config('fixture.actor',fixture_id(5)::text,true);
+ if public.report_v2_atomic_session_candidate(fixture_id(11),'2026-11-01','2026-11-30','all','all',fixture_id(21),'guardian')->>'status' is distinct from 'denied' then raise exception 'revoked guardian accepted'; end if;
+end $revoked_guardian$;
+reset role;

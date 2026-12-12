@@ -10,12 +10,17 @@ with valid as materialized (
  and case when isfinite(p_from) and isfinite(p_to) then p_to-p_from<=366 else false end
  and p_track in ('all','general_hifz','tathbit')
  and p_kind in ('all','tasmee','sard','review','test','tajweed','tilawah','lesson','other')
- and p_family in ('session','individual','behavior','points','program') as ok
+ and p_family in ('session','individual','behavior','points','program','guardian','guardian_staff')
+ and (p_family<>'guardian' or (p_student is not null and p_track='all' and p_kind='all')) as ok
 ), allowed as materialized (
  select h.id from public.halaqas h
  where (select ok from valid) is true and h.id=p_halaqa and auth.uid() is not null
- and public."current_role"()::text in ('admin','supervisor','teacher')
- and public.can_manage_halaqa(h.id) and public.assoc_ok(h.association_id)
+ and h.active and public.assoc_ok(h.association_id)
+ and ((p_family<>'guardian' and public."current_role"()::text in ('admin','supervisor','teacher') and public.can_manage_halaqa(h.id))
+   or (p_family='guardian' and public."current_role"()::text='guardian' and exists (
+     select 1 from public.students st join public.student_guardians g on g.student_id=st.id
+     where st.id=p_student and st.status='active' and st.halaqa_id=h.id and g.guardian_id=auth.uid()
+   )))
  and (p_family<>'program' or (h.active and nullif(h.halaqa_type,'') is not null and h.halaqa_type<>'regular'))
 ), sessions as materialized (
  select s.id,s.session_date,s.session_type::text as kind,s.status
@@ -26,7 +31,7 @@ with valid as materialized (
 ), attendance as materialized (
  select a.id,a.session_id,a.student_id,a.status::text as status
  from public.attendance_records a join sessions s on s.id=a.session_id
- where p_family in ('session','individual','program') and (p_student is null or a.student_id=p_student) order by a.id limit 10001
+ where p_family in ('session','individual','program','guardian','guardian_staff') and (p_student is null or a.student_id=p_student) order by a.id limit 10001
 ), recitations as materialized (
  select r.id,r.session_id,r.student_id,r.activity_type::text as activity,
  r.start_surah::text,r.start_ayah::text,r.end_surah::text,r.end_ayah::text,
@@ -38,7 +43,7 @@ with valid as materialized (
 ), behavior as materialized (
  select n.id,n.session_id,n.student_id,n.behavior::text,n.behavior_score::text
  from public.student_daily_notes n join sessions s on s.id=n.session_id
- where p_family in ('individual','behavior') and (p_student is null or n.student_id=p_student)
+ where p_family in ('individual','behavior','guardian_staff') and (p_student is null or n.student_id=p_student)
  order by n.id limit 10001
 ), referenced as materialized (
  select student_id from attendance union select student_id from recitations union select student_id from behavior

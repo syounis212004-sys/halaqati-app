@@ -7,8 +7,9 @@ internal val atomicSessionFamilies=setOf(ReportTypeV2.SUMMARY_COMPACT,ReportType
     ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,
     ReportTypeV2.ATTENDANCE,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,
     ReportTypeV2.INDIVIDUAL,ReportTypeV2.BEHAVIOR_INDIVIDUAL,ReportTypeV2.BEHAVIOR_GROUP,
-    ReportTypeV2.POINTS,ReportTypeV2.LEADERS,ReportTypeV2.PROGRAM,ReportTypeV2.COURSE_COMPLETION)
-internal fun atomicFamily(type:ReportTypeV2)=when(type){
+    ReportTypeV2.POINTS,ReportTypeV2.LEADERS,ReportTypeV2.PROGRAM,ReportTypeV2.COURSE_COMPLETION,ReportTypeV2.GUARDIAN)
+internal fun atomicFamily(type:ReportTypeV2,guardian:Boolean=false)=when(type){
+    ReportTypeV2.GUARDIAN->if(guardian)"guardian" else "guardian_staff"
     ReportTypeV2.INDIVIDUAL->"individual"
     ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL->"behavior"
     ReportTypeV2.POINTS,ReportTypeV2.LEADERS->"points"
@@ -27,7 +28,7 @@ internal fun AtomicSessionSourceV2.Evidence.recitationRows()=recitations.map{r->
             r.fields["startSurah"]?.toIntOrNull(),r.fields["startAyah"]?.toIntOrNull(),
             r.fields["endSurah"]?.toIntOrNull(),r.fields["endAyah"]?.toIntOrNull()))
 }
-internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2):List<LiveReportRow>{
+internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:Boolean=false):List<LiveReportRow>{
     require(type in atomicSessionFamilies)
     val a=attendanceRows()
     val r=recitationRows()
@@ -47,6 +48,7 @@ internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2):List<Live
         ReportTypeV2.ATTENDANCE->ar
         ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL->br
         ReportTypeV2.INDIVIDUAL->ar+r+br+points
+        ReportTypeV2.GUARDIAN->if(guardian)(ar+r).map{it.copy(sourceKind="guardian",closedAttendance=null)} else ar+r+br
         ReportTypeV2.POINTS->points
         ReportTypeV2.LEADERS->recordedLeaders(points.mapIndexed{i,v->v to requireNotNull(recitations[i].fields["points"]).toBigDecimal()})
         ReportTypeV2.PROGRAM,ReportTypeV2.COURSE_COMPLETION->recitations.map{v->

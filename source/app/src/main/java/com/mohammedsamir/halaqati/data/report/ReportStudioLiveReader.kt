@@ -76,6 +76,7 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2):AtomicSpecialEvidenceV2? = null
     /** null means explicitly disabled; any enabled-source failure must propagate. */
     fun atomic(accountId:String,request:AtomicSessionSourceV2.Request):AtomicSessionSourceV2.Evidence? = null
     fun guardianChoices(accountId: String, halaqaId: String): Map<String, String>
@@ -190,10 +191,12 @@ class ReportStudioLiveReader internal constructor(
         if (guardianReport) require(track == "all" && sessionType == "all")
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
-        val atomic=if(role!=UserRole.GUARDIAN&&type in atomicSessionFamilies)
-            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type))) else null
+        val atomic=if(type in atomicSessionFamilies)
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))) else null
         recheck()
-        val selected = if (atomic!=null) atomic.project(type) else if (role == UserRole.GUARDIAN) {
+        val special=if(type in atomicSpecialFamilies)port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)) else null
+        recheck()
+        val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
                 check(rows.size < ReportStudioReadCount.REQUEST_LIMIT && rows.all { it.sourceKind == "guardian" })
             }
@@ -229,7 +232,7 @@ class ReportStudioLiveReader internal constructor(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
             readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
-            attendanceSupport = support, atomicFingerprint = atomic?.fingerprint,
+            attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
             atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
                 com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
             },
@@ -307,6 +310,7 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2)=repo.readAtomicSpecialCandidate(accountId,request)
     override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
     override fun guardianChoices(accountId: String, halaqaId: String) =
         repo.reportStudioGuardianChoices(accountId, halaqaId)
