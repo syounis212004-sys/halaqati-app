@@ -1,6 +1,8 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,6 +22,9 @@ import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDown
 import com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2
 import kotlinx.coroutines.launch
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnV2
+import com.mohammedsamir.halaqati.data.report.monthlyRangeFamilies
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
@@ -90,8 +95,14 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     var customize by remember { mutableStateOf(false) }
                     OutlinedButton({ customize = true }, enabled = !saving) { Text("تخصيص التصميم") }
                     if (customize) PremiumStyleDialog(style, { customize = false }) { style = it; customize = false }
-                    val model = remember(result, scopeName) {
-                        runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
+                    var monthly by remember(selected) { mutableStateOf(MonthlyColumnsV2()) }
+                    var columnsOpen by remember { mutableStateOf(false) }
+                    if(selected in monthlyRangeFamilies) {
+                        OutlinedButton({columnsOpen=true},enabled=!saving){Text("تخصيص أعمدة الحفظ والسرد")}
+                        if(columnsOpen) MonthlyColumnsDialog(monthly,{columnsOpen=false}){monthly=it;columnsOpen=false}
+                    }
+                    val model = remember(result, scopeName,monthly) {
+                        runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName,monthly) }.getOrNull()
                     }
                     if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
                     else {
@@ -108,7 +119,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                                     try {
                                         val name = LivePremiumImageV2.publish(
                                             context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                                            scopeName, model, compact, economic, landscape, imagePage, share, style,
+                                            scopeName, model, compact, economic, landscape, imagePage, share, style, monthly,
                                         )
                                         saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
                                     } catch (e: LivePremiumImageV2.PageOutOfRange) {
@@ -154,7 +165,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                                         exportScope.launch {
                                             try {
                                                 val name=LiveDiagnosticDownloadV2.saveOffice(context,AppGraph.repo,result,
-                                                    reportStudioCatalog.getValue(result.type),scopeName,model,format)
+                                                    reportStudioCatalog.getValue(result.type),scopeName,model,format,monthly)
                                                 saveMessage="حُفظت المسودة في Downloads/Halaqati/ReportDrafts: "+name
                                             } catch(e:CancellationException){throw e}
                                             catch(_:Exception){draft=null;failed=true;saveMessage="تعذر الحفظ أو تغيرت البيانات والصلاحيات."}
@@ -200,4 +211,30 @@ internal fun StudioPremiumDraftPreview(html: String, modifier: Modifier) {
             onRelease = { view -> view.stopLoading(); view.destroy() },
         )
     }
+}
+
+@Composable
+private fun MonthlyColumnsDialog(initial:MonthlyColumnsV2,onDismiss:()->Unit,onApply:(MonthlyColumnsV2)->Unit) {
+    var columns by remember { mutableStateOf(initial.columns) }
+    var reverse by remember { mutableStateOf(initial.reverseSurahs) }
+    AlertDialog(onDismissRequest=onDismiss,title={Text("أعمدة التقرير الشهري")},text={
+        Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Text("اسم الطالب والشهر ثابتان. اختر الأعمدة ورتّبها.")
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                Checkbox(reverse,{reverse=it});Text("السور تنازليًا (الآيات تصاعديًا)")
+            }
+            val order=columns+MonthlyColumnV2.entries.filterNot{it in columns}
+            order.forEach{c->
+                val index=columns.indexOf(c)
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Checkbox(index>=0,{checked->columns=if(checked)columns+c else columns-c},enabled=index<0||columns.size>1)
+                    Text(c.label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={columns=columns.toMutableList().apply{add(index-1,removeAt(index))}},enabled=index>0){Text("↑")}
+                    TextButton(onClick={columns=columns.toMutableList().apply{add(index+1,removeAt(index))}},enabled=index>=0&&index<columns.lastIndex){Text("↓")}
+                }
+            }
+            TextButton({columns=MonthlyColumnV2.entries.toList();reverse=true}){Text("استعادة الافتراضي")}
+        }
+    },confirmButton={TextButton({onApply(MonthlyColumnsV2(columns.toList(),reverse))}){Text("تطبيق")}},
+        dismissButton={TextButton(onDismiss){Text("إلغاء")}})
 }

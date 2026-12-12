@@ -29,7 +29,7 @@ class LivePremiumModelV2Test {
             assertFalse(model.contains("private-"))
             val plan = DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
             assertTrue(plan.table.provenance.requiresDraftWatermark)
-            assertEquals(listOf("period-counts", "recorded-attendance", "recorded-recitation"), plan.tableIds)
+            assertEquals(if(model==weekly)listOf("period-counts","recorded-attendance","recorded-recitation") else listOf("monthly-quran-range","period-counts","recorded-attendance","recorded-recitation"),plan.tableIds)
         }
     }
 
@@ -85,4 +85,28 @@ class LivePremiumModelV2Test {
         assertFalse(model.contains("expectedAttendanceRate"))
         assertFalse(render(ReportTypeV2.ATTENDANCE, listOf(attendance)).contains("closed-attended"))
     }
+
+    @Test fun monthlyRangeUsesRealAyahsReverseSurahsAndSelectedColumns(){
+        val h=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",114,1,114,6)
+        val h2=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",113,1,113,5)
+        val s=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("sard",112,1,112,4)
+        val rows=listOf(recitation.copy(quranRange=h2),recitation.copy(quranRange=h),recitation.copy(quranRange=s))
+        val draft=LiveReportDraft("a","b","2026-01-01","2026-01-31",ReportTypeV2.MONTHLY,100L,rows,"token",UserRole.TEACHER,1L)
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(listOf(
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.SARD_END,
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_START,
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_END))
+        val model=LivePremiumModelV2.build(draft,"شهري","حلقة",config)
+        val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("name","month","sard_end","hifz_start","hifz_end"),plan.table.columns.map{it.id})
+        assertTrue(model.contains("سورة الناس، آية 1"))
+        assertTrue(model.contains("سورة الفلق، آية 5"))
+        assertTrue(model.contains("سورة الإخلاص، آية 4"))
+        assertFalse(model.contains("\"id\":\"sard_start\""))
+        val missing=LivePremiumModelV2.build(draft.copyForTest(rows+recitation.copy(quranRange=h.copy(endAyah=999))),"شهري","حلقة")
+        assertTrue(missing.contains("غير مثبت"))
+        assertFalse(missing.contains("آية 999"))
+    }
+    private fun LiveReportDraft.copyForTest(rows:List<LiveReportRow>)=
+        LiveReportDraft(accountId,halaqaId,from,to,type,readAtMillis,rows,binding,role,mutationEpoch,studentId)
 }

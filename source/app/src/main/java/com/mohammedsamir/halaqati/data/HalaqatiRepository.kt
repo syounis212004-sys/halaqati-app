@@ -5414,6 +5414,12 @@ class HalaqatiRepository(
                 sessionDate = date.toString(),
                 detail = detail,
                 recordId = id, sessionId = row.getString("session_id"),
+                quranRange = if(type==ReportTypeV2.RECITATION_LOG) {
+                    fun endpoint(key:String):Int? = if(row.isNull(key))null else row.get(key).toString().toIntOrNull()
+                    com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
+                        row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
+                        endpoint("end_surah"),endpoint("end_ayah"))
+                } else null,
             )
         }
         if (type == ReportTypeV2.LEADERS) {

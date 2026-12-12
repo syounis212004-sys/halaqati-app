@@ -58,6 +58,7 @@ internal object LivePremiumImageV2 {
         context: Context, repo: HalaqatiRepository, draft: LiveReportDraft,
         title: String, scopeName: String, modelJson: String, compact: Boolean,
         economic: Boolean, landscape: Boolean, imagePage: Int?, share: Boolean, style: LivePremiumStyle = LivePremiumStyle(),
+        monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
     ): String = withContext(Dispatchers.IO) {
         require(draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
         val reader = ReportStudioLiveReader(repo)
@@ -68,7 +69,7 @@ internal object LivePremiumImageV2 {
             job.ensureActive()
         }
         verify()
-        check(LivePremiumModelV2.build(draft, title, scopeName) == modelJson)
+        check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
         val staged = LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
         job.ensureActive()
         val bytes = if (imagePage == null) staged.bytes else render(context, staged, imagePage - 1)

@@ -14,7 +14,9 @@ internal fun AtomicSessionSourceV2.Evidence.recitationRows()=recitations.map{r->
     fun value(key:String)=r.fields[key]?:"غير مسجل"
     LiveReportRow(r.student,r.name,r.session.date,
         "النشاط: ${r.activity} · من سورة/آية ${value("startSurah")}/${value("startAyah")} إلى ${value("endSurah")}/${value("endAyah")} · نطاق صفحات: ${value("startPage")}–${value("endPage")} · صفحات: ${value("pages")} · أخطاء: ${value("mistakes")} · تلقين: ${value("prompts")} · الجودة: ${value("quality")}",
-        r.id,r.session.id,"recitation")
+        r.id,r.session.id,"recitation",quranRange=RecordedQuranRangeV2(r.activity,
+            r.fields["startSurah"]?.toIntOrNull(),r.fields["startAyah"]?.toIntOrNull(),
+            r.fields["endSurah"]?.toIntOrNull(),r.fields["endAyah"]?.toIntOrNull()))
 }
 internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2):List<LiveReportRow>{
     require(type in atomicSessionFamilies)

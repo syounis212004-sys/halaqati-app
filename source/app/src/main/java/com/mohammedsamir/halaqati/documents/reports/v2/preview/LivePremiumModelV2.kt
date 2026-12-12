@@ -1,5 +1,9 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnV2
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
+import com.mohammedsamir.halaqati.data.report.monthlyRangeFamilies
+import com.mohammedsamir.halaqati.data.report.monthlyRangesV2
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.LiveReportRow
 import com.mohammedsamir.halaqati.data.report.liveEvidenceFamilies
@@ -84,7 +88,31 @@ internal object LivePremiumModelV2 {
             ))})
     }
 
-    fun build(draft: LiveReportDraft, title: String, scope: String): String {
+    private fun monthlyTable(draft:LiveReportDraft, config:MonthlyColumnsV2):Map<String,Any?> {
+        val cols=listOf(column("name","الطالب",true),column("month","الشهر",true))+config.columns.map{c->
+            column(c.name.lowercase(),c.label)+("kind" to if(c.ordinal<4)"text" else "integer")
+        }
+        fun endpoint(loc:com.mohammedsamir.halaqati.quran.QuranLocation?):Map<String,Any?> =
+            if(loc==null)mapOf("kind" to "missing","reason" to "غير مثبت")
+            else text("سورة "+com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(loc.surah)+"، آية "+loc.ayah)
+        val rows=monthlyRangesV2(draft.rows,config).mapIndexed{i,r->
+            val cells=linkedMapOf<String,Any?>("name" to text(r.name),"month" to text(r.month))
+            config.columns.forEach{c->cells[c.name.lowercase()]=when(c){
+                MonthlyColumnV2.HIFZ_START->endpoint(r.hifzStart)
+                MonthlyColumnV2.HIFZ_END->endpoint(r.hifzEnd)
+                MonthlyColumnV2.SARD_START->endpoint(r.sardStart)
+                MonthlyColumnV2.SARD_END->endpoint(r.sardEnd)
+                MonthlyColumnV2.ATTENDANCE->integer(r.attendance)
+                MonthlyColumnV2.RECITATIONS->integer(r.recitations)
+                MonthlyColumnV2.INCOMPLETE->integer(r.incomplete)
+            }}
+            mapOf("id" to "monthly-range-$i","cells" to cells)
+        }
+        return mapOf("kind" to "table","id" to "monthly-quran-range","title" to "حدود الحفظ والسرد الشهرية المرصودة",
+            "columns" to cols,"rows" to rows)
+    }
+
+    fun build(draft: LiveReportDraft, title: String, scope: String, monthly:MonthlyColumnsV2=MonthlyColumnsV2()): String {
         require(draft.type in liveEvidenceFamilies && draft.rows.size < 1000)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
         if (draft.type in studentEvidenceFamilies) {
@@ -126,6 +154,14 @@ internal object LivePremiumModelV2 {
                     mapOf("id" to "closed-conflicts", "label" to "تعارضات السجلات المرصودة", "cell" to integer(observed.conflicts)),
                 )))
             }
+        }
+        if(draft.type in monthlyRangeFamilies) {
+            sections.add(mapOf("kind" to "notice","id" to "monthly-range-basis","severity" to "info",
+                "code" to "MONTHLY_RECORDED_RANGE","message" to
+                ("الحدود للسجلات المرئية ضمن الشهر والفترة المحددة، وليست بداية أو نهاية خطة معتمدة. "+
+                (if(monthly.reverseSurahs)"المسار: السور تنازليًا والآيات تصاعديًا." else "المسار: السور والآيات تصاعديًا.")+
+                " لا يُستنتج موضع قرآني من عدد الصفحات. النطاق لا يثبت اتصال الحفظ أو اجتيازه.")))
+            sections.add(monthlyTable(draft,monthly))
         }
         val sources = when (draft.type) {
             ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,

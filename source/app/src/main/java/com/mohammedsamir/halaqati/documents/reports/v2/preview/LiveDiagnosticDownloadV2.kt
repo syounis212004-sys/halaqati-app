@@ -19,7 +19,7 @@ import java.util.UUID
  * No official receipt, archive entry or unmarked fallback is created. */
 internal object LiveDiagnosticDownloadV2 {
     suspend fun saveOffice(context:Context,repo:HalaqatiRepository,draft:LiveReportDraft,
-        title:String,scopeName:String,modelJson:String,format:ExportFormatV2):String = withContext(Dispatchers.IO) {
+        title:String,scopeName:String,modelJson:String,format:ExportFormatV2,monthly:com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2()):String = withContext(Dispatchers.IO) {
         val reader=ReportStudioLiveReader(repo)
         val jobContext=coroutineContext
         fun verify(){
@@ -28,7 +28,7 @@ internal object LiveDiagnosticDownloadV2 {
             jobContext.ensureActive()
         }
         verify()
-        check(LivePremiumModelV2.build(draft,title,scopeName)==modelJson){"PREVIEW_CHANGED"}
+        check(LivePremiumModelV2.build(draft,title,scopeName,monthly)==modelJson){"PREVIEW_CHANGED"}
         val artifact=LiveDiagnosticOfficeExportV2.render(modelJson,format)
         verify()
         publish(context,draft,artifact.bytes,format.extension,artifact.mimeType,::verify)
