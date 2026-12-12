@@ -52,13 +52,14 @@ internal fun ReviewedReportsArchiveCard(owner:String,circle:String,refresh:Int) 
                         entries.orEmpty().isEmpty() -> Text("لا توجد تقارير معتمدة متاحة لهذا الحساب والحلقة.")
                         else -> {
                             Text("أحدث 100 ملف معتمد • يلزم الاتصال بالإنترنت",style=MaterialTheme.typography.labelMedium)
+                            if(Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) Text("حفظ الملفات يتطلب Android 10 أو أحدث.")
                             entries.orEmpty().forEach { entry ->
-                                OutlinedButton(enabled=!busy,onClick={
+                                OutlinedButton(enabled=!busy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,onClick={
                                     scope.launch {
                                         busy=true;message=""
                                         try {
                                             val file=withContext(Dispatchers.IO) {
-                                                check(Build.VERSION.SDK_INT>=29){"ANDROID_10_REQUIRED"}
+                                                if(Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw IllegalStateException("ANDROID_10_REQUIRED")
                                                 val repo=AppGraph.repo
                                                 val binding=repo.reportStudioSessionBinding(owner)
                                                 val bytes=ReviewedReportArchive.download(repo,owner,entry,binding)

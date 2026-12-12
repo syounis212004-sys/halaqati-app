@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application=android.app.Application::class)
+@Config(sdk=[34], application=android.app.Application::class)
 class ReviewedReportArchiveTest {
  private val circle="00000000-0000-0000-0000-000000000011"
  private fun row()=JSONObject().put("artifactId","00000000-0000-0000-0000-000000000001")
