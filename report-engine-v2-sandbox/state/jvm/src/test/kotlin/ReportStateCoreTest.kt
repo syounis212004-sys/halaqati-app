@@ -72,4 +72,17 @@ class ReportStateCoreTest {
             assertTrue(m.finishCandidate(clean,p));assertFalse(m.finishCandidate(clean,p))
         }
     }
+
+    @Test fun blockingWarningAndMissingRequiredSourceCannotOpenOfficialLease(){
+        val base=snapshot()
+        val blocked=rehash(base.copy(warnings=listOf(ReportWarningV2("SOURCE_BLOCKED","blocking"))))
+        val m=ReportStateCore();m.select(Identity.of(blocked))
+        assertTrue(m.accept(m.begin(),blocked))
+        assertFalse(m.view.canRequestOfficialCheck)
+        assertNull(m.beginCandidate(Proof(Identity.of(blocked),blocked.contentHash,true,true)))
+        val absent=rehash(base.copy(sources=emptyList()))
+        m.select(Identity.of(absent))
+        if(m.accept(m.begin(),absent))assertFalse(m.view.canRequestOfficialCheck)
+        assertNull(m.beginCandidate(Proof(Identity.of(absent),absent.contentHash,true,true)))
+    }
 }

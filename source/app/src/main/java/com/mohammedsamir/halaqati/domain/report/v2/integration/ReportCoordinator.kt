@@ -6,11 +6,22 @@ import com.mohammedsamir.halaqati.reportspike.state.*
 import java.util.concurrent.CancellationException
 import java.util.Collections
 
-/** Pinned sandbox JVM coordinator. The supplied port must be independently trusted.
- * No Android UI, disk, actual export, production auth or Supabase access.
+/** Shared session-bound V2 coordinator. The port must be independently trusted.
+ * A candidate is a private staging lease, never a publication or official artifact.
  * No monitor is held during suspend calls; every completion is epoch-checked. */
 enum class PrepareStatus { FRESH, DRAFT, DENIED, DIAGNOSTIC, SUPERSEDED }
 data class PreviewReceipt(val snapshot:ReportSnapshotV2,val asOfMs:Long?,val watermark:String?,val official:Boolean=false)
+
+/** One-use staging lease. A caller must not publish its temporary artifact unless finish succeeds. */
+class OfficialCandidate internal constructor(
+    internal val stateTicket: Candidate,
+    internal val serial: Long,
+    internal val expiresAtMs: Long
+) {
+    val snapshot: ReportSnapshotV2 get() = stateTicket.snapshot
+    val styleJson: String get() = stateTicket.styleJson
+    val styleHash: String get() = stateTicket.styleHash
+}
 private data class Work(val generation:Long,val session:ExpectedSession,val request:ReportRequestV2,val offline:Boolean,val ticket:Preparation)
 private data class Receipt(val work:Work,val snapshot:ReportSnapshotV2,val expiresAtMs:Long,val asOfMs:Long?)
 private fun immutable(v:Any?):Any?=when(v){
@@ -28,7 +39,18 @@ class ReportCoordinator(private val port:TrustedReportPort,private val clock:()-
  private var generation=0L
  private var session:ExpectedSession?=null
  private var receipt:Receipt?=null
- private fun clearLocked(){generation++;data.cancel();state.revoke();receipt=null}
+ private var exportSerial=0L
+ private var activeExport:OfficialCandidate?=null
+ private fun invalidateExportLocked(){
+   exportSerial++
+   activeExport?.let{state.cancelCandidate(it.stateTicket)}
+   activeExport=null
+ }
+ private fun clearLocked(){invalidateExportLocked();generation++;data.cancel();state.revoke();receipt=null}
+ fun updateStyle(value:Map<String,Any?>)=synchronized(lock){
+   state.style(value)
+   invalidateExportLocked()
+ }
  fun switchSession(next:ExpectedSession)=synchronized(lock){if(next!=session){clearLocked();session=next}}
  fun revoke()=synchronized(lock){clearLocked();session=null}
  fun cancel()=synchronized(lock){clearLocked()}
@@ -97,4 +119,55 @@ class ReportCoordinator(private val port:TrustedReportPort,private val clock:()-
    }catch(e:CancellationException){throw e}
     catch(_:Exception){synchronized(lock){if(receipt===r)clearLocked()};return null}
  }
+
+ /** Re-read the exact request through the trusted port, not through a UI-provided boolean.
+  * Both entry and completion require a fresh, unchanged, unexpired snapshot. */
+ private fun matchesFresh(result:DataResult,r:Receipt)=result is DataResult.Fresh &&
+   result.snapshot.contentHash==r.snapshot.contentHash &&
+   result.snapshot.requestKey==r.snapshot.requestKey &&
+   result.snapshot.permissionEpoch==r.snapshot.permissionEpoch &&
+   result.snapshot.scopeDigest==r.snapshot.scopeDigest &&
+   result.snapshot.engineVersion==r.snapshot.engineVersion &&
+   result.accessExpiresAtMs>clock() && r.expiresAtMs>clock()
+ private fun proof(r:Receipt)=Proof(Identity.of(r.snapshot),r.snapshot.contentHash,true,true)
+
+ suspend fun beginOfficialCandidate():OfficialCandidate?{
+   val (r,serial)=synchronized(lock){
+     val current=receipt?:return null
+     if(current.work.offline||!still(current.work)||current.expiresAtMs<=clock())return null
+     invalidateExportLocked()
+     current to exportSerial
+   }
+   val result=try{data.prepare(r.work.request,false,r.work.session)}
+     catch(e:CancellationException){synchronized(lock){if(receipt===r&&exportSerial==serial)clearLocked()};throw e}
+     catch(_:Exception){synchronized(lock){if(receipt===r&&exportSerial==serial)clearLocked()};return null}
+   return synchronized(lock){
+     if(receipt!==r||!still(r.work)||exportSerial!=serial)return@synchronized null
+     if(!matchesFresh(result,r)||result !is DataResult.Fresh){clearLocked();return@synchronized null}
+     val ticket=state.beginCandidate(proof(r))?:return@synchronized null
+     OfficialCandidate(ticket,serial,minOf(r.expiresAtMs,result.accessExpiresAtMs)).also{activeExport=it}
+   }
+ }
+
+ /** A true result permits only the staged artifact for this exact ticket. No file is published here. */
+ suspend fun finishOfficialCandidate(ticket:OfficialCandidate):Boolean{
+   val r=synchronized(lock){
+     if(activeExport!==ticket||ticket.serial!=exportSerial)return false
+     activeExport=null // claim once, before any suspension
+     val current=receipt?:return false
+     if(!still(current.work)||ticket.expiresAtMs<=clock()){
+       state.cancelCandidate(ticket.stateTicket);return false
+     }
+     current
+   }
+   val result=try{data.prepare(r.work.request,false,r.work.session)}
+     catch(e:CancellationException){synchronized(lock){if(receipt===r&&exportSerial==ticket.serial)clearLocked()};throw e}
+     catch(_:Exception){synchronized(lock){if(receipt===r&&exportSerial==ticket.serial)clearLocked()};return false}
+   return synchronized(lock){
+     if(receipt!==r||!still(r.work)||exportSerial!=ticket.serial)return@synchronized false
+     if(!matchesFresh(result,r)||ticket.expiresAtMs<=clock()){clearLocked();return@synchronized false}
+     state.finishCandidate(ticket.stateTicket,proof(r))
+   }
+ }
+
 }

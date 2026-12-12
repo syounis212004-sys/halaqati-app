@@ -54,7 +54,7 @@ class ReportDataCore(private val port:TrustedReportPort,private val clock:()->Lo
         s.permissionEpoch==a.permissionEpoch&&s.reportType==r.reportType.wireName&&
         s.metricVersion==r.metricVersion&&s.rosterMode==r.rosterMode&&s.sortSpec==r.sortSpec&&s.period==r.period&&s.engineVersion==a.engineVersion
     private fun complete(s:ReportSnapshotV2,a:Authorization)=ReportSemanticValidatorV2.validateSnapshot(s).valid&&
-        s.consistency.state=="verified"&&!s.pendingLocalEdits&&
+        s.consistency.state=="verified"&&!s.pendingLocalEdits&&s.warnings.none{it.severity=="blocking"}&&
         s.sources.all{it.complete&&!it.truncated&&it.state in setOf("fresh","cached")}&&
         a.requiredSources.all{k->s.sources.any{it.source==k&&it.required&&it.complete}}
     suspend fun prepare(request:ReportRequestV2,offline:Boolean=false,expectedSession:ExpectedSession?=null):DataResult{

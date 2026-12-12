@@ -86,4 +86,39 @@ class ReportCoordinatorTest {
         c.switchSession(session(a));p.onRead={p.a=a.copy(expiresAtMs=999)}
         assertEquals(PrepareStatus.DENIED,runImmediate{c.prepare(r)});assertNull(runImmediate{c.preview()})
     }
+
+    @Test fun officialLeaseRechecksAndIsSingleUse(){
+        val (p,r)=setup();var now=1000L;val c=ReportCoordinator(p){now}
+        val a=p.a;c.switchSession(session(a))
+        assertEquals(PrepareStatus.FRESH,runImmediate{c.prepare(r)})
+        val first=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        assertEquals(p.s.contentHash,first.snapshot.contentHash)
+        assertTrue(runImmediate{c.finishOfficialCandidate(first)})
+        assertFalse(runImmediate{c.finishOfficialCandidate(first)})
+        val changed=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        c.updateStyle(mapOf("density" to "compact"))
+        assertFalse(runImmediate{c.finishOfficialCandidate(changed)})
+        val revoked=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        p.onRead={p.a=a.copy(permissionEpoch="revoked")}
+        assertFalse(runImmediate{c.finishOfficialCandidate(revoked)})
+        assertNull(runImmediate{c.preview()})
+        p.onRead={};p.a=a;c.switchSession(session(a))
+        assertEquals(PrepareStatus.DRAFT,runImmediate{c.prepare(r,true)})
+        assertNull(runImmediate{c.beginOfficialCandidate()})
+        assertEquals(PrepareStatus.FRESH,runImmediate{c.prepare(r)})
+        val expired=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        now=1100
+        assertFalse(runImmediate{c.finishOfficialCandidate(expired)})
+    }
+
+    @Test fun changedSnapshotAndSupersededLeaseCannotFinish(){
+        val (p,r)=setup();val c=ReportCoordinator(p){1000};c.switchSession(session(p.a))
+        assertEquals(PrepareStatus.FRESH,runImmediate{c.prepare(r)})
+        val old=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        val current=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        assertFalse(runImmediate{c.finishOfficialCandidate(old)})
+        val revised=p.s.copy(warnings=listOf(ReportWarningV2("UPDATED","warning")))
+        p.read=p.read.copy(snapshot=revised.copy(contentHash=ReportCanonicalHasherV2.hashSnapshot(revised)))
+        assertFalse(runImmediate{c.finishOfficialCandidate(current)})
+    }
 }

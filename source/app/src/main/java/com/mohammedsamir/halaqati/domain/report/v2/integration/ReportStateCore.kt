@@ -94,7 +94,8 @@ class ReportStateCore {
     private fun eligible():Boolean{
         val p=preview?:return false
         return phase==Phase.READY && Identity.of(p)==selection && p.state=="fresh" &&
-            p.consistency.state=="verified" && !p.pendingLocalEdits &&
+            p.consistency.state=="verified" && !p.pendingLocalEdits && p.warnings.none { it.severity=="blocking" } &&
+            p.sources.any { it.required } &&
             p.sources.all {it.complete && !it.truncated && it.state=="fresh"}
     }
     private fun matches(p:Proof)=p.online && p.authorized && p.identity==selection && p.contentHash==preview?.contentHash

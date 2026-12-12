@@ -97,4 +97,14 @@ class ReportDataCoreTest {
         p.a=a;val draft=runImmediate{core.prepare(r,true,expected)} as DataResult.Draft
         assertEquals(a.expiresAtMs,draft.accessExpiresAtMs)
     }
+
+    @Test fun blockingWarningCannotBecomeFreshOrCachedReceipt(){
+        val (p,r)=setup();val core=ReportDataCore(p){1000}
+        val blocked=p.s.copy(warnings=listOf(ReportWarningV2("SOURCE_BLOCKED","blocking")))
+        val snapshot=blocked.copy(contentHash=ReportCanonicalHasherV2.hashSnapshot(blocked))
+        p.read=p.read.copy(snapshot=snapshot)
+        assertEquals(DataResult.Diagnostic("INCOMPLETE_OR_UNVERIFIED"),runImmediate{core.prepare(r)})
+        p.entry=p.entry.copy(snapshot=snapshot)
+        assertEquals(DataResult.Denied("CACHE_UNVERIFIED"),runImmediate{core.prepare(r,true)})
+    }
 }
