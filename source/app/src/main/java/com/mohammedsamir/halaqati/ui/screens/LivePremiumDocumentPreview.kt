@@ -56,35 +56,38 @@ private fun localLiveResponse(context:Context, uri:Uri, method:String, script:St
     } catch(_:Exception){reject(404)}
 }
 
-/** Production-source isolated Premium preview. No navigation, remote requests, bridge,
- * persistent storage or export. Changing the model destroys the previous WebView. */
+/** Same isolated local-only renderer for screen preview and private measured PDF staging. */
 @SuppressLint("SetJavaScriptEnabled")
+internal fun createLivePremiumWebView(context:Context,modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean,landscape:Boolean,zoom:Boolean=true):WebView {
+    val script=LivePremiumRequest.script(modelJson,compact,economic,paged,landscape)
+    return WebView(context).apply {
+        settings.javaScriptEnabled=true
+        settings.domStorageEnabled=false
+        settings.allowFileAccess=false
+        settings.allowContentAccess=false
+        settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.cacheMode=WebSettings.LOAD_NO_CACHE
+        settings.javaScriptCanOpenWindowsAutomatically=false
+        settings.setSupportMultipleWindows(false)
+        settings.setSupportZoom(zoom)
+        settings.builtInZoomControls=zoom
+        settings.displayZoomControls=false
+        webViewClient=object:WebViewClient(){
+            override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse =
+                localLiveResponse(context,request.url,request.method,script)
+            override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=true
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view:WebView,url:String)=true
+        }
+        loadUrl("https://"+LIVE_ORIGIN+"/system-v2/host.html")
+    }
+}
+
 @Composable
 internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economic:Boolean,modifier:Modifier,paged:Boolean=false,landscape:Boolean=false) {
     key(modelJson,compact,economic,paged,landscape) {
         AndroidView(modifier=modifier,factory={ context ->
-            val script=LivePremiumRequest.script(modelJson,compact,economic,paged,landscape)
-            WebView(context).apply {
-                settings.javaScriptEnabled=true
-                settings.domStorageEnabled=false
-                settings.allowFileAccess=false
-                settings.allowContentAccess=false
-                settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                settings.cacheMode=WebSettings.LOAD_NO_CACHE
-                settings.javaScriptCanOpenWindowsAutomatically=false
-                settings.setSupportMultipleWindows(false)
-                settings.setSupportZoom(true)
-                settings.builtInZoomControls=true
-                settings.displayZoomControls=false
-                webViewClient=object:WebViewClient(){
-                    override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse =
-                        localLiveResponse(context,request.url,request.method,script)
-                    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=true
-                    @Suppress("DEPRECATION")
-                    override fun shouldOverrideUrlLoading(view:WebView,url:String)=true
-                }
-                loadUrl("https://"+LIVE_ORIGIN+"/system-v2/host.html")
-            }
+            createLivePremiumWebView(context,modelJson,compact,economic,paged,landscape)
         },onRelease={view->view.stopLoading();view.destroy()})
     }
 }

@@ -79,12 +79,12 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     val result = checkNotNull(draft)
                     Text("عدد السجلات: ${result.rows.size}", modifier = Modifier.testTag("StudioLiveAttendanceCount"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
-                        FilterChip(selected = economic, onClick = { economic = !economic }, label = { Text("اقتصادي") })
+                        FilterChip(selected = compact, enabled = !saving, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
+                        FilterChip(selected = economic, enabled = !saving, onClick = { economic = !economic }, label = { Text("اقتصادي") })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = paged, onClick = { paged = !paged }, label = { Text("صفحات A4") })
-                        if (paged) FilterChip(selected = landscape, onClick = { landscape = !landscape }, label = { Text("أفقي") })
+                        FilterChip(selected = paged, enabled = !saving, onClick = { paged = !paged }, label = { Text("صفحات A4") })
+                        if (paged) FilterChip(selected = landscape, enabled = !saving, onClick = { landscape = !landscape }, label = { Text("أفقي") })
                     }
                     val model = remember(result, scopeName) {
                         runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
@@ -93,6 +93,17 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     else {
                         LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape)
                         if(android.os.Build.VERSION.SDK_INT>=29) {
+                            OutlinedButton(enabled=!saving&&paged,modifier=Modifier.fillMaxWidth(),onClick={
+                                saving=true;saveMessage=""
+                                exportScope.launch {
+                                    try {
+                                        val name=LivePremiumPdfDraftV2.save(context,AppGraph.repo,result,reportStudioCatalog.getValue(result.type),scopeName,model,compact,economic,landscape)
+                                        saveMessage="حُفظت مسودة PDF في Downloads/Halaqati/ReportDrafts: "+name
+                                    } catch(e:CancellationException){throw e}
+                                    catch(_:Exception){draft=null;failed=true;saveMessage="تعذر حفظ PDF المقاس أو تغيرت الصلاحيات."}
+                                    finally{saving=false}
+                                }
+                            }){Text(if(paged)"حفظ مسودة PDF A4" else "فعّل صفحات A4 لحفظ مسودة PDF")}
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
                                     OutlinedButton(enabled=!saving,onClick={

@@ -37,7 +37,7 @@ internal object LiveDiagnosticDownloadV2 {
     /** Private evidence bytes only; the verifier must reread the bound account, scope and records. */
     internal suspend fun publish(context:Context,draft:LiveReportDraft,bytes:ByteArray,extension:String,mime:String,
         verify:()->Unit):String = withContext(Dispatchers.IO) {
-        check(Build.VERSION.SDK_INT>=29){"ANDROID_10_REQUIRED"}
+        if(Build.VERSION.SDK_INT<29)error("ANDROID_10_REQUIRED")
         require(bytes.isNotEmpty()&&bytes.size<=32*1024*1024)
         require(extension in setOf("xlsx","docx","pdf"))
         verify()

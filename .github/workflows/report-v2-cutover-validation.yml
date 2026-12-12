@@ -203,7 +203,7 @@ jobs:
               else task=:app:lintDebug; fi ;;
             *) exit 2 ;;
           esac
-          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task"
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task" :app:assembleDebugAndroidTest
           git diff --exit-code -- app/schemas
       - uses: actions/upload-artifact@v4
         if: always()
@@ -211,6 +211,7 @@ jobs:
           name: cutover-android-compile
           path: |
             source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/outputs/apk/androidTest/debug/*.apk
             source/app/build/test-results/testDebugUnitTest/
             source/app/build/onboarding-regression/
             source/app/build/preview/onboarding/
@@ -223,3 +224,48 @@ jobs:
             source/app/build/reports/lint-results-*.xml
             source/app/build/reports/lint-results-*.html
 
+
+  live-premium-android-pdf:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cutover-android-compile
+          path: out/cutover/device-apks
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Provision verified emulator image
+        run: |
+          set -euo pipefail
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          for attempt in 1 2 3; do
+            if sdkmanager --install 'system-images;android-35;google_apis;x86_64' && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
+            rm -rf "$image_dir"
+          done
+          exit 1
+      - name: Print PDF with actual Android WebView, using same-run APKs
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-live-premium-pdf-device.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cutover-android-premium-pdf
+          path: out/cutover/device-result/
