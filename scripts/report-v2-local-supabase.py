@@ -198,6 +198,27 @@ def main():
             status, result = api(base, endpoint, anon, teacher, request)
             assert status == 200 and result == {"status": "denied", "official": False}, "Revoked assignment still accepted"
             print("PASS real local Auth JWT + PostgREST staff/foreign/guardian/anon/revocation checks")
+            # New rollout gate test: actual JWT, direct RPC disabled, enable, disable.
+            psql("-f", str(work/"source/migration/proposals/report_v2_source_rollout_disabled.sql"))
+            caps="/rest/v1/rpc/report_v2_source_capabilities"
+            def capability(expected):
+                for _ in range(45):
+                    status,result=api(base,caps,anon,teacher,{})
+                    if status==200 and result.get("atomicSourcesEnabled") is expected:
+                        assert result=={"schemaVersion":1,"atomicSourcesEnabled":expected,"official":False}
+                        return
+                    time.sleep(1)
+                raise AssertionError("Capability rollout did not match server ACL")
+            capability(False)
+            status,_=api(base,endpoint,anon,teacher,request)
+            assert status in (401,403,404), "Disabled candidate RPC still exposed"
+            psql("-f", str(work/"source/migration/proposals/report_v2_source_rollout_enable.sql"))
+            capability(True)
+            status,result=api(base,endpoint,anon,teacher,request)
+            assert status==200 and result=={"status":"denied","official":False}, "Rollout bypassed live authorization"
+            psql("-f",str(work/"source/migration/proposals/report_v2_source_rollout_disable.sql"))
+            capability(False)
+            print("PASS new production ACL rollout: disabled/enable/revoke, current auth remains enforced")
         finally:
             if started:
                 subprocess.run(["supabase", "stop", "--no-backup"], cwd=work,

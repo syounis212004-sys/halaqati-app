@@ -5237,12 +5237,30 @@ class HalaqatiRepository(
         result
     }
 
-    /** Explicit staging-only source. Production and ordinary builds keep the existing diagnostic path. */
+    /** Production rollout is controlled by the server ACL, not a client trust claim.
+     * Missing capability RPC on an old server preserves the existing recorded-data preview.
+     * Once enabled, errors from the actual source fail closed, never silently fall back. */
+    private fun reportV2AtomicAvailable(owner:String):Boolean = api.withExpectedAccount(owner) {
+        if (BuildConfig.DEBUG && BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED &&
+            !BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true)) return@withExpectedAccount true
+        check(currentUserId()==owner && online())
+        val binding=reportStudioSessionBinding(owner)
+        val raw=try { withAuthRetry { api.rpc("report_v2_source_capabilities") } }
+        catch(e:SupabaseException) {
+            if(e.sqlState=="PGRST202" && e.status==404) return@withExpectedAccount false
+            throw e
+        }
+        val obj=JSONObject(raw)
+        check(obj.keys().asSequence().toSet()==setOf("schemaVersion","atomicSourcesEnabled","official"))
+        check(obj.get("schemaVersion")==1 && obj.get("official")==false && obj.get("atomicSourcesEnabled") is Boolean)
+        check(currentUserId()==owner && reportStudioSessionBinding(owner)==binding)
+        obj.getBoolean("atomicSourcesEnabled")
+    }
+
     internal fun readAtomicSessionCandidate(owner:String,
         request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):
         com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
-        if(!BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED)return null
-        check(BuildConfig.DEBUG && !BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true))
+        if(!reportV2AtomicAvailable(owner))return null
         return api.withExpectedAccount(owner) {
             val binding=reportStudioSessionBinding(owner)
             val epoch=localMutationEpoch.value
@@ -5271,8 +5289,7 @@ class HalaqatiRepository(
 
     internal fun readAtomicSpecialCandidate(owner:String,request:com.mohammedsamir.halaqati.data.report.AtomicSpecialRequestV2):
         com.mohammedsamir.halaqati.data.report.AtomicSpecialEvidenceV2? {
-        if(!BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED)return null
-        check(BuildConfig.DEBUG&&!BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true))
+        if(!reportV2AtomicAvailable(owner))return null
         return api.withExpectedAccount(owner) {
             val binding=reportStudioSessionBinding(owner);val epoch=localMutationEpoch.value
             fun verify():UserRole {
