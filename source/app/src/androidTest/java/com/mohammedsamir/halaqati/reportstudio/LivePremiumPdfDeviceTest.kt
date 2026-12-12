@@ -79,4 +79,34 @@ class LivePremiumPdfDeviceTest {
         }
         assertEquals(18, folder.listFiles()?.size)
     }
+
+    @Test fun monthlyCustomizedColumnsAndQuranEndpointsPrintThroughAndroid(){
+        val rows=listOf(
+            LiveReportRow("s1","MONTHLY001","2026-12-02","حفظ",sourceKind="recitation",
+                quranRange=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",114,1,114,6)),
+            LiveReportRow("s1","MONTHLY001","2026-12-03","حفظ",sourceKind="recitation",
+                quranRange=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",113,1,113,5)),
+            LiveReportRow("s1","MONTHLY001","2026-12-04","سرد",sourceKind="recitation",
+                quranRange=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("sard",112,1,112,4))
+        )
+        val draft=LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",ReportTypeV2.MONTHLY,123L,rows,"fixture",UserRole.TEACHER,1L)
+        val columns=listOf("SARD_START","SARD_END","HIFZ_START","HIFZ_END").map{com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.valueOf(it)}
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(columns)
+        val model=LivePremiumModelV2.build(draft,"التقرير الشهري","حلقة اختبار",config)
+        assertTrue(model.contains("سورة الناس، آية 1"))
+        assertTrue(model.contains("سورة الفلق، آية 5"))
+        assertTrue(model.contains("سورة الإخلاص، آية 4"))
+        val plan=com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("name","month","sard_start","sard_end","hifz_start","hifz_end"),plan.table.columns.map{it.id})
+        val pdf=runBlocking{LivePremiumPdfDraftV2.stage(compose.activity,model,true,false,true)}
+        assertTrue(pdf.pageCount>0)
+        File(compose.activity.cacheDir,"monthly-customized.pdf").writeBytes(pdf.bytes)
+        val exporter=com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticOfficeExportV2
+        for(format in listOf(com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX,
+            com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.DOCX)){
+            val file=exporter.render(model,format)
+            assertTrue(file.manifest.includesAllRows&&file.manifest.draftWatermarked)
+            File(compose.activity.cacheDir,"monthly-customized."+format.extension).writeBytes(file.bytes)
+        }
+    }
 }

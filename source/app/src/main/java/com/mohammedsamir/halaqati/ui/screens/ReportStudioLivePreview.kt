@@ -36,8 +36,13 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2, refresh: Int = 0, studentId: String? = null, track: String = "all", sessionType: String = "all") {
     val mutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
-    key(accountId, scopeId, from, to, selected, refresh, mutationEpoch) {
+    key(accountId, scopeId, from, to, selected, refresh, mutationEpoch, studentId, track, sessionType) {
         val context=LocalContext.current
+        val columnPrefs=remember(context){context.getSharedPreferences("report_studio_monthly_columns_v2",android.content.Context.MODE_PRIVATE)}
+        val columnKey=remember(accountId,selected){
+            com.mohammedsamir.halaqati.domain.report.v2.ReportCanonicalHasherV2.sha256Hex("monthly-columns-v2:"+accountId+":"+selected.wireName)
+        }
+        var monthly by remember(columnKey){mutableStateOf(MonthlyColumnsV2.decode(columnPrefs.getString(columnKey,null)))}
         val exportScope=rememberCoroutineScope()
         var saving by remember { mutableStateOf(false) }
         var saveMessage by remember { mutableStateOf("") }
@@ -95,11 +100,10 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     var customize by remember { mutableStateOf(false) }
                     OutlinedButton({ customize = true }, enabled = !saving) { Text("تخصيص التصميم") }
                     if (customize) PremiumStyleDialog(style, { customize = false }) { style = it; customize = false }
-                    var monthly by remember(selected) { mutableStateOf(MonthlyColumnsV2()) }
                     var columnsOpen by remember { mutableStateOf(false) }
                     if(selected in monthlyRangeFamilies) {
                         OutlinedButton({columnsOpen=true},enabled=!saving){Text("تخصيص أعمدة الحفظ والسرد")}
-                        if(columnsOpen) MonthlyColumnsDialog(monthly,{columnsOpen=false}){monthly=it;columnsOpen=false}
+                        if(columnsOpen) MonthlyColumnsDialog(monthly,{columnsOpen=false}){monthly=it;columnPrefs.edit().putString(columnKey,it.encode()).apply();columnsOpen=false}
                     }
                     val model = remember(result, scopeName,monthly) {
                         runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName,monthly) }.getOrNull()

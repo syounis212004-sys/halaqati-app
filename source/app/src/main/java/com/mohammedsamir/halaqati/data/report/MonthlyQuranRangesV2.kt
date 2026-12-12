@@ -27,6 +27,14 @@ internal data class MonthlyColumnsV2(
     val reverseSurahs:Boolean=true,
 ) {
     init {require(columns.isNotEmpty()&&columns.distinct().size==columns.size)}
+    fun encode():String=(if(reverseSurahs)"reverse" else "forward")+"|"+columns.joinToString(","){it.name}
+    companion object {
+        fun decode(raw:String?):MonthlyColumnsV2 = runCatching {
+            val parts=requireNotNull(raw).split('|')
+            require(parts.size==2&&parts[0] in setOf("reverse","forward"))
+            MonthlyColumnsV2(parts[1].split(',').map{MonthlyColumnV2.valueOf(it)},parts[0]=="reverse")
+        }.getOrDefault(MonthlyColumnsV2())
+    }
 }
 internal val monthlyRangeFamilies=setOf(com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.MONTHLY,
     com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.SUMMARY_COMPACT,

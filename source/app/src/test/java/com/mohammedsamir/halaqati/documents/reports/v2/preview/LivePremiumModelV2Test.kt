@@ -109,4 +109,15 @@ class LivePremiumModelV2Test {
     }
     private fun LiveReportDraft.copyForTest(rows:List<LiveReportRow>)=
         LiveReportDraft(accountId,halaqaId,from,to,type,readAtMillis,rows,binding,role,mutationEpoch,studentId)
+
+    @Test fun columnPreferencesRoundTripAndRecoverMalformedValues(){
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(
+            listOf(com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.SARD_END,
+                com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_START),false)
+        assertEquals(config,com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2.decode(config.encode()))
+        for(raw in listOf(null,"unknown|BAD","reverse|HIFZ_START,HIFZ_START","forward|")){
+            assertEquals(com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
+                com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2.decode(raw))
+        }
+    }
 }
