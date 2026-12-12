@@ -28,3 +28,10 @@ No changes to Supabase, release signing, current production branch or app runtim
 - Read-only production catalog inspection on 2026-12-12 found no Report Engine V2 consistent-snapshot or scoped permission-revision RPC by report/snapshot/epoch name. Existing live reader itself says draft only. No production data, SQL mutation, new grant or RLS change.
 - The new validation workflow runs contracts, three JVM modules, two synthetic Premium render probes and Android compile in independent jobs, with a separate blocking legacy-route check. It does not sign or publish anything. Full previous 2.91.46 workflow and signing identity remain unchanged.
 - Decision: do not substitute legacy REST summaries, UI role claims, or fixtures for a verified production source. Runtime V2 data/renderer/exports and all-family acceptance remain open.
+
+## Checkpoint 3 — first server evidence boundary (not production cutover)
+- Previous Android compile finished successfully; seven of eight independent validation jobs passed, the legacy-route gate still fails.
+- Candidate SQL at `source/migration/proposals/report_v2_session_evidence_candidate.sql`: one STABLE SECURITY INVOKER statement, explicit staff/circle authorization and existing restrictive RLS, bounded visible sessions/attendance/recitation links. No official snapshot, no silent truncation or guardian bulk access. Candidate is not installed on production.
+- SQL fixture run 48959606226 passed role isolation, frozen and unassigned access denial, empty/invalid period distinction, anonymous ACL and overflow refusal.
+- Added typed Kotlin decoder and staging-only repository adapter, bound to current account, session, scope and local mutation epoch. New decoder tests pending CI. No UI invocation or change to old export paths yet.
+- Blocking work: authoritative historical roster and expected-session facts, authorization revision proof, complete dependencies by family, verified projection, Premium DOM measurement and export publication. Only apply proposal to a disposable/staging DB after reviewing full-schema RLS; no request to paste SQL into production.

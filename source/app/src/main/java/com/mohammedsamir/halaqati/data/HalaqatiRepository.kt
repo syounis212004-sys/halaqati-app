@@ -5201,6 +5201,35 @@ class HalaqatiRepository(
         return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
     }
 
+    /** Staging-only RPC adapter. Do not use as an official snapshot or legacy fallback.
+     * The candidate endpoint must be separately reviewed and deployed to staging first. */
+    internal fun readReportV2SessionEvidenceCandidate(
+        owner: String, halaqa: String, from: String, to: String,
+    ): com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceResultV2 = api.withExpectedAccount(owner) {
+        val binding = reportStudioSessionBinding(owner)
+        val epoch = localMutationEpoch.value
+        fun ensureCurrent() {
+            check(currentUserId() == owner && online() && localMutationEpoch.value == epoch)
+            check(pendingQueueSize() + blockedQueueSize() + conflictQueueSize() == 0)
+            check(reportStudioSessionBinding(owner) == binding)
+        }
+        ensureCurrent()
+        val profile = reportStudioProfile(owner)
+        check(profile.id == owner && AccountAccessPolicy.allowsOperational(profile) &&
+            profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER))
+        check(reportStudioScopeAllowed(owner,halaqa))
+        val raw = withAuthRetry {
+            api.rpc("report_v2_session_evidence_candidate", JSONObject()
+                .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to))
+        }
+        val result = com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceDecoderV2.decode(raw,halaqa,from,to)
+        val after = reportStudioProfile(owner)
+        check(after.id == owner && AccountAccessPolicy.allowsOperational(after) && after.role == profile.role)
+        check(reportStudioScopeAllowed(owner,halaqa))
+        ensureCurrent()
+        result
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
     ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
