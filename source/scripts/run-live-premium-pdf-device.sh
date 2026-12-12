@@ -21,3 +21,7 @@ test "$(find "$out/catalog" -name '*.pdf' | wc -l)" -eq 18
 for pdf in "$out"/catalog/*.pdf; do
   test "$(pdftotext -layout "$pdf" - | grep -o CHECK1234 | wc -l)" -eq 1
 done
+
+# Exercise actual Android Keystore archive bindings using the same test APK.
+adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.documents.reports.v2.archive.AndroidDraftArchiveV2Test com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/archive-instrumentation.txt"
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/archive-instrumentation.txt" 2

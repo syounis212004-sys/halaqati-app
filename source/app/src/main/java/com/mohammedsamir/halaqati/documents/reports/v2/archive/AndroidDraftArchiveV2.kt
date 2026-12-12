@@ -30,9 +30,15 @@ internal class AndroidDraftArchiveV2(
     private val authorize: (Binding) -> Lease?,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    data class Binding(val accountId: String, val scopeDigest: String, val permissionEpoch: String, val engineVersion: String, val requestKey: String)
+    /** AAD-bound metadata, not a proof that the snapshot or renderer is authorized. */
+    data class ArtifactContext(
+        val snapshotHash: String, val styleHash: String, val documentHash: String,
+        val format: String, val revisionOf: String? = null,
+    )
+    data class Binding(val accountId: String, val scopeDigest: String, val permissionEpoch: String,
+        val engineVersion: String, val requestKey: String, val artifact: ArtifactContext? = null)
     data class Lease(val binding: Binding, val allowed: Boolean, val online: Boolean, val frozen: Boolean, val revoked: Boolean, val deviceProtected: Boolean, val expiresAtMs: Long)
-    data class Receipt(val id: String, val sha256: String, val byteCount: Int, val official: Boolean = false)
+    data class Receipt(val id: String, val sha256: String, val byteCount: Int, val official: Boolean = false, val revisionOf: String? = null)
 
     private val directory = File(context.applicationContext.noBackupFilesDir, "report-v2-drafts")
     private fun valid(binding: Binding, lease: Lease?) = lease != null &&
@@ -47,15 +53,27 @@ internal class AndroidDraftArchiveV2(
 
     private fun requireBinding(b: Binding) {
         require(listOf(b.accountId, b.scopeDigest, b.permissionEpoch, b.engineVersion, b.requestKey).all { it.isNotBlank() && it.length <= 512 })
+        b.artifact?.let { a ->
+            require(listOf(a.snapshotHash,a.styleHash,a.documentHash).all { HASH.matches(it) })
+            require(a.format in setOf("pdf","xlsx","docx","png","csv","text"))
+            a.revisionOf?.let { require(UUID.fromString(it).toString() == it) }
+        }
     }
 
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
 
-    private fun aad(b: Binding, id: String) = ReportCanonicalHasherV2.canonicalizeJcs(
-        mapOf("version" to 1, "id" to id, "account" to b.accountId, "scope" to b.scopeDigest,
+    // Version 1 bytes and AAD stay readable; no migration or overwrite of old drafts.
+    private fun version(b: Binding) = if(b.artifact==null) 1 else 2
+    private fun aad(b: Binding, id: String): ByteArray {
+        val base=mapOf("version" to version(b), "id" to id, "account" to b.accountId, "scope" to b.scopeDigest,
             "epoch" to b.permissionEpoch, "engine" to b.engineVersion, "request" to b.requestKey)
-    ).toByteArray(Charsets.UTF_8)
+        val a=b.artifact
+        val fields=if(a==null)base else base+("artifact" to mapOf(
+            "snapshotHash" to a.snapshotHash,"styleHash" to a.styleHash,"documentHash" to a.documentHash,
+            "format" to a.format,"revisionOf" to a.revisionOf))
+        return ReportCanonicalHasherV2.canonicalizeJcs(fields).toByteArray(Charsets.UTF_8)
+    }
 
     private fun artifact(root: File, id: String): File {
         require(UUID.fromString(id).toString() == id)
@@ -80,12 +98,27 @@ internal class AndroidDraftArchiveV2(
     }
 
     fun create(binding: Binding, bytes: ByteArray, expectedHash: String): Receipt? {
+        if(binding.artifact?.revisionOf!=null)return null
+        return createInternal(binding,bytes,expectedHash,null)
+    }
+
+    /** Append a separately encrypted revision; never overwrite or orphan a parent.
+     * Both bindings need independent live authorization. No official publication. */
+    fun createRevision(parent: Binding, parentId: String, binding: Binding, bytes: ByteArray, expectedHash: String): Receipt? {
+        if(parent.artifact==null || binding.artifact==null || binding.artifact.revisionOf!=parentId ||
+            parent.artifact.format!=binding.artifact.format || parent.copy(artifact=null)!=binding.copy(artifact=null))return null
+        return createInternal(binding,bytes,expectedHash,parent to parentId)
+    }
+
+    private fun createInternal(binding: Binding, bytes: ByteArray, expectedHash: String,
+        parent: Pair<Binding,String>?): Receipt? {
         var temp: File? = null
         try {
             requireBinding(binding)
             require(bytes.size in 1..MAX_BYTES)
             val before = authorize(binding)
             if (!valid(binding, before)) return null
+            if(parent!=null && read(parent.first,parent.second)==null)return null
             val copied = bytes.copyOf()
             val hash = digest(copied)
             require(hash == expectedHash)
@@ -114,15 +147,17 @@ internal class AndroidDraftArchiveV2(
                     if (dest.exists()) return null
                     temp = File.createTempFile(".draft-", ".tmp", root)
                     FileOutputStream(temp!!).use { out ->
-                        out.write(1)
+                        out.write(version(binding))
                         out.write(iv)
                         out.write(encrypted)
                         out.flush()
                         out.fd.sync()
                     }
                     if (!valid(binding, authorize(binding)) || before!!.expiresAtMs <= clock() || dest.exists()) return null
+                    if(parent!=null && read(parent.first,parent.second)==null)return null
+                    if (!valid(binding, authorize(binding)) || before.expiresAtMs <= clock()) return null
                     if (!temp!!.renameTo(dest)) return null
-                    return Receipt(id, hash, copied.size)
+                    return Receipt(id, hash, copied.size, revisionOf=binding.artifact?.revisionOf)
                 }
             }
         } catch (_: Exception) {
@@ -151,7 +186,7 @@ internal class AndroidDraftArchiveV2(
                 }
                 output.toByteArray()
             }
-            if (raw.size < 30 || raw[0] != 1.toByte()) return null
+            if (raw.size < 30 || raw[0] != version(binding).toByte()) return null
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, raw.copyOfRange(1, 13)))
             cipher.updateAAD(aad(binding, id))
@@ -171,5 +206,6 @@ internal class AndroidDraftArchiveV2(
     private companion object {
         const val MAX_BYTES = 32 * 1024 * 1024
         val KEY_LOCK = Any()
+        val HASH = Regex("[a-f0-9]{64}")
     }
 }
