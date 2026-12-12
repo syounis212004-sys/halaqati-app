@@ -20,3 +20,11 @@ This is a draft recovery checkpoint, **NOT READY FOR PRODUCTION**.
 5. Run isolated tests, Android compile/instrumentation, permission and account-switch regressions, real scoped snapshot tests, all-family PDF/Excel artifact comparisons, pagination and performance checks. A signed release must not be produced until acceptance evidence exists.
 
 No changes to Supabase, release signing, current production branch or app runtime routing in this checkpoint. No device tests or signed APK verified.
+
+## Checkpoint 2 — canonical preparation and export lease
+- Moved the original P1 and P3 JVM cores and cross-phase coordinator to app main sources (preserving packages); standalone JVM integration now consumes the actual app P0/P2/P6 sources rather than duplicate pinned copies.
+- Added a one-use, online-only staging candidate with a re-read of the same authorized request before and after staging. Scope/account changes, blocking warnings, expiry, changed snapshot hash, style edits and replacement candidates deny publication. No file publication or real trusted server port is wired yet.
+- Added new regression cases to the original P1/P3/integration test suites. These cases are **not yet confirmed passing**.
+- Read-only production catalog inspection on 2026-12-12 found no Report Engine V2 consistent-snapshot or scoped permission-revision RPC by report/snapshot/epoch name. Existing live reader itself says draft only. No production data, SQL mutation, new grant or RLS change.
+- The new validation workflow runs contracts, three JVM modules, two synthetic Premium render probes and Android compile in independent jobs, with a separate blocking legacy-route check. It does not sign or publish anything. Full previous 2.91.46 workflow and signing identity remain unchanged.
+- Decision: do not substitute legacy REST summaries, UI role claims, or fixtures for a verified production source. Runtime V2 data/renderer/exports and all-family acceptance remain open.
