@@ -1,0 +1,41 @@
+name: Report V2 — candidate SQL isolation
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+    paths:
+      - '.github/workflows/report-v2-candidate-sql.yml'
+      - 'source/migration/proposals/report_v2_session_evidence_candidate.sql'
+      - 'source/migration/tests/report_v2_session_evidence_candidate.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: scope_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d scope_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify candidate against existing scope fixture (no production access)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/scope/tests /tmp/scope/proposals
+          for file in phase_four_independent_scope report_v2_session_evidence_candidate; do
+            docker cp "source/migration/proposals/$file.sql" "$PG_CONTAINER:/tmp/scope/proposals/"
+            docker cp "source/migration/tests/$file.sql" "$PG_CONTAINER:/tmp/scope/tests/"
+          done
+          docker exec "$PG_CONTAINER" psql -U postgres -d scope_fixture -v ON_ERROR_STOP=1 -f /tmp/scope/tests/report_v2_session_evidence_candidate.sql
