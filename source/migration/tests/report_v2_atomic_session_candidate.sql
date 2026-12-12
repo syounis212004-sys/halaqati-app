@@ -5,6 +5,8 @@ update public.students set full_name='Synthetic '||id::text,track_code='general_
 alter table public.recitation_entries
  add column start_surah smallint,add column start_ayah integer,add column end_surah smallint,add column end_ayah integer,
  add column start_page numeric,add column end_page numeric,add column mistakes integer,add column prompts integer,add column safety_percentage numeric,add column evaluation text,add column scoring_version text default 'v4';
+alter table public.recitation_entries add column points numeric,add column selection_data jsonb;
+alter table public.student_daily_notes add column id uuid default gen_random_uuid(),add column behavior text,add column behavior_score smallint,add column private_comment text;
 \ir ../proposals/report_v2_atomic_session_candidate.sql
 -- Explicit fixtures for two same-day sessions, cancelled session, transfer, filters and missing identity.
 update public.sessions set status='closed' where id=fixture_id(31);
@@ -56,4 +58,42 @@ begin
  then raise exception 'foreign circle exposed'; end if;
 end $moved$;
 reset role;
-select 'PASS atomic session evidence: scope, closed/cancelled, same day, filters and transfer';
+-- Separate family projections: no private notes, no unrelated source rows.
+update public.students set halaqa_id=fixture_id(11) where id=fixture_id(21);
+update public.recitation_entries set points=12.5,selection_data='{"tilawah_assessment":{"overall_score":88},"private":"never-return"}'::jsonb where id=fixture_id(73);
+insert into public.student_daily_notes(id,session_id,student_id,behavior,behavior_score,private_comment)
+ values(fixture_id(74),fixture_id(71),fixture_id(21),'good',4,'private-note-never-return');
+set role authenticated;
+do $families$
+declare b jsonb; h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30';
+begin
+ perform set_config('fixture.actor',fixture_id(1)::text,true);
+ b:=public.report_v2_atomic_session_candidate(h,f,t,'all','review',fixture_id(21),'individual');
+ if b->>'family' is distinct from 'individual' or jsonb_array_length(b->'behavior')<>1
+ or b#>>'{behavior,0,score}' is distinct from '4' or b#>>'{recitations,0,points}' is distinct from '12.5'
+ or b::text like '%private-note%' or b::text like '%never-return%' then raise exception 'individual evidence or redaction wrong'; end if;
+ b:=public.report_v2_atomic_session_candidate(h,f,t,'all','review',null,'behavior');
+ if jsonb_array_length(b->'behavior')<>1 or jsonb_array_length(b->'attendance')<>0 or jsonb_array_length(b->'recitations')<>0
+ then raise exception 'behavior source overfetch'; end if;
+ b:=public.report_v2_atomic_session_candidate(h,f,t,'all','review',null,'points');
+ if jsonb_array_length(b->'behavior')<>0 or jsonb_array_length(b->'attendance')<>0 or b#>>'{recitations,0,points}' is distinct from '12.5'
+ then raise exception 'points source wrong'; end if;
+ if public.report_v2_atomic_session_candidate(h,f,t,'all','review',null,'program')->>'status' is distinct from 'denied'
+ then raise exception 'regular circle accepted as program'; end if;
+ perform set_config('fixture.actor',fixture_id(5)::text,true);
+ if public.report_v2_atomic_session_candidate(h,f,t,'all','review',fixture_id(21),'individual')->>'status' is distinct from 'denied'
+ then raise exception 'guardian staff endpoint leak'; end if;
+end $families$;
+reset role;
+update public.halaqas set halaqa_type='tilawah' where id=fixture_id(11);
+set role authenticated;
+do $program$
+declare b jsonb;
+begin
+ perform set_config('fixture.actor',fixture_id(1)::text,true);
+ b:=public.report_v2_atomic_session_candidate(fixture_id(11),'2026-11-01','2026-11-30','all','review',null,'program');
+ if b->>'status' is distinct from 'diagnostic' or b#>>'{recitations,0,programScore}' is distinct from '88' or b::text like '%never-return%'
+ then raise exception 'program projection wrong'; end if;
+end $program$;
+reset role;
+select 'PASS atomic session evidence: scope, closed/cancelled, same day, filters, transfer and family-specific redaction';

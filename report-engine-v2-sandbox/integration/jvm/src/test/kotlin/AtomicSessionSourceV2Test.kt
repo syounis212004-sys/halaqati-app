@@ -12,11 +12,11 @@ class AtomicSessionSourceV2Test{
     private val q=AtomicSessionSourceV2.Request(circle,"2026-11-01","2026-11-30","general_hifz","review",student)
     private val sessionRow=mapOf("sessionId" to session,"date" to "2026-11-28","kind" to "review","status" to "closed")
     private val attendanceRow=mapOf("recordId" to record,"sessionId" to session,"studentId" to student,"name" to "Synthetic","track" to "sard","status" to "absent")
-    private val recitationRow=attendanceRow-"status"+mapOf("activity" to "hifz","startSurah" to null,"startAyah" to null,"endSurah" to null,"endAyah" to null,"startPage" to null,"endPage" to null,"pages" to "2.5","mistakes" to "1","prompts" to null,"quality" to "90","evaluation" to "good","scoringVersion" to "v4")
+    private val recitationRow=attendanceRow-"status"+mapOf("activity" to "hifz","startSurah" to null,"startAyah" to null,"endSurah" to null,"endAyah" to null,"startPage" to null,"endPage" to null,"pages" to "2.5","mistakes" to "1","prompts" to null,"quality" to "90","evaluation" to "good","scoringVersion" to "v4","points" to null,"programScore" to null)
     private fun envelope()=mapOf<String,Any?>("status" to "diagnostic","official" to false,"readMethod" to "single_statement",
         "scopeId" to circle,"from" to q.from,"to" to q.to,"track" to q.track,"sessionType" to q.kind,"studentId" to q.student,
         "trackBasis" to "current_visible_track","historicalRoster" to "unknown","sessions" to listOf(sessionRow),
-        "attendance" to listOf(attendanceRow),"recitations" to listOf(recitationRow))
+        "attendance" to listOf(attendanceRow),"recitations" to listOf(recitationRow),"family" to "session","behavior" to emptyList<Any>())
     private fun decode(m:Map<String,Any?>)=AtomicSessionSourceV2.decode(ReportCanonicalHasherV2.canonicalizeJcs(m),q)
     @Test fun exactDecimalAndRequestBoundEvidence(){
         val result=decode(envelope())

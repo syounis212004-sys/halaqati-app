@@ -5257,7 +5257,7 @@ class HalaqatiRepository(
             val before=verify()
             val raw=withAuthRetry {api.rpc("report_v2_atomic_session_candidate",JSONObject()
                 .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
-                .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL))}
+                .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL).put("p_family",request.family))}
             val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
             check(verify()==before)
             result

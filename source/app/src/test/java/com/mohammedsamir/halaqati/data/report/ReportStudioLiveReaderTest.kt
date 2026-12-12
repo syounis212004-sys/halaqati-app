@@ -302,12 +302,12 @@ class ReportStudioLiveReaderTest {
         val d=exporter.render(model,com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.DOCX)
         val sheets=entries(x.bytes)
         val mark="مسودة سجلات مباشرة — غير معتمدة رسميًا"
-        for(i in listOf(1,3)){
-            val sheet=sheets.getValue("xl/worksheets/sheet"+i+".xml")
+        for(sheet in sheets.values.filter{it.contains("autoFilter ref=\"A2:C3\"")}){
             assertTrue(sheet.contains(mark))
             assertTrue(sheet.contains("autoFilter ref=\"A2:C3\""))
             assertTrue(sheet.contains("r=\"A3\""))
         }
+        assertEquals(2,sheets.values.count{it.contains("autoFilter ref=\"A2:C3\"")})
         assertTrue(entries(d.bytes).getValue("word/document.xml").contains(mark))
         assertTrue(x.manifest.draftWatermarked&&d.manifest.draftWatermarked)
         assertTrue(x.manifest.includesAllRows&&d.manifest.includesAllRows)
@@ -354,7 +354,7 @@ class ReportStudioLiveReaderTest {
         val r=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Recitation("r1",s,"student","اسم","hifz",emptyMap())
         port.atomicResult=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence(listOf(a),listOf(r),listOf(s),"a".repeat(64))
         val reader=ReportStudioLiveReader(port,{123L})
-        for(type in atomicSessionFamilies-studentEvidenceFamilies){
+        for(type in atomicSessionFamilies.filter{atomicFamily(it)=="session"&&it !in studentEvidenceFamilies}){
             val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",type)
             assertEquals("a".repeat(64),draft.atomicFingerprint)
             assertTrue(reader.revalidate(draft))
@@ -369,5 +369,18 @@ class ReportStudioLiveReaderTest {
         port.atomicFailure=true
         assertThrows(IllegalStateException::class.java){reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)}
         assertEquals(0,port.reads)
+    }
+
+    @Test fun extendedAtomicFamiliesUseTheirOwnProjectionWithoutRestFallback(){
+        val s=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Session("s","2026-12-01","lesson",true)
+        val r=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Recitation("r",s,"student","اسم","new_hifz",mapOf("points" to "12.5","programScore" to "80"))
+        val b=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Behavior("b",s,"student","اسم","good","4")
+        val evidence=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence(emptyList(),listOf(r),listOf(s),"a".repeat(64),listOf(b))
+        assertEquals(listOf("recitation","behavior","points"),evidence.project(ReportTypeV2.INDIVIDUAL).map{it.sourceKind})
+        assertTrue(evidence.project(ReportTypeV2.POINTS).single().detail.contains("12.5"))
+        assertTrue(evidence.project(ReportTypeV2.LEADERS).single().detail.contains("المركز 1"))
+        assertEquals("behavior",evidence.project(ReportTypeV2.BEHAVIOR_INDIVIDUAL).single().sourceKind)
+        assertTrue(evidence.project(ReportTypeV2.PROGRAM).single().detail.contains("80"))
+        assertEquals("course_completion",evidence.project(ReportTypeV2.COURSE_COMPLETION).single().sourceKind)
     }
 }

@@ -169,7 +169,7 @@ class ReportStudioLiveReader internal constructor(
         val choices = if (role == UserRole.GUARDIAN) {
             port.guardianChoices(accountId, halaqaId).toMap()
         } else {
-            val atomic=if(type in atomicSessionFamilies) port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,null)) else null
+            val atomic=if(type in atomicSessionFamilies) port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,null,atomicFamily(type))) else null
             (atomic?.project(type) ?: evidence(accountId, halaqaId, from, to, type, track, sessionType, null, ::recheck))
                 .associate { it.studentId to it.studentName }
         }
@@ -191,7 +191,7 @@ class ReportStudioLiveReader internal constructor(
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
         val atomic=if(role!=UserRole.GUARDIAN&&type in atomicSessionFamilies)
-            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId)) else null
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type))) else null
         recheck()
         val selected = if (atomic!=null) atomic.project(type) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
@@ -230,7 +230,7 @@ class ReportStudioLiveReader internal constructor(
             readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint,
-            atomicActivityMetrics = atomic?.takeIf { type != ReportTypeV2.ATTENDANCE }?.let {
+            atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
                 com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
             },
         )
