@@ -170,4 +170,31 @@ class ReportStudioLiveReaderTest {
         assertTrue(cells.any { it.sessionId == "s1" && it.recordId == "a,r1" })
         assertTrue(cells.any { it.sessionId == "s2" && it.recordId == "r2" })
     }
+
+    @Test fun compactLivePreviewKeepsEvidenceSeparateAndNonOfficial() {
+        val port=Port()
+        val reader=ReportStudioLiveReader(port,{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        assertEquals(listOf("attendance","recitation"),draft.rows.map{it.sourceKind})
+        assertTrue(reader.revalidate(draft))
+        val json=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل المختصر","حلقة اختبار")
+        assertTrue(json.contains("LIVE_DIAGNOSTIC_ONLY"))
+        assertTrue(json.contains("\"snapshotState\":\"partial\""))
+        assertTrue(json.contains("\"consistencyState\":\"unverified\""))
+        assertTrue(json.contains("recorded-attendance")&&json.contains("recorded-recitation"))
+        assertFalse(json.contains(account))
+        assertFalse(json.contains("session-a"))
+        port.rows=emptyList()
+        assertFalse(reader.revalidate(draft))
+    }
+
+    @Test fun compactRejectsOverflowAcrossBothSources() {
+        val port=Port()
+        port.rows=List(500){validRow}
+        port.reportRows=List(500){LiveReportRow("student","اسم","2026-12-01","تسميع")}
+        val reader=ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        }
+    }
 }

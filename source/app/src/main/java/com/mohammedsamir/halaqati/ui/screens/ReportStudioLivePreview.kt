@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.StudioPremiumDraftHtml
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.StudioPremiumRow
+import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import androidx.compose.ui.platform.testTag
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
@@ -24,8 +25,9 @@ import kotlinx.coroutines.withContext
 
 /** Network-only candidate. No legacy cache, synthetic fallback or official export. */
 @Composable
-internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2) {
-    key(accountId, scopeId, from, to, selected) {
+internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeName: String, from: String, to: String, selected: ReportTypeV2, refresh: Int = 0) {
+    val mutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
+    key(accountId, scopeId, from, to, selected, refresh, mutationEpoch) {
         var attempt by remember { mutableIntStateOf(0) }
         var draft by remember { mutableStateOf<LiveReportDraft?>(null) }
         var loading by remember { mutableStateOf(false) }
@@ -54,7 +56,8 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
             }
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("سجلات مباشرة · للمعاينة فقط", color = MaterialTheme.colorScheme.primary)
+            Text("Premium V2 · سجلات مباشرة للمعاينة فقط", color = MaterialTheme.colorScheme.primary)
+            Text("هذه معاينة غير مكتملة؛ التصدير والأرشفة غير متاحين حتى اعتماد المحرك الجديد.", style = MaterialTheme.typography.bodySmall)
             Row {
                 TextButton(onClick = { draft = null; attempt++ }, enabled = !loading) { Text("تحديث من الخادم") }
             }
@@ -64,21 +67,16 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                 failed -> Text("تعذر التحقق من البيانات أو الصلاحيات. لا تُعرض نسخة محفوظة.", color = MaterialTheme.colorScheme.error)
                 draft != null && AppGraph.repo.currentUserId() == accountId -> {
                     val result = checkNotNull(draft)
-                    if (result.rows.isEmpty()) { Text("لا توجد سجلات في هذه الفترة"); return@Column }
                     Text("عدد السجلات: ${result.rows.size}", modifier = Modifier.testTag("StudioLiveAttendanceCount"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
                         FilterChip(selected = economic, onClick = { economic = !economic }, label = { Text("اقتصادي") })
                     }
-                    val html = remember(result, compact, economic, scopeName) {
-                        StudioPremiumDraftHtml.build(
-                            title = reportStudioCatalog[result.type].orEmpty(),
-                            scope = scopeName, from = from, to = to,
-                            rows = result.rows.map { StudioPremiumRow(it.studentName, it.sessionDate, it.detail) },
-                            compact = compact, economic = economic, type = result.type,
-                        )
+                    val model = remember(result, scopeName) {
+                        runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
                     }
-                    StudioPremiumDraftPreview(html, Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 400.dp))
+                    if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
+                    else LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp))
                 }
             }
         }

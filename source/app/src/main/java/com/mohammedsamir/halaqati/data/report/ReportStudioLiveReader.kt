@@ -25,7 +25,7 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "")
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record")
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -40,7 +40,7 @@ class LiveReportDraft internal constructor(
     internal val mutationEpoch: Long,
 )
 
-internal val liveEvidenceFamilies = setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS)
+internal val liveEvidenceFamilies = setOf(ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS)
 
 /** Recorded cells only; no expected roster or atomic multi-source claim. */
 internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation: List<LiveReportRow>): List<LiveReportRow> {
@@ -134,6 +134,22 @@ class ReportStudioLiveReader internal constructor(
         val epoch = port.mutationEpoch()
         val role = authorize(accountId, halaqaId, binding, epoch)
         val source = when (type) {
+            ReportTypeV2.SUMMARY_COMPACT -> {
+                // Explicit recorded evidence only. Separate requests do not prove a single DB snapshot.
+                val attendance = port.attendance(accountId, halaqaId, from, to).map {
+                    val label = when (it.status) {
+                        "present" -> "حاضر"
+                        "absent" -> "غائب"
+                        "late" -> "متأخر"
+                        "excused" -> "بعذر"
+                        else -> error("Invalid attendance status")
+                    }
+                    LiveReportRow(it.studentId,it.studentName,it.sessionDate,label,it.recordId,it.sessionId,"attendance")
+                }
+                val recitations = port.report(accountId,halaqaId,from,to,ReportTypeV2.RECITATION_LOG)
+                    .map { it.copy(sourceKind = "recitation") }
+                attendance + recitations
+            }
             ReportTypeV2.ATTENDANCE -> {
             port.attendance(accountId, halaqaId, from, to).map {
                 LiveReportRow(it.studentId, it.studentName, it.sessionDate, when (it.status) {

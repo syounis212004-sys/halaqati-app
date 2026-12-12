@@ -240,6 +240,17 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     var reportInitialized by remember { mutableStateOf(false) }
     val reportScopeIds = com.mohammedsamir.halaqati.plans.ReportScopeRules.ids(reportKind, halaqaId, reportMode.typeById)
     var reportRequest by remember { mutableIntStateOf(0) }
+    // Candidate cutover: these families use the new diagnostic preview, never a silent
+    // fallback to legacy rendering/export. Other families are not yet migrated.
+    val v2LiveRoute = staff && family in com.mohammedsamir.halaqati.data.report.liveEvidenceFamilies
+    LaunchedEffect(v2LiveRoute, family) {
+        showStudio=false; showExport=false; previewExpanded=false
+        if (v2LiveRoute) {
+            reportRequest++
+            summaryRows=emptyList(); detailRows=emptyList(); notesRows=emptyList()
+            absenceRows=emptyList(); reportStudents=emptyList(); monthComparison=null; loading=false
+        }
+    }
     fun halaqaLabel(): String = if (halaqaId == "all") (if (programReports) "جميع البرامج" else "جميع الحلقات") else {
         halaqas.firstOrNull { it.optString("id") == halaqaId }?.optString("name", "حلقة") ?: "حلقة"
     }
@@ -258,6 +269,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     }
 
     suspend fun reload() {
+        if (v2LiveRoute) return
         val request = ++reportRequest
         val selectedIds = reportScopeIds
         val selectedHalaqa = halaqaId
@@ -344,8 +356,8 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     var errorLoading by remember(request, retry) { mutableStateOf(false) }
     var student by remember(request) { mutableStateOf<String?>(null) }
     val individual = family in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
-    LaunchedEffect(request, retry, document) {
-        if (!extended || !document || request.circles.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(request, retry, document, v2LiveRoute) {
+        if (v2LiveRoute || !extended || !document || request.circles.isEmpty()) return@LaunchedEffect
         try {
             val result = withContext(Dispatchers.IO) { request.load(AppGraph.repo) }
             check(AppGraph.repo.currentUserId() == profile.id)
@@ -364,7 +376,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
             else data
         }
     }
-    val reportHtml = if (extended) remember(table, request, reportStyle, halaqaLabel()) {
+    val reportHtml = if (v2LiveRoute) "" else if (extended) remember(table, request, reportStyle, halaqaLabel()) {
         table?.studioHtml(reportStyle, exportSubtitle()).orEmpty()
     } else remember(reportView, summaryRows, detailRows, notesRows, absenceRows, reportStudents, reportStyle, from, to, track, halaqaId, halaqas, ownLogos) {
         runCatching {
@@ -398,21 +410,21 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
         }
     fun exportTitle(): String = exportTitleForReport(reportView, reportStyle)
     val createReportXlsx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
-        if (uri != null) scope.launch {
+        if (!v2LiveRoute && uri != null) scope.launch {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportXlsx(context, uri, exportTable(), exportTitle()) } }
                 .onSuccess { message = "تم تصدير التقرير Excel" }
                 .onFailure { message = "تعذر تصدير Excel: ${it.message ?: "خطأ"}" }
         }
     }
     val createReportWord = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/msword")) { uri ->
-        if (uri != null) scope.launch {
+        if (!v2LiveRoute && uri != null) scope.launch {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportWord(context, uri, exportTable(), exportTitle(), exportSubtitle()) } }
                 .onSuccess { message = "تم تصدير التقرير Word" }
                 .onFailure { message = "تعذر تصدير Word: ${it.message ?: "خطأ"}" }
         }
     }
     val createReportPng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        if (uri != null) scope.launch {
+        if (!v2LiveRoute && uri != null) scope.launch {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { NativeReportExport.exportPng(context, uri, exportTable(), exportTitle(), exportSubtitle()) } }
                 .onSuccess { message = "تم تصدير التقرير صورة PNG" }
                 .onFailure { message = "تعذر تصدير الصورة: ${it.message ?: "خطأ"}" }
@@ -429,12 +441,12 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
         reportInitialized = true
     }
     // The kind or halaqa chosen in the scope bar changes the data set: prepare it again.
-    LaunchedEffect(reportInitialized, extended, programReports, halaqaId, reportScopeIds, from, to, track, sessionType, mode) { if (reportInitialized && !extended) reload() }
+    LaunchedEffect(reportInitialized, extended, programReports, halaqaId, reportScopeIds, from, to, track, sessionType, mode, v2LiveRoute) { if (reportInitialized && !extended && !v2LiveRoute) reload() }
 
     val totalPages = summaryRows.sumOf { it.optDouble("total_pages", 0.0) }
     val totalPresent = summaryRows.sumOf { it.optInt("present", 0) + it.optInt("late", 0) }
     val totalAbsent = summaryRows.sumOf { it.optInt("absent", 0) }
-    val hasPreviewData = if (extended) !table?.rows.isNullOrEmpty() else when (reportView) {
+    val hasPreviewData = if (v2LiveRoute) false else if (extended) !table?.rows.isNullOrEmpty() else when (reportView) {
         ReportDocumentType.RECITATIONS, ReportDocumentType.WEEKLY -> detailRows.isNotEmpty()
         else -> summaryRows.isNotEmpty()
     }
@@ -499,7 +511,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     }
     StudioTheme {
         Column {
-            AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "حلقاتي", onRefresh = { if (extended) retry++ else scope.launch { reload() }; onRefresh() }, pending = pending)
+            AppTopBar(if (profile.role == UserRole.GUARDIAN) "تقارير أولياء الأمور" else "حلقاتي", onRefresh = { if (v2LiveRoute || extended) retry++ else scope.launch { reload() }; onRefresh() }, pending = pending)
             ReportStudioScrollableSurface(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -545,19 +557,21 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                     }
                 }
 
-                if (!extended && live && track == "all" && sessionType == "all") {
+                if (v2LiveRoute) {
                     item {
-                        if (document) {
-                            var showRecords by remember(family) { mutableStateOf(false) }
-                            OutlinedButton({ showRecords = !showRecords }, Modifier.fillMaxWidth()) {
-                                Text(if (showRecords) "إخفاء السجلات المباشرة" else "استعراض السجلات المباشرة")
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            if (live && track == "all" && sessionType == "all") {
+                                ReportStudioLivePreview(profile.id,halaqaId,halaqaLabel(),from,to,family,refresh=retry)
+                            } else Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Text("معاينة Premium V2",fontWeight=FontWeight.Bold)
+                                Text("اختر حلقة واحدة وجميع المسارات وأنواع اللقاءات لعرض السجلات المباشرة. النطاق المجمّع والفلاتر الأخرى لم تُعتمد بعد.")
+                                OutlinedButton({reportFiltersExpanded=true}){Text("تعديل النطاق")}
                             }
-                            if (showRecords) ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to, family)
-                        } else ReportStudioLivePreview(profile.id, halaqaId, halaqaLabel(), from, to, family)
+                        }
                     }
                 }
                 if (!document) item { Text("اختر برنامجًا من مبدّل الحلقات لعرض بيانات الدورة") }
-                if (extended && document) item {
+                if (!v2LiveRoute && extended && document) item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(reportStudioCatalog.getValue(family), fontWeight = FontWeight.Bold)
                         when {
@@ -575,7 +589,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                         }
                     }
                 }
-                if (document && (!extended || hasPreviewData)) {
+                if (!v2LiveRoute && document && (!extended || hasPreviewData)) {
                 if (!extended) item {
                     Column {
                             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -679,7 +693,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                 }
                 }
             }
-            if (document) Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+            if (!v2LiveRoute && document) Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ showStudio = true }, Modifier.heightIn(min = 48.dp)) { Text("تخصيص") }
                 Button({ showExport = true }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = hasPreviewData) {
@@ -687,7 +701,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                 }
             }
         }
-        if (document && showExport && hasPreviewData) {
+        if (!v2LiveRoute && document && showExport && hasPreviewData) {
             ModalBottomSheet(onDismissRequest = { showExport = false }) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Button({ showExport = false; previewExpanded = true }, Modifier.fillMaxWidth()) { Text("معاينة كاملة") }
@@ -782,7 +796,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
             )
         }
     }
-    if (document && showStudio) {
+    if (!v2LiveRoute && document && showStudio) {
         ModalBottomSheet(onDismissRequest = { showStudio = false }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp),
@@ -794,7 +808,7 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
         }
     }
 
-    if (document && previewExpanded && hasPreviewData) {
+    if (!v2LiveRoute && document && previewExpanded && hasPreviewData) {
         Dialog(onDismissRequest = { previewExpanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
