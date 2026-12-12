@@ -5237,6 +5237,33 @@ class HalaqatiRepository(
         result
     }
 
+    /** Explicit staging-only source. Production and ordinary builds keep the existing diagnostic path. */
+    internal fun readAtomicSessionCandidate(owner:String,
+        request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):
+        com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
+        if(!BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED)return null
+        check(BuildConfig.DEBUG && !BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true))
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner)
+            val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                check(reportStudioScopeAllowed(owner,request.circle))
+                return profile.role
+            }
+            val before=verify()
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_session_candidate",JSONObject()
+                .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
+                .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL))}
+            val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
+            check(verify()==before)
+            result
+        }
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,

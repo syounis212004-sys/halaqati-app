@@ -11,6 +11,12 @@ class ReportStudioLiveReaderTest {
     private val circle = "12345678-1234-1234-1234-123456789def"
     private val validRow = LiveAttendanceRow("student", "اسم", "2026-12-01", "present")
     private inner class Port : LiveAttendancePort {
+        var atomicResult: com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? = null
+        var atomicFailure = false
+        override fun atomic(accountId:String,request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
+            check(!atomicFailure)
+            return atomicResult
+        }
         var marker = "session-a"
         var epoch = 1L
         var pending = 0
@@ -339,5 +345,29 @@ class ReportStudioLiveReaderTest {
             reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
         }
         assertEquals(2,port.reads)
+    }
+
+    @Test fun atomicRouteUsesOneEvidenceBundleAndRejectsChangedFingerprint(){
+        val port=Port()
+        val s=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Session("s1","2026-12-01","lesson",true)
+        val a=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Attendance("a1",s,"student","اسم","absent")
+        val r=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Recitation("r1",s,"student","اسم","hifz",emptyMap())
+        port.atomicResult=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence(listOf(a),listOf(r),listOf(s),"a".repeat(64))
+        val reader=ReportStudioLiveReader(port,{123L})
+        for(type in atomicSessionFamilies-studentEvidenceFamilies){
+            val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",type)
+            assertEquals("a".repeat(64),draft.atomicFingerprint)
+            assertTrue(reader.revalidate(draft))
+            if(type==ReportTypeV2.ATTENDANCE){
+                assertEquals(RecordedCounts(0,1,1),recordedCounts(draft.rows+draft.attendanceSupport.orEmpty()))
+            }
+        }
+        assertEquals(0,port.reads)
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        port.atomicResult=port.atomicResult!!.copy(fingerprint="b".repeat(64))
+        assertFalse(reader.revalidate(draft))
+        port.atomicFailure=true
+        assertThrows(IllegalStateException::class.java){reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)}
+        assertEquals(0,port.reads)
     }
 }

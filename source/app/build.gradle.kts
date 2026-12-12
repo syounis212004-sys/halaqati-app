@@ -32,6 +32,7 @@ android {
         buildConfigField("String", "SUPABASE_URL", JsonOutput.toJson(conf("SUPABASE_URL", "https://xlxzwucqdtggkfwwqibk.supabase.co")))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", JsonOutput.toJson(conf("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_VZGYTedRpXfJdswijXoxig_F0Hva8ks")))
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", JsonOutput.toJson(conf("GOOGLE_WEB_CLIENT_ID")))
+        buildConfigField("boolean", "REPORT_V2_ATOMIC_SESSION_ENABLED", "false")
     }
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
@@ -65,6 +66,7 @@ android {
             // google-services.json matches during CI unit-test resource processing.
             // versionNameSuffix is safe and does not change the Firebase package id.
             versionNameSuffix = "-debug"
+            buildConfigField("boolean", "REPORT_V2_ATOMIC_SESSION_ENABLED", (conf("REPORT_V2_ATOMIC_SESSION_ENABLED") == "true").toString())
         }
         // Opt-in, debug-signed but non-debuggable benchmark target; production release is unchanged.
         if (providers.gradleProperty("includeBenchmark").orNull == "true") {

@@ -90,8 +90,10 @@ internal object LivePremiumModelV2 {
             ReportTypeV2.RECITATION_MATRIX -> "تجميع للسجلات المرصودة لكل طالب ولقاء؛ لا يمثل العضوية التاريخية أو الحضور المتوقع."
             else -> "سجلات مرئية عبر الصلاحيات الحالية؛ لا تثبت اكتمال العضوية التاريخية أو اتساق كل المصادر."
         }
+        val sourceNote=if(draft.atomicFingerprint==null)"" else
+            " قرئت سجلات الجلسات في استعلام واحد؛ العضوية التاريخية غير مثبتة، وفلتر المسار يعتمد الحالة الحالية المرئية."
         sections.add(mapOf("kind" to "notice","id" to "diagnostic","severity" to "draft_watermark",
-            "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice))
+            "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice+sourceNote))
         if (draft.type != ReportTypeV2.GUARDIAN &&
             (draft.type != ReportTypeV2.ATTENDANCE || draft.attendanceSupport != null)) {
             require(draft.attendanceSupport == null || draft.type == ReportTypeV2.ATTENDANCE)

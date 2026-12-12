@@ -3,6 +3,7 @@ package com.mohammedsamir.halaqati.data.report
 import com.mohammedsamir.halaqati.data.AccountAccessPolicy
 import com.mohammedsamir.halaqati.data.HalaqatiRepository
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
 import java.time.LocalDate
@@ -43,6 +44,7 @@ class LiveReportDraft internal constructor(
     val sessionType: String = "all",
     /** Supporting recitation links for the attendance-only family; never displayed as attendance rows. */
     internal val attendanceSupport: List<LiveReportRow>? = null,
+    internal val atomicFingerprint: String? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -73,6 +75,8 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    /** null means explicitly disabled; any enabled-source failure must propagate. */
+    fun atomic(accountId:String,request:AtomicSessionSourceV2.Request):AtomicSessionSourceV2.Evidence? = null
     fun guardianChoices(accountId: String, halaqaId: String): Map<String, String>
     fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String): List<LiveReportRow>
     fun binding(accountId: String): String
@@ -164,7 +168,8 @@ class ReportStudioLiveReader internal constructor(
         val choices = if (role == UserRole.GUARDIAN) {
             port.guardianChoices(accountId, halaqaId).toMap()
         } else {
-            evidence(accountId, halaqaId, from, to, type, track, sessionType, null, ::recheck)
+            val atomic=if(type in atomicSessionFamilies) port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,null)) else null
+            (atomic?.project(type) ?: evidence(accountId, halaqaId, from, to, type, track, sessionType, null, ::recheck))
                 .associate { it.studentId to it.studentName }
         }
         recheck()
@@ -184,7 +189,10 @@ class ReportStudioLiveReader internal constructor(
         if (guardianReport) require(track == "all" && sessionType == "all")
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
-        val selected = if (role == UserRole.GUARDIAN) {
+        val atomic=if(role!=UserRole.GUARDIAN&&type in atomicSessionFamilies)
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId)) else null
+        recheck()
+        val selected = if (atomic!=null) atomic.project(type) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
                 check(rows.size < ReportStudioReadCount.REQUEST_LIMIT && rows.all { it.sourceKind == "guardian" })
             }
@@ -203,7 +211,7 @@ class ReportStudioLiveReader internal constructor(
             val keys = selected.filter { it.closedAttendance != null }.groupBy { it.studentId to it.sessionId }
             check(keys.keys.all { it.first.isNotBlank() && it.second.isNotBlank() })
             recheck()
-            val links = port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
+            val links = atomic?.recitationRows() ?: port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
             check(links.size < ReportStudioReadCount.REQUEST_LIMIT)
             val matched = links.filter { (it.studentId to it.sessionId) in keys }.map { link ->
                 check(link.recordId.isNotBlank() && keys.getValue(link.studentId to link.sessionId)
@@ -220,7 +228,7 @@ class ReportStudioLiveReader internal constructor(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
             readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
-            attendanceSupport = support,
+            attendanceSupport = support, atomicFingerprint = atomic?.fingerprint,
         )
     }
 
@@ -275,7 +283,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -295,6 +303,7 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
     override fun guardianChoices(accountId: String, halaqaId: String) =
         repo.reportStudioGuardianChoices(accountId, halaqaId)
     override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
