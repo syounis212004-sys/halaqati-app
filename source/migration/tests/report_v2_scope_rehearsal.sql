@@ -45,6 +45,7 @@ begin
       or b#>>'{attendance,0,studentId}' is distinct from fixture_id(21)::text
       or b#>>'{recitationLinks,0,sessionId}' is distinct from fixture_id(31)::text
       or b::text like '%'||fixture_id(32)::text||'%'
+      or jsonb_array_length(b->'secondaryMemberships') is distinct from 0
       or (b->'blockers' ? 'HISTORICAL_ROSTER_UNPROVEN') is not true then raise exception 'historical scope incorrect for %',n; end if;
  end loop;
  -- Query base tables directly to detect regressions masked by the RPC's scope filter.
@@ -57,7 +58,14 @@ begin
  then raise exception 'dated secondary evidence lost'; end if;
  b:=public.report_v2_session_evidence_candidate(fixture_id(12),f,t);
  if jsonb_array_length(b->'attendance') is distinct from 2 or b::text like '%'||fixture_id(31)::text||'%'
+ or jsonb_array_length(b->'secondaryMemberships') is distinct from 1
+ or b#>>'{secondaryMemberships,0,studentId}' is distinct from fixture_id(21)::text
+ or b#>>'{secondaryMemberships,0,endedAt}' is distinct from '2026-11-28'
+ or b#>>'{secondaryMemberships,0,currentStatus}' is distinct from 'completed'
+ or (b->'blockers' ? 'HISTORICAL_ROSTER_UNPROVEN') is not true
  then raise exception 'secondary scope incorrect'; end if;
+ b:=public.report_v2_session_evidence_candidate(fixture_id(12),'2026-11-29','2026-11-30');
+ if jsonb_array_length(b->'secondaryMemberships') is distinct from 0 then raise exception 'expired secondary membership overlaps period'; end if;
  perform set_config('fixture.actor',fixture_id(2)::text,true);
  if public.report_v2_session_evidence_candidate(fixture_id(13),f,t)->>'status' is distinct from 'diagnostic'
  or public.report_v2_session_evidence_candidate(fixture_id(14),f,t)->>'status' is distinct from 'denied'

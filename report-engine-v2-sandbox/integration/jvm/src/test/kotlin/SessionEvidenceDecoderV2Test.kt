@@ -29,6 +29,21 @@ class SessionEvidenceDecoderV2Test {
         assertTrue(empty.sessions.isEmpty())
         assertEquals(SessionEvidenceResultV2.Unavailable("denied"),decode(mapOf("status" to "denied","official" to false)))
     }
+    @Test fun secondaryMembershipIsDatedEvidenceNotObligation(){
+        val row=mapOf("membershipId" to record,"studentId" to student,"joinedAt" to "2026-10-01",
+            "endedAt" to "2026-11-28","currentStatus" to "completed","membershipType" to "participant")
+        val old=decode(envelope()) as SessionEvidenceResultV2.Diagnostic
+        assertNull(old.secondaryMemberships)
+        val d=decode(envelope()+("secondaryMemberships" to listOf(row))) as SessionEvidenceResultV2.Diagnostic
+        assertEquals("2026-11-28",d.secondaryMemberships!!.single().endedAt)
+        assertTrue("HISTORICAL_ROSTER_UNPROVEN" in d.blockers)
+        val empty=decode(envelope()+("secondaryMemberships" to emptyList<Any>())) as SessionEvidenceResultV2.Diagnostic
+        assertTrue(empty.secondaryMemberships!!.isEmpty())
+        reject(envelope()+("secondaryMemberships" to listOf(row,row)))
+        reject(envelope()+("secondaryMemberships" to listOf(row+("endedAt" to "2026-10-31"))))
+        reject(envelope()+("secondaryMemberships" to listOf(row+("currentStatus" to "expected"))))
+        reject(envelope()+("secondaryMemberships" to listOf(row+("notes" to "private"))))
+    }
     @Test fun rejectForgedOrMismatchedEnvelope() {
         reject(envelope()+("official" to true))
         reject(envelope()+("scopeId" to student))

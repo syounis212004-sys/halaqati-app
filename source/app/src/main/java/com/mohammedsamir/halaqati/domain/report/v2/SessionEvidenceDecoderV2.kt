@@ -15,10 +15,14 @@ internal sealed interface SessionEvidenceResultV2 {
         val attendance: List<Attendance>,
         val recitationLinks: List<Link>,
         val blockers: Set<String>,
+        val secondaryMemberships: List<SecondaryMembership>? = null,
     ) : SessionEvidenceResultV2
     data class Session(val sessionId: String, val date: String, val kind: String, val status: String)
     data class Attendance(val recordId: String, val sessionId: String, val studentId: String, val status: String)
     data class Link(val recordId: String, val sessionId: String, val studentId: String)
+    /** Null means older envelope without coverage; empty means no visible matching records. */
+    data class SecondaryMembership(val membershipId: String,val studentId: String,val joinedAt: String,
+        val endedAt: String?,val currentStatus: String,val membershipType: String)
 }
 
 internal object SessionEvidenceDecoderV2 {
@@ -50,7 +54,8 @@ internal object SessionEvidenceDecoderV2 {
             return SessionEvidenceResultV2.Unavailable(status)
         }
         check(status == "diagnostic")
-        keys(m,"status","official","readMethod","scopeId","from","to","sessions","attendance","recitationLinks","blockers")
+        val baseKeys=setOf("status","official","readMethod","scopeId","from","to","sessions","attendance","recitationLinks","blockers")
+        check(m.keys==baseKeys || m.keys==baseKeys+"secondaryMemberships")
         check(m["readMethod"] == "single_statement" && m["scopeId"] == scopeId && m["from"] == from && m["to"] == to) { "REQUEST_MISMATCH" }
         val reasons = m["blockers"] as? List<*> ?: error("EXPECTED_BLOCKERS")
         check(reasons.size == blockers.size && reasons.toSet() == blockers)
@@ -74,6 +79,17 @@ internal object SessionEvidenceDecoderV2 {
             SessionEvidenceResultV2.Link(id(row,"recordId"),session,id(row,"studentId"))
         }
         check(links.map { it.recordId }.toSet().size == links.size)
-        return SessionEvidenceResultV2.Diagnostic(scopeId,from,to,freeze(sessions),freeze(attendance),freeze(links),Collections.unmodifiableSet(blockers.toSet()))
+        val secondary=if(m.containsKey("secondaryMemberships")) rows(m,"secondaryMemberships").map { row ->
+            keys(row,"membershipId","studentId","joinedAt","endedAt","currentStatus","membershipType")
+            val joined=str(row,"joinedAt");val joinedDate=date(joined)
+            val ended=row["endedAt"]?.let { str(row,"endedAt") }
+            check(joinedDate<=last)
+            if(ended!=null)check(date(ended)>=joinedDate&&date(ended)>=first)
+            val current=str(row,"currentStatus")
+            check(current in setOf("candidate","active","completed","withdrawn","suspended"))
+            val type=str(row,"membershipType");check(type in setOf("participant","candidate","assistant"))
+            SessionEvidenceResultV2.SecondaryMembership(id(row,"membershipId"),id(row,"studentId"),joined,ended,current,type)
+        }.also { values -> check(values.map{it.membershipId}.distinct().size==values.size) }.let(::freeze) else null
+        return SessionEvidenceResultV2.Diagnostic(scopeId,from,to,freeze(sessions),freeze(attendance),freeze(links),Collections.unmodifiableSet(blockers.toSet()),secondary)
     }
 }
