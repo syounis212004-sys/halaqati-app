@@ -444,6 +444,37 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         auth,
     )
 
+    /** Binary report download: fixed endpoint, bounded response, no redirects or body logging. */
+    internal fun downloadReviewedReport(artifactId: String, expectedSize: Int, expectedMime: String): ByteArray {
+        require(artifactId.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")))
+        require(expectedSize in 1..8388608)
+        check(!sessionDead && checkedSession() != null)
+        val conn = connection("${BuildConfig.SUPABASE_URL}/functions/v1/halaqati-report-download", "POST")
+        try {
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.setRequestProperty("Accept", expectedMime)
+            conn.setRequestProperty("Cache-Control", "no-store")
+            conn.doOutput = true
+            conn.outputStream.use { it.write(JSONObject().put("artifactId",artifactId).toString().toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status != 200) throw SupabaseException("Report unavailable",status)
+            check(conn.contentType?.substringBefore(';')?.trim() == expectedMime)
+            val bytes = ByteArray(expectedSize)
+            conn.inputStream.use { input ->
+                var offset = 0
+                while (offset < bytes.size) {
+                    val n = input.read(bytes,offset,bytes.size-offset)
+                    check(n > 0)
+                    offset += n
+                }
+                check(input.read() == -1)
+            }
+            checkedSession()
+            return bytes
+        } finally { conn.disconnect() }
+    }
+
     /**
      * Fire-and-forget mutation used by the durable Outbox.
      *

@@ -1,0 +1,142 @@
+package com.mohammedsamir.halaqati.documents.reports.v2.preview
+
+import com.mohammedsamir.halaqati.data.report.LiveReportDraft
+import com.mohammedsamir.halaqati.data.report.LiveReportRow
+import com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.model.UserRole
+import org.junit.Assert.*
+import org.junit.Test
+
+class LivePremiumModelV2Test {
+    private val attendance = LiveReportRow(studentId = "private-student", studentName = "علي",
+        sessionDate = "2025-12-31", detail = "حاضر", sourceKind = "attendance")
+    private val recitation = attendance.copy(sessionDate = "2026-01-01", detail = "مراجعة", sourceKind = "recitation")
+    private fun render(type: ReportTypeV2, rows: List<LiveReportRow>, student: String? = null, role: UserRole = UserRole.TEACHER): String {
+        val draft = LiveReportDraft(accountId = "private-account", halaqaId = "private-circle", from = "2025-12-01",
+            to = "2026-01-31", type = type, readAtMillis = 100L, rows = rows, binding = "private-token",
+            role = role, mutationEpoch = 1L, studentId = student)
+        return LivePremiumModelV2.build(draft, "سجل", "حلقة")
+    }
+
+    @Test fun periodsFollowIsoWeeksAndCalendarMonthsWithoutLosingRecords() {
+        val rows = listOf(recitation, attendance)
+        val weekly = render(ReportTypeV2.WEEKLY, rows)
+        assertTrue(weekly.contains("2026-W01"))
+        val monthly = render(ReportTypeV2.MONTHLY, rows)
+        assertTrue(monthly.contains("\"2025-12\"") && monthly.contains("\"2026-01\""))
+        for (model in listOf(weekly, monthly, render(ReportTypeV2.SUMMARY_ANALYTIC, rows))) {
+            assertFalse(model.contains("private-"))
+            val plan = DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+            assertTrue(plan.table.provenance.requiresDraftWatermark)
+            assertEquals(if(model==weekly)listOf("period-counts","recorded-attendance","recorded-recitation") else listOf("monthly-quran-range","period-counts","recorded-attendance","recorded-recitation"),plan.tableIds)
+        }
+    }
+
+    @Test fun personalReportsRequireSelectedStudentAndMatchingEvidence() {
+        for (type in listOf(ReportTypeV2.STUDENT_TREND, ReportTypeV2.INDIVIDUAL, ReportTypeV2.BEHAVIOR_INDIVIDUAL)) {
+            val row = if (type == ReportTypeV2.BEHAVIOR_INDIVIDUAL) attendance.copy(sourceKind = "behavior") else attendance
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(row)) }
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(row), "different") }
+            val model = render(type, listOf(row), row.studentId)
+            assertFalse(model.contains("private-"))
+            assertFalse(DocumentModelP6BridgeV2.adaptLiveDiagnostic(model).official)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            render(ReportTypeV2.WEEKLY, listOf(attendance.copy(sourceKind = "unknown")))
+        }
+    }
+
+    @Test fun guardianPreviewRejectsMixedChildrenAndOfficeConversion() {
+        val child = attendance.copy(sourceKind = "guardian")
+        val type = ReportTypeV2.GUARDIAN
+        val model = render(type, listOf(child), child.studentId, UserRole.GUARDIAN)
+        assertTrue(model.contains("SINGLE_CHILD_PREVIEW"))
+        assertTrue(render(type, emptyList(), child.studentId, UserRole.GUARDIAN).contains("EMPTY_VISIBLE_RECORDS"))
+        assertFalse(model.contains("private-"))
+        assertThrows(IllegalArgumentException::class.java) { DocumentModelP6BridgeV2.adaptLiveDiagnostic(model) }
+        assertThrows(IllegalArgumentException::class.java) {
+            render(type, listOf(child, child.copy(studentId = "other")), child.studentId, UserRole.GUARDIAN)
+        }
+        assertThrows(IllegalArgumentException::class.java) { render(type, listOf(attendance), child.studentId, UserRole.GUARDIAN) }
+        assertTrue(render(type, listOf(attendance), child.studentId).contains("recorded-attendance"))
+    }
+
+    @Test fun outcomesAreWatermarkedAndRestrictedToTheirSource() {
+        for (type in listOf(ReportTypeV2.LEADERS, ReportTypeV2.AWARDS, ReportTypeV2.PROGRAM,
+                ReportTypeV2.COURSE_COMPLETION, ReportTypeV2.COMPETITION)) {
+            val model = render(type, listOf(attendance.copy(sourceKind = type.wireName)))
+            assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(model).table.provenance.requiresDraftWatermark)
+            assertThrows(IllegalArgumentException::class.java) { render(type, listOf(attendance)) }
+        }
+    }
+
+    @Test fun recordedP2CountsUseClosedSessionsAndKeepUnknownObligationsOutOfAbsence() {
+        val row = attendance.copy(sessionId = "one", closedAttendance = "late")
+        val conflict = recitation.copy(sessionId = "two", recordId = "r2")
+        val model = render(ReportTypeV2.SUMMARY_ANALYTIC, listOf(
+            row, row.copy(sessionId = "two", sessionDate = conflict.sessionDate, closedAttendance = "absent"),
+            conflict, attendance.copy(sessionId = "open"),
+        ))
+        val counts = com.mohammedsamir.halaqati.data.report.recordedCounts(listOf(row, row.copy(sessionId = "two", sessionDate = conflict.sessionDate, closedAttendance = "absent"), conflict, attendance))
+        assertEquals(com.mohammedsamir.halaqati.data.report.RecordedCounts(1, 1, 2), counts)
+        assertTrue(model.contains("closed-attended"))
+        assertTrue(model.contains("closed-conflicts"))
+        assertFalse(model.contains("expectedAttendanceRate"))
+        assertFalse(render(ReportTypeV2.ATTENDANCE, listOf(attendance)).contains("closed-attended"))
+    }
+
+    @Test fun monthlyRangeUsesRealAyahsReverseSurahsAndSelectedColumns(){
+        val h=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",114,1,114,6)
+        val h2=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",113,1,113,5)
+        val s=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("sard",112,1,112,4)
+        val rows=listOf(recitation.copy(quranRange=h2),recitation.copy(quranRange=h),recitation.copy(quranRange=s))
+        val draft=LiveReportDraft("a","b","2026-01-01","2026-01-31",ReportTypeV2.MONTHLY,100L,rows,"token",UserRole.TEACHER,1L)
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(listOf(
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.SARD_END,
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_START,
+            com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_END))
+        val model=LivePremiumModelV2.build(draft,"شهري","حلقة",config)
+        val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("name","month","sard_end","hifz_start","hifz_end"),plan.table.columns.map{it.id})
+        assertTrue(model.contains("سورة الناس، آية 1"))
+        assertTrue(model.contains("سورة الفلق، آية 5"))
+        assertTrue(model.contains("سورة الإخلاص، آية 4"))
+        assertFalse(model.contains("\"id\":\"sard_start\""))
+        val missing=LivePremiumModelV2.build(draft.copyForTest(rows+recitation.copy(quranRange=h.copy(endAyah=999))),"شهري","حلقة")
+        assertTrue(missing.contains("غير مثبت"))
+        assertFalse(missing.contains("آية 999"))
+    }
+    private fun LiveReportDraft.copyForTest(rows:List<LiveReportRow>)=
+        LiveReportDraft(accountId,halaqaId,from,to,type,readAtMillis,rows,binding,role,mutationEpoch,studentId)
+
+    @Test fun columnPreferencesRoundTripAndRecoverMalformedValues(){
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(
+            listOf(com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.SARD_END,
+                com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.HIFZ_START),false)
+        assertEquals(config,com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2.decode(config.encode()))
+        for(raw in listOf(null,"unknown|BAD","reverse|HIFZ_START,HIFZ_START","forward|")){
+            assertEquals(com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
+                com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2.decode(raw))
+        }
+    }
+
+    @Test fun optionalMonthlyMetricsAreTypedAndDoNotInventMissingPointsOrQuality(){
+        val range=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2("new_hifz",114,1,114,6,
+            pages="2.5",mistakes="2",prompts="1",points="12.5",quality="90",evaluation="good",scoringVersion="v4")
+        val rows=listOf(recitation.copy(quranRange=range),recitation.copy(quranRange=range.copy(pages="0.5",quality="30",points=null)),
+            attendance.copy(sessionDate=recitation.sessionDate,recordedAttendance="present"))
+        val columns=listOf("HIFZ_PAGES","HIFZ_QUALITY","POINTS","PRESENT","ABSENT").map{com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.valueOf(it)}
+        val draft=LiveReportDraft("a","b","2026-01-01","2026-01-31",ReportTypeV2.MONTHLY,100L,rows,"token",UserRole.TEACHER,1L)
+        val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(columns)
+        val values=com.mohammedsamir.halaqati.data.report.monthlyRangesV2(rows,config).single().metrics
+        assertEquals("3",values[columns[0]])
+        assertEquals("80",values[columns[1]])
+        assertNull(values[columns[2]])
+        assertEquals("1",values[columns[3]])
+        assertEquals("0",values[columns[4]])
+        val model=LivePremiumModelV2.build(draft,"شهري","حلقة",config)
+        val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("name","month","hifz_pages","hifz_quality","points","present","absent"),plan.table.columns.map{it.id})
+    }
+}

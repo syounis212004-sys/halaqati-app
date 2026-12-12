@@ -11,6 +11,12 @@ class ReportStudioLiveReaderTest {
     private val circle = "12345678-1234-1234-1234-123456789def"
     private val validRow = LiveAttendanceRow("student", "اسم", "2026-12-01", "present")
     private inner class Port : LiveAttendancePort {
+        var atomicResult: com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? = null
+        var atomicFailure = false
+        override fun atomic(accountId:String,request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
+            check(!atomicFailure)
+            return atomicResult
+        }
         var marker = "session-a"
         var epoch = 1L
         var pending = 0
@@ -19,24 +25,31 @@ class ReportStudioLiveReaderTest {
         var frozen = false
         var rows = listOf(validRow)
         var reads = 0
+        var ignoreStudentFilter = false
+        val filters = mutableListOf<Pair<String, String>>()
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
         var requested: ReportTypeV2? = null
         var onRead: () -> Unit = {}
+        override fun guardianChoices(accountId: String, halaqaId: String) = reportRows.associate { it.studentId to it.studentName }
+        override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
+            reportRows.map { it.copy(sourceKind = "guardian") }
         override fun binding(accountId: String) = marker
         override fun profile(accountId: String) = Profile(account, "test", role, "approved", frozen = frozen)
         override fun scopeAllowed(accountId: String, halaqaId: String) = allowed
         override fun pending(accountId: String) = pending
         override fun mutationEpoch() = epoch
-        override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2): List<LiveReportRow> {
+        override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?): List<LiveReportRow> {
+            filters.add(track to sessionType)
             reads++
             requested = type
             onRead()
-            return reportRows
+            return reportRows.filter { ignoreStudentFilter || studentId == null || studentId == it.studentId }
         }
-        override fun attendance(accountId: String, halaqaId: String, from: String, to: String): List<LiveAttendanceRow> {
+        override fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String, sessionType: String, studentId: String?): List<LiveAttendanceRow> {
+            filters.add(track to sessionType)
             reads++
             onRead()
-            return rows
+            return rows.filter { ignoreStudentFilter || studentId == null || studentId == it.studentId }
         }
     }
     private fun read(reader: ReportStudioLiveReader) =
@@ -138,7 +151,7 @@ class ReportStudioLiveReaderTest {
         }
     }
 
-    @Test fun unsupportedFamilyIsRejectedBeforeRead() {
+    @Test fun guardianWithoutChildIsRejectedBeforeRead() {
         val port = Port()
         val reader = ReportStudioLiveReader(port)
         assertThrows(IllegalArgumentException::class.java) {
@@ -169,5 +182,205 @@ class ReportStudioLiveReaderTest {
         assertTrue(cells.any { it.studentId == "other" && it.recordId == "b" })
         assertTrue(cells.any { it.sessionId == "s1" && it.recordId == "a,r1" })
         assertTrue(cells.any { it.sessionId == "s2" && it.recordId == "r2" })
+    }
+
+    @Test fun periodReportsKeepBothRecordedSourcesAndRejectRevocationBetweenReads() {
+        for (type in listOf(ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            fun readPeriod() = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            assertEquals(listOf("attendance", "recitation"), readPeriod().rows.map { it.sourceKind })
+            port.onRead = { port.allowed = false }
+            assertThrows(IllegalStateException::class.java) { readPeriod() }
+            assertEquals(3, port.reads)
+        }
+    }
+
+    @Test fun singleStudentEvidenceBindsSelectionAndFiltersAcrossEveryRead() {
+        val student = "12345678-1234-1234-1234-123456789aaa"
+        for ((type, kinds) in mapOf(
+            ReportTypeV2.INDIVIDUAL to listOf("attendance", "recitation", "behavior", "points"),
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL to listOf("behavior"),
+            ReportTypeV2.STUDENT_TREND to listOf("attendance", "recitation"),
+        )) {
+            val port = Port()
+            port.rows += validRow.copy(studentId = student)
+            port.reportRows += port.reportRows.single().copy(studentId = student)
+            val reader = ReportStudioLiveReader(port)
+            assertThrows(IllegalArgumentException::class.java) {
+                reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            }
+            assertEquals(0, port.reads)
+            val choices = reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", type, "tathbit", "review")
+            assertEquals(setOf("student", student), choices.keys)
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type, student, "tathbit", "review")
+            assertEquals(kinds, draft.rows.map { it.sourceKind })
+            assertTrue(draft.rows.all { it.studentId == student })
+            assertTrue(reader.revalidate(draft))
+            assertEquals(setOf("tathbit" to "review"), port.filters.toSet())
+            port.reportRows = emptyList()
+            assertFalse(reader.revalidate(draft))
+        }
+    }
+
+    @Test fun outcomesRevalidateAndGuardianCannotReadOtherFamiliesOrChildren() {
+        val child = "12345678-1234-1234-1234-123456789aaa"
+        val port = Port()
+        val reader = ReportStudioLiveReader(port)
+        for (type in listOf(ReportTypeV2.COMPETITION, ReportTypeV2.LEADERS, ReportTypeV2.AWARDS,
+            ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)) {
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            assertEquals(type, port.requested)
+            assertTrue(reader.revalidate(draft))
+        }
+        port.role = UserRole.GUARDIAN
+        port.allowed = false
+        port.reportRows = listOf(port.reportRows.single().copy(studentId = child))
+        fun guardian() = reader.readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN, child)
+        assertEquals(setOf(child), reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN).keys)
+        val draft = guardian()
+        assertEquals("guardian", draft.rows.single().sourceKind)
+        assertTrue(reader.revalidate(draft))
+        assertThrows(IllegalStateException::class.java) { read(reader) }
+        port.reportRows += port.reportRows.single().copy(studentId = "other")
+        assertThrows(IllegalStateException::class.java) { guardian() }
+        port.pending = 1
+        assertFalse(reader.revalidate(draft))
+    }
+
+    @Test fun rejectCrossStudentRecordsFromScopedStaffQuery() {
+        val child = "12345678-1234-1234-1234-123456789aaa"
+        val port = Port()
+        port.ignoreStudentFilter = true
+        port.reportRows += port.reportRows.single().copy(studentId = child)
+        val reader = ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java) {
+            reader.readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.GUARDIAN, child)
+        }
+    }
+
+    @Test fun compactLivePreviewKeepsEvidenceSeparateAndNonOfficial() {
+        val port=Port()
+        val reader=ReportStudioLiveReader(port,{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        assertEquals(listOf("attendance","recitation"),draft.rows.map{it.sourceKind})
+        assertTrue(reader.revalidate(draft))
+        val json=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل المختصر","حلقة اختبار")
+        assertTrue(json.contains("LIVE_DIAGNOSTIC_ONLY"))
+        assertTrue(json.contains("\"snapshotState\":\"partial\""))
+        assertTrue(json.contains("\"consistencyState\":\"unverified\""))
+        assertTrue(json.contains("recorded-attendance")&&json.contains("recorded-recitation"))
+        assertFalse(json.contains(account))
+        assertFalse(json.contains("session-a"))
+        port.rows=emptyList()
+        assertFalse(reader.revalidate(draft))
+    }
+
+    @Test fun compactRejectsOverflowAcrossBothSources() {
+        val port=Port()
+        port.rows=List(500){validRow}
+        port.reportRows=List(500){LiveReportRow("student","اسم","2026-12-01","تسميع")}
+        val reader=ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        }
+    }
+
+    @Test fun liveOfficeUsesSameModelAndMarksEveryWorksheet(){
+        val reader=ReportStudioLiveReader(Port(),{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل المختصر","حلقة اختبار")
+        fun entries(bytes:ByteArray):Map<String,String>{
+            val result=linkedMapOf<String,String>()
+            java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use{zip->
+                while(true){val e=zip.nextEntry?:break;result[e.name]=zip.readBytes().toString(Charsets.UTF_8);zip.closeEntry()}
+            }
+            return result
+        }
+        val exporter=com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticOfficeExportV2
+        val x=exporter.render(model,com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX)
+        val d=exporter.render(model,com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.DOCX)
+        val sheets=entries(x.bytes)
+        val mark="مسودة سجلات مباشرة — غير معتمدة رسميًا"
+        for(sheet in sheets.values.filter{it.contains("autoFilter ref=\"A2:C3\"")}){
+            assertTrue(sheet.contains(mark))
+            assertTrue(sheet.contains("autoFilter ref=\"A2:C3\""))
+            assertTrue(sheet.contains("r=\"A3\""))
+        }
+        assertEquals(2,sheets.values.count{it.contains("autoFilter ref=\"A2:C3\"")})
+        assertTrue(entries(d.bytes).getValue("word/document.xml").contains(mark))
+        assertTrue(x.manifest.draftWatermarked&&d.manifest.draftWatermarked)
+        assertTrue(x.manifest.includesAllRows&&d.manifest.includesAllRows)
+        assertThrows(IllegalArgumentException::class.java){exporter.render(model.replace("unverified","verified"),com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX)}
+    }
+
+    @Test fun attendanceConflictsUseRecitationLinksWithoutAddingAttendanceRows(){
+        val port=Port()
+        port.rows=listOf(validRow.copy(status="absent",sessionClosed=true,recordId="a1",sessionId="s1"))
+        port.reportRows=listOf(LiveReportRow("student","اسم","2026-12-01","private-note","r1","s1"),
+            LiveReportRow("other","other-name","2026-12-01","other-note","r2","s1"))
+        val reader=ReportStudioLiveReader(port,{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        assertEquals(1,draft.rows.size)
+        assertEquals("attendance",draft.rows.single().sourceKind)
+        assertEquals(listOf("r1"),draft.attendanceSupport!!.map{it.recordId})
+        assertEquals("",draft.attendanceSupport!!.single().detail)
+        assertEquals(RecordedCounts(0,1,1),recordedCounts(draft.rows+draft.attendanceSupport.orEmpty()))
+        val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الحضور والغياب","حلقة")
+        assertTrue(model.contains("closed-conflicts"))
+        assertFalse(model.contains("private-note")||model.contains("other-name")||model.contains("r1"))
+        assertTrue(reader.revalidate(draft))
+        port.reportRows=emptyList()
+        assertFalse(reader.revalidate(draft))
+        val clean=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        assertEquals(RecordedCounts(0,0,1),recordedCounts(clean.rows+clean.attendanceSupport.orEmpty()))
+    }
+
+    @Test fun attendanceCannotPublishIfPermissionRevokedBetweenEvidenceReads(){
+        val port=Port()
+        port.rows=listOf(validRow.copy(sessionClosed=true,recordId="a1",sessionId="s1"))
+        port.onRead={if(port.reads==2)port.allowed=false}
+        val reader=ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        }
+        assertEquals(2,port.reads)
+    }
+
+    @Test fun atomicRouteUsesOneEvidenceBundleAndRejectsChangedFingerprint(){
+        val port=Port()
+        val s=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Session("s1","2026-12-01","lesson",true)
+        val a=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Attendance("a1",s,"student","اسم","absent")
+        val r=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Recitation("r1",s,"student","اسم","hifz",emptyMap())
+        port.atomicResult=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence(listOf(a),listOf(r),listOf(s),"a".repeat(64))
+        val reader=ReportStudioLiveReader(port,{123L})
+        for(type in atomicSessionFamilies.filter{atomicFamily(it)=="session"&&it !in studentEvidenceFamilies}){
+            val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",type)
+            assertEquals("a".repeat(64),draft.atomicFingerprint)
+            assertTrue(reader.revalidate(draft))
+            if(type==ReportTypeV2.ATTENDANCE){
+                assertEquals(RecordedCounts(0,1,1),recordedCounts(draft.rows+draft.attendanceSupport.orEmpty()))
+            }
+        }
+        assertEquals(0,port.reads)
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        port.atomicResult=port.atomicResult!!.copy(fingerprint="b".repeat(64))
+        assertFalse(reader.revalidate(draft))
+        port.atomicFailure=true
+        assertThrows(IllegalStateException::class.java){reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)}
+        assertEquals(0,port.reads)
+    }
+
+    @Test fun extendedAtomicFamiliesUseTheirOwnProjectionWithoutRestFallback(){
+        val s=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Session("s","2026-12-01","lesson",true)
+        val r=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Recitation("r",s,"student","اسم","new_hifz",mapOf("points" to "12.5","programScore" to "80"))
+        val b=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Behavior("b",s,"student","اسم","good","4")
+        val evidence=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence(emptyList(),listOf(r),listOf(s),"a".repeat(64),listOf(b))
+        assertEquals(listOf("recitation","behavior","points"),evidence.project(ReportTypeV2.INDIVIDUAL).map{it.sourceKind})
+        assertTrue(evidence.project(ReportTypeV2.POINTS).single().detail.contains("12.5"))
+        assertTrue(evidence.project(ReportTypeV2.LEADERS).single().detail.contains("المركز 1"))
+        assertEquals("behavior",evidence.project(ReportTypeV2.BEHAVIOR_INDIVIDUAL).single().sourceKind)
+        assertTrue(evidence.project(ReportTypeV2.PROGRAM).single().detail.contains("80"))
+        assertEquals("course_completion",evidence.project(ReportTypeV2.COURSE_COMPLETION).single().sourceKind)
     }
 }

@@ -1,0 +1,7 @@
+@font-face{font-family:HalaqatiCairo;src:url('../cairo.ttf') format('truetype');font-style:normal;font-weight:100 900;font-display:swap}
+:root{--rpt-ink:#173d33;--rpt-accent:#07583d;--rpt-heading:#103e30;--rpt-soft:#e8f2eb;--rpt-surface:#fff;--rpt-line:#b8cec0;--rpt-muted:#496b5a;--rpt-gold:#b68c3c;--rpt-warning-bg:#fff4db;--rpt-warning-ink:#654616;--rpt-font:HalaqatiCairo,sans-serif;--rpt-body-size:11px;--rpt-cell-pad:2mm;--rpt-pattern-opacity:.07;--rpt-page-margin:13mm 15mm 16mm}
+.rpt-density-compact{--rpt-cell-pad:1mm;--rpt-body-size:10px}.rpt-density-spacious{--rpt-cell-pad:3mm}.rpt-economy{--rpt-ink:#111;--rpt-accent:#333;--rpt-heading:#111;--rpt-soft:#eee;--rpt-line:#888;--rpt-muted:#333;--rpt-gold:#555;--rpt-warning-bg:#eee;--rpt-warning-ink:#111;--rpt-pattern-opacity:0}
+:root{--rpt-chart-fill:#26785b;--rpt-chart-track:#dcebe2;--rpt-status-info-bg:#edf5ef;--rpt-status-error-bg:#fae9e7;--rpt-status-error-ink:#762e28}
+.rpt-economy{--rpt-chart-fill:#333;--rpt-chart-track:#ddd;--rpt-status-info-bg:#eee;--rpt-status-error-bg:#eee;--rpt-status-error-ink:#111}
+:root{--rpt-heat-high:#b6dac4;--rpt-heat-medium:#dcebdc;--rpt-heat-low:#f5e8c5;--rpt-heat-neutral:#edf2ef;--rpt-heat-unknown:#fff}
+.rpt-economy{--rpt-heat-high:#bbb;--rpt-heat-medium:#ddd;--rpt-heat-low:#eee;--rpt-heat-neutral:#f7f7f7;--rpt-heat-unknown:#fff}

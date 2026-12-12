@@ -1,0 +1,36 @@
+name: Report V2 — PostgreSQL scope rehearsal
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+  pull_request:
+    paths:
+      - '.github/workflows/report-v2-scope-rehearsal.yml'
+      - 'source/migration/**'
+      - 'docs/audits/stability-p0-r2-20261206/live-scope-fixture-definitions.sql'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: report_scope
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d report_scope"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise restrictive policies and audited helpers on synthetic rows
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: fixture_only
+        run: psql -X -v ON_ERROR_STOP=1 -d report_scope -f source/migration/tests/report_v2_atomic_special_candidate.sql

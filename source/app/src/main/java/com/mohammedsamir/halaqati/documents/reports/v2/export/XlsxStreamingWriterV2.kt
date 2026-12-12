@@ -109,6 +109,7 @@ object XlsxStreamingWriterV2 {
                 rows = table.rows,
                 summaryRows = table.summaryRows,
                 direction = table.provenance.direction,
+                watermark = table.provenance.effectiveWatermarkText?.takeIf { "LIVE_DIAGNOSTIC_ONLY" in table.provenance.warningCodes },
                 cancellationToken = cancellationToken,
             )
 
@@ -122,6 +123,7 @@ object XlsxStreamingWriterV2 {
                     rows = section.rows,
                     summaryRows = section.summaryRows,
                     direction = table.provenance.direction,
+                watermark = table.provenance.effectiveWatermarkText?.takeIf { "LIVE_DIAGNOSTIC_ONLY" in table.provenance.warningCodes },
                     cancellationToken = cancellationToken,
                 )
                 extraLosslessFallbacks += sectionStats.losslessTextFallbackCount
@@ -173,6 +175,7 @@ object XlsxStreamingWriterV2 {
         rows: List<ExportRowV2>,
         summaryRows: List<ExportRowV2>,
         direction: String,
+        watermark: String?,
         cancellationToken: ExportCancellationToken,
     ): StreamStats {
         var exportedRows = 0
@@ -183,13 +186,14 @@ object XlsxStreamingWriterV2 {
         val writer = BufferedWriter(OutputStreamWriter(zip, StandardCharsets.UTF_8), 16 * 1024)
         val rtlFlag = if (direction.equals("ltr", ignoreCase = true)) "0" else "1"
         val lastColRef = columnIndexToExcelRef(columns.size - 1)
-        val lastDataRowNum = rows.size + 1
+        val headerRow = if (watermark == null) 1 else 2
+        val lastDataRowNum = rows.size + headerRow
 
         writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
         writer.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
         writer.write("<sheetViews>")
         writer.write("<sheetView workbookViewId=\"0\" rightToLeft=\"$rtlFlag\">")
-        writer.write("<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>")
+        writer.write("<pane ySplit=\"$headerRow\" topLeftCell=\"A${headerRow+1}\" activePane=\"bottomLeft\" state=\"frozen\"/>")
         writer.write("</sheetView>")
         writer.write("</sheetViews>")
         writer.write("<sheetFormatPr defaultRowHeight=\"20\"/>")
@@ -205,9 +209,13 @@ object XlsxStreamingWriterV2 {
         writer.write("<sheetData>")
 
         // Row 1: Header row
-        writer.write("<row r=\"1\" ht=\"24\" customHeight=\"1\">")
+        if (watermark != null) {
+            val escaped = ExportWriterSupportV2.escapeXml(watermark)
+            writer.write("<row r=\"1\" ht=\"30\" customHeight=\"1\"><c r=\"A1\" s=\"$STYLE_HEADER\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c></row>")
+        }
+        writer.write("<row r=\"$headerRow\" ht=\"24\" customHeight=\"1\">")
         columns.forEachIndexed { colIdx, col ->
-            val ref = "${columnIndexToExcelRef(colIdx)}1"
+            val ref = "${columnIndexToExcelRef(colIdx)}$headerRow"
             val escaped = ExportWriterSupportV2.escapeXml(col.headerText())
             writer.write("<c r=\"$ref\" s=\"$STYLE_HEADER\" t=\"inlineStr\"><is><t xml:space=\"preserve\">$escaped</t></is></c>")
         }
@@ -216,7 +224,7 @@ object XlsxStreamingWriterV2 {
         // Data rows: 2..(N+1) — zero silent truncation
         rows.forEachIndexed { rowIdx, row ->
             cancellationToken.throwIfCancelled()
-            val excelRow = rowIdx + 2
+            val excelRow = rowIdx + headerRow + 1
             val textStyle = if (rowIdx % 2 == 1) STYLE_BODY_ALT else STYLE_BODY
             val resolvedCells = row.resolveCells(columns)
             writer.write("<row r=\"$excelRow\">")
@@ -232,7 +240,7 @@ object XlsxStreamingWriterV2 {
         // Optional summary rows immediately following data rows
         summaryRows.forEachIndexed { sumIdx, row ->
             cancellationToken.throwIfCancelled()
-            val excelRow = rows.size + 2 + sumIdx
+            val excelRow = rows.size + headerRow + 1 + sumIdx
             val resolvedCells = row.resolveCells(columns)
             writer.write("<row r=\"$excelRow\">")
             resolvedCells.forEachIndexed { colIdx, cell ->
@@ -244,7 +252,8 @@ object XlsxStreamingWriterV2 {
         }
 
         writer.write("</sheetData>")
-        writer.write("<autoFilter ref=\"A1:$lastColRef$lastDataRowNum\"/>")
+        writer.write("<autoFilter ref=\"A$headerRow:$lastColRef$lastDataRowNum\"/>")
+        if (watermark != null && columns.size > 1) writer.write("<mergeCells count=\"1\"><mergeCell ref=\"A1:${lastColRef}1\"/></mergeCells>")
         writer.write("</worksheet>")
         writer.flush()
         zip.closeEntry()

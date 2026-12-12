@@ -1,0 +1,36 @@
+name: Report V2 — new session close roster
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+    paths:
+      - 'source/migration/proposals/report_v2_session_close_roster.sql'
+      - 'source/migration/tests/report_v2_session_close_roster.sql'
+      - '.github/workflows/report-v2-close-roster.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  new-roster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: close_roster
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d close_roster"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: fixture_only
+        run: psql -X -v ON_ERROR_STOP=1 -d close_roster -f source/migration/tests/report_v2_session_close_roster.sql

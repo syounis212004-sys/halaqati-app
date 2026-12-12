@@ -1,0 +1,65 @@
+/* Keep logo artwork and title in separate flow rows at every scale. */
+.page .mast {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  justify-items: stretch;
+  align-items: start;
+  gap: 1mm;
+  height: auto;
+  min-height: 31mm;
+}
+.page .mast .logo#logo-container {
+  position: static;
+  grid-area: 1 / 1;
+  width: 45%;
+  min-width: 0;
+  justify-content: var(--logo-justify);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2mm;
+}
+.logo-position-start .page .mast .logo#logo-container { justify-self: start; }
+.logo-position-end .page .mast .logo#logo-container { justify-self: end; }
+.logo-position-center .page .mast .logo#logo-container { justify-self: center; }
+.page .mast .logo#logo-container img,
+.page .mast .logo#logo-container svg {
+  display: block;
+  flex: 0 0 auto;
+  width: min(var(--logo-size), 30vw);
+  height: min(var(--logo-size), 30vw);
+  max-width: 100%;
+  object-fit: contain;
+}
+.page .mast .logo#logo-container #halaqati-logo {
+  flex: 0 1 auto;
+  min-width: 0;
+  line-height: 1.2;
+}
+.page .mast h1,
+.logo-position-center .page .mast h1 {
+  position: static;
+  grid-area: 2 / 1;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  font-size: 27px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.page .mast .logo#logo-container:has(> [hidden]:only-child),
+.page .mast .logo#logo-container:has(> #custom-logo[hidden] + #halaqati-logo[hidden]) { display: none; }
+@media (max-width: 600px) {
+  .page .mast h1,
+  .logo-position-center .page .mast h1 { font-size: 23px; }
+}
+@media print {
+  .page .mast .logo#logo-container img,
+  .page .mast .logo#logo-container svg {
+    width: var(--logo-size);
+    height: var(--logo-size);
+  }
+}

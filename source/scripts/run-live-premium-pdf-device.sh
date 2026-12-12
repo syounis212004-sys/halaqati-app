@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out=out/cutover/device-result
+mkdir -p "$out"
+mapfile -t app < <(find out/cutover/device-apks -name app-debug.apk -type f)
+mapfile -t test < <(find out/cutover/device-apks -name '*-androidTest.apk' -type f)
+[[ ${#app[@]} -eq 1 && ${#test[@]} -eq 1 ]]
+adb install -r -t "${app[0]}"
+adb install -r -t "${test[0]}"
+adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.reportstudio.LivePremiumPdfDeviceTest com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentation.txt"
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 3
+for ext in pdf xlsx docx; do
+  adb exec-out run-as com.mohammedsamir.halaqati cat "cache/monthly-customized.$ext" > "$out/monthly-customized.$ext"
+  test -s "$out/monthly-customized.$ext"
+done
+pdftotext -layout "$out/monthly-customized.pdf" "$out/monthly-customized.txt"
+grep -q MONTHLY001 "$out/monthly-customized.txt"
+adb exec-out run-as com.mohammedsamir.halaqati cat cache/premium-v2-device.pdf > "$out/premium-v2-device.pdf"
+test -s "$out/premium-v2-device.pdf"
+adb exec-out run-as com.mohammedsamir.halaqati cat cache/premium-v2-first-page.png > "$out/premium-v2-first-page.png"
+test -s "$out/premium-v2-first-page.png"
+python3 source/scripts/verify_live_premium_pdf.py "$out"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$out/verified.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+mkdir -p "$out/catalog"
+adb exec-out run-as com.mohammedsamir.halaqati tar -C cache/premium-catalog -cf - . | tar -xf - -C "$out/catalog"
+test "$(find "$out/catalog" -name '*.pdf' | wc -l)" -eq 18
+for pdf in "$out"/catalog/*.pdf; do
+  test "$(pdftotext -layout "$pdf" - | grep -o CHECK1234 | wc -l)" -eq 1
+done
+
+# Exercise actual Android Keystore archive bindings using the same test APK.
+adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.documents.reports.v2.archive.AndroidDraftArchiveV2Test com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/archive-instrumentation.txt"
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/archive-instrumentation.txt" 2

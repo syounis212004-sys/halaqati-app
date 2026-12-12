@@ -1,0 +1,29 @@
+name: Report V2 — new live archive publication
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+    paths:
+      - '.github/workflows/report-v2-live-publication.yml'
+      - 'scripts/report-v2-live-publication.py'
+      - 'source/migration/proposals/report_v2_archive_publication.sql'
+      - 'source/migration/tests/report_v2_archive_publication_setup.sql'
+      - 'source/supabase/functions/halaqati-report-download/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/report-v2-live-publication.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: '2.75.0'
+      - run: python3 scripts/report-v2-live-publication.py

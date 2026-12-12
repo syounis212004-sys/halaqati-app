@@ -45,4 +45,46 @@ class AndroidDraftArchiveV2Test {
             java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(store.keyAlias(binding.accountId)) }
         }
     }
+
+    @Test fun authenticatedArtifactContextAndRevisionDoNotOverwriteOrExposeParent() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val metadata=AndroidDraftArchiveV2.ArtifactContext("a".repeat(64),"b".repeat(64),"c".repeat(64),"pdf")
+        val binding=AndroidDraftArchiveV2.Binding(UUID.randomUUID().toString(),"scope","epoch","engine","request",metadata)
+        val bytes="%PDF-synthetic archive test".toByteArray()
+        val next="%PDF-synthetic revised archive test".toByteArray()
+        fun hash(b:ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).joinToString(""){"%02x".format(it.toInt() and 255)}
+        var denied:AndroidDraftArchiveV2.Binding?=null
+        val store=AndroidDraftArchiveV2(context,{b->
+            AndroidDraftArchiveV2.Lease(b,allowed=b!=denied,online=true,frozen=false,revoked=false,deviceProtected=true,expiresAtMs=2000)
+        },{1000})
+        try{
+            val first=checkNotNull(store.create(binding,bytes,hash(bytes)))
+            assertFalse(first.official)
+            val path=File(store.accountDirectory(binding.accountId),first.id+".draft")
+            val original=path.readBytes()
+            assertEquals(2,original[0].toInt())
+            assertArrayEquals(bytes,store.read(binding,first.id))
+            for(changed in listOf(metadata.copy(snapshotHash="d".repeat(64)),metadata.copy(styleHash="d".repeat(64)),
+                metadata.copy(documentHash="d".repeat(64)),metadata.copy(format="docx"))){
+                assertNull(store.read(binding.copy(artifact=changed),first.id))
+            }
+            assertNull(store.read(binding.copy(artifact=null),first.id))
+            val revised=binding.copy(artifact=metadata.copy(styleHash="d".repeat(64),revisionOf=first.id))
+            assertNull(store.create(revised,next,hash(next))) // no unverified parent ID
+            denied=binding
+            assertNull(store.createRevision(binding,first.id,revised,next,hash(next)))
+            denied=null
+            assertNull(store.createRevision(binding,first.id,revised.copy(scopeDigest="other"),next,hash(next)))
+            val second=checkNotNull(store.createRevision(binding,first.id,revised,next,hash(next)))
+            assertEquals(first.id,second.revisionOf);assertNotEquals(first.id,second.id)
+            assertFalse(second.official)
+            assertArrayEquals(next,store.read(revised,second.id))
+            assertArrayEquals(bytes,store.read(binding,first.id))
+            assertArrayEquals(original,path.readBytes())
+            assertNull(store.read(revised.copy(artifact=revised.artifact!!.copy(revisionOf=null)),second.id))
+        }finally{
+            store.accountDirectory(binding.accountId).deleteRecursively()
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(store.keyAlias(binding.accountId)) }
+        }
+    }
 }

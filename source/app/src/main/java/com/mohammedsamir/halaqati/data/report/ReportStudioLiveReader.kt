@@ -3,13 +3,14 @@ package com.mohammedsamir.halaqati.data.report
 import com.mohammedsamir.halaqati.data.AccountAccessPolicy
 import com.mohammedsamir.halaqati.data.HalaqatiRepository
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
 import java.time.LocalDate
 import java.util.Collections
 import java.util.concurrent.CancellationException
 
-data class LiveAttendanceRow(val studentId: String, val studentName: String, val sessionDate: String, val status: String, val recordId: String = "", val sessionId: String = "")
+data class LiveAttendanceRow(val studentId: String, val studentName: String, val sessionDate: String, val status: String, val recordId: String = "", val sessionId: String = "", val sessionClosed: Boolean = false)
 
 /** In-memory, recorded-attendance draft only. Not a complete roster, authorized snapshot or export receipt. */
 class LiveAttendanceDraft internal constructor(
@@ -25,7 +26,7 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "")
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null)
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -38,9 +39,25 @@ class LiveReportDraft internal constructor(
     internal val binding: String,
     internal val role: UserRole,
     internal val mutationEpoch: Long,
+    val studentId: String? = null,
+    val track: String = "all",
+    val sessionType: String = "all",
+    /** Supporting recitation links for the attendance-only family; never displayed as attendance rows. */
+    internal val attendanceSupport: List<LiveReportRow>? = null,
+    internal val atomicFingerprint: String? = null,
+    internal val atomicActivityMetrics: List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>? = null,
 )
 
-internal val liveEvidenceFamilies = setOf(ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS)
+internal val studentEvidenceFamilies = setOf(
+    ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.BEHAVIOR_INDIVIDUAL, ReportTypeV2.GUARDIAN,
+)
+
+internal val liveEvidenceFamilies = studentEvidenceFamilies + setOf(
+    ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY,
+    ReportTypeV2.ATTENDANCE, ReportTypeV2.RECITATION_LOG, ReportTypeV2.RECITATION_MATRIX,
+    ReportTypeV2.BEHAVIOR_GROUP, ReportTypeV2.POINTS, ReportTypeV2.PLANS, ReportTypeV2.LEADERS,
+    ReportTypeV2.COMPETITION, ReportTypeV2.AWARDS, ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION,
+)
 
 /** Recorded cells only; no expected roster or atomic multi-source claim. */
 internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation: List<LiveReportRow>): List<LiveReportRow> {
@@ -59,13 +76,18 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2):AtomicSpecialEvidenceV2? = null
+    /** null means explicitly disabled; any enabled-source failure must propagate. */
+    fun atomic(accountId:String,request:AtomicSessionSourceV2.Request):AtomicSessionSourceV2.Evidence? = null
+    fun guardianChoices(accountId: String, halaqaId: String): Map<String, String>
+    fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String): List<LiveReportRow>
     fun binding(accountId: String): String
     fun profile(accountId: String): Profile
     fun scopeAllowed(accountId: String, halaqaId: String): Boolean
     fun pending(accountId: String): Int
     fun mutationEpoch(): Long
-    fun attendance(accountId: String, halaqaId: String, from: String, to: String): List<LiveAttendanceRow>
-    fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2): List<LiveReportRow>
+    fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String = "all", sessionType: String = "all", studentId: String? = null): List<LiveAttendanceRow>
+    fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String = "all", sessionType: String = "all", studentId: String? = null): List<LiveReportRow>
 }
 
 internal object ReportStudioReadCount {
@@ -84,11 +106,16 @@ class ReportStudioLiveReader internal constructor(
 
     private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
-    private fun authorize(account: String, circle: String, expectedBinding: String, epoch: Long): UserRole {
+    private fun authorize(account: String, circle: String, expectedBinding: String, epoch: Long, guardianReport: Boolean = false): UserRole {
         val profile = port.profile(account)
-        check(profile.id == account && AccountAccessPolicy.allowsOperational(profile) &&
-            profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) { "Report access denied" }
-        check(port.scopeAllowed(account, circle)) { "Report scope denied" }
+        check(profile.id == account && AccountAccessPolicy.allowsOperational(profile)) { "Report access denied" }
+        if (profile.role == UserRole.GUARDIAN) {
+            // Only the dedicated linked-child repository calls may follow this branch.
+            check(guardianReport) { "Guardian cannot read circle records" }
+        } else {
+            check(profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER))
+            check(port.scopeAllowed(account, circle)) { "Report scope denied" }
+        }
         check(port.pending(account) == 0 && port.mutationEpoch() == epoch && port.binding(account) == expectedBinding) {
             "Report session or pending data changed"
         }
@@ -127,42 +154,143 @@ class ReportStudioLiveReader internal constructor(
         return LiveAttendanceDraft(accountId, halaqaId, from, to, at, rows, binding, role, epoch)
     }
 
-    fun readReport(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2): LiveReportDraft {
-        require(type in liveEvidenceFamilies) { "Report family not wired" }
+    /** Guardians select linked children. Staff select students with records visible for this request. */
+    fun studentChoices(
+        accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2,
+        track: String = "all", sessionType: String = "all",
+    ): Map<String, String> {
+        require(type in studentEvidenceFamilies)
+        val guardianReport = type == ReportTypeV2.GUARDIAN
+        if (guardianReport) require(track == "all" && sessionType == "all")
         validateScope(accountId, halaqaId, from, to)
         val binding = port.binding(accountId)
         val epoch = port.mutationEpoch()
-        val role = authorize(accountId, halaqaId, binding, epoch)
-        val source = when (type) {
-            ReportTypeV2.ATTENDANCE -> {
-            port.attendance(accountId, halaqaId, from, to).map {
-                LiveReportRow(it.studentId, it.studentName, it.sessionDate, when (it.status) {
-                    "present" -> "حاضر"
-                    "absent" -> "غائب"
-                    "late" -> "متأخر"
-                    "excused" -> "بعذر"
-                    else -> error("Invalid attendance status")
-                }, it.recordId, it.sessionId)
-            }
+        val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
+        fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
+        val choices = if (role == UserRole.GUARDIAN) {
+            port.guardianChoices(accountId, halaqaId).toMap()
+        } else {
+            val atomic=if(type in atomicSessionFamilies) port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,null,atomicFamily(type))) else null
+            (atomic?.project(type) ?: evidence(accountId, halaqaId, from, to, type, track, sessionType, null, ::recheck))
+                .associate { it.studentId to it.studentName }
         }
-            ReportTypeV2.RECITATION_MATRIX -> {
-                val attendance = port.attendance(accountId, halaqaId, from, to)
-                val recitation = port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG)
-                buildRecordedMatrix(attendance, recitation)
+        recheck()
+        return choices
+    }
+
+    fun readReport(
+        accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2,
+        studentId: String? = null, track: String = "all", sessionType: String = "all",
+    ): LiveReportDraft {
+        require(type in liveEvidenceFamilies) { "Report family not wired" }
+        require(if (type in studentEvidenceFamilies) studentId != null && uuid.matches(studentId) else studentId == null)
+        validateScope(accountId, halaqaId, from, to)
+        val binding = port.binding(accountId)
+        val epoch = port.mutationEpoch()
+        val guardianReport = type == ReportTypeV2.GUARDIAN
+        if (guardianReport) require(track == "all" && sessionType == "all")
+        val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
+        fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
+        val atomic=if(type in atomicSessionFamilies)
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))) else null
+        recheck()
+        val special=if(type in atomicSpecialFamilies)port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)) else null
+        recheck()
+        val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
+            port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
+                check(rows.size < ReportStudioReadCount.REQUEST_LIMIT && rows.all { it.sourceKind == "guardian" })
             }
-            else -> port.report(accountId, halaqaId, from, to, type)
+        } else {
+            val source = evidence(accountId, halaqaId, from, to, type, track, sessionType, studentId, ::recheck)
+            source.toList()
         }
-        val rows = Collections.unmodifiableList(source.toList())
+        if (studentId != null) {
+            check(selected.isNotEmpty() && selected.all {
+                it.studentId == studentId && it.studentName == selected.first().studentName
+            })
+        }
+        // Closed attendance counts require the recitation source too. Do not count a
+        // recitation as an attendance row or imply zero conflicts if the source failed.
+        val support = if (type == ReportTypeV2.ATTENDANCE && selected.any { it.closedAttendance != null }) {
+            val keys = selected.filter { it.closedAttendance != null }.groupBy { it.studentId to it.sessionId }
+            check(keys.keys.all { it.first.isNotBlank() && it.second.isNotBlank() })
+            recheck()
+            val links = atomic?.recitationRows() ?: port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
+            check(links.size < ReportStudioReadCount.REQUEST_LIMIT)
+            val matched = links.filter { (it.studentId to it.sessionId) in keys }.map { link ->
+                check(link.recordId.isNotBlank() && keys.getValue(link.studentId to link.sessionId)
+                    .all { it.sessionDate == link.sessionDate })
+                // Only IDs, date and source kind needed by P2; do not carry private note text.
+                link.copy(studentName = "", detail = "", sourceKind = "recitation")
+            }
+            check(matched.map { it.recordId }.distinct().size == matched.size)
+            Collections.unmodifiableList(matched)
+        } else null
         val at = clock()
-        check(rows.size < ReportStudioReadCount.REQUEST_LIMIT)
-        check(role == authorize(accountId, halaqaId, binding, epoch)) { "Report role changed" }
-        return LiveReportDraft(accountId, halaqaId, from, to, type, at, rows, binding, role, epoch)
+        recheck()
+        return LiveReportDraft(
+            accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
+            readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
+            role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
+            attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
+            atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
+                com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
+            },
+        )
+    }
+
+    private fun evidence(
+        account: String, circle: String, from: String, to: String, type: ReportTypeV2,
+        track: String, sessionType: String, studentId: String?, recheck: () -> Unit,
+    ): List<LiveReportRow> {
+        fun attendance() = port.attendance(account, circle, from, to, track, sessionType, studentId)
+        fun records(family: ReportTypeV2) = port.report(account, circle, from, to, family, track, sessionType, studentId)
+        fun attendanceRows() = attendance().map {
+            val label = when (it.status) {
+                "present" -> "حاضر"
+                "absent" -> "غائب"
+                "late" -> "متأخر"
+                "excused" -> "بعذر"
+                else -> error("Invalid attendance status")
+            }
+            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
+                closedAttendance = if (it.sessionClosed) it.status else null, recordedAttendance=it.status)
+        }
+        // Each request is RLS-scoped. Multiple requests cannot establish an atomic snapshot.
+        val source = when (type) {
+            ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,
+            ReportTypeV2.MONTHLY, ReportTypeV2.STUDENT_TREND, ReportTypeV2.INDIVIDUAL, ReportTypeV2.GUARDIAN -> buildList {
+                addAll(attendanceRows())
+                recheck()
+                addAll(records(ReportTypeV2.RECITATION_LOG).map { it.copy(sourceKind = "recitation") })
+                if (type == ReportTypeV2.INDIVIDUAL || type == ReportTypeV2.GUARDIAN) {
+                    recheck()
+                    addAll(records(ReportTypeV2.BEHAVIOR_GROUP).map { it.copy(sourceKind = "behavior") })
+                }
+                if (type == ReportTypeV2.INDIVIDUAL) {
+                    recheck()
+                    addAll(records(ReportTypeV2.POINTS).map { it.copy(sourceKind = "points") })
+                }
+            }
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL -> records(ReportTypeV2.BEHAVIOR_GROUP).map { it.copy(sourceKind = "behavior") }
+            ReportTypeV2.ATTENDANCE -> attendanceRows()
+            ReportTypeV2.RECITATION_MATRIX -> {
+                val rows = attendance()
+                recheck()
+                buildRecordedMatrix(rows, records(ReportTypeV2.RECITATION_LOG))
+            }
+            else -> records(type)
+        }
+        check(source.size < ReportStudioReadCount.REQUEST_LIMIT)
+        return source
     }
 
     fun revalidate(draft: LiveReportDraft): Boolean = try {
-        val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type)
+        val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
+            draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -182,6 +310,12 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2)=repo.readAtomicSpecialCandidate(accountId,request)
+    override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
+    override fun guardianChoices(accountId: String, halaqaId: String) =
+        repo.reportStudioGuardianChoices(accountId, halaqaId)
+    override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
+        repo.reportStudioGuardian(accountId, halaqaId, from, to, studentId)
     override fun binding(accountId: String) = repo.reportStudioSessionBinding(accountId)
     override fun profile(accountId: String) = repo.reportStudioProfile(accountId)
     override fun scopeAllowed(accountId: String, halaqaId: String) = repo.reportStudioScopeAllowed(accountId, halaqaId)
@@ -190,8 +324,8 @@ private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : L
         return repo.pendingQueueSize() + repo.blockedQueueSize() + repo.conflictQueueSize()
     }
     override fun mutationEpoch() = repo.localMutationEpoch.value
-    override fun attendance(accountId: String, halaqaId: String, from: String, to: String) =
-        repo.reportStudioAttendance(accountId, halaqaId, from, to)
-    override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2) =
-        repo.reportStudioEvidence(accountId, halaqaId, from, to, type)
+    override fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String, sessionType: String, studentId: String?) =
+        repo.reportStudioAttendance(accountId, halaqaId, from, to, track, sessionType, studentId)
+    override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?) =
+        repo.reportStudioEvidence(accountId, halaqaId, from, to, type, track, sessionType, studentId)
 }
