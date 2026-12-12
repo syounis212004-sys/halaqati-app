@@ -6,6 +6,11 @@
 alter table public.student_halaqa_memberships add column id uuid default gen_random_uuid() not null;
 alter table public.student_halaqa_memberships add primary key(id);
 alter table public.student_halaqa_memberships add column membership_type text not null default 'participant';
+-- This older fixture does not install RC21. Give its synthetic table read-only
+-- staff-circle RLS, not unrestricted access. The expanded rehearsal runs real RC21.
+alter table public.student_halaqa_memberships enable row level security;
+grant select on public.student_halaqa_memberships to authenticated;
+create policy fixture_membership_staff_scope on public.student_halaqa_memberships for select to authenticated using(public.can_manage_halaqa(halaqa_id));
 alter table public.attendance_records add column id uuid default gen_random_uuid() not null;
 alter table public.attendance_records add primary key(id);
 insert into public.recitation_entries(id,session_id,student_id,activity_type,pages_count)
@@ -62,7 +67,7 @@ begin
  if b->>'status' is distinct from 'invalid_request' then raise exception 'unbounded range'; end if;
  perform set_config('fixture.actor','00000000-0000-0000-0000-000000000004',true);
  b:=public.report_v2_session_evidence_candidate(p,f,t);
- if jsonb_array_length(b->'attendance')<>2 or jsonb_array_length(b->'recitationLinks')<>1 then raise exception 'assigned secondary evidence lost'; end if;
+ if jsonb_array_length(b->'attendance')<>2 or jsonb_array_length(b->'recitationLinks')<>1 or jsonb_array_length(b->'secondaryMemberships') is distinct from 1 then raise exception 'assigned secondary evidence lost'; end if;
  perform set_config('fixture.actor','00000000-0000-0000-0000-000000000005',true);
  if public.report_v2_session_evidence_candidate(h,f,t) <> '{"status":"denied","official":false}'::jsonb then raise exception 'guardian received staff evidence'; end if;
  perform set_config('fixture.actor','00000000-0000-0000-0000-000000000006',true);
