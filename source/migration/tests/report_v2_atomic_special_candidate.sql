@@ -39,6 +39,10 @@ insert into public.smart_plan_month_archives values
  (public.fixture_id(106),public.fixture_id(21),public.fixture_id(11),'2026-11-01','hifz',12,7,4,3),
  (public.fixture_id(107),public.fixture_id(22),public.fixture_id(13),'2026-11-01','hifz',999,999,999,999),
  (public.fixture_id(108),public.fixture_id(22),public.fixture_id(11),'2026-11-01','hifz',999,999,999,999);
+create table public.smart_plan_events(id uuid primary key,plan_id uuid,phase_id uuid,student_id uuid,event_type text,event_date date,payload jsonb);
+alter table public.smart_plan_events enable row level security;
+grant select on public.smart_plan_events to authenticated;
+create policy fixture_event on public.smart_plan_events for select to authenticated using(true);
 create function public.rc_awards_v2_snapshot(p_month date,p_halaqa uuid,p_track text) returns jsonb language sql stable as $$
  select jsonb_build_object('month',p_month,'halaqa_id',p_halaqa,'track',p_track,'run_id',case when p_track='general_hifz' then 1 else 2 end,
  'status','approved','rows',jsonb_build_array(jsonb_build_object('student_id',public.fixture_id(21),'name','Synthetic winner','winner',true,'rank',1,'private','no-contact-leak')))
@@ -109,3 +113,34 @@ begin
 end $transfer$;
 reset role;
 select 'PASS special family scope, plan, award redaction, competition pagination and isolation (synthetic domain RPCs)';
+
+-- New group/category phase evidence cases; never invent assignments for other students.
+update public.students set halaqa_id=public.fixture_id(11) where id=public.fixture_id(21);
+insert into public.smart_plans values
+ (public.fixture_id(181),public.fixture_id(11),null,'Group plan','halaqa','2026-11-01','2026-11-30','hifz',20,'active'),
+ (public.fixture_id(182),public.fixture_id(11),null,'Category plan','category','2026-11-01','2026-11-30','hifz',20,'active');
+insert into public.smart_plan_phases values
+ (public.fixture_id(191),public.fixture_id(181),'hifz','2026-11-01','2026-11-05'),
+ (public.fixture_id(192),public.fixture_id(182),'sard','2026-11-01','2026-11-05');
+insert into public.smart_plan_phase_states values
+ (public.fixture_id(191),public.fixture_id(21),'completed',null,null,'2026-11-06',9,10),
+ (public.fixture_id(192),public.fixture_id(21),'completed',null,null,'2026-11-06',6,10),
+ (public.fixture_id(191),public.fixture_id(22),'completed',null,null,'2026-11-06',999,1000);
+insert into public.smart_plan_events values
+ (public.fixture_id(201),public.fixture_id(181),public.fixture_id(191),public.fixture_id(21),'phase_completed','2026-11-06','{"completed_pages":9,"target_pages":10}'),
+ (public.fixture_id(202),public.fixture_id(182),public.fixture_id(192),public.fixture_id(21),'phase_completed','2026-11-06','{"completed_pages":"malformed","target_pages":10}');
+set role authenticated;
+do $group$
+declare b jsonb; g jsonb; c jsonb;
+begin
+ perform set_config('fixture.actor',public.fixture_id(1)::text,true);
+ b:=public.report_v2_atomic_special_candidate(public.fixture_id(11),'2026-11-01','2026-11-30','all','all','plans');
+ select x into g from jsonb_array_elements(b->'rows') x where x->>'id'='phase:'||public.fixture_id(191)::text||':'||public.fixture_id(21)::text;
+ select x into c from jsonb_array_elements(b->'rows') x where x->>'id'='phase:'||public.fixture_id(192)::text||':'||public.fixture_id(21)::text;
+ if b->>'status' is distinct from 'diagnostic' or g is null or c is null
+ or g->>'detail' not like '%90.00%سجل إكمال مطابق%'
+ or c->>'detail' not like '%60.00%لا يوجد سجل إكمال مطابق%'
+ or b::text like '%999%' then raise exception 'group plan evidence mismatch'; end if;
+end $group$;
+reset role;
+select 'PASS new group/category recorded phase states, exact completion event match, malformed payload and foreign state exclusion';

@@ -35,25 +35,33 @@ with recursive valid as materialized (
  and public.can_manage_halaqa(h.id) and public.assoc_ok(h.association_id)
  and (p_family<>'awards' or p_track='all' or coalesce(nullif(h.halaqa_type,''),'regular')='regular')
 ), plans as materialized (
- select p.id,p.title,p.scope_type,p.student_id,p.start_date,p.end_date,p.plan_type,p.target_pages::text as pages,p.status,
+ select p.id,p.halaqa_id,p.title,p.scope_type,p.student_id,p.start_date,p.end_date,p.plan_type,p.target_pages::text as pages,p.status,
  case when p.scope_type='student' then s.full_name when p.scope_type='category' then 'نطاق الفئة' when p.scope_type='halaqa' then 'نطاق الحلقة' end as subject
  from public.smart_plans p join allowed a on a.id=p.halaqa_id
  left join public.students s on s.id=p.student_id
  where p_family='plans' and p.start_date<=p_to and p.end_date>=p_from
  and (p.scope_type<>'student' or s.halaqa_id=a.id) order by p.id limit 1000
 ), phase_evidence as materialized (
- -- Only individual plans with current, explicitly matched circle membership.
- -- Frozen values are recorded evidence, not an approved report or a historical roster.
- select ph.id, p.id as plan_id,p.student_id,p.subject,ph.phase_type,st.status,
+ -- Each existing student-phase state is actual assignment evidence for individual,
+ -- category or circle plans. Never expand a group plan using the current roster.
+ select ph.id,p.id as plan_id,st.student_id,s.full_name as subject,ph.phase_type,st.status,p.scope_type,
  coalesce(st.start_date_override,ph.start_date) as phase_from,
  coalesce(st.end_date_override,ph.end_date) as phase_to,
- st.completed_at,st.frozen_completed_pages as done,st.frozen_target_pages as target
+ st.completed_at,st.frozen_completed_pages as done,st.frozen_target_pages as target,
+ (select count(*) from public.smart_plan_events e where e.plan_id=p.id and e.phase_id=ph.id
+  and e.student_id=st.student_id and e.event_type='phase_completed'
+  and e.event_date=coalesce(st.end_date_override,ph.end_date)+1 and e.event_date<=p_to
+  and (case when length(e.payload->>'completed_pages')<=64 and e.payload->>'completed_pages' ~ '^[0-9]+([.][0-9]+)?$'
+   then (e.payload->>'completed_pages')::numeric end)=st.frozen_completed_pages
+  and (case when length(e.payload->>'target_pages')<=64 and e.payload->>'target_pages' ~ '^[0-9]+([.][0-9]+)?$'
+   then (e.payload->>'target_pages')::numeric end)=st.frozen_target_pages) as matching_events
  from plans p join public.smart_plan_phases ph on ph.plan_id=p.id
- join public.smart_plan_phase_states st on st.phase_id=ph.id and st.student_id=p.student_id
- where p.scope_type='student'
+ join public.smart_plan_phase_states st on st.phase_id=ph.id
+ join public.students s on s.id=st.student_id and s.halaqa_id=p.halaqa_id
+ where (p.scope_type in ('halaqa','category') or (p.scope_type='student' and st.student_id=p.student_id))
  and coalesce(st.start_date_override,ph.start_date)<=p_to
  and coalesce(st.end_date_override,ph.end_date)>=p_from
- order by ph.id limit 1000
+ order by ph.id,st.student_id limit 1000
 ), goal_evidence as materialized (
  select g.id,g.student_id,s.full_name,g.period_start,g.period_end,
  g.target_hifz_pages,g.target_sard_pages,g.target_review_pages
@@ -106,8 +114,8 @@ with recursive valid as materialized (
  'تعريف الخطة الحالي: '||title||' · النوع: '||plan_type||' · إلى: '||end_date||' · الهدف المسجل: '||coalesce(pages,'غير مسجل')||' ص · الحالة: '||status||' · ليس مقررًا يوميًا ولا إنجازًا' as detail
  from plans
  union all
- select 'phase:'||id::text,student_id::text,subject,greatest(phase_from,p_from)::text,
- 'مرحلة '||phase_type||' ('||phase_from||' – '||phase_to||') · '||
+ select 'phase:'||id::text||':'||student_id::text,student_id::text,subject,greatest(phase_from,p_from)::text,
+ 'مرحلة '||phase_type||' ('||phase_from||' – '||phase_to||') · '||case scope_type when 'category' then 'خطة فئة · ' when 'halaqa' then 'خطة حلقة · ' else 'خطة فردية · ' end||
  case
  when phase_from<p_from or phase_to>p_to then 'فترة جزئية: نسبة الإنجاز غير متاحة'
  when phase_from>phase_to or status is distinct from 'completed' or completed_at is null
@@ -117,7 +125,7 @@ with recursive valid as materialized (
  or done::text in ('NaN','Infinity','-Infinity') or target::text in ('NaN','Infinity','-Infinity')
  then 'القيمة المجمّدة ناقصة أو صفر مشكوك فيه: نسبة الإنجاز غير متاحة'
  else 'إنجاز مجمّد مسجل: '||done||' / '||target||' ص · '||
- round(done*100/target,2)||'% (غير معتمد للتقرير الرسمي)'
+ round(done*100/target,2)||'% · '||case when matching_events=1 then 'سجل إكمال مطابق' when matching_events>1 then 'سجلات إكمال مكررة؛ يلزم تحقق' else 'لا يوجد سجل إكمال مطابق ضمن الفترة' end||' (غير معتمد للتقرير الرسمي)'
  end
  from phase_evidence
  union all
