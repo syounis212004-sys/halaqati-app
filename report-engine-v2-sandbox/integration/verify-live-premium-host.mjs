@@ -47,12 +47,12 @@ async function probe(type,n,paged,landscape,width){
   const evidence=await p.evaluate(()=>{
    const root=document.querySelector("#preview"),rows=[...root.querySelectorAll("tbody tr[data-row-id]")];
    return {localized:!root.textContent.includes("LIVE_DIAGNOSTIC_ONLY")&&!root.textContent.includes("unverified"),state:root.dataset.state,mode:root.dataset.mode,pages:Number(root.dataset.pageCount||0),
-     rows:rows.map(r=>r.dataset.rowId),literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
+     rows:rows.map(r=>r.dataset.rowId),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
      noExecutable:!window.BAD&&!root.querySelector("img[src*='bad.invalid']")&&!root.querySelector("script"),
      requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
   });
   assert.equal(evidence.state,"ready",JSON.stringify(evidence));assert.equal(evidence.mode,paged?"paged":"continuous");
-  assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);
+  assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);assert.equal(evidence.emptyStates,n===0?1:0);
   assert.ok(evidence.localized);assert.ok(evidence.noExecutable&&evidence.requestCleared&&evidence.diagnostic);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   // Same adapter must reject a fabricated official state, unscoped guardian model or missing watermark.
   const rejected=await p.evaluate(m=>{

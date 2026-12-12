@@ -307,4 +307,37 @@ class ReportStudioLiveReaderTest {
         assertTrue(x.manifest.includesAllRows&&d.manifest.includesAllRows)
         assertThrows(IllegalArgumentException::class.java){exporter.render(model.replace("unverified","verified"),com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2.XLSX)}
     }
+
+    @Test fun attendanceConflictsUseRecitationLinksWithoutAddingAttendanceRows(){
+        val port=Port()
+        port.rows=listOf(validRow.copy(status="absent",sessionClosed=true,recordId="a1",sessionId="s1"))
+        port.reportRows=listOf(LiveReportRow("student","اسم","2026-12-01","private-note","r1","s1"),
+            LiveReportRow("other","other-name","2026-12-01","other-note","r2","s1"))
+        val reader=ReportStudioLiveReader(port,{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        assertEquals(1,draft.rows.size)
+        assertEquals("attendance",draft.rows.single().sourceKind)
+        assertEquals(listOf("r1"),draft.attendanceSupport!!.map{it.recordId})
+        assertEquals("",draft.attendanceSupport!!.single().detail)
+        assertEquals(RecordedCounts(0,1,1),recordedCounts(draft.rows+draft.attendanceSupport.orEmpty()))
+        val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الحضور والغياب","حلقة")
+        assertTrue(model.contains("closed-conflicts"))
+        assertFalse(model.contains("private-note")||model.contains("other-name")||model.contains("r1"))
+        assertTrue(reader.revalidate(draft))
+        port.reportRows=emptyList()
+        assertFalse(reader.revalidate(draft))
+        val clean=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        assertEquals(RecordedCounts(0,0,1),recordedCounts(clean.rows+clean.attendanceSupport.orEmpty()))
+    }
+
+    @Test fun attendanceCannotPublishIfPermissionRevokedBetweenEvidenceReads(){
+        val port=Port()
+        port.rows=listOf(validRow.copy(sessionClosed=true,recordId="a1",sessionId="s1"))
+        port.onRead={if(port.reads==2)port.allowed=false}
+        val reader=ReportStudioLiveReader(port)
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
+        }
+        assertEquals(2,port.reads)
+    }
 }

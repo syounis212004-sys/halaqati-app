@@ -84,7 +84,7 @@ async function render(root,article,model,style){
    for(const pg of plan.pages){
      const sheet=document.createElement('div');sheet.className='sheet';sheet.dataset.page=String(pg.pageNumber);
      sheet.style.width=mm(width);sheet.style.height=mm(height-100);
-     if(style.pattern&&!style.economic){const bg=document.createElement('div');bg.style.cssText='position:absolute;inset:0;pointer-events:none;opacity:.07;background-image:url("../premium/assets/pattern.png");background-size:'+style.patternSize+'mm';sheet.append(bg)}
+     if(style.pattern&&!style.economic){const bg=document.createElement('div');bg.style.cssText='position:absolute;inset:0;pointer-events:none;opacity:.025;background-image:url("../premium/assets/pattern.png");background-size:'+style.patternSize+'mm';sheet.append(bg)}
      const doc=shell();sheet.append(doc);root.append(sheet);
      for(const pl of pg.placements){
        const src=pl.kind==='header'?header:pl.kind==='footer'?footer:pl.kind==='tableHeader'?headers.get(pl.tableId):pl.kind==='fragment'?parts.get(pl.fragmentId):null;

@@ -41,6 +41,8 @@ class LiveReportDraft internal constructor(
     val studentId: String? = null,
     val track: String = "all",
     val sessionType: String = "all",
+    /** Supporting recitation links for the attendance-only family; never displayed as attendance rows. */
+    internal val attendanceSupport: List<LiveReportRow>? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -195,12 +197,30 @@ class ReportStudioLiveReader internal constructor(
                 it.studentId == studentId && it.studentName == selected.first().studentName
             })
         }
+        // Closed attendance counts require the recitation source too. Do not count a
+        // recitation as an attendance row or imply zero conflicts if the source failed.
+        val support = if (type == ReportTypeV2.ATTENDANCE && selected.any { it.closedAttendance != null }) {
+            val keys = selected.filter { it.closedAttendance != null }.groupBy { it.studentId to it.sessionId }
+            check(keys.keys.all { it.first.isNotBlank() && it.second.isNotBlank() })
+            recheck()
+            val links = port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
+            check(links.size < ReportStudioReadCount.REQUEST_LIMIT)
+            val matched = links.filter { (it.studentId to it.sessionId) in keys }.map { link ->
+                check(link.recordId.isNotBlank() && keys.getValue(link.studentId to link.sessionId)
+                    .all { it.sessionDate == link.sessionDate })
+                // Only IDs, date and source kind needed by P2; do not carry private note text.
+                link.copy(studentName = "", detail = "", sourceKind = "recitation")
+            }
+            check(matched.map { it.recordId }.distinct().size == matched.size)
+            Collections.unmodifiableList(matched)
+        } else null
         val at = clock()
         recheck()
         return LiveReportDraft(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
             readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
+            attendanceSupport = support,
         )
     }
 
@@ -255,7 +275,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
