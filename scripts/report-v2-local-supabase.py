@@ -216,6 +216,14 @@ def main():
             capability(True)
             status,result=api(base,endpoint,anon,teacher,request)
             assert status==200 and result=={"status":"denied","official":False}, "Rollout bypassed live authorization"
+            # Restore only synthetic teacher assignment to check the real enabled routes.
+            psql("-v","actor="+teacher_id,"-v","circle="+circle,input="insert into public.halaqa_teachers(halaqa_id,teacher_id) values (:'circle',:'actor');")
+            status,result=api(base,endpoint,anon,teacher,request)
+            assert status==200 and result.get("status")=="diagnostic" and result.get("official") is False
+            for family in ("plans","awards","competition"):
+                status,result=api(base,"/rest/v1/rpc/report_v2_atomic_special_candidate",anon,teacher,
+                    {"p_halaqa":circle,"p_from":"2026-11-01","p_to":"2026-11-30","p_track":"all","p_kind":"all","p_family":family})
+                assert status==200 and result.get("status")=="diagnostic" and result.get("official") is False, f"Enabled {family} route failed: {status}, {result.get('status')}"
             psql("-f",str(work/"source/migration/proposals/report_v2_source_rollout_disable.sql"))
             capability(False)
             print("PASS new production ACL rollout: disabled/enable/revoke, current auth remains enforced")
