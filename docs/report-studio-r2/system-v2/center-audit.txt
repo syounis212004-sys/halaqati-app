@@ -1,0 +1,5 @@
+title مصفوفة التسميع
+logo none true
+economic true
+body [ 393, 393 ]
+errors []

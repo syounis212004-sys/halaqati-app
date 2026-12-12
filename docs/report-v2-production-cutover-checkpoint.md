@@ -1,0 +1,22 @@
+# Report Engine V2 production cutover — recovery checkpoint
+
+Base: 2.91.46 / code 29147, `873fc74cbf886838c92bf460021c41fdf0a3cdeb`.
+This is a draft recovery checkpoint, **NOT READY FOR PRODUCTION**.
+
+## Recovered without rewriting
+- P2 analytics and original JVM tests, exact blobs from `3a56cb675fee48c076554afe8310f3746b2f6268`; existing P0 contract blob and QCF4 asset match.
+- P1 data sandbox (`455e809c`), P3 state (`1a07110f`), P4/P5 layout (`eec22023`), P7 archive (`ff660cfe`), P8 performance (`62885cfe`).
+- Premium V2 reference designs, handoff, tests and samples from `a57dad372085454523a1f755c0026da2ac1bc03d`.
+- Existing P0 contracts, P6 exporters, current native Studio V3 and other release fixes are preserved.
+
+## Blocking defect
+`ReportsAndTools.kt` routes non-extended families to `ReportHtmlRenderer.build`, extended families to `studioHtml`, and spreadsheet/word/image/text exports to `NativeReportExport`. Existing premium draft preview explicitly disallows official export. A successful build is not acceptance. Run `python3 source/scripts/verify-report-v2-cutover.py` (expected failure until routes are migrated). This is only a negative static check; helper refactors and other entry points require separate review.
+
+## Remaining integration gates
+1. Resolve data authorization/snapshot binding, completeness and offline consistency in the real app; no fabricated provenance, no client-side authorization bypass.
+2. Integrate P2 and verified catalog projections for all 19 families, including guardian authorization, into DocumentModel.
+3. Bind shared StyleConfig, trusted assets, measured LayoutPlan and approved Premium V2 renderer for preview and final PDF; preserve Cairo and existing V3 shell.
+4. Route all supported exports and archives through verified V2 data, with no silent legacy fallback; preserve historical artifacts and shared certificate services.
+5. Run isolated tests, Android compile/instrumentation, permission and account-switch regressions, real scoped snapshot tests, all-family PDF/Excel artifact comparisons, pagination and performance checks. A signed release must not be produced until acceptance evidence exists.
+
+No changes to Supabase, release signing, current production branch or app runtime routing in this checkpoint. No device tests or signed APK verified.
