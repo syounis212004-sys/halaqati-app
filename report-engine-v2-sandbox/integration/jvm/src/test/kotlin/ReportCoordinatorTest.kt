@@ -9,9 +9,9 @@ import kotlin.coroutines.*
 
 @Suppress("UNCHECKED_CAST")
 class ReportCoordinatorTest {
-    private fun snapshot():ReportSnapshotV2 {
+    private fun snapshot(family:String="recitation_matrix"):ReportSnapshotV2 {
         val bundle=MinimalJsonParser(File(checkNotNull(System.getenv("INTEGRATION_GOLDEN"))).readText()).parse() as Map<String,Any?>
-        val s=(bundle["positiveSnapshots"] as Map<String,Map<String,Any?>>).getValue("recitation_matrix")
+        val s=(bundle["positiveSnapshots"] as Map<String,Map<String,Any?>>).getValue(family)
         val p=s["period"] as Map<String,String>
         val sort=s["sortSpec"] as Map<String,String>
         val c=s["consistency"] as Map<String,String>
@@ -50,8 +50,8 @@ class ReportCoordinatorTest {
         override suspend fun readEncryptedCache(key:CacheKey):CacheEntry{cacheKey=key;return entry}
     }
     private fun request(s:ReportSnapshotV2)=ReportRequestV2(checkNotNull(ReportTypeV2.fromWire(s.reportType)),s.scopeDigest,s.period,s.rosterMode,s.sortSpec,s.metricVersion)
-    private fun setup():Pair<Port,ReportRequestV2>{
-        val raw=snapshot()
+    private fun setup(family:String="recitation_matrix"):Pair<Port,ReportRequestV2>{
+        val raw=snapshot(family)
         val s=raw.copy(consistency=ReportConsistencyV2("verified","single_statement"))
         val p=Port(s.copy(contentHash=ReportCanonicalHasherV2.hashSnapshot(s)))
         return p to request(p.s)
@@ -120,5 +120,32 @@ class ReportCoordinatorTest {
         val revised=p.s.copy(warnings=listOf(ReportWarningV2("UPDATED","warning")))
         p.read=p.read.copy(snapshot=revised.copy(contentHash=ReportCanonicalHasherV2.hashSnapshot(revised)))
         assertFalse(runImmediate{c.finishOfficialCandidate(current)})
+    }
+
+    @Test fun compactStagingUsesSnapshotIdentityAndActualP6Writers(){
+        val (p,r)=setup("summary_compact")
+        val c=ReportCoordinator(p){1000};c.switchSession(session(p.a))
+        assertEquals(PrepareStatus.FRESH,runImmediate{c.prepare(r)})
+        val ticket=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        val stage=com.mohammedsamir.halaqati.documents.reports.v2.export.CompactReportProjectionV2.stage(ticket)
+        assertEquals(p.s.contentHash,stage.table.provenance.contentHash)
+        assertEquals("الشامل المختصر",stage.table.title)
+        assertTrue(stage.table.provenance.requiresDraftWatermark)
+        assertEquals("طالب اختبار ١",(stage.table.rows.single().cellsByColumnId["name"] as com.mohammedsamir.halaqati.documents.reports.v2.export.ExportCellV2.TextCell).value)
+        assertTrue(stage.table.additionalSections.any{it.id=="sessions"})
+        assertEquals(ReportCanonicalHasherV2.sha256Hex(stage.modelJson),stage.modelHash)
+        val x=com.mohammedsamir.halaqati.documents.reports.v2.export.XlsxStreamingWriterV2.export(stage.table)
+        val d=com.mohammedsamir.halaqati.documents.reports.v2.export.DocxStreamingWriterV2.export(stage.table)
+        assertTrue(x.manifest.includesAllRows);assertTrue(d.manifest.includesAllRows)
+        assertTrue(x.manifest.draftWatermarked);assertTrue(d.manifest.draftWatermarked)
+        assertTrue(x.bytes.isNotEmpty()&&d.bytes.isNotEmpty())
+        assertTrue(runImmediate{c.finishOfficialCandidate(ticket)})
+        // A staging check is not permission to publish this watermarked artifact.
+    }
+    @Test fun compactStagingRefusesOtherFamily(){
+        val (p,r)=setup();val c=ReportCoordinator(p){1000};c.switchSession(session(p.a))
+        assertEquals(PrepareStatus.FRESH,runImmediate{c.prepare(r)})
+        val ticket=checkNotNull(runImmediate{c.beginOfficialCandidate()})
+        assertThrows(IllegalArgumentException::class.java){com.mohammedsamir.halaqati.documents.reports.v2.export.CompactReportProjectionV2.stage(ticket)}
     }
 }
