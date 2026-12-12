@@ -31,6 +31,14 @@ insert into public.smart_plan_phase_states values
 insert into public.student_goals values
  (public.fixture_id(104),public.fixture_id(21),'2026-11-01','2026-11-30',10,4,2),
  (public.fixture_id(105),public.fixture_id(22),'2026-11-01','2026-11-30',999,999,999);
+create table public.smart_plan_month_archives(id uuid primary key,student_id uuid,halaqa_id uuid,period_month date,plan_type text,target_pages numeric,done_pages numeric,sard_target_pages numeric,sard_done_pages numeric);
+alter table public.smart_plan_month_archives enable row level security;
+grant select on public.smart_plan_month_archives to authenticated;
+create policy fixture_month_archive on public.smart_plan_month_archives for select to authenticated using(true);
+insert into public.smart_plan_month_archives values
+ (public.fixture_id(106),public.fixture_id(21),public.fixture_id(11),'2026-11-01','hifz',12,7,4,3),
+ (public.fixture_id(107),public.fixture_id(22),public.fixture_id(13),'2026-11-01','hifz',999,999,999,999),
+ (public.fixture_id(108),public.fixture_id(22),public.fixture_id(11),'2026-11-01','hifz',999,999,999,999);
 create function public.rc_awards_v2_snapshot(p_month date,p_halaqa uuid,p_track text) returns jsonb language sql stable as $$
  select jsonb_build_object('month',p_month,'halaqa_id',p_halaqa,'track',p_track,'run_id',case when p_track='general_hifz' then 1 else 2 end,
  'status','approved','rows',jsonb_build_array(jsonb_build_object('student_id',public.fixture_id(21),'name','Synthetic winner','winner',true,'rank',1,'private','no-contact-leak')))
@@ -50,7 +58,9 @@ declare b jsonb; h uuid:=public.fixture_id(11); f date:='2026-11-01'; t date:='2
 begin
  perform set_config('fixture.actor',public.fixture_id(1)::text,true);
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','plans');
- if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>5 or b::text like '%Foreign plan%' or b::text like '%999%' or b::text like '%99.00%' or b::text not like '%80.00%' or b::text not like '%فترة جزئية%' or b::text not like '%صفر مشكوك فيه%' or b::text not like '%هدف طالب مسجل%' then raise exception 'plan scope wrong'; end if;
+ if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>6 or b::text like '%Foreign plan%' or b::text like '%999%' or b::text like '%99.00%' or b::text not like '%80.00%' or b::text not like '%فترة جزئية%' or b::text not like '%صفر مشكوك فيه%' or b::text not like '%هدف طالب مسجل%' or b::text not like '%7 / 12%' then raise exception 'plan scope wrong'; end if;
+ b:=public.report_v2_atomic_special_candidate(h,f,'2026-11-05','all','all','plans');
+ if b->>'status' is distinct from 'diagnostic' or b::text like '%80.00%' or b::text like '%7 / 12%' or b::text not like '%شهر جزئي%' then raise exception 'lookahead or partial month archive leak'; end if;
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','awards');
  if b->>'status' is distinct from 'diagnostic' or jsonb_array_length(b->'rows')<>1 or b::text like '%no-contact-leak%' then raise exception 'award projection wrong'; end if;
  b:=public.report_v2_atomic_special_candidate(h,f,t,'all','all','competition');

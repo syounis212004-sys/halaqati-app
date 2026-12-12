@@ -42,6 +42,16 @@ with recursive valid as materialized (
  join public.student_goals g on g.student_id=s.id
  where p_family='plans' and g.period_start<=p_to and g.period_end>=p_from
  order by g.id limit 1000
+), month_archive_evidence as materialized (
+ -- Preserve the legacy archive as a distinct recorded source; never treat it as
+ -- current goal fulfillment, as-of membership, or official V2 publication.
+ select m.id,m.student_id,s.full_name,m.period_month,m.plan_type,m.target_pages,m.done_pages,
+ m.sard_target_pages,m.sard_done_pages
+ from allowed a join public.smart_plan_month_archives m on m.halaqa_id=a.id
+ join public.students s on s.id=m.student_id and s.halaqa_id=a.id
+ where p_family='plans' and m.period_month=date_trunc('month',m.period_month::timestamp)::date
+ and m.period_month<=p_to and (m.period_month+interval '1 month - 1 day')::date>=p_from
+ order by m.id limit 1000
 ), award_scopes as materialized (
  select d::date as month,t.track,a.id as circle from allowed a
  cross join lateral generate_series(date_trunc('month',p_from::timestamp),date_trunc('month',p_to::timestamp),interval '1 month') d
@@ -80,6 +90,7 @@ with recursive valid as materialized (
  case
  when phase_from<p_from or phase_to>p_to then 'فترة جزئية: نسبة الإنجاز غير متاحة'
  when phase_from>phase_to or status is distinct from 'completed' or completed_at is null
+ or (completed_at at time zone 'Asia/Gaza')::date>p_to
  then 'لا توجد مرحلة مكتملة موثقة'
  when done is null or target is null or done<=0 or target<=0
  or done::text in ('NaN','Infinity','-Infinity') or target::text in ('NaN','Infinity','-Infinity')
@@ -96,6 +107,16 @@ with recursive valid as materialized (
  ' ص · '||case when period_start<p_from or period_end>p_to then 'سياق فقط؛ لا تقسيم نسبي للهدف' else 'هدف مسجل؛ الإنجاز غير مثبت' end
  from goal_evidence
  union all
+ select 'month-archive:'||id::text,student_id::text,full_name,greatest(period_month,p_from)::text,
+ 'أرشيف خطة سابق · '||to_char(period_month,'YYYY-MM')||' · النوع: '||plan_type||' · '||
+ case when period_month<p_from or (period_month+interval '1 month - 1 day')::date>p_to
+ then 'شهر جزئي: لا تعرض أرقام الشهر الكامل'
+ else 'الإنجاز / الهدف المسجل: '||coalesce(done_pages::text,'غير مسجل')||' / '||coalesce(target_pages::text,'غير مسجل')||
+ ' ص · السرد: '||coalesce(sard_done_pages::text,'غير مسجل')||' / '||coalesce(sard_target_pages::text,'غير مسجل')||
+ ' ص · أرقام أرشيفية دون إثبات اكتمال أو اعتماد رسمي'
+ end
+ from month_archive_evidence
+ union all
  select run_id||':'||(r->>'student_id'),r->>'student_id',r->>'name',greatest(p_from,month)::text,
  'تكريم معتمد لشهر '||to_char(month,'YYYY-MM')||' · المسار '||track||' · المركز '||(r->>'rank')
  from award_rows
@@ -107,7 +128,7 @@ with recursive valid as materialized (
 select case
  when (select ok from valid) is not true then jsonb_build_object('status','invalid_request','official',false)
  when not exists(select 1 from allowed) then jsonb_build_object('status','denied','official',false)
- when (select count(*) from plans)>=1000 or (select count(*) from phase_evidence)>=1000 or (select count(*) from goal_evidence)>=1000 or (select count(*) from roster)>=1000 or exists(select 1 from contests_raw where jsonb_array_length(data)>=100)
+ when (select count(*) from plans)>=1000 or (select count(*) from phase_evidence)>=1000 or (select count(*) from goal_evidence)>=1000 or (select count(*) from month_archive_evidence)>=1000 or (select count(*) from roster)>=1000 or exists(select 1 from contests_raw where jsonb_array_length(data)>=100)
  or exists(select 1 from pages where depth=5 and data->>'next_after' is not null)
  or (select count(*) from rows_out)>=1000 then jsonb_build_object('status','limit_exceeded','official',false)
  when exists(select 1 from snapshots where data->>'halaqa_id' is distinct from circle::text or data->>'track' is distinct from track or data->>'month' is distinct from month::text or data->>'status' is null)
