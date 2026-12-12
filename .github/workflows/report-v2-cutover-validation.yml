@@ -120,6 +120,9 @@ jobs:
           node report-engine-v2-sandbox/node/verify-p0.mjs out/cutover/golden.json
           export PREMIUM_PLAYWRIGHT_PACKAGE="$PWD/node_modules/playwright/package.json"
           node "report-engine-v2-sandbox/integration/verify-premium-$PROBE.mjs" out/cutover/golden.json docs/report-studio-r2 out/cutover/premium
+          if [ "$PROBE" = browser-layout ]; then
+            node report-engine-v2-sandbox/integration/verify-live-premium-host.mjs out/cutover/premium/live-host
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

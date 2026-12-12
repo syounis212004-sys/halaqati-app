@@ -34,6 +34,8 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         var failed by remember { mutableStateOf(false) }
         var compact by remember { mutableStateOf(false) }
         var economic by remember { mutableStateOf(false) }
+        var paged by remember { mutableStateOf(false) }
+        var landscape by remember { mutableStateOf(false) }
         LaunchedEffect(selected, attempt) {
             draft = null
             failed = false
@@ -72,11 +74,15 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                         FilterChip(selected = compact, onClick = { compact = !compact }, label = { Text("كثافة عالية") })
                         FilterChip(selected = economic, onClick = { economic = !economic }, label = { Text("اقتصادي") })
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = paged, onClick = { paged = !paged }, label = { Text("صفحات A4") })
+                        if (paged) FilterChip(selected = landscape, onClick = { landscape = !landscape }, label = { Text("أفقي") })
+                    }
                     val model = remember(result, scopeName) {
                         runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName) }.getOrNull()
                     }
                     if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
-                    else LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp))
+                    else LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape)
                 }
             }
         }

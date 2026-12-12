@@ -22,18 +22,20 @@ private val liveAssets = mapOf(
     "system-v2/style-config-schema.js" to "text/javascript", "system-v2/style-config.js" to "text/javascript",
     "system-v2/optional-order.js" to "text/javascript", "system-v2/components.js" to "text/javascript",
     "system-v2/document-model-adapter.js" to "text/javascript",
+    "system-v2/measured-planner.js" to "text/javascript", "system-v2/measured-pages.js" to "text/javascript",
+    "system-v2/measured-pages.css" to "text/css",
     "system-v2/tokens.css" to "text/css", "system-v2/components.css" to "text/css",
     "system-v2/paper.svg" to "image/svg+xml", "premium/assets/pattern.png" to "image/png",
     "cairo.ttf" to "font/ttf"
 )
 internal object LivePremiumRequest {
     /** External script response, not HTML injection, URL data or a JavaScript bridge. */
-    fun script(modelJson:String,compact:Boolean,economic:Boolean):String {
+    fun script(modelJson:String,compact:Boolean,economic:Boolean,paged:Boolean=false,landscape:Boolean=false):String {
         require(modelJson.length <= 8_000_000)
         val quoted = ReportCanonicalHasherV2.canonicalizeJcs(modelJson)
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         return "window.HALAQATI_LIVE_REQUEST={model:JSON.parse(" + quoted +
-            "),compact:" + compact + ",economic:" + economic + "};"
+            "),compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + "};"
     }
 }
 private fun reject(status:Int=403) = WebResourceResponse("text/plain","UTF-8",status,
@@ -58,10 +60,10 @@ private fun localLiveResponse(context:Context, uri:Uri, method:String, script:St
  * persistent storage or export. Changing the model destroys the previous WebView. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economic:Boolean,modifier:Modifier) {
-    key(modelJson,compact,economic) {
+internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economic:Boolean,modifier:Modifier,paged:Boolean=false,landscape:Boolean=false) {
+    key(modelJson,compact,economic,paged,landscape) {
         AndroidView(modifier=modifier,factory={ context ->
-            val script=LivePremiumRequest.script(modelJson,compact,economic)
+            val script=LivePremiumRequest.script(modelJson,compact,economic,paged,landscape)
             WebView(context).apply {
                 settings.javaScriptEnabled=true
                 settings.domStorageEnabled=false
@@ -71,6 +73,9 @@ internal fun LivePremiumDocumentPreview(modelJson:String,compact:Boolean,economi
                 settings.cacheMode=WebSettings.LOAD_NO_CACHE
                 settings.javaScriptCanOpenWindowsAutomatically=false
                 settings.setSupportMultipleWindows(false)
+                settings.setSupportZoom(true)
+                settings.builtInZoomControls=true
+                settings.displayZoomControls=false
                 webViewClient=object:WebViewClient(){
                     override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse =
                         localLiveResponse(context,request.url,request.method,script)
