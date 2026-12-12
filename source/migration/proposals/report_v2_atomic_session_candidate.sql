@@ -28,7 +28,7 @@ with valid as materialized (
 ), recitations as materialized (
  select r.id,r.session_id,r.student_id,r.activity_type::text as activity,
  r.start_surah::text,r.start_ayah::text,r.end_surah::text,r.end_ayah::text,
- r.start_page::text,r.end_page::text,r.pages_count::text,r.mistakes::text,r.prompts::text,r.safety_percentage::text
+ r.start_page::text,r.end_page::text,r.pages_count::text,r.mistakes::text,r.prompts::text,r.safety_percentage::text,r.evaluation::text,r.scoring_version::text
  from public.recitation_entries r join sessions s on s.id=r.session_id
  where p_student is null or r.student_id=p_student order by r.id limit 10001
 ), referenced as materialized (
@@ -55,7 +55,7 @@ select case
  'sessions',coalesce((select jsonb_agg(jsonb_build_object('sessionId',id,'date',session_date,'kind',kind,'status',status) order by session_date,id) from sessions),'[]'::jsonb),
  'attendance',coalesce((select jsonb_agg(jsonb_build_object('recordId',a.id,'sessionId',a.session_id,'studentId',a.student_id,'name',i.full_name,'track',i.track,'status',a.status) order by a.id) from attendance a join selected i using(student_id)),'[]'::jsonb),
  'recitations',coalesce((select jsonb_agg(jsonb_build_object('recordId',r.id,'sessionId',r.session_id,'studentId',r.student_id,'name',i.full_name,'track',i.track,'activity',r.activity,
- 'startSurah',r.start_surah,'startAyah',r.start_ayah,'endSurah',r.end_surah,'endAyah',r.end_ayah,'startPage',r.start_page,'endPage',r.end_page,'pages',r.pages_count,'mistakes',r.mistakes,'prompts',r.prompts,'quality',r.safety_percentage) order by r.id) from recitations r join selected i using(student_id)),'[]'::jsonb))
+ 'startSurah',r.start_surah,'startAyah',r.start_ayah,'endSurah',r.end_surah,'endAyah',r.end_ayah,'startPage',r.start_page,'endPage',r.end_page,'pages',r.pages_count,'mistakes',r.mistakes,'prompts',r.prompts,'quality',r.safety_percentage,'evaluation',r.evaluation,'scoringVersion',r.scoring_version) order by r.id) from recitations r join selected i using(student_id)),'[]'::jsonb))
  end
 $body$;
 revoke all on function public.report_v2_atomic_session_candidate(uuid,date,date,text,text,uuid) from public,anon,authenticated;

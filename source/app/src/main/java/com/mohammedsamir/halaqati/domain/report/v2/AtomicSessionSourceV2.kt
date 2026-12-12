@@ -11,7 +11,7 @@ internal object AtomicSessionSourceV2 {
     data class Session(val id: String,val date: String,val kind: String,val closed: Boolean)
     data class Attendance(val id:String,val session:Session,val student:String,val name:String,val status:String)
     data class Recitation(val id:String,val session:Session,val student:String,val name:String,val activity:String,
-        val fields:Map<String,String?>)
+        val fields:Map<String,String?>,val evaluation:String?=null,val scoringVersion:String?=null)
     data class Evidence(val attendance:List<Attendance>,val recitations:List<Recitation>,
         val sessions:List<Session>,val fingerprint:String)
     private val uuid=Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -74,13 +74,13 @@ internal object AtomicSessionSourceV2 {
             Attendance(id(row,"recordId"),byId.getValue(id(row,"sessionId")),student,name,state)
         }
         val recitations=rows(m,"recitations").map{row->
-            exact(row,setOf("recordId","sessionId","studentId","name","track","activity")+numericFields)
+            exact(row,setOf("recordId","sessionId","studentId","name","track","activity","evaluation","scoringVersion")+numericFields)
             val (student,name)=identity(row)
             val fields=numericFields.associateWith{key->row[key]?.let{value->
                 (value as? String)?.also{check(number.matches(it))}?:error("ATOMIC_INVALID_NUMBER")
             }}
             Recitation(id(row,"recordId"),byId.getValue(id(row,"sessionId")),student,name,text(row,"activity"),
-                Collections.unmodifiableMap(fields))
+                Collections.unmodifiableMap(fields),row["evaluation"]?.let{text(row,"evaluation")},row["scoringVersion"]?.let{text(row,"scoringVersion")})
         }
         check(attendance.size+recitations.size<=10000)
         check(attendance.map{it.id}.distinct().size==attendance.size&&recitations.map{it.id}.distinct().size==recitations.size)

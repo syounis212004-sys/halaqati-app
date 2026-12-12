@@ -4,7 +4,7 @@ alter table public.students add column full_name text;
 update public.students set full_name='Synthetic '||id::text,track_code='general_hifz';
 alter table public.recitation_entries
  add column start_surah smallint,add column start_ayah integer,add column end_surah smallint,add column end_ayah integer,
- add column start_page numeric,add column end_page numeric,add column mistakes integer,add column prompts integer,add column safety_percentage numeric;
+ add column start_page numeric,add column end_page numeric,add column mistakes integer,add column prompts integer,add column safety_percentage numeric,add column evaluation text,add column scoring_version text default 'v4';
 \ir ../proposals/report_v2_atomic_session_candidate.sql
 -- Explicit fixtures for two same-day sessions, cancelled session, transfer, filters and missing identity.
 update public.sessions set status='closed' where id=fixture_id(31);
@@ -15,6 +15,7 @@ insert into public.attendance_records(session_id,student_id,status) values
  (fixture_id(71),fixture_id(21),'absent'),(fixture_id(72),fixture_id(21),'present');
 insert into public.recitation_entries(id,session_id,student_id,activity_type,pages_count)
  values(fixture_id(73),fixture_id(71),fixture_id(21),'hifz',2.5);
+update public.recitation_entries set evaluation='good',safety_percentage=90 where id=fixture_id(73);
 set role authenticated;
 do $test$
 declare b jsonb; h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30'; actor integer;
@@ -32,6 +33,7 @@ begin
  or b::text like '%'||fixture_id(72)::text||'%' then raise exception 'bad atomic result: %',b; end if;
  b:=public.report_v2_atomic_session_candidate(h,f,t,'general_hifz','review',fixture_id(21));
  if jsonb_array_length(b->'sessions')<>1 or jsonb_array_length(b->'attendance')<>1
+ or b#>>'{recitations,0,evaluation}' is distinct from 'good' or b#>>'{recitations,0,scoringVersion}' is distinct from 'v4'
  or b#>>'{recitations,0,pages}' is distinct from '2.5' or b#>>'{attendance,0,status}' is distinct from 'absent'
  then raise exception 'filters not bound'; end if;
  b:=public.report_v2_atomic_session_candidate(h,f,t,'tathbit','all',null);

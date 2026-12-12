@@ -45,6 +45,7 @@ class LiveReportDraft internal constructor(
     /** Supporting recitation links for the attendance-only family; never displayed as attendance rows. */
     internal val attendanceSupport: List<LiveReportRow>? = null,
     internal val atomicFingerprint: String? = null,
+    internal val atomicActivityMetrics: List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -229,6 +230,9 @@ class ReportStudioLiveReader internal constructor(
             readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint,
+            atomicActivityMetrics = atomic?.takeIf { type != ReportTypeV2.ATTENDANCE }?.let {
+                com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
+            },
         )
     }
 
@@ -283,7 +287,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

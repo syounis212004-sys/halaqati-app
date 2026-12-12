@@ -62,6 +62,28 @@ internal object LivePremiumModelV2 {
         )
     }
 
+    private fun activityMetrics(rows:List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>):Map<String,Any?> {
+        fun metric(m:com.mohammedsamir.halaqati.domain.report.v2.analytics.MetricValueV2?):Map<String,Any?> =
+            if(m?.value==null)mapOf("kind" to "missing","reason" to "لا تتوفر عينة قابلة للحساب")
+            else mapOf("kind" to "decimal","value" to m.value,"display" to (m.displayValue?:m.value),"unit" to null)
+        val labels=mapOf("new_hifz" to "حفظ جديد","review_near" to "مراجعة قريبة","review_far" to "مراجعة بعيدة",
+            "sard" to "سرد","tathbit" to "تثبيت","tilawah" to "تلاوة","test" to "اختبار")
+        fun col(id:String,label:String,kind:String)=column(id,label)+( "kind" to kind )
+        return mapOf("kind" to "table","id" to "closed-activity-metrics",
+            "title" to "حجم العمل المسجل والجودة في اللقاءات المنتهية حسب النشاط وإصدار التقييم",
+            "columns" to listOf(column("activity","النشاط / إصدار التقييم",true),
+                col("samples","السجلات","integer"),col("pages","الصفحات المسجلة (تقريبية)","decimal"),
+                col("pageSamples","سجلات بصفحات","integer"),col("quality","الجودة الموزونة %","decimal"),
+                col("qualitySamples","سجلات مقيمة بوزن موجب","integer")),
+            "rows" to rows.mapIndexed{i,r->mapOf("id" to "activity-metric-$i","cells" to mapOf(
+                "activity" to text((labels[r.activity]?:r.activity)+" / "+(r.scoringVersion?:"غير معروف")),
+                "samples" to integer(r.observedCount),"pages" to metric(r.workload),
+                "pageSamples" to integer(r.pageSampleCount),"quality" to metric(r.quality),
+                "qualitySamples" to if(r.quality==null)mapOf("kind" to "missing","reason" to "مقياس غير مثبت")
+                    else integer(r.quality.evaluatedCount?.toInt()?:0)
+            ))})
+    }
+
     fun build(draft: LiveReportDraft, title: String, scope: String): String {
         require(draft.type in liveEvidenceFamilies && draft.rows.size < 1000)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
@@ -91,7 +113,7 @@ internal object LivePremiumModelV2 {
             else -> "سجلات مرئية عبر الصلاحيات الحالية؛ لا تثبت اكتمال العضوية التاريخية أو اتساق كل المصادر."
         }
         val sourceNote=if(draft.atomicFingerprint==null)"" else
-            " قرئت سجلات الجلسات في استعلام واحد؛ العضوية التاريخية غير مثبتة، وفلتر المسار يعتمد الحالة الحالية المرئية."
+            " قرئت سجلات الجلسات في استعلام واحد؛ العضوية التاريخية غير مثبتة، وفلتر المسار يعتمد الحالة الحالية المرئية. مجموع الصفحات المرصودة ليس إنجازًا فريدًا للخطة؛ الجودة للسجلات المقيمة ذات الوزن الموجب فقط وبإصدار تقييم متجانس."
         sections.add(mapOf("kind" to "notice","id" to "diagnostic","severity" to "draft_watermark",
             "code" to "LIVE_DIAGNOSTIC_ONLY","message" to notice+sourceNote))
         if (draft.type != ReportTypeV2.GUARDIAN &&
@@ -152,6 +174,7 @@ internal object LivePremiumModelV2 {
                 nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
                 dateLabel = dateLabel))
         }
+        draft.atomicActivityMetrics?.takeIf { it.isNotEmpty() }?.let { sections.add(activityMetrics(it)) }
         if (draft.rows.isEmpty()) sections.add(mapOf("kind" to "notice","id" to "empty","severity" to "info",
             "code" to "EMPTY_VISIBLE_RECORDS","message" to "لا توجد سجلات مرئية مطابقة لهذا الطلب؛ لا يعني ذلك عدم وجود طلاب أو جلسات."))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)

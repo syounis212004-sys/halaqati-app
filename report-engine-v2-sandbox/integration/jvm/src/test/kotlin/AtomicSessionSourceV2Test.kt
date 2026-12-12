@@ -12,7 +12,7 @@ class AtomicSessionSourceV2Test{
     private val q=AtomicSessionSourceV2.Request(circle,"2026-11-01","2026-11-30","general_hifz","review",student)
     private val sessionRow=mapOf("sessionId" to session,"date" to "2026-11-28","kind" to "review","status" to "closed")
     private val attendanceRow=mapOf("recordId" to record,"sessionId" to session,"studentId" to student,"name" to "Synthetic","track" to "sard","status" to "absent")
-    private val recitationRow=attendanceRow-"status"+mapOf("activity" to "hifz","startSurah" to null,"startAyah" to null,"endSurah" to null,"endAyah" to null,"startPage" to null,"endPage" to null,"pages" to "2.5","mistakes" to "1","prompts" to null,"quality" to "90")
+    private val recitationRow=attendanceRow-"status"+mapOf("activity" to "hifz","startSurah" to null,"startAyah" to null,"endSurah" to null,"endAyah" to null,"startPage" to null,"endPage" to null,"pages" to "2.5","mistakes" to "1","prompts" to null,"quality" to "90","evaluation" to "good","scoringVersion" to "v4")
     private fun envelope()=mapOf<String,Any?>("status" to "diagnostic","official" to false,"readMethod" to "single_statement",
         "scopeId" to circle,"from" to q.from,"to" to q.to,"track" to q.track,"sessionType" to q.kind,"studentId" to q.student,
         "trackBasis" to "current_visible_track","historicalRoster" to "unknown","sessions" to listOf(sessionRow),
@@ -36,5 +36,24 @@ class AtomicSessionSourceV2Test{
             mapOf("status" to "identity_unavailable","official" to false))){
             assertTrue(runCatching{decode(m)}.isFailure)
         }
+    }
+
+    @Test fun recordedActivityMetricsDoNotTreatMissingOrUnratedAsZero(){
+        val base=decode(envelope()).recitations.single().copy(activity="new_hifz")
+        val other=base.copy(id="other",fields=base.fields+mapOf("pages" to "0.5","quality" to "30"))
+        val unrated=base.copy(id="unrated",evaluation="not_rated",fields=base.fields+mapOf("pages" to "1","quality" to "0"))
+        val noPages=base.copy(id="no-pages",fields=base.fields+("pages" to null))
+        val otherVersion=base.copy(id="other-version",scoringVersion="v3")
+        val open=base.copy(id="open",session=base.session.copy(closed=false))
+        val program=base.copy(id="program",activity="tilawah")
+        val input=decode(envelope()).copy(recitations=listOf(base,other,unrated,noPages,otherVersion,open,program))
+        val rows=com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(input)
+        val v4=rows.single{it.activity=="new_hifz"&&it.scoringVersion=="v4"}
+        assertEquals(4,v4.observedCount);assertEquals(3,v4.pageSampleCount)
+        assertEquals("4",v4.workload!!.value)
+        assertEquals("80",v4.quality!!.value)
+        assertEquals(2L,v4.quality!!.evaluatedCount)
+        assertEquals("90",rows.single{it.scoringVersion=="v3"}.quality!!.value)
+        assertNull(rows.single{it.activity=="tilawah"}.quality)
     }
 }
