@@ -84,7 +84,19 @@ async function render(root,article,model,style){
    for(const pg of plan.pages){
      const sheet=document.createElement('div');sheet.className='sheet';sheet.dataset.page=String(pg.pageNumber);
      sheet.style.width=mm(width);sheet.style.height=mm(height-100);
-     if(style.pattern&&!style.economic){const bg=document.createElement('div');bg.style.cssText='position:absolute;inset:0;pointer-events:none;opacity:.025;background-image:url("../premium/assets/pattern.png");background-size:'+style.patternSize+'mm';sheet.append(bg)}
+     sheet.classList.add(style.economic?'sheet--economy':'sheet--emerald');
+     if(style.pattern&&!style.economic){
+       const ns='http://www.w3.org/2000/svg';
+       for(const bottom of [false,true]){
+         const svg=document.createElementNS(ns,'svg');svg.setAttribute('class','sheet__ornament'+(bottom?' sheet__ornament--bottom':''));svg.setAttribute('viewBox','0 0 80 80');svg.setAttribute('aria-hidden','true');
+         for(const [radius,stroke] of [[34,'#b7d9c4'],[27,'#9dcbb0'],[18,'#c6e1cf']]){
+           const p=document.createElementNS(ns,'polygon');
+           const points=Array.from({length:16},(_,i)=>{const a=i*Math.PI/8-Math.PI/2,r=i%2?radius*.765:radius;return (40+r*Math.cos(a)).toFixed(2)+','+(40+r*Math.sin(a)).toFixed(2)}).join(' ');
+           p.setAttribute('points',points);p.setAttribute('fill','none');p.setAttribute('stroke',stroke);p.setAttribute('stroke-width','1');svg.append(p);
+         }
+         sheet.append(svg);
+       }
+     }
      const doc=shell();sheet.append(doc);root.append(sheet);
      for(const pl of pg.placements){
        const src=pl.kind==='header'?header:pl.kind==='footer'?footer:pl.kind==='tableHeader'?headers.get(pl.tableId):pl.kind==='fragment'?parts.get(pl.fragmentId):null;
