@@ -1,0 +1,281 @@
+name: Report V2 cutover — independent validation (NO signing)
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: report-v2-cutover-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: All 19 contracts and synthetic document projections
+        run: |
+          set -euo pipefail
+          mkdir -p out/cutover
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/cutover/golden.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/cutover/golden.json out/cutover/models.json
+          node report-engine-v2-sandbox/integration/verify-integration.mjs out/cutover/golden.json
+          node report-engine-v2-sandbox/integration/verify-export-preflight.mjs out/cutover/golden.json
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/cutover/golden.json docs/report-studio-r2/system-v2/handoff/style-config
+          node report-engine-v2-sandbox/integration/verify-complete-vertical-plan.mjs out/cutover/golden.json docs/report-studio-r2/system-v2/handoff/style-config
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cutover-contracts-synthetic
+          path: out/cutover/
+  jvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [data, state, integration]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Run canonical app sources and original tests
+        env:
+          PHASE: ${{ matrix.phase }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/cutover
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/cutover/golden.json
+          node report-engine-v2-sandbox/layout/verify-catalog.mjs out/cutover/golden.json out/cutover/models.json
+          node report-engine-v2-sandbox/integration/verify-premium-style-layout.mjs out/cutover/golden.json docs/report-studio-r2/system-v2/handoff/style-config out/cutover/style.json
+          export P1_GOLDEN="$PWD/out/cutover/golden.json" P3_GOLDEN="$PWD/out/cutover/golden.json"
+          export INTEGRATION_GOLDEN="$PWD/out/cutover/golden.json" INTEGRATION_MODELS="$PWD/out/cutover/models.json"
+          export INTEGRATION_P2_WIRE="$PWD/out/cutover/p2-wire.json" PREMIUM_STYLE_VECTORS="$PWD/out/cutover/style.json"
+          # Same Maven Central mirror already used by the Android compile lane.
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.pluginManagement.repositories.gradlePluginPortal()
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          allprojects {
+            repositories {
+              maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
+            }
+          }
+          GRADLE
+          bash report-engine-v2-sandbox/integration/gradle-retry.sh out/cutover/gradle -p "report-engine-v2-sandbox/$PHASE/jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" --no-daemon --console=plain test
+          if [ "$PHASE" = integration ]; then
+            node report-engine-v2-sandbox/integration/verify-p2-wire.mjs out/cutover/golden.json out/cutover/p2-wire.json out/cutover/p2-projection.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cutover-jvm-${{ matrix.phase }}
+          path: |
+            report-engine-v2-sandbox/${{ matrix.phase }}/jvm/build/test-results/test/
+            out/cutover/gradle-*.log
+  premium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [pdf, browser-layout]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install reference renderer
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.0
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Render synthetic data with original Premium V2
+        env:
+          PROBE: ${{ matrix.probe }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/cutover
+          node report-engine-v2-sandbox/node/verify-p0.mjs out/cutover/golden.json
+          export PREMIUM_PLAYWRIGHT_PACKAGE="$PWD/node_modules/playwright/package.json"
+          node "report-engine-v2-sandbox/integration/verify-premium-$PROBE.mjs" out/cutover/golden.json docs/report-studio-r2 out/cutover/premium
+          if [ "$PROBE" = browser-layout ]; then
+            node report-engine-v2-sandbox/integration/verify-live-premium-host.mjs out/cutover/premium/live-host
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cutover-premium-${{ matrix.probe }}
+          path: out/cutover/premium/
+  legacy-route-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Reject remaining legacy report paths
+        run: python3 source/scripts/verify-report-v2-cutover.py
+  package:
+    name: Android compile gate (test artifact only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+          cache-read-only: false
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare debug fixtures
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - name: Compile and assemble the debug APK once before fan-out
+        working-directory: source
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+          BUILD_STAGE: package
+          RELEASE_VALIDATION: ${{ inputs.release_validation || false }}
+        run: |
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          # Match the heap of successful run 46152193061; fix source complexity, not heap.
+          heap_mib=4096
+          free -h
+          echo "Gradle heap: ${heap_mib} MiB"
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -Xlog:gc*:file=$RUNNER_TEMP/gradle-gc.log:time,level,tags:filecount=2,filesize=8m -XX:ErrorFile=$RUNNER_TEMP/gradle-crash-%p.log"
+          trap 'status=$?; if [ "$status" -ne 0 ]; then tail -n 50 "$RUNNER_TEMP/gradle-gc.log" 2>/dev/null || true; cat /sys/fs/cgroup/memory.events 2>/dev/null || true; fi' EXIT
+          # Exactly one entry task per runner. Gradle resolves its dependencies; no
+          # separate full app assemble before tests or lint. This mirrors RC114 fan-out.
+          case "$BUILD_STAGE" in
+            room) task=:offline-db:assembleDebug ;;
+            package) task=:app:assembleDebug ;;
+            tests) task=:app:testDebugUnitTest ;;
+            lint)
+              if [ "$RELEASE_VALIDATION" = true ]; then task=:app:lintRelease
+              else task=:app:lintDebug; fi ;;
+            *) exit 2 ;;
+          esac
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task" :app:assembleDebugAndroidTest
+          git diff --exit-code -- app/schemas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cutover-android-compile
+          path: |
+            source/app/build/outputs/apk/debug/app-debug.apk
+            source/app/build/outputs/apk/androidTest/debug/*.apk
+            source/app/build/test-results/testDebugUnitTest/
+            source/app/build/onboarding-regression/
+            source/app/build/preview/onboarding/
+            source/app/build/preview/studio-*.png
+            source/build/reports/profile/
+            ${{ runner.temp }}/gradle-gc.log*
+            ${{ runner.temp }}/gradle-crash-*.log
+            ${{ runner.temp }}/gradle-threads-*.log
+            source/offline-db/build/reports/
+            source/app/build/reports/lint-results-*.xml
+            source/app/build/reports/lint-results-*.html
+
+
+  live-premium-android-pdf:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cutover-android-compile
+          path: out/cutover/device-apks
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Provision verified emulator image
+        run: |
+          set -euo pipefail
+          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          for attempt in 1 2 3; do
+            if sdkmanager --install 'system-images;android-35;google_apis;x86_64' && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
+            rm -rf "$image_dir"
+          done
+          exit 1
+      - name: Install independent PDF reader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+      - name: Print PDF with actual Android WebView, using same-run APKs
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/run-live-premium-pdf-device.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        id: device-output
+        with:
+          name: cutover-android-premium-pdf
+          path: out/cutover/device-result/
+          if-no-files-found: error
+      - name: Link the verified synthetic device output
+        env:
+          ARTIFACT_URL: ${{ steps.device-output.outputs.artifact-url }}
+        run: echo "[Download Android PDF, PNG and checks]($ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,702 @@
+[
+  {
+    "file": "attendance-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "attendance-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "attendance-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "awards-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "awards-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "awards-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_group-long.pdf",
+    "pages": 5,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 5,
+    "footer_sequences": 5,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_group-medium.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_group-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_individual-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_individual-medium.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "behavior_individual-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "competition-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "competition-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "competition-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "course_completion-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "course_completion-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "course_completion-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "custom-A3.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "guardian-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "guardian-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "guardian-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "individual-long.pdf",
+    "pages": 6,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 6,
+    "footer_sequences": 6,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "individual-medium.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "individual-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "leaders-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "leaders-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "leaders-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "matrix-121x31.pdf",
+    "pages": 63,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 63,
+    "footer_sequences": 63,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "matrix-200x31.pdf",
+    "pages": 102,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 102,
+    "footer_sequences": 102,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "matrix-44-A3.pdf",
+    "pages": 13,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 13,
+    "footer_sequences": 13,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "matrix-44-economy.pdf",
+    "pages": 24,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 24,
+    "footer_sequences": 24,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "matrix-44x31.pdf",
+    "pages": 24,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 24,
+    "footer_sequences": 24,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "monthly-long.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "monthly-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "monthly-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "plans-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "plans-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "plans-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "points-long.pdf",
+    "pages": 5,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 5,
+    "footer_sequences": 5,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "points-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "points-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "program-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "program-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "program-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_log-long.pdf",
+    "pages": 77,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 77,
+    "footer_sequences": 77,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_log-medium.pdf",
+    "pages": 22,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 22,
+    "footer_sequences": 22,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_log-short.pdf",
+    "pages": 8,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 8,
+    "footer_sequences": 8,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_matrix-long.pdf",
+    "pages": 21,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 21,
+    "footer_sequences": 21,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_matrix-medium.pdf",
+    "pages": 7,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 7,
+    "footer_sequences": 7,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "recitation_matrix-short.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "state-cached.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "state-empty.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "state-partial.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "state-unknown.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "student_trend-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "student_trend-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "student_trend-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary-compact-A5.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary-compact-letter.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_analytic-long.pdf",
+    "pages": 4,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 4,
+    "footer_sequences": 4,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_analytic-medium-mono.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_analytic-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_analytic-short.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_compact-long.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_compact-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "summary_compact-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "weekly-long.pdf",
+    "pages": 3,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 3,
+    "footer_sequences": 3,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "weekly-medium.pdf",
+    "pages": 2,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 2,
+    "footer_sequences": 2,
+    "sparse_body_pages": []
+  },
+  {
+    "file": "weekly-short.pdf",
+    "pages": 1,
+    "cairo": true,
+    "cairo_embedded": true,
+    "out_of_page_words": [],
+    "nonempty_text_pages": 1,
+    "footer_sequences": 1,
+    "sparse_body_pages": []
+  }
+]

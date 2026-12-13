@@ -1,0 +1,4 @@
+# Premium White report documents
+Light interpretation of Premium Dark / U-Line: white page, midnight/deep-slate typography (#0d1827 / #182c40), accessible jade (#176e57), restrained gold (#806124), rounded cards and compact line-based frame. Cairo is retained; paper pattern is opt-in. This change applies to the live document renderer only. Custom accent and economic mode remain supported. The original presentation file was not available for pixel-level comparison, so this is a design adaptation rather than an exact reproduction.
+
+Status remains explicit: the repeat header keeps the non-official watermark, scope, period, partial/unverified provenance and pending status. Duplicate yellow strips are consolidated; warning severity stays yellow while info and draft notes use neutral backgrounds. No source, approval, or official-status semantics changed. Compact report content, pagination complexity and timing remain separate work items.

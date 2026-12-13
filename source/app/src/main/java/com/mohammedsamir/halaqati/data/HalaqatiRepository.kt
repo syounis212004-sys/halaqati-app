@@ -37,6 +37,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.Duration
 import java.time.LocalDate
+import com.mohammedsamir.halaqati.data.report.LiveReportRow
+import com.mohammedsamir.halaqati.data.report.ReportSessionScope
+import com.mohammedsamir.halaqati.data.report.awardRows
+import com.mohammedsamir.halaqati.data.report.competitionRows
+import com.mohammedsamir.halaqati.data.report.recordedLeaders
+import com.mohammedsamir.halaqati.data.report.reportText
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -5201,21 +5208,127 @@ class HalaqatiRepository(
         return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
     }
 
+    /** Staging-only RPC adapter. Do not use as an official snapshot or legacy fallback.
+     * The candidate endpoint must be separately reviewed and deployed to staging first. */
+    internal fun readReportV2SessionEvidenceCandidate(
+        owner: String, halaqa: String, from: String, to: String,
+    ): com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceResultV2 = api.withExpectedAccount(owner) {
+        val binding = reportStudioSessionBinding(owner)
+        val epoch = localMutationEpoch.value
+        fun ensureCurrent() {
+            check(currentUserId() == owner && online() && localMutationEpoch.value == epoch)
+            check(pendingQueueSize() + blockedQueueSize() + conflictQueueSize() == 0)
+            check(reportStudioSessionBinding(owner) == binding)
+        }
+        ensureCurrent()
+        val profile = reportStudioProfile(owner)
+        check(profile.id == owner && AccountAccessPolicy.allowsOperational(profile) &&
+            profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER))
+        check(reportStudioScopeAllowed(owner,halaqa))
+        val raw = withAuthRetry {
+            api.rpc("report_v2_session_evidence_candidate", JSONObject()
+                .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to))
+        }
+        val result = com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceDecoderV2.decode(raw,halaqa,from,to)
+        val after = reportStudioProfile(owner)
+        check(after.id == owner && AccountAccessPolicy.allowsOperational(after) && after.role == profile.role)
+        check(reportStudioScopeAllowed(owner,halaqa))
+        ensureCurrent()
+        result
+    }
+
+    /** Production rollout is controlled by the server ACL, not a client trust claim.
+     * Missing capability RPC on an old server preserves the existing recorded-data preview.
+     * Once enabled, errors from the actual source fail closed, never silently fall back. */
+    private fun reportV2AtomicAvailable(owner:String):Boolean = api.withExpectedAccount(owner) {
+        if (BuildConfig.DEBUG && BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED &&
+            !BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true)) return@withExpectedAccount true
+        check(currentUserId()==owner && online())
+        val binding=reportStudioSessionBinding(owner)
+        val raw=try { withAuthRetry { api.rpc("report_v2_source_capabilities") } }
+        catch(e:SupabaseException) {
+            if(e.sqlState=="PGRST202" && e.status==404) return@withExpectedAccount false
+            throw e
+        }
+        val obj=JSONObject(raw)
+        check(obj.keys().asSequence().toSet()==setOf("schemaVersion","atomicSourcesEnabled","official"))
+        check(obj.get("schemaVersion")==1 && obj.get("official")==false && obj.get("atomicSourcesEnabled") is Boolean)
+        check(currentUserId()==owner && reportStudioSessionBinding(owner)==binding)
+        obj.getBoolean("atomicSourcesEnabled")
+    }
+
+    internal fun readAtomicSessionCandidate(owner:String,
+        request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):
+        com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
+        if(!reportV2AtomicAvailable(owner))return null
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner)
+            val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile))
+                if(request.family=="guardian") {
+                    check(profile.role==UserRole.GUARDIAN&&request.student!=null&&reportStudioGuardianChoices(owner,request.circle).containsKey(request.student))
+                } else {
+                    check(profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                    check(reportStudioScopeAllowed(owner,request.circle))
+                }
+                return profile.role
+            }
+            val before=verify()
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_session_candidate",JSONObject()
+                .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
+                .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL).put("p_family",request.family))}
+            val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
+            check(verify()==before)
+            result
+        }
+    }
+
+    internal fun readAtomicSpecialCandidate(owner:String,request:com.mohammedsamir.halaqati.data.report.AtomicSpecialRequestV2):
+        com.mohammedsamir.halaqati.data.report.AtomicSpecialEvidenceV2? {
+        if(!reportV2AtomicAvailable(owner))return null
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner);val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                check(reportStudioScopeAllowed(owner,request.circle))
+                return profile.role
+            }
+            val before=verify()
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_special_candidate",JSONObject().put("p_halaqa",request.circle)
+                .put("p_from",request.from).put("p_to",request.to).put("p_track",request.track)
+                .put("p_kind",request.kind).put("p_family",request.type.wireName))}
+            val result=com.mohammedsamir.halaqati.data.report.decodeAtomicSpecialV2(raw,request)
+            check(verify()==before)
+            result
+        }
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
+        track: String = "all", sessionType: String = "all", studentId: String? = null,
     ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
+        val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
         val end = java.time.LocalDate.parse(to)
         require(start.toString() == from && end.toString() == to && !end.isBefore(start))
         val rows = reportStudioSelect(owner, "attendance_records",
-            "select=id,student_id,session_id,status,students(full_name),sessions!inner(session_date,halaqa_id,status)" +
+            "select=id,student_id,session_id,status,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
-                "$scope&order=id.asc&limit=1000")
+                "$scope${filters.query}&order=id.asc&limit=1000")
         val ids = mutableSetOf<String>()
         return List(rows.length()) { i ->
             val row = rows.getJSONObject(i)
             val s = row.getJSONObject("sessions")
+            filters.checkRow(row.getJSONObject("students").optString("track_code"),
+                row.getJSONObject("sessions").optString("session_type"), row.reportText("student_id"))
             val date = java.time.LocalDate.parse(s.getString("session_date"))
             val status = row.getString("status")
             check(ids.add(row.getString("id")) && s.getString("halaqa_id") == halaqa &&
@@ -5226,6 +5339,7 @@ class HalaqatiRepository(
                 studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
                 sessionDate = date.toString(), status = status,
                 recordId = row.getString("id"), sessionId = row.getString("session_id"),
+                sessionClosed = s.getString("status") == "closed",
             )
         }
     }
@@ -5233,13 +5347,47 @@ class HalaqatiRepository(
     // Source evidence only; no inference of missing plans, rubric scores or official attendance.
     internal fun reportStudioEvidence(
         owner: String, halaqa: String, from: String, to: String,
-        type: com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2,
-    ): List<com.mohammedsamir.halaqati.data.report.LiveReportRow> {
+        type: ReportTypeV2,
+        track: String = "all", sessionType: String = "all", studentId: String? = null,
+    ): List<LiveReportRow> {
+        val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
         val end = java.time.LocalDate.parse(to)
         require(start.toString() == from && end.toString() == to && !end.isBefore(start))
-        if (type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.PLANS) {
+        if (type == ReportTypeV2.COMPETITION) {
+            require(filters.query.isEmpty())
+            val roster = reportStudioSelect(owner, "students",
+                "select=id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active&order=id.asc&limit=1000")
+            return api.withExpectedAccount(owner) {
+                val contests = JSONArray(withAuthRetry { api.rpc("contest_v2_list") })
+                competitionRows(halaqa, start, end, roster, contests, ::contestV2Results)
+            }
+        }
+        val program = type in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)
+        if (type == ReportTypeV2.AWARDS || program) {
+            val circle = reportStudioSelect(owner, "halaqas",
+                "select=id,halaqa_type&active=is.true&id=eq.$halaqa&limit=2")
+            check(circle.length() == 1 && circle.getJSONObject(0).reportText("id") == halaqa)
+            val isProgram = com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(
+                circle.getJSONObject(0).reportText("halaqa_type"))
+            if (type == ReportTypeV2.AWARDS) {
+                require(sessionType == "all" && studentId == null && (!isProgram || track == "all"))
+                val tracks = when {
+                    isProgram -> listOf("program")
+                    track == "all" -> StudentTrackRules.allowed.toList()
+                    else -> listOf(track)
+                }
+                return api.withExpectedAccount(owner) {
+                    awardRows(halaqa, start, end, tracks) { date, category ->
+                        JSONObject(awardV2Online("rc_awards_v2_snapshot", awardV2Scope(date, halaqa, category)))
+                    }
+                }
+            }
+            check(isProgram)
+        }
+        if (type == ReportTypeV2.PLANS) {
+            require(filters.query.isEmpty())
             // Current persisted plan definitions only, never a reconstructed historical duty.
             val rows = reportStudioSelect(owner, "smart_plans",
                 "select=id,title,scope_type,halaqa_id,student_id,start_date,end_date,plan_type,target_pages,status,students(full_name)" +
@@ -5262,49 +5410,110 @@ class HalaqatiRepository(
                     "halaqa" -> "نطاق الحلقة".also { check(studentId.isEmpty()) }
                     else -> error("Unsupported plan scope")
                 }
-                com.mohammedsamir.halaqati.data.report.LiveReportRow(studentId, subject, planStart.toString(),
+                LiveReportRow(studentId, subject, planStart.toString(),
                     "تعريف الخطة الحالي: ${row.getString("title")} · النوع: ${row.getString("plan_type")} · إلى: $planEnd · الهدف المسجل: ${row.getString("target_pages")} ص · الحالة: ${row.getString("status")} · ليس مقررًا يوميًا ولا إنجازًا", id)
             }
         }
         val (table, fields) = when (type) {
-            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.POINTS ->
+            ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION ->
+                "recitation_entries" to "activity_type,points,selection_data"
+            ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                 "recitation_entries" to "points,activity_type"
-            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
-                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage"
-            com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->
+            ReportTypeV2.RECITATION_LOG ->
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version"
+            ReportTypeV2.BEHAVIOR_GROUP ->
                 "student_daily_notes" to "behavior,behavior_score"
             else -> error("Unsupported evidence family")
         }
         val rows = reportStudioSelect(owner, table,
-            "select=id,student_id,session_id,$fields,students!inner(full_name),sessions!inner(session_date,halaqa_id,status)" +
+            "select=id,student_id,session_id,$fields,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
-                "$scope&order=id.asc&limit=1000")
+                "$scope${filters.query}&order=id.asc&limit=1000")
         val ids = mutableSetOf<String>()
-        return List(rows.length()) { i ->
+        val records = List(rows.length()) { i ->
             val row = rows.getJSONObject(i)
             val session = row.getJSONObject("sessions")
+            filters.checkRow(row.getJSONObject("students").optString("track_code"),
+                row.getJSONObject("sessions").optString("session_type"), row.reportText("student_id"))
             val date = java.time.LocalDate.parse(session.getString("session_date"))
             val id = row.getString("id")
             check(id.isNotBlank() && ids.add(id) && session.getString("halaqa_id") == halaqa &&
                 !date.isBefore(start) && !date.isAfter(end) && session.getString("status") != "cancelled")
             fun recorded(field: String): String = if (!row.has(field) || row.isNull(field)) "غير مسجل" else row.get(field).toString()
             val detail = when (type) {
-                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.POINTS ->
+                ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> {
+                    val score = row.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
+                        ?.opt("overall_score") as? Number
+                    "النشاط ${recorded("activity_type")} · التقييم ${score ?: "غير مسجل"} · النقاط ${recorded("points")} · لا يثبت إتمام الدورة"
+                }
+                ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                     "نقاط التسميع المسجلة: ${recorded("points")} · النشاط: ${recorded("activity_type")} · لا تشمل النقاط الإضافية غير المنسوبة للحلقة"
-                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.RECITATION_LOG ->
+                ReportTypeV2.RECITATION_LOG ->
                     "النشاط: ${recorded("activity_type")} · من سورة/آية ${recorded("start_surah")}/${recorded("start_ayah")} إلى ${recorded("end_surah")}/${recorded("end_ayah")} · نطاق صفحات: ${recorded("start_page")}–${recorded("end_page")} · صفحات: ${recorded("pages_count")} · أخطاء: ${recorded("mistakes")} · تلقين: ${recorded("prompts")} · الجودة: ${recorded("safety_percentage")}"
-                com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.BEHAVIOR_GROUP ->
+                ReportTypeV2.BEHAVIOR_GROUP ->
                     "السلوك المسجل: ${recorded("behavior")} · الدرجة المسجلة: ${recorded("behavior_score")}"
                 else -> error("Unsupported evidence family")
             }
-            com.mohammedsamir.halaqati.data.report.LiveReportRow(
+            LiveReportRow(
                 studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
                 studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
                 sessionDate = date.toString(),
                 detail = detail,
                 recordId = id, sessionId = row.getString("session_id"),
+                quranRange = if(type==ReportTypeV2.RECITATION_LOG) {
+                    fun value(key:String):String? = if(row.isNull(key))null else row.get(key).toString()
+                    fun endpoint(key:String):Int?=value(key)?.toIntOrNull()
+                    com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
+                        row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
+                        endpoint("end_surah"),endpoint("end_ayah"),value("pages_count"),value("mistakes"),value("prompts"),
+                        value("points"),value("safety_percentage"),value("evaluation"),value("scoring_version"))
+                } else null,
             )
         }
+        if (type == ReportTypeV2.LEADERS) {
+            return recordedLeaders(records.mapIndexed { index, record ->
+                record to (rows.getJSONObject(index).get("points") as Number).toString().toBigDecimal()
+            })
+        }
+        if (!program) return records
+        val attendance = reportStudioAttendance(owner, halaqa, from, to, track, sessionType, studentId)
+        return records.map { it.copy(sourceKind = type.wireName) } + attendance.map {
+            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = "الحضور المسجل ${it.status} · لا يثبت إتمام الدورة", recordId = "attendance:${it.recordId}",
+                sessionId = it.sessionId, sourceKind = type.wireName)
+        }
+    }
+
+    internal fun reportStudioGuardianChoices(owner: String, halaqa: String): Map<String, String> {
+        val binding = reportStudioSessionBinding(owner)
+        val profile = reportStudioProfile(owner)
+        check(profile.id == owner && profile.role == UserRole.GUARDIAN && AccountAccessPolicy.allowsOperational(profile))
+        val children = api.withExpectedAccount(owner) { JSONArray(withAuthRetry { api.rpc("guardian_children") }) }
+        val choices = buildMap {
+            for (index in 0 until children.length()) {
+                val child = children.getJSONObject(index)
+                if (child.optString("halaqa_id") != halaqa || child.reportText("status") != "active") continue
+                check(put(child.reportText("id"), child.reportText("full_name")) == null)
+            }
+        }
+        check(binding == reportStudioSessionBinding(owner))
+        return choices
+    }
+
+    internal fun reportStudioGuardian(
+        owner: String, halaqa: String, from: String, to: String, studentId: String,
+    ): List<LiveReportRow> {
+        val binding = reportStudioSessionBinding(owner)
+        val name = reportStudioGuardianChoices(owner, halaqa).getValue(studentId)
+        val attendance = reportStudioAttendance(owner, halaqa, from, to, studentId = studentId)
+        val activities = reportStudioEvidence(owner, halaqa, from, to, ReportTypeV2.RECITATION_LOG, studentId = studentId)
+        val rows = activities + attendance.map {
+            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = "الحضور المسجل ${it.status}", recordId = "attendance:${it.recordId}", sessionId = it.sessionId)
+        }
+        check(rows.all { it.studentId == studentId && it.studentName == name })
+        check(reportStudioGuardianChoices(owner, halaqa)[studentId] == name && binding == reportStudioSessionBinding(owner))
+        return rows.map { it.copy(sourceKind = ReportTypeV2.GUARDIAN.wireName) }
     }
 
     fun reportRecitations(

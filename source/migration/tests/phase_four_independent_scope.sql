@@ -86,6 +86,14 @@ do $red$ begin
  if not public.can_manage_halaqa('00000000-0000-0000-0000-000000000011') then raise exception 'fixture no longer reproduces legacy flaw'; end if;
 end $red$;
 reset role;
+\if :{?report_scope_rehearsal}
+-- Optional report rehearsal runs the checked-in membership migration before Phase 4.
+alter table public.student_halaqa_memberships rename to fixture_memberships;
+\ir ../20261004_v2570_rc21_multi_halaqa_compact_sessions.sql
+insert into public.student_halaqa_memberships(student_id,halaqa_id,joined_at,ended_at,status)
+select student_id,halaqa_id,joined_at,ended_at,status from public.fixture_memberships;
+drop table public.fixture_memberships;
+\endif
 \ir ../proposals/phase_four_independent_scope.sql
 set role authenticated;
 do $test$
