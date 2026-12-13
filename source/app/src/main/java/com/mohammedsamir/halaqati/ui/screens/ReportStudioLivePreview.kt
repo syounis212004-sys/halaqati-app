@@ -6,6 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,7 +79,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
             }
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Premium V2 · سجلات مباشرة", color = MaterialTheme.colorScheme.primary)
+            Text("Emerald Liquid Glass · سجلات مباشرة", color = MaterialTheme.colorScheme.primary)
             Text("هذه السجلات مسودة للمراجعة، ولا تُحفظ في الأرشيف الرسمي.", style = MaterialTheme.typography.bodySmall)
             Row {
                 TextButton(onClick = { draft = null; saveMessage=""; attempt++ }, enabled = !loading && !saving) { Text("تحديث من الخادم") }
@@ -110,7 +113,38 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     }
                     if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
                     else {
-                        LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape,style=style)
+                        var expandedPreview by remember { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("معاينة التقرير · A4", fontWeight = FontWeight.Bold)
+                                Text("راجع الصفحات قبل الحفظ والمشاركة. استخدم إصبعين للتكبير.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(onClick = { expandedPreview = true }, enabled = !saving) { Text("تكبير") }
+                        }
+                        if (expandedPreview) {
+                            Dialog(onDismissRequest = { expandedPreview = false },
+                                properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                                    Column(Modifier.fillMaxSize()) {
+                                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("معاينة التقرير", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                            TextButton(onClick = { expandedPreview = false }) { Text("إغلاق") }
+                                        }
+                                        HorizontalDivider()
+                                        LivePremiumDocumentPreview(model, compact, economic, Modifier.fillMaxWidth().weight(1f),
+                                            paged = paged, landscape = landscape, style = style)
+                                        HorizontalDivider()
+                                        Text(if (landscape) "A4 أفقي · تكبير بإصبعين" else "A4 عمودي · تكبير بإصبعين",
+                                            Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        } else {
+                            LivePremiumDocumentPreview(model, compact, economic,
+                                Modifier.fillMaxWidth().height(if (landscape) 470.dp else 600.dp),
+                                paged = paged, landscape = landscape, style = style)
+                        }
                         if (selected == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
                         if(android.os.Build.VERSION.SDK_INT>=29) {
                             var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
