@@ -39,6 +39,114 @@ internal object LivePremiumModelV2 {
         }
     )
 
+
+    // Presentation only: actual records stay in the reader. No missing record is inferred to be absence.
+    private fun compactRange(q: com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2): String {
+        val start = q.start
+        val end = q.end
+        val names = com.mohammedsamir.halaqati.quran.QuranMetadata
+        if (start == null || end == null) return "حدود غير متاحة"
+        return if (start.surah == end.surah)
+            names.surahName(start.surah) + " " + start.ayah + "–" + end.ayah
+        else names.surahName(start.surah) + " " + start.ayah + "–" + names.surahName(end.surah) + " " + end.ayah
+    }
+
+    private fun dayDetails(raw: List<LiveReportRow>): String {
+        val rows = raw.flatMap { if (it.matrixEntries.isEmpty()) listOf(it) else it.matrixEntries }
+        if (rows.isEmpty()) return "—"
+        val states = rows.mapNotNull { it.recordedAttendance }.distinct()
+        val status = when {
+            states.size > 1 -> "تعارض حضور"
+            states.singleOrNull() == "absent" -> "غائب"
+            states.singleOrNull() == "present" -> "حاضر"
+            states.singleOrNull() == "late" -> "متأخر"
+            states.singleOrNull() == "excused" -> "بعذر"
+            else -> null
+        }
+        val typed = rows.filter { it.quranRange != null }
+        val ranges = typed.groupBy { it.quranRange!!.activity }.map { (activity, events) ->
+            val mark = when (activity) {
+                "new_hifz" -> "ح"
+                "sard" -> "س"
+                "tathbit" -> "ث"
+                "review_near" -> "مراجعة قريبة"
+                "review_far" -> "مراجعة بعيدة"
+                "tilawah" -> "تلاوة"
+                "test" -> "اختبار"
+                else -> activity
+            }
+            val timesKnown = events.all { it.recordedAt != null }
+            val sorted = if (timesKnown) events.sortedWith(compareBy<LiveReportRow> { it.recordedAt }.thenBy { it.recordId }) else events
+            val complete = sorted.all { it.quranRange?.start != null && it.quranRange.end != null }
+            if (sorted.size > 1 && timesKnown && complete) {
+                val first = sorted.first().quranRange!!
+                val last = sorted.last().quranRange!!
+                mark + " · " + compactRange(first.copy(endSurah = last.endSurah, endAyah = last.endAyah)) + " (" + sorted.size + " سجلات)"
+            } else sorted.joinToString("\n") { mark + " · " + compactRange(it.quranRange!!) }
+        }
+        val unknown = rows.filter { it.recordedAttendance == null && it.quranRange == null }.map { it.detail }
+        val pieces = ranges + unknown
+        val attendanceText = status?.takeIf { it != "حاضر" || pieces.isEmpty() }
+        return (listOfNotNull(attendanceText) + pieces).joinToString("\n").ifBlank { "—" }
+    }
+
+    private fun dateLabel(day: LocalDate): String {
+        val days = listOf("اثن", "ثلا", "أرب", "خمي", "جمع", "سبت", "أحد")
+        return days[day.dayOfWeek.value - 1] + " " + day.dayOfMonth.toString().padStart(2, '0') + "/" + day.monthValue.toString().padStart(2, '0')
+    }
+
+    private fun recordedMatrixTables(draft: LiveReportDraft): List<Map<String, Any?>> {
+        val days = draft.rows.map { LocalDate.parse(it.sessionDate) }.distinct().sorted()
+        if (days.isEmpty()) return listOf(table("records", "السجلات المتاحة", emptyList()))
+        val collator = java.text.Collator.getInstance(java.util.Locale("ar"))
+        val groups = draft.rows.groupBy { it.studentId }.entries.sortedWith { a, b ->
+            val compare = collator.compare(a.value.first().studentName, b.value.first().studentName)
+            if (compare != 0) compare else a.key.compareTo(b.key)
+        }
+        return days.chunked(7).mapIndexed { window, dates ->
+            val id = if (window == 0) "records" else "records-window-" + window
+            val cols = listOf(column("number", "رقم", true) + ("kind" to "integer"), column("name", "اسم الطالب", true)) +
+                dates.mapIndexed { i, date -> column("day-" + i, dateLabel(date)) }
+            val rows = groups.mapIndexed { i, entry ->
+                val cells = linkedMapOf<String, Any?>("number" to integer(i + 1), "name" to text(entry.value.first().studentName))
+                val byDate = entry.value.groupBy { it.sessionDate }
+                dates.forEachIndexed { j, d -> cells["day-" + j] = text(dayDetails(byDate[d.toString()].orEmpty())) }
+                mapOf("id" to id + "-row-" + i, "cells" to cells)
+            }
+            mapOf("kind" to "table", "id" to id, "title" to "مصفوفة السجلات المرصودة · " + dates.first() + " — " + dates.last(),
+                "columns" to cols, "rows" to rows)
+        }
+    }
+
+    private fun individualCalendar(draft: LiveReportDraft): List<Map<String, Any?>> {
+        val first = LocalDate.parse(draft.from)
+        val last = LocalDate.parse(draft.to)
+        val distance = java.time.temporal.ChronoUnit.DAYS.between(first, last)
+        // Existing diagnostic read cannot prove an empty session day; mark it unknown, not "no session".
+        if (distance !in 0L..366L) return emptyList()
+        val byDate = draft.rows.filter { it.sourceKind in setOf("attendance", "recitation") }.groupBy { it.sessionDate }
+        val all = (0L..distance).map { first.plusDays(it) }
+        return all.groupBy { YearMonth.from(it) }.entries.mapIndexed { monthIndex, (month, dates) ->
+            val id = "student-calendar-" + monthIndex
+            val headers = listOf("الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
+            val startOffset = dates.first().dayOfWeek.value % 7
+            val padded = List<LocalDate?>(startOffset) { null } + dates
+            val weeks = padded.chunked(7)
+            val rows = weeks.mapIndexed { week, values ->
+                val cells = headers.indices.associate { index ->
+                    val date = values.getOrNull(index)
+                    ("weekday-" + index) to text(if (date == null) "" else
+                        date.dayOfMonth.toString() + "\n" + dayDetails(byDate[date.toString()].orEmpty()).let {
+                            if (it == "—") "لا سجل مرئي" else it
+                        })
+                }
+                mapOf("id" to id + "-week-" + week, "cells" to cells)
+            }
+            mapOf("kind" to "table", "id" to id, "title" to "تقويم الحضور والتسميع · " + month,
+                "columns" to headers.mapIndexed { i, label -> column("weekday-" + i, label) }, "rows" to rows)
+        }
+    }
+
     private fun periodCounts(draft: LiveReportDraft): Map<String, Any?> {
         val periods = draft.rows.groupBy { row ->
             val day = LocalDate.parse(row.sessionDate)
@@ -199,8 +307,19 @@ internal object LivePremiumModelV2 {
             sections.add(mapOf("kind" to "kpis", "id" to "recorded-counts", "items" to counts))
             if (draft.type in setOf(ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.STUDENT_TREND,
                     ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)) sections.add(periodCounts(draft))
-            for (source in sources) {
-                sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+            if (draft.type == ReportTypeV2.INDIVIDUAL) {
+                val calendar = individualCalendar(draft)
+                sections.addAll(calendar)
+                for (source in sources.filter { it !in setOf("attendance", "recitation") }) {
+                    sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                }
+                // Keep full recorded rows in the canonical Office/PDF projection if a requested range
+                // exceeds the bounded calendar; don't truncate data or silently invent coverage.
+                if (calendar.isEmpty()) {
+                    for (source in listOf("attendance", "recitation")) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                }
+            } else {
+                for (source in sources) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
             }
         } else {
             sections.add(mapOf("kind" to "kpis","id" to "recorded-counts","items" to listOf(
@@ -214,9 +333,13 @@ internal object LivePremiumModelV2 {
                 ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> "التاريخ"
                 else -> "تاريخ الجلسة"
             }
-            sections.add(table("records", "السجلات المتاحة", draft.rows,
-                nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
-                dateLabel = dateLabel))
+            if (draft.type in setOf(ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.ATTENDANCE)) {
+                sections.addAll(recordedMatrixTables(draft))
+            } else {
+                sections.add(table("records", "السجلات المتاحة", draft.rows,
+                    nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
+                    dateLabel = dateLabel))
+            }
         }
         draft.atomicActivityMetrics?.takeIf { it.isNotEmpty() }?.let { sections.add(activityMetrics(it)) }
         if (draft.rows.isEmpty()) sections.add(mapOf("kind" to "notice","id" to "empty","severity" to "info",
