@@ -1,5 +1,7 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.documents.reports.v2.export.ExportFormatV2
+import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticOfficeExportV2
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.LiveReportRow
 import com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2
@@ -47,14 +49,18 @@ class LivePremiumModelV2Test {
         }
     }
 
-    @Test fun guardianPreviewRejectsMixedChildrenAndOfficeConversion() {
+    @Test fun guardianExportsOnlyValidatedSingleChildDrafts() {
         val child = attendance.copy(sourceKind = "guardian")
         val type = ReportTypeV2.GUARDIAN
         val model = render(type, listOf(child), child.studentId, UserRole.GUARDIAN)
         assertTrue(model.contains("SINGLE_CHILD_PREVIEW"))
         assertTrue(render(type, emptyList(), child.studentId, UserRole.GUARDIAN).contains("EMPTY_VISIBLE_RECORDS"))
         assertFalse(model.contains("private-"))
-        assertThrows(IllegalArgumentException::class.java) { DocumentModelP6BridgeV2.adaptLiveDiagnostic(model) }
+        assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(model).table.provenance.requiresDraftWatermark)
+        for (format in listOf(ExportFormatV2.XLSX, ExportFormatV2.DOCX)) {
+            val result = LiveDiagnosticOfficeExportV2.render(model, format)
+            assertTrue(result.manifest.includesAllRows && result.manifest.draftWatermarked)
+        }
         assertThrows(IllegalArgumentException::class.java) {
             render(type, listOf(child, child.copy(studentId = "other")), child.studentId, UserRole.GUARDIAN)
         }

@@ -23,7 +23,7 @@ python3 source/scripts/verify_live_premium_pdf.py "$out"
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$out/verified.txt" >> "$GITHUB_STEP_SUMMARY"; fi
 mkdir -p "$out/catalog"
 adb exec-out run-as com.mohammedsamir.halaqati tar -C cache/premium-catalog -cf - . | tar -xf - -C "$out/catalog"
-test "$(find "$out/catalog" -name '*.pdf' | wc -l)" -eq 18
+test "$(find "$out/catalog" -name '*.pdf' | wc -l)" -eq 19
 for pdf in "$out"/catalog/*.pdf; do
   test "$(pdftotext -layout "$pdf" - | grep -o CHECK1234 | wc -l)" -eq 1
 done

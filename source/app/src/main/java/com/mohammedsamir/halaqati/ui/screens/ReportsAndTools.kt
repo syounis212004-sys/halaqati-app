@@ -185,6 +185,11 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     }
     LaunchedEffect(profile.id, reportMode.selectedId) { if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(profile.role)) halaqaId = reportMode.selectedId ?: "all" }
     val reportScopeIds = com.mohammedsamir.halaqati.plans.ReportScopeRules.ids(reportKind, halaqaId, reportMode.typeById)
+    val circles = halaqas.filter { it.optString("id") in reportScopeIds && it.optBoolean("active", true) }
+    var selectedCircles by remember(profile.id, reportScopeIds, programReports) {
+        mutableStateOf(emptySet<String>())
+    }
+
     fun halaqaLabel(): String = if (halaqaId == "all") (if (programReports) "جميع البرامج" else "جميع الحلقات") else {
         halaqas.firstOrNull { it.optString("id") == halaqaId }?.optString("name", "حلقة") ?: "حلقة"
     }
@@ -246,7 +251,30 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                         family = choice
                     }
                 }
-                item {
+                if (staff && halaqaId == "all" && circles.isNotEmpty() &&
+                    (programReports || family !in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION))) {
+                    item {
+                        Text("اختر نطاقًا أو أكثر. لكل نطاق معاينة وملف مستقل.", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = {
+                            selectedCircles = if (selectedCircles.isEmpty()) circles.map { it.optString("id") }.toSet() else emptySet()
+                        }) { Text(if (selectedCircles.isEmpty()) "تحديد الكل" else "إلغاء التحديد") }
+                    }
+                    items(circles, key = { "choice-" + it.optString("id") }) { circle ->
+                        val id = circle.optString("id")
+                        FilterChip(selected = id in selectedCircles, onClick = {
+                            selectedCircles = if (id in selectedCircles) selectedCircles - id else selectedCircles + id
+                        }, label = { Text(circle.optString("name")) })
+                    }
+                    items(circles.filter { it.optString("id") in selectedCircles },
+                        key = { "preview-" + it.optString("id") }) { circle ->
+                        val id = circle.optString("id")
+                        val name = circle.optString("name")
+                        if (canOpenStudioLivePreview(family, id)) ElevatedCard(Modifier.fillMaxWidth()) {
+                            Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+                            ScopedPremiumPreview(profile.id, id, name, from, to, family, retry, activeTrack, activeSession)
+                        }
+                    }
+                } else item {
                     ElevatedCard(Modifier.fillMaxWidth().testTag(REPORT_STUDIO_LAST_OPTION_TAG)) {
                         if (profile.role == UserRole.GUARDIAN) {
                             GuardianPremiumPreview(profile.id, from, to, retry)
