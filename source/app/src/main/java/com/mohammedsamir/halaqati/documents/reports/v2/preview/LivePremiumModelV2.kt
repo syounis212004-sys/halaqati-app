@@ -77,7 +77,7 @@ internal object LivePremiumModelV2 {
             }
             val timesKnown = events.all { it.recordedAt != null }
             val sorted = if (timesKnown) events.sortedWith(compareBy<LiveReportRow> { it.recordedAt }.thenBy { it.recordId }) else events
-            val complete = sorted.all { it.quranRange?.start != null && it.quranRange.end != null }
+            val complete = sorted.all { it.quranRange?.let { q -> q.start != null && q.end != null } == true }
             if (sorted.size > 1 && timesKnown && complete) {
                 val first = sorted.first().quranRange!!
                 val last = sorted.last().quranRange!!
