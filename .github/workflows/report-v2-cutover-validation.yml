@@ -1,7 +1,7 @@
 name: Report V2 cutover — independent validation (NO signing)
 on:
   push:
-    branches: [feat/report-v2-production-cutover-29146]
+    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/cutover
+          if [ -f docs/report-studio-r2/emerald-v43/preview.test.mjs ]; then node docs/report-studio-r2/emerald-v43/preview.test.mjs; fi
           node report-engine-v2-sandbox/node/verify-p0.mjs out/cutover/golden.json
           node report-engine-v2-sandbox/layout/verify-catalog.mjs out/cutover/golden.json out/cutover/models.json
           node report-engine-v2-sandbox/integration/verify-integration.mjs out/cutover/golden.json
@@ -203,7 +204,7 @@ jobs:
               else task=:app:lintDebug; fi ;;
             *) exit 2 ;;
           esac
-          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task" :app:assembleDebugAndroidTest
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" "$task" :app:assembleDebugAndroidTest :app:testDebugUnitTest
           git diff --exit-code -- app/schemas
       - uses: actions/upload-artifact@v4
         if: always()
