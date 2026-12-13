@@ -84,4 +84,24 @@ alter table halaqati_report_v2_private.archive_source_attestation add column sou
 alter table halaqati_report_v2_private.archive_source_attestation add column verified_snapshot_hash text check(verified_snapshot_hash ~ '^[0-9a-f]{64}$');
 -- Only independent trusted verifier may record these fields, using revision and
 -- source rows from the same DB snapshot. No client grant and no automatic proof.
+-- A valid proof can become stale between verification and human review.
+create function halaqati_report_v2_private.check_review_evidence()
+returns trigger language plpgsql security invoker set search_path='' as $$
+declare current_source bigint;
+begin
+ select revision into strict current_source from halaqati_report_v2_private.source_revision
+ where singleton for share;
+ if not exists (
+  select 1 from halaqati_report_v2_private.staged_artifact a
+  join halaqati_report_v2_private.archive_source_attestation p on p.artifact_id=a.id
+  where a.id=new.artifact_id and new.reviewer_id<>a.account_id
+    and p.source_revision=current_source and p.verified_snapshot_hash=a.snapshot_hash
+    and p.proof_hash=new.proof_hash and a.artifact_hash=new.artifact_hash
+    and p.verifier_id ~ '^ed25519:[a-f0-9]{64}$'
+ ) then raise exception 'stale review evidence' using errcode='55000'; end if;
+ return new;
+end $$;
+revoke all on function halaqati_report_v2_private.check_review_evidence() from public,anon,authenticated,service_role;
+create trigger require_current_review_evidence before insert on halaqati_report_v2_private.archive_review_decision
+ for each row execute function halaqati_report_v2_private.check_review_evidence();
 commit;

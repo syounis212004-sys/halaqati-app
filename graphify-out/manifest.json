@@ -12,8 +12,8 @@
     "semantic_hash": ""
   },
   "source/app/build.gradle.kts": {
-    "mtime": 1797148007.3813775,
-    "seen": 1797148139.1662977,
+    "mtime": 1797148167.9054508,
+    "seen": 1797153983.589882,
     "ast_hash": "b7a63155b5622e06f187b714e6d3cdf7",
     "semantic_hash": ""
   },
@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1797147983.8808067,
-    "seen": 1797148139.1674685,
-    "ast_hash": "7a1b1c4ba484bec65bc721b20ad384e5",
+    "mtime": 1797153973.361329,
+    "seen": 1797153983.5909207,
+    "ast_hash": "16524762c38b011e1ada7febe2dabeb0",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -7866,9 +7866,9 @@
     "semantic_hash": ""
   },
   "docs/report-v2-production-cutover-checkpoint.md": {
-    "mtime": 1797147983.8808067,
-    "seen": 1797148139.1676173,
-    "ast_hash": "0f60d2c29697c22e609eee01454d6ddb",
+    "mtime": 1797153973.3550637,
+    "seen": 1797153983.5910573,
+    "ast_hash": "3f9a8e3f62ef69c8e6bbdcdf22f78ef5",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/archive/README.md": {
@@ -7914,9 +7914,9 @@
     "semantic_hash": ""
   },
   "scripts/report-v2-live-publication.py": {
-    "mtime": 1797148133.716592,
-    "seen": 1797148139.166289,
-    "ast_hash": "74a99ea9b045cea11893029c39c29aae",
+    "mtime": 1797153961.7578912,
+    "seen": 1797153983.5898736,
+    "ast_hash": "ec3841f8fcd75b22ddd0f26bbb422ac2",
     "semantic_hash": ""
   },
   "scripts/report-v2-local-supabase.py": {
@@ -8010,9 +8010,9 @@
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_archive_review_gate.sql": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8203292,
-    "ast_hash": "1e1e41a80c71c873a5956f1feb1e0786",
+    "mtime": 1797153900.6992943,
+    "seen": 1797153983.5905104,
+    "ast_hash": "c402704d799944ada94ceb505429f281",
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_atomic_session_candidate.sql": {
@@ -8052,9 +8052,9 @@
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_source_revision.sql": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8203394,
-    "ast_hash": "f6c963fd8c1f0b9884b939da130df172",
+    "mtime": 1797153961.758344,
+    "seen": 1797153983.5905216,
+    "ast_hash": "f16ac86f1396ad89bfa7c7819f01a36e",
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_source_rollout_disable.sql": {
@@ -8094,9 +8094,9 @@
     "semantic_hash": ""
   },
   "source/migration/tests/report_v2_forward_membership_observation.sql": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.820383,
-    "ast_hash": "101b13e15004dce6bf317512b898df08",
+    "mtime": 1797153931.771292,
+    "seen": 1797153983.5905821,
+    "ast_hash": "a6cb137508a8e784094dbeb4c45e3da5",
     "semantic_hash": ""
   },
   "source/migration/tests/report_v2_session_close_roster.sql": {

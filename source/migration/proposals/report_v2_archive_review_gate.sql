@@ -36,14 +36,14 @@ create trigger report_v2_review_immutable before update or delete or truncate
  on halaqati_report_v2_private.archive_review_decision for each statement
  execute function halaqati_report_v2_private.reject_stage_mutation();
 -- Internal reviewer session must be supplied only by trusted server after JWT verification.
--- Conservative review separation: admin/supervisor only, not the artifact creator.
+-- Conservative review separation: admin only, not the artifact creator.
 create function halaqati_report_v2_private.review_staged_artifact(
  p_id uuid,p_decision text,p_reason text,p_expected_hash text)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare rev bigint; a halaqati_report_v2_private.staged_artifact%rowtype;
  proof halaqati_report_v2_private.archive_source_attestation%rowtype; actor uuid:=auth.uid();
 begin
- if actor is null or coalesce(public."current_role"()::text in ('admin','supervisor'),false) is not true
+ if actor is null or coalesce(public."current_role"()::text='admin',false) is not true
  then raise exception 'review not permitted' using errcode='42501'; end if;
  select revision into strict rev from halaqati_report_v2_private.scope_revision where singleton for share;
  select * into a from halaqati_report_v2_private.staged_artifact where id=p_id;

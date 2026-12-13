@@ -156,6 +156,8 @@ select 'PASS effective membership evidence, non-overlap, exact boundaries, unkno
 
 -- Private review state is deliberately not a publication receipt.
 \ir ../proposals/report_v2_archive_review_gate.sql
+-- Reactivate the assigned supervisor after the prior frozen-account regression.
+update public.profiles set frozen=false where id=fixture_id(7);
 do $review$
 declare rev bigint; aid uuid; payload bytea:=convert_to('synthetic review artifact','UTF8');
  h text:=repeat('a',64); digest text; owner_actor uuid:=fixture_id(1); author uuid:=fixture_id(3); circle uuid:=fixture_id(11);
@@ -182,7 +184,21 @@ begin
   perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',digest);
   raise exception 'unauthorized review accepted';
  exception when insufficient_privilege then null; end;
+ perform set_config('fixture.actor',fixture_id(7)::text,true);
+ if not public.can_manage_halaqa(circle) then raise exception 'expected assigned supervisor'; end if;
+ begin
+  perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',digest);
+  raise exception 'assigned supervisor accepted as reviewer';
+ exception when insufficient_privilege then null; end;
  perform set_config('fixture.actor',owner_actor::text,true);
+ declare own_id uuid;
+ begin
+  own_id:=halaqati_report_v2_private.stage_artifact(owner_actor,circle,rev,h,h,h,h,'pdf',digest,payload);
+  insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin)
+  values(own_id,'fixture-verifier',h,true,true,true,true,'independent_server_verifier');
+  perform halaqati_report_v2_private.review_staged_artifact(own_id,'review_accepted','verified',digest);
+  raise exception 'administrator reviewed own report';
+ exception when insufficient_privilege then null; end;
  begin
   perform halaqati_report_v2_private.review_staged_artifact(aid,'review_accepted','verified',repeat('0',64));
   raise exception 'wrong artifact hash accepted';
@@ -204,4 +220,5 @@ begin
  then raise exception 'client review access leaked'; end if;
  perform set_config('fixture.actor','',true);
 end $review$;
+update public.profiles set frozen=true where id=fixture_id(7);
 select 'PASS private review gate, missing/incomplete proof denial, role/hash binding, replay/immutability, not published';

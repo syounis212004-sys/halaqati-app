@@ -74,6 +74,20 @@ select :'artifact';
                     raise
             else:
                 raise AssertionError("accepted replayed evidence")
+            # Prove stale evidence is rejected at review time, before a decision is persisted.
+            try:
+                psql("-Atq","-v","artifact="+artifact,"-v","reviewer="+reviewer,input="""
+begin;
+update halaqati_report_v2_private.source_revision set revision=revision+1;
+select set_config('request.jwt.claim.sub',:'reviewer',true);
+select halaqati_report_v2_private.review_staged_artifact(:'artifact','review_accepted','verified',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex'));
+rollback;
+""", capture=True, stderr=subprocess.PIPE)
+            except subprocess.CalledProcessError as error:
+                if "stale review evidence" not in error.stderr:
+                    raise
+            else:
+                raise AssertionError("review accepted changed source revision")
             psql("-Atq","-v","artifact="+artifact,"-v","reviewer="+reviewer,input="""
 select set_config('request.jwt.claim.sub',:'reviewer',false) as unused \\gset
 select halaqati_report_v2_private.review_staged_artifact(:'artifact','review_accepted','verified',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex')) as unused \\gset
