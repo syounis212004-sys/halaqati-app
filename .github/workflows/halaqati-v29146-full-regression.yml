@@ -1,7 +1,7 @@
 name: Halaqati 2.91.46 — Full regression and signed candidate (no publish)
 on:
   push:
-    branches: [feat/studio-v3-29146]
+    branches: [release/report-v2-candidate-29148]
     paths:
       - '.github/workflows/halaqati-v29146-full-regression.yml'
       - 'source/**'
@@ -263,6 +263,8 @@ jobs:
             echo "::endgroup::"
           done
           exit "$failed"
+      - name: Verify Studio V2 cutover before signing
+        run: python3 source/scripts/verify-report-v2-cutover.py
       - name: Verify Android no longer contains historical duty feature
         run: |
           python3 - <<'PY'
@@ -932,7 +934,7 @@ jobs:
 
   signed:
     needs: [report, room-delta, exact-installer, stability-sql, stability-kotlin]
-    if: github.ref == 'refs/heads/feat/studio-v3-29146'
+    if: github.ref == 'refs/heads/release/report-v2-candidate-29148'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -1044,7 +1046,7 @@ jobs:
           assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
           b=Path('verified/badging.txt').read_text()
           assert "name='com.mohammedsamir.halaqati'" in b
-          assert "versionName='2.91.46'" in b and "versionCode='29147'" in b
+          assert "versionName='2.91.46'" in b and "versionCode='29148'" in b
           assert "application-debuggable" not in b
           with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
               names=set(z.namelist())
@@ -1055,7 +1057,7 @@ jobs:
           HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
           cp update-publish/version.json verified/version.json
           (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.46-publish-update.zip Halaqati-latest.apk version.json)
-          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.46 29147
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.46 29148
           (cd verified && sha256sum Halaqati-v2.91.46-release.apk Halaqati-v2.91.46-publish-update.zip version.json > SHA256SUMS.txt)
       - name: Remove restored private key
         if: always()
@@ -1087,7 +1089,7 @@ jobs:
           root=Path('verified')
           apk=(root/'Halaqati-v2.91.46-release.apk').read_bytes()
           meta=json.loads((root/'version.json').read_text())
-          assert meta['versionName']=='2.91.46' and int(meta['versionCode'])==29147 and meta['mandatory'] is False
+          assert meta['versionName']=='2.91.46' and int(meta['versionCode'])==29148 and meta['mandatory'] is False
           assert meta['sha256']==hashlib.sha256(apk).hexdigest()
           with zipfile.ZipFile(root/'Halaqati-v2.91.46-publish-update.zip') as z:
               assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
