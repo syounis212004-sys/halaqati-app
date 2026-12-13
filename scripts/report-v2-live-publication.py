@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Targeted new publication test; does not run any previously validated test suite."""
+from report_archive_verifier import verified_insert
+from test_report_archive_verifier import fixture, signed_test_input
 import importlib.util
 import json
 import os
@@ -49,12 +51,33 @@ def main():
             # Synthetic source proof is intentionally seeded only here; no production attestor.
             artifact=psql("-Atq","-v","author="+author,"-v","reviewer="+reviewer,input="""
 select halaqati_report_v2_private.stage_artifact(:'author','00000000-0000-0000-0000-000000000011',1,repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),'pdf',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex'),convert_to('%PDF-1.4 synthetic fixture','UTF8')) as artifact \\gset
-insert into halaqati_report_v2_private.archive_source_attestation(artifact_id,verifier_id,proof_hash,source_complete,obligations_proven,metrics_proven,trusted_render_proven,proof_origin,source_revision,verified_snapshot_hash) values (:'artifact','fixture-verifier',repeat('e',64),true,true,true,true,'independent_server_verifier',1,repeat('b',64));
-select set_config('request.jwt.claim.sub',:'reviewer',false) as unused \\gset
-select halaqati_report_v2_private.review_staged_artifact(:'artifact','review_accepted','verified',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex')) as unused \\gset
 select :'artifact';
 """,capture=True).stdout.strip()
             artifact=str(uuid.UUID(artifact))
+            claims=fixture(author,artifact,"00000000-0000-0000-0000-000000000011",b"%PDF-1.4 synthetic fixture")
+            for field,value in (("source_revision",2),("scope_revision",2),("artifact_hash","0"*64),
+                                ("account_id",other),("snapshot_hash","0"*64),("format","png")):
+                invalid=verified_insert(*signed_test_input({**claims,field:value}))
+                try:
+                    psql(input=invalid,capture=True,stderr=subprocess.PIPE)
+                except subprocess.CalledProcessError as error:
+                    if "stale or mismatched report proof" not in error.stderr:
+                        raise
+                else:
+                    raise AssertionError("accepted mismatched evidence: "+field)
+            statement=verified_insert(*signed_test_input(claims))
+            psql(input=statement)
+            try:
+                psql(input=statement,capture=True,stderr=subprocess.PIPE)
+            except subprocess.CalledProcessError as error:
+                if "duplicate key" not in error.stderr:
+                    raise
+            else:
+                raise AssertionError("accepted replayed evidence")
+            psql("-Atq","-v","artifact="+artifact,"-v","reviewer="+reviewer,input="""
+select set_config('request.jwt.claim.sub',:'reviewer',false) as unused \\gset
+select halaqati_report_v2_private.review_staged_artifact(:'artifact','review_accepted','verified',encode(sha256(convert_to('%PDF-1.4 synthetic fixture','UTF8')),'hex')) as unused \\gset
+""",capture=True)
             # Enable only in this disposable fixture, after proving disabled default.
             assert psql("-Atc","select enabled from halaqati_report_v2_private.publication_rollout",capture=True).stdout.strip()=="f"
             psql("-c","update halaqati_report_v2_private.publication_rollout set enabled=true; notify pgrst,'reload schema';")
