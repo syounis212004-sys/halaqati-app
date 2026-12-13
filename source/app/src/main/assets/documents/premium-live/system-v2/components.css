@@ -90,3 +90,5 @@
 .fragment .rpt-emerald-matrix .rpt-identity-name{width:21%!important}
 .fragment .rpt-emerald-matrix .rpt-table th,.fragment .rpt-emerald-matrix .rpt-table td{position:static!important;min-width:0!important;width:auto!important}
 .fragment .rpt-emerald-matrix .rpt-table-wrap::before{display:none}
+
+.fragment .rpt-emerald-matrix::before,.fragment .rpt-emerald-calendar::before{display:none}
