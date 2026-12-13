@@ -8,6 +8,8 @@ on:
       - 'scripts/report_archive_verifier.py'
       - 'scripts/test_report_archive_verifier.py'
       - 'source/migration/proposals/report_v2_archive_publication.sql'
+      - 'source/migration/proposals/report_v2_archive_review_gate.sql'
+      - 'source/migration/proposals/report_v2_source_revision.sql'
       - 'source/migration/tests/report_v2_archive_publication_setup.sql'
       - 'source/supabase/functions/halaqati-report-download/**'
   workflow_dispatch:
