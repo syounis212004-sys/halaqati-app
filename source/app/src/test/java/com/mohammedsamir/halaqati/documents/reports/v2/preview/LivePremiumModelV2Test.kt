@@ -145,4 +145,27 @@ class LivePremiumModelV2Test {
         val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
         assertEquals(listOf("name","month","hifz_pages","hifz_quality","points","present","absent"),plan.table.columns.map{it.id})
     }
+    @Test fun emeraldMatrixSplitsSevenDatesAndRepeatsIdentity() {
+        val rows = (1..8).map { day ->
+            attendance.copy(sessionDate = "2026-01-" + day.toString().padStart(2, '0'),
+                recordId = "a-$day", recordedAttendance = "absent")
+        }
+        val model = render(ReportTypeV2.RECITATION_MATRIX, rows)
+        val plan = DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertEquals(listOf("records", "records-window-1"), plan.tableIds)
+        assertEquals(listOf("number", "name") + (0..6).map { "day-$it" }, plan.table.columns.map { it.id })
+        assertTrue(model.contains("غائب"))
+        assertFalse(model.contains("private-student"))
+    }
+
+    @Test fun emeraldCalendarDoesNotInventNoSessionOrAbsence() {
+        val model = render(ReportTypeV2.INDIVIDUAL,
+            listOf(attendance.copy(recordedAttendance = "present"), recitation),
+            attendance.studentId)
+        assertTrue(model.contains("student-calendar-0"))
+        assertTrue(model.contains("student-calendar-1"))
+        assertTrue(model.contains("لا سجل مرئي"))
+        assertFalse(model.contains("لا توجد جلسة"))
+        assertFalse(model.contains("private-student"))
+    }
 }
