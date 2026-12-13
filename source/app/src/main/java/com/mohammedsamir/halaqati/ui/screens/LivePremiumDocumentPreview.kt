@@ -72,6 +72,8 @@ internal fun createLivePremiumWebView(context:Context,modelJson:String,compact:B
         settings.setSupportZoom(zoom)
         settings.builtInZoomControls=zoom
         settings.displayZoomControls=false
+        // Preview-only fit-to-width; private PDF measurement sets its own exact viewport.
+        if (zoom) { settings.useWideViewPort=true; settings.loadWithOverviewMode=true }
         webViewClient=object:WebViewClient(){
             override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse =
                 localLiveResponse(context,request.url,request.method,script)
