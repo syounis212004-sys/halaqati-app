@@ -63,12 +63,6 @@ class LivePremiumPdfDeviceTest {
             )
             val title = com.mohammedsamir.halaqati.ui.screens.reportStudioCatalog.getValue(type)
             val model = LivePremiumModelV2.build(draft, title, "حلقة اختبار")
-            if (type == ReportTypeV2.GUARDIAN) {
-                assertThrows(IllegalArgumentException::class.java) {
-                    com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
-                }
-                continue
-            }
             val result = runBlocking {
                 LivePremiumPdfDraftV2.stage(compose.activity, model, false, type.ordinal % 3 == 0,
                     type.ordinal % 2 == 0, com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle(
@@ -77,7 +71,7 @@ class LivePremiumPdfDeviceTest {
             assertTrue(type.name, result.pageCount > 0)
             File(folder, type.wireName + ".pdf").writeBytes(result.bytes)
         }
-        assertEquals(18, folder.listFiles()?.size)
+        assertEquals(19, folder.listFiles()?.size)
     }
 
     @Test fun monthlyCustomizedColumnsAndQuranEndpointsPrintThroughAndroid(){

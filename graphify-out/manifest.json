@@ -12,8 +12,8 @@
     "semantic_hash": ""
   },
   "source/app/build.gradle.kts": {
-    "mtime": 1797148167.9054508,
-    "seen": 1797153983.589882,
+    "mtime": 1797154031.547464,
+    "seen": 1797157149.8114467,
     "ast_hash": "b7a63155b5622e06f187b714e6d3cdf7",
     "semantic_hash": ""
   },
@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8200333,
-    "ast_hash": "a145c62c9bdb6c44a50a35245d917f3f",
+    "mtime": 1797157167.8832421,
+    "seen": 1797157185.6957839,
+    "ast_hash": "4a9b22d08d72f1d8fb9ce0fe7524c4e3",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RewardFlow.kt": {
@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1797153973.361329,
-    "seen": 1797153983.5909207,
-    "ast_hash": "16524762c38b011e1ada7febe2dabeb0",
+    "mtime": 1797157136.9349804,
+    "seen": 1797157149.8132942,
+    "ast_hash": "3c356249d839d41a9f02370b5cf402f2",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -6618,9 +6618,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioLivePreview.kt": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8200305,
-    "ast_hash": "5b9ad9b7be01f41de0105a897ca54adb",
+    "mtime": 1797157121.0386066,
+    "seen": 1797157149.8119993,
+    "ast_hash": "244484ea3be357509078a58317dcb9b6",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/report/ReportStudioLiveReaderTest.kt": {
@@ -7344,9 +7344,9 @@
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/reportstudio/LivePremiumPdfDeviceTest.kt": {
-    "mtime": 1797147592.9791381,
-    "seen": 1797147959.8197005,
-    "ast_hash": "5c5a9abf59bc7b0bb778da3ef532ff8f",
+    "mtime": 1797156961.8874245,
+    "seen": 1797157149.8114958,
+    "ast_hash": "68cf5e10352ac1932660810e41622c58",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportOutcomes.kt": {
@@ -7368,9 +7368,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/DocumentModelP6BridgeV2.kt": {
-    "mtime": 1797078919.3105404,
-    "seen": 1797078997.9603329,
-    "ast_hash": "63bf58b219571b2c7c69e09db37c3aef",
+    "mtime": 1797157081.8524623,
+    "seen": 1797157149.811663,
+    "ast_hash": "c294414e72a9fd0451245f9c9a7bf39f",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/export/LiveDiagnosticOfficeExportV2.kt": {
@@ -7452,9 +7452,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumImageV2.kt": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8200016,
-    "ast_hash": "d86823e60f7b37c907e5ed19ec00d1bc",
+    "mtime": 1797157081.8530617,
+    "seen": 1797157149.8119538,
+    "ast_hash": "ebfa0c06388dd16b45f0d730c965ddfb",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumPdfDraftV2.kt": {
@@ -7476,9 +7476,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LivePremiumModelV2Test.kt": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.8201435,
-    "ast_hash": "64309d5569e3280f8bd18dafb58abaa9",
+    "mtime": 1797156961.850634,
+    "seen": 1797157149.8122067,
+    "ast_hash": "4c13008c1f8762d69b85b3b29a9b15ef",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/domain/report/v2/analytics/PlanAndBehaviorAnalyticsV2Test.kt": {
@@ -7512,9 +7512,9 @@
     "semantic_hash": ""
   },
   "source/scripts/run-live-premium-pdf-device.sh": {
-    "mtime": 1797147592.9828894,
-    "seen": 1797147959.820649,
-    "ast_hash": "91059deb13c8a801ea1ed7d566f7af04",
+    "mtime": 1797156961.8896549,
+    "seen": 1797157149.8131866,
+    "ast_hash": "3146115cc8aa5eda6ed6cc831959a6fd",
     "semantic_hash": ""
   },
   "source/scripts/verify-report-v2-cutover.py": {
@@ -7866,9 +7866,9 @@
     "semantic_hash": ""
   },
   "docs/report-v2-production-cutover-checkpoint.md": {
-    "mtime": 1797153973.3550637,
-    "seen": 1797153983.5910573,
-    "ast_hash": "3f9a8e3f62ef69c8e6bbdcdf22f78ef5",
+    "mtime": 1797157136.9390333,
+    "seen": 1797157149.8135357,
+    "ast_hash": "a01af92e1836458821c277eee8ed5c74",
     "semantic_hash": ""
   },
   "report-engine-v2-sandbox/archive/README.md": {
@@ -7914,8 +7914,8 @@
     "semantic_hash": ""
   },
   "scripts/report-v2-live-publication.py": {
-    "mtime": 1797153961.7578912,
-    "seen": 1797153983.5898736,
+    "mtime": 1797154018.5673726,
+    "seen": 1797157149.8114362,
     "ast_hash": "ec3841f8fcd75b22ddd0f26bbb422ac2",
     "semantic_hash": ""
   },
@@ -8010,8 +8010,8 @@
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_archive_review_gate.sql": {
-    "mtime": 1797153900.6992943,
-    "seen": 1797153983.5905104,
+    "mtime": 1797154018.5673726,
+    "seen": 1797157149.8125281,
     "ast_hash": "c402704d799944ada94ceb505429f281",
     "semantic_hash": ""
   },
@@ -8052,8 +8052,8 @@
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_source_revision.sql": {
-    "mtime": 1797153961.758344,
-    "seen": 1797153983.5905216,
+    "mtime": 1797154018.5673726,
+    "seen": 1797157149.8125474,
     "ast_hash": "f16ac86f1396ad89bfa7c7819f01a36e",
     "semantic_hash": ""
   },
@@ -8094,8 +8094,8 @@
     "semantic_hash": ""
   },
   "source/migration/tests/report_v2_forward_membership_observation.sql": {
-    "mtime": 1797153931.771292,
-    "seen": 1797153983.5905821,
+    "mtime": 1797154018.5673726,
+    "seen": 1797157149.8126361,
     "ast_hash": "a6cb137508a8e784094dbeb4c45e3da5",
     "semantic_hash": ""
   },

@@ -52,7 +52,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         var failed by remember { mutableStateOf(false) }
         var compact by remember { mutableStateOf(false) }
         var economic by remember { mutableStateOf(false) }
-        var paged by remember { mutableStateOf(false) }
+        var paged by remember { mutableStateOf(true) }
         var landscape by remember { mutableStateOf(false) }
         LaunchedEffect(selected, attempt) {
             draft = null
@@ -112,7 +112,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                     else {
                         LivePremiumDocumentPreview(model,compact,economic,Modifier.fillMaxWidth().height(460.dp),paged=paged,landscape=landscape,style=style)
                         if (selected == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
-                        else if(android.os.Build.VERSION.SDK_INT>=29) {
+                        if(android.os.Build.VERSION.SDK_INT>=29) {
                             var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
                             val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
                             fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {

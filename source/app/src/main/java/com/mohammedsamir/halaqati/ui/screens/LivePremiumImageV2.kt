@@ -60,7 +60,9 @@ internal object LivePremiumImageV2 {
         economic: Boolean, landscape: Boolean, imagePage: Int?, share: Boolean, style: LivePremiumStyle = LivePremiumStyle(),
         monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
     ): String = withContext(Dispatchers.IO) {
-        require(draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
+            require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
+        }
         val reader = ReportStudioLiveReader(repo)
         val job = coroutineContext
         fun verify() {

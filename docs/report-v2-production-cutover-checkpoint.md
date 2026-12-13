@@ -97,3 +97,6 @@ No changes to Supabase, release signing, current production branch or app runtim
 ## Production evidence activation and administrator review
 - On 2026-12-13 all four installed function bodies matched the checked-in source. The read-only contract checked 96 columns, 5 enums and 8 RPCs without mismatches. Rehearsed grants with rollback, then applied report_v2_source_rollout_enable.sql with transactional denial and scoped diagnostic checks. No business records or RLS policies changed. This enables diagnostic evidence, never official status. Rollback via report_v2_source_rollout_disable.sql.
 - Review policy is administrator only, distinct from author. The source revision proposal also checks the current revision and binding at decision time. Do not deploy the experimental archive triggers or enable publication without verified source generation, a trusted renderer, independent signing and live access tests. No production archive deployment.
+
+### Scoped self-service
+Normal exports require no reviewer. A4 is selected by default. Each selected circle uses its own reader, model and export. Guardian exports require one linked child and preserve the single-child model restrictions. The device catalog now expects 19 PDFs. These files retain the direct-records watermark and do not enter the independently reviewed archive.

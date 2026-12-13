@@ -69,7 +69,25 @@ internal object DocumentModelP6BridgeV2 {
         require(hash==m.s("contentHash")){"MODEL_HASH_MISMATCH"}
         val p=m["provenance"].obj()
         require(p.s("snapshotState")=="partial"&&p.s("consistencyState")=="unverified"&&!p.b("pendingLocalEdits"))
-        require(p.list("warningCodes")==listOf("LIVE_DIAGNOSTIC_ONLY"))
+        if (m.s("reportType") == "guardian") {
+            require(p.list("warningCodes") == listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW"))
+            val sections = m.list("sections").map { it.obj() }
+            require(sections.all { it.s("kind") in setOf("notice", "kpis", "table") })
+            val tables = sections.filter { it.s("kind") == "table" }
+            require(tables.map { it.s("id") } in listOf(
+                listOf("recorded-guardian"),
+                listOf("recorded-attendance", "recorded-recitation", "recorded-behavior")
+            ))
+            val names = mutableSetOf<String>()
+            for (table in tables) {
+                require(table["summaryRows"] == null)
+                require(table.list("columns").map { it.obj().s("id") } == listOf("name", "date", "detail"))
+                for (row in table.list("rows")) {
+                    names.add(row.obj()["cells"].obj()["name"].obj().s("value"))
+                }
+            }
+            require(names.size <= 1)
+        } else require(p.list("warningCodes")==listOf("LIVE_DIAGNOSTIC_ONLY"))
         val source=mapOf("reportType" to m.s("reportType"),"contentHash" to hash,
             "state" to "partial","consistency" to mapOf("state" to "unverified"),"pendingLocalEdits" to false,
             "period" to p["period"].obj(),"engineVersion" to "v2.0",
@@ -79,7 +97,7 @@ internal object DocumentModelP6BridgeV2 {
 
     private fun adapt(model:Map<String,Any?>, snapshot:Map<String,Any?>, mode:String):Plan {
         val family=model.s("reportType")
-        require(model.s("version")=="0.1"&&family!="guardian"){"GUARDIAN_OR_UNSUPPORTED_MODEL"}
+        require(model.s("version")=="0.1"&&(family!="guardian" || mode=="diagnostic")){"GUARDIAN_OR_UNSUPPORTED_MODEL"}
         require(snapshot.s("reportType")==family&&snapshot.s("contentHash")==model.s("contentHash")){"SOURCE_MISMATCH"}
         val p=model["provenance"].obj(); val period=p["period"].obj()
         require(p.s("watermarkText").isNotBlank()){"DRAFT_MARKER_REQUIRED"}
@@ -91,7 +109,7 @@ internal object DocumentModelP6BridgeV2 {
                     "summary_compact", "summary_analytic", "recitation_matrix", "recitation_log",
                     "weekly", "monthly", "plans", "individual", "student_trend", "attendance",
                     "behavior_individual", "behavior_group", "points", "leaders", "awards",
-                    "program", "course_completion", "competition"
+                    "program", "course_completion", "competition", "guardian"
                 ) && p.s("watermarkText") == "مسودة سجلات مباشرة — غير معتمدة رسميًا" &&
                     p.s("snapshotState") == "partial" && p.s("consistencyState") == "unverified"
             ) { "LIVE_DIAGNOSTIC_ONLY" }
