@@ -74,3 +74,19 @@
 .rpt-document:not(.rpt-economy) td[data-emerald-state="sard"]{color:#285783;background:#e0edf9}
 .rpt-document:not(.rpt-economy) td[data-emerald-state="hifz"]{color:#075d3a;background:#dff3e5}
 .rpt-document:not(.rpt-economy) td[data-emerald-state="tathbit"]{color:#694b86;background:#ece3f5}
+
+/* Same canonical text is used for preview, Office and PDF. */
+.rpt-emerald-matrix .rpt-table td,.rpt-emerald-calendar .rpt-table td{white-space:pre-line;line-height:1.35}
+.rpt-emerald-matrix .rpt-identity-id{width:6%}
+.rpt-emerald-matrix .rpt-identity-name{width:21%}
+.rpt-emerald-matrix .rpt-table td:nth-child(2){text-align:right;font-weight:600}
+.rpt-emerald-calendar .rpt-table{border-spacing:1.5mm;border:0;background:transparent}
+.rpt-emerald-calendar .rpt-table td{height:21mm;vertical-align:top;padding:2mm;border-radius:6px;background:#f1f8f3}
+.rpt-emerald-calendar .rpt-table td:empty{background:transparent!important;border:0}
+.rpt-document:not(.rpt-economy) td[data-emerald-state="mixed"]{color:#176351;background:#d7eee7}
+@media screen and (max-width:700px){.rpt-emerald-matrix .rpt-identity-id{width:55px}.rpt-emerald-matrix .rpt-identity-name{width:155px}}
+/* Measured/print fragments must not use sticky mobile coordinates or pixel column widths. */
+.fragment .rpt-emerald-matrix .rpt-identity-id{width:6%!important}
+.fragment .rpt-emerald-matrix .rpt-identity-name{width:21%!important}
+.fragment .rpt-emerald-matrix .rpt-table th,.fragment .rpt-emerald-matrix .rpt-table td{position:static!important;min-width:0!important;width:auto!important}
+.fragment .rpt-emerald-matrix .rpt-table-wrap::before{display:none}
