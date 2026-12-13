@@ -30,8 +30,8 @@ def main():
             db = local.loopback(env["DB_URL"],("postgres","postgresql"),54322)
             base = local.loopback(env["API_URL"],("http",),54321).rstrip("/")
             anon,service = env["ANON_KEY"],env["SERVICE_ROLE_KEY"]
-            def psql(*args,input=None,capture=False):
-                return local.run("psql","-X","-v","ON_ERROR_STOP=1",db,*args,cwd=work,input=input,capture=capture)
+            def psql(*args,input=None,capture=False,stderr=None):
+                return local.run("psql","-X","-v","ON_ERROR_STOP=1",db,*args,cwd=work,input=input,capture=capture,stderr=stderr)
             psql("-f",str(ROOT/"source/migration/tests/report_v2_archive_publication_setup.sql"))
             def actor(role):
                 email=uuid.uuid4().hex+"@example.invalid"; password=uuid.uuid4().hex+"aA9!"
