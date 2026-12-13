@@ -17,13 +17,13 @@ internal data class LivePremiumStyle(
     val bold: Boolean = false,
     val margins: String = "balanced",
     val table: String = "striped",
-    val accent: String = "#07583d",
-    val pattern: Boolean = true,
+    val accent: String = "#182c40",
+    val pattern: Boolean = false,
 ) {
     fun json(): String = ReportCanonicalHasherV2.canonicalizeJcs(mapOf(
         "fontSize" to fontSize, "fontWeight" to if (bold) "600" else "400",
         "margins" to margins, "tableStyle" to table, "accent" to accent,
-        "header" to accent, "footer" to accent, "pattern" to pattern,
+        "header" to accent, "footer" to accent, "row" to "#f0f6f5", "pattern" to pattern,
     ))
 }
 
@@ -43,7 +43,7 @@ internal fun PremiumStyleDialog(initial: LivePremiumStyle, dismiss: () -> Unit, 
                 StyleChoices("الجدول", style.table, listOf("striped" to "متناوب", "grid" to "شبكة", "ruled" to "سطور")) {
                     style = style.copy(table = it)
                 }
-                StyleChoices("لون العناوين", style.accent, listOf("#07583d" to "أخضر", "#17436b" to "أزرق", "#663455" to "أرجواني")) {
+                StyleChoices("لون العناوين", style.accent, listOf("#182c40" to "Premium White", "#07583d" to "أخضر", "#17436b" to "أزرق", "#663455" to "أرجواني")) {
                     style = style.copy(accent = it)
                 }
                 FilterChip(style.bold, { style = style.copy(bold = !style.bold) }, { Text("خط عريض") })

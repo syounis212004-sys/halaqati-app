@@ -39,3 +39,8 @@
 #preview[data-mode="paged"]{overflow-x:auto;padding:0;max-width:100%}
 #preview[data-mode="paged"] .sheet{margin:0 auto 12px;box-shadow:0 2px 12px #0002}
 @media print{html,body{padding:0!important;margin:0!important;background:white!important}#preview[data-mode="paged"]{overflow:visible!important;padding:0!important;max-width:none!important}#preview[data-mode="paged"] .sheet{margin:0!important;box-shadow:none!important}}
+
+/* Keep continuation-page context compact; do not hide required draft status. */
+.repeat-context .rpt-draft-status{margin:0 0 1mm;font-size:9px}
+.repeat-context .rpt-context{margin:1mm 0;padding:1mm 2mm;border-radius:2mm}
+.repeat-context{border-bottom-color:var(--rpt-line)}

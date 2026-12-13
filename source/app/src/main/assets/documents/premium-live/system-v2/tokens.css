@@ -5,3 +5,6 @@
 .rpt-economy{--rpt-chart-fill:#333;--rpt-chart-track:#ddd;--rpt-status-info-bg:#eee;--rpt-status-error-bg:#eee;--rpt-status-error-ink:#111}
 :root{--rpt-heat-high:#b6dac4;--rpt-heat-medium:#dcebdc;--rpt-heat-low:#f5e8c5;--rpt-heat-neutral:#edf2ef;--rpt-heat-unknown:#fff}
 .rpt-economy{--rpt-heat-high:#bbb;--rpt-heat-medium:#ddd;--rpt-heat-low:#eee;--rpt-heat-neutral:#f7f7f7;--rpt-heat-unknown:#fff}
+
+/* Premium White — light interpretation of the previous Navy/Jade/Gold identity. */
+:root{--rpt-ink:#182c40;--rpt-heading:#0d1827;--rpt-accent:#182c40;--rpt-surface:#ffffff;--rpt-soft:#f0f6f5;--rpt-line:#d6e0e4;--rpt-muted:#526574;--rpt-gold:#806124;--rpt-chart-fill:#176e57;--rpt-chart-track:#e4f1ed;--rpt-status-info-bg:#f3f6f8;--rpt-warning-bg:#fff4db;--rpt-warning-ink:#654616;--rpt-pattern-opacity:0}
