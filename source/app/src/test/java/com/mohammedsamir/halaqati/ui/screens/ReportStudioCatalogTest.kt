@@ -28,4 +28,11 @@ class ReportStudioCatalogTest {
             assertFalse(canOpenStudioLivePreview(it, " "))
         }
     }
+    @Test fun emeraldNavigationPreservesAllWireTypes() {
+        assertEquals(7, emeraldReportFamilies.size)
+        val types = emeraldReportFamilies.values.flatten()
+        assertEquals(19, types.size)
+        assertEquals(ReportTypeV2.entries.toSet(), types.toSet())
+        assertEquals(ReportTypeV2.RECITATION_MATRIX, emeraldFamilyOptions(false).getValue("تقرير التسميع").first())
+    }
 }
