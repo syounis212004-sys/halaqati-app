@@ -1,7 +1,7 @@
 name: Report V2 cutover — independent validation (NO signing)
 on:
   push:
-    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration]
+    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149]
   workflow_dispatch:
 permissions:
   contents: read
