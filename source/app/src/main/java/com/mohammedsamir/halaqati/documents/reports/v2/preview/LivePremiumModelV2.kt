@@ -645,7 +645,11 @@ internal object LivePremiumModelV2 {
                 "generatedAtUtc" to Instant.ofEpochMilli(draft.readAtMillis).toString(),
                 "displayTimezone" to "Asia/Gaza","watermarkText" to WATERMARK,"redactedFieldCodes" to emptyList<String>()),
             "emeraldBranding" to branding?.let{mapOf("halaqaName" to it.halaqaName,"halaqaLogo" to it.halaqaLogo,"centerName" to it.centerName,"centerLogo" to it.centerLogo)},
-            "sections" to sections)
+            "sections" to sections) + (if(draft.type==ReportTypeV2.GUARDIAN||draft.emeraldBranding==null)emptyMap() else {
+                val brand=requireNotNull(draft.emeraldBranding)
+                mapOf("emeraldBranding" to mapOf("circleName" to brand.circleName,"circleLogo" to brand.circleLogo,
+                    "centerName" to brand.centerName,"centerLogo" to brand.centerLogo))
+            })
         // The contentHash slot identifies the diagnostic presentation only, not a snapshot hash.
         val hash = ReportCanonicalHasherV2.sha256Hex("live-diagnostic-v1:" + ReportCanonicalHasherV2.canonicalizeJcs(model))
         return ReportCanonicalHasherV2.canonicalizeJcs(model + ("contentHash" to hash))
