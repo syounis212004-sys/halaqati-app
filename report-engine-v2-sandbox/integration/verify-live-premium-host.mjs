@@ -28,8 +28,10 @@ function model(type,n){
 }
 fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
 const results=[];
-async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,provided=null){
- const m=provided||model(type,n);if(emerald)m.emeraldLayout='family-v43';const request={model:m,compact:true,economic:false,paged,landscape};
+async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,provided=null,brandingCase=null){
+ const m=provided||model(type,n);if(emerald)m.emeraldLayout='family-v43';
+ if(brandingCase)m.emeraldBranding={halaqaName:"Synthetic scope",halaqaLogo:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOUrIhgIAUwkaR6VMOohiGlAQD7rQEJ/t8uIQAAAABJRU5ErkJggg==",centerName:"Synthetic linked center",centerLogo:"https://bad.invalid/logo.png"};
+ const request={model:m,compact:true,economic:false,paged,landscape,organizationLogos:brandingCase!=="hidden"};
  const p=await browser.newPage({viewport:{width,height:900}});
  // Count rows inside deep clones. This detects quadratic cloning independent of machine speed.
  await p.addInitScript(()=>{
@@ -60,7 +62,7 @@ async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,pr
   const evidence=await p.evaluate(()=>{
    const root=document.querySelector("#preview"),rows=[...root.querySelectorAll("tbody tr[data-row-id]")];
    return {localized:!root.textContent.includes("LIVE_DIAGNOSTIC_ONLY")&&!root.textContent.includes("unverified"),state:root.dataset.state,mode:root.dataset.mode,pages:Number(root.dataset.pageCount||0),
-     rows:rows.map(r=>r.dataset.rowId),emerald:root.dataset.emeraldFamily,compact:root.dataset.emeraldCompact,cover:!!root.querySelector('.em-cover'),watermarkEveryPage:[...root.querySelectorAll('.sheet')].every(s=>s.textContent.includes('مسودة سجلات مباشرة — غير معتمدة رسميًا')),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
+     rows:rows.map(r=>r.dataset.rowId),emerald:root.dataset.emeraldFamily,compact:root.dataset.emeraldCompact,cover:!!root.querySelector('.em-cover'),logos:root.querySelectorAll('.em-org-logo').length,logoLoaded:[...root.querySelectorAll('.em-org-logo')].every(i=>i.complete&&i.naturalWidth>0),watermarkEveryPage:[...root.querySelectorAll('.sheet')].every(s=>s.textContent.includes('مسودة سجلات مباشرة — غير معتمدة رسميًا')),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
      noExecutable:!window.BAD&&!root.querySelector("img[src*='bad.invalid']")&&!root.querySelector("script"),
      cloneStats:window.__reportCloneStats,requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
   });
@@ -72,6 +74,7 @@ async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,pr
     assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);assert.equal(evidence.emptyStates,n===0?1:0);
   }
   if(emerald){assert.equal(evidence.emerald,type);assert.ok(evidence.cover&&evidence.watermarkEveryPage)}
+  if(brandingCase){assert.ok(evidence.logoLoaded);if(brandingCase==="shown"&&type!=="guardian")assert.ok(evidence.logos>=evidence.pages);else assert.equal(evidence.logos,0);}
   assert.ok(evidence.localized);assert.ok(evidence.noExecutable&&evidence.requestCleared&&evidence.diagnostic);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   // Same adapter must reject a fabricated official state, unscoped guardian model or missing watermark.
   const rejected=await p.evaluate(m=>{
@@ -121,6 +124,9 @@ try{
  await probe("summary_compact",1694,true,false,393,false);
  for(const type of types)await probe(type,3,true,false,393,false,true);
  await probe("summary_compact",1694,true,true,430,true,true,compactFixture());
+ await probe("recitation_log",3,true,false,393,false,true,null,"shown");
+ await probe("recitation_log",3,true,false,393,false,true,null,"hidden");
+ await probe("guardian",3,true,false,393,false,true,null,"shown");
  fs.writeFileSync(path.join(out,"live-host-summary.json"),JSON.stringify(results,null,2));
  console.log("PASS live host: "+JSON.stringify(results));
 }finally{await browser.close()}
