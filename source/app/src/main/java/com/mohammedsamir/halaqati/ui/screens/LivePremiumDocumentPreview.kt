@@ -36,7 +36,7 @@ internal object LivePremiumRequest {
         val quoted = ReportCanonicalHasherV2.canonicalizeJcs(modelJson)
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         return "window.HALAQATI_LIVE_REQUEST={model:JSON.parse(" + quoted +
-            "),style:" + style.json() + ",compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + ",cover:" + style.cover + ",includeDetails:" + style.includeDetails + "};"
+            "),style:" + style.json() + ",compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + ",cover:" + style.cover + ",includeDetails:" + style.includeDetails + ",organizationLogos:" + style.organizationLogos + "};"
     }
 }
 private fun reject(status:Int=403) = WebResourceResponse("text/plain","UTF-8",status,
