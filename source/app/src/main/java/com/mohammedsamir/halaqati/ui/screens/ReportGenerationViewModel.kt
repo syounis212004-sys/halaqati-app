@@ -33,6 +33,8 @@ internal class ReportGenerationViewModel : ViewModel() {
     private var active by mutableStateOf<StudioSettings?>(null)
     private var state by mutableStateOf<Generation>(Generation.Editing)
     private var job: Job? = null
+    // One draft retained only while editing this mounted request. Never shared across scopes.
+    private var editing: Pair<StudioSettings, Generation.Ready>? = null
     private var orphan: Job? = null
     // A cancelled blocking network call can still be unwinding when the user retries.
     private val singleFlight = Mutex()
@@ -41,7 +43,8 @@ internal class ReportGenerationViewModel : ViewModel() {
 
     fun attach(settings: StudioSettings) {
         orphan?.cancel()
-        if (active != settings) reset()
+        if (editing?.first?.request != settings.request) editing = null
+        if (active != null && active != settings) reset()
     }
 
     fun detach(rotating: Boolean) {
@@ -56,15 +59,25 @@ internal class ReportGenerationViewModel : ViewModel() {
         if (state === expected) state = Generation.Failed
     }
 
+    fun edit() {
+        val finished = state as? Generation.Ready ?: return
+        editing = checkNotNull(active) to finished
+        state = Generation.Editing
+        active = null
+    }
+
     fun reset() {
+        editing = null
         job?.cancel()
         active = null
         state = Generation.Editing
     }
 
     fun generate(settings: StudioSettings, read: suspend () -> LiveReportDraft,
-                 build: (LiveReportDraft) -> String, valid: () -> Boolean) {
+                 build: (LiveReportDraft) -> String, valid: () -> Boolean,
+                 revalidate: ((LiveReportDraft) -> Boolean)? = null) {
         if (active == settings && (state == Generation.Loading || state is Generation.Ready)) return
+        val previous = editing?.takeIf { it.first.request == settings.request && revalidate != null }
         reset()
         active = settings
         state = Generation.Loading
@@ -73,9 +86,17 @@ internal class ReportGenerationViewModel : ViewModel() {
                 singleFlight.withLock {
                     ensureActive()
                     check(valid())
-                    val draft = withContext(Dispatchers.IO) { read() }
+                    val draft = withContext(Dispatchers.IO) {
+                        if (previous == null) read() else previous.second.draft.also {
+                            // Revalidation performs one fresh, fully authorized read and compares
+                            // the source. Never fall back to a cached draft after a mismatch.
+                            check(requireNotNull(revalidate)(it))
+                        }
+                    }
                     check(valid() && draft.mutationEpoch == settings.request.epoch)
-                    val model = withContext(Dispatchers.Default) {
+                    val model = if (previous != null && previous.first.columns == settings.columns)
+                        previous.second.model
+                    else withContext(Dispatchers.Default) {
                         android.os.Trace.beginSection("ReportStudio.model")
                         try { build(draft) } finally { android.os.Trace.endSection() }
                     }

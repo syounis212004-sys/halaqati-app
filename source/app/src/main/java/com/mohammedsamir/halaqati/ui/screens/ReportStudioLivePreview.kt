@@ -53,6 +53,10 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         currentCoroutineContext().ensureActive()
         android.os.Trace.beginSection("ReportStudio.revalidate")
         try { result.also { check(reader.revalidate(it)) } } finally { android.os.Trace.endSection() }
+    }, revalidate = { draft ->
+        android.os.Trace.beginSection("ReportStudio.revalidateEdit")
+        try { ReportStudioLiveReader(AppGraph.repo).revalidate(draft) }
+        finally { android.os.Trace.endSection() }
     }, build = { result, columns ->
         LivePremiumModelV2.build(result, reportStudioCatalog.getValue(selected), scopeName, columns)
     }) { ready, settings, close, fail ->
@@ -66,6 +70,7 @@ internal fun StudioReportSetup(
     valid: () -> Boolean,
     read: suspend () -> LiveReportDraft,
     build: (LiveReportDraft, MonthlyColumnsV2) -> String,
+    revalidate: ((LiveReportDraft) -> Boolean)? = null,
     preview: @Composable (Generation.Ready, StudioSettings, () -> Unit, () -> Unit) -> Unit,
 ) {
     val selected = request.type
@@ -96,10 +101,11 @@ internal fun StudioReportSetup(
         val defaultLandscape = selected !in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.GUARDIAN, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
         var landscape by remember { mutableStateOf(prefs.getBoolean("$keyName.landscape", defaultLandscape)) }
         val settings = StudioSettings(request, monthly, style, compact, economic, paged, landscape)
-        DisposableEffect(controller, settings) {
+        DisposableEffect(controller, request) {
             controller.attach(settings)
             onDispose { controller.detach(activity?.isChangingConfigurations == true) }
         }
+        LaunchedEffect(controller, settings) { controller.attach(settings) }
         val state = controller.stateFor(settings)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
@@ -144,14 +150,14 @@ internal fun StudioReportSetup(
             } else {
                 if (state == Generation.Failed) Text("تعذر تجهيز التقرير أو حفظه. راجع الصلاحيات والاتصال وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                 Button({
-                    controller.generate(settings, read, { build(it, settings.columns) }, valid)
+                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate)
                 }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
                     Text(if (state == Generation.Failed) "إعادة المحاولة" else "إنشاء التقرير")
                 }
             }
         }
         if (state is Generation.Ready) {
-            if (valid()) preview(state, settings, controller::reset) { controller.fail(state) }
+            if (valid()) preview(state, settings, controller::edit) { controller.fail(state) }
             else SideEffect { controller.reset() }
         }
     }

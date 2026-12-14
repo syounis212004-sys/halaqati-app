@@ -108,4 +108,44 @@ class ReportStudioGenerationTest {
             assertEquals(Generation.Editing, controller.stateFor(settings))
         }
     }
+
+    @Test fun reuseRequiresTheSameRequestAndFreshVerification() {
+        compose.setContent { }
+        val request = StudioGenerationRequest("account","scope","test","2026-12-01","2026-12-31",
+            ReportTypeV2.SUMMARY_COMPACT,0,0L,null,"all","all")
+        val settings = StudioSettings(request,com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
+            LivePremiumStyle(),false,false,true,true)
+        val controller = ReportGenerationViewModel()
+        val reads = AtomicInteger()
+        val checks = AtomicInteger()
+        val builds = AtomicInteger()
+        fun run(next: StudioSettings, authorized: Boolean = true) {
+            compose.runOnIdle {
+                controller.edit()
+                controller.attach(next)
+                controller.generate(next, read = {
+                    reads.incrementAndGet()
+                    LiveReportDraft(request.account,request.scope,request.from,request.to,request.type,
+                        0L,emptyList(),"test",UserRole.TEACHER,request.epoch)
+                }, build = { builds.incrementAndGet(); "{}" }, valid = { true },
+                    revalidate = { checks.incrementAndGet(); authorized })
+            }
+            awaitGeneration { controller.stateFor(next) != Generation.Loading }
+            val state = controller.stateFor(next)
+            if (authorized) check(state is Generation.Ready) else assertEquals(Generation.Failed,state)
+        }
+        run(settings)
+        run(settings.copy(landscape=false))
+        assertEquals(1, builds.get())
+        run(settings.copy(columns=settings.columns.copy(includeDetails=true)))
+        assertEquals(2, builds.get())
+        assertEquals(1, reads.get())
+        run(settings, authorized=false)
+        assertEquals(3, checks.get())
+        assertEquals(2, builds.get())
+        run(settings)
+        run(settings.copy(request=request.copy(refresh=1)))
+        assertEquals(3, reads.get())
+        assertEquals(3, checks.get())
+    }
 }
