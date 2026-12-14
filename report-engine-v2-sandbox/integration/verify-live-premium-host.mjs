@@ -28,8 +28,8 @@ function model(type,n){
 }
 fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
 const results=[];
-async function probe(type,n,paged,landscape,width,printPdf=true){
- const m=model(type,n),request={model:m,compact:true,economic:false,paged,landscape};
+async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,provided=null){
+ const m=provided||model(type,n);if(emerald)m.emeraldLayout='family-v43';const request={model:m,compact:true,economic:false,paged,landscape};
  const p=await browser.newPage({viewport:{width,height:900}});
  // Count rows inside deep clones. This detects quadratic cloning independent of machine speed.
  await p.addInitScript(()=>{
@@ -60,12 +60,18 @@ async function probe(type,n,paged,landscape,width,printPdf=true){
   const evidence=await p.evaluate(()=>{
    const root=document.querySelector("#preview"),rows=[...root.querySelectorAll("tbody tr[data-row-id]")];
    return {localized:!root.textContent.includes("LIVE_DIAGNOSTIC_ONLY")&&!root.textContent.includes("unverified"),state:root.dataset.state,mode:root.dataset.mode,pages:Number(root.dataset.pageCount||0),
-     rows:rows.map(r=>r.dataset.rowId),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
+     rows:rows.map(r=>r.dataset.rowId),emerald:root.dataset.emeraldFamily,compact:root.dataset.emeraldCompact,cover:!!root.querySelector('.em-cover'),watermarkEveryPage:[...root.querySelectorAll('.sheet')].every(s=>s.textContent.includes('مسودة سجلات مباشرة — غير معتمدة رسميًا')),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
      noExecutable:!window.BAD&&!root.querySelector("img[src*='bad.invalid']")&&!root.querySelector("script"),
      cloneStats:window.__reportCloneStats,requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
   });
   assert.equal(evidence.state,"ready",JSON.stringify(evidence));assert.equal(evidence.mode,paged?"paged":"continuous");
-  assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);assert.equal(evidence.emptyStates,n===0?1:0);
+  if(provided){
+    assert.equal(evidence.compact,"true");assert.ok(evidence.pages<=8,JSON.stringify(evidence));assert.equal(evidence.rows.length,44);
+    assert.equal(new Set(evidence.rows).size,44);assert.ok(evidence.rows.every(id=>id.startsWith("emerald-")));
+  }else{
+    assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);assert.equal(evidence.emptyStates,n===0?1:0);
+  }
+  if(emerald){assert.equal(evidence.emerald,type);assert.ok(evidence.cover&&evidence.watermarkEveryPage)}
   assert.ok(evidence.localized);assert.ok(evidence.noExecutable&&evidence.requestCleared&&evidence.diagnostic);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
   // Same adapter must reject a fabricated official state, unscoped guardian model or missing watermark.
   const rejected=await p.evaluate(m=>{
@@ -79,16 +85,32 @@ async function probe(type,n,paged,landscape,width,printPdf=true){
    assert.ok(evidence.cloneStats.rows<=4*n,JSON.stringify(evidence.cloneStats));
   }
   if(paged&&printPdf){
-   const pdf=path.join(out,type+"-"+n+"-"+(landscape?"landscape":"portrait")+".pdf");
+   const pdf=path.join(out,(emerald?"emerald-":"")+type+"-"+n+"-"+(landscape?"landscape":"portrait")+".pdf");
    await p.pdf({path:pdf,preferCSSPageSize:true,printBackground:true});
    const info=execFileSync("pdfinfo",[pdf],{encoding:"utf8"}),fonts=execFileSync("pdffonts",[pdf],{encoding:"utf8"});
    assert.equal(Number(info.match(/^Pages:\s+(\d+)/m)?.[1]),evidence.pages);
    const cairo=fonts.split("\n").filter(l=>/Cairo/i.test(l));
    assert.ok(cairo.length&&cairo.every(l=>l.trim().split(/\s+/).at(-5)==="yes"),fonts);
   }
-  results.push({type,n,paged,landscape,width,pages:evidence.pages,rows:evidence.rows.length,cloneStats:evidence.cloneStats,elapsedMs:Math.round(performance.now()-started),official:false});
+  results.push({type,n,paged,landscape,width,emerald,pages:evidence.pages,rows:evidence.rows.length,cloneStats:evidence.cloneStats,elapsedMs:Math.round(performance.now()-started),official:false});
  }finally{await p.close()}
 }
+
+function compactFixture(){
+ const m=model("summary_compact",1694),I=value=>({kind:"integer",value}),D=value=>({kind:"decimal",value:String(value),display:String(value),unit:null}),k=(id,label,cell)=>({id,label,cell});
+ const details=m.sections[2];details.id="recorded-attendance";m.sections.splice(1,1);
+ m.sections.push({kind:"kpis",id:"emerald-overview",items:[k("emerald-active","الطلاب النشطون",I(44)),k("emerald-sessions","الجلسات المغلقة",I(27)),k("emerald-rate","الحضور المسجل %",D(78.6)),k("emerald-pages","إجمالي الصفحات المسجلة",D(1445.84)),k("emerald-hifz","صفحات الحفظ",D(698.18)),k("emerald-sard","صفحات السرد",D(613.25)),k("emerald-tathbit","صفحات التثبيت",D(134.41)),k("emerald-absence","الغياب المسجل",I(236))]});
+ for(const [id,title,start,end,keys] of [
+  ["emerald-general_hifz","طلاب الحفظ والسرد",1,41,["hifz_start","hifz_end","hifz_pages","sard_start","sard_end","sard_pages","mistakes"]],
+  ["emerald-tathbit","طلاب مسار التثبيت",42,44,["tathbit_start","tathbit_end","tathbit_pages","mistakes"]]
+ ]){
+   const ids=["number","name","category","rate","absent",...keys],labels={number:"رقم",name:"اسم الطالب",category:"الفئة",rate:"الحضور %",absent:"غياب",hifz_start:"بداية الحفظ",hifz_end:"نهاية الحفظ",hifz_pages:"حفظ / ص",sard_start:"بداية السرد",sard_end:"نهاية السرد",sard_pages:"سرد / ص",tathbit_start:"بداية التثبيت",tathbit_end:"نهاية التثبيت",tathbit_pages:"تثبيت / ص",mistakes:"أخطاء"};
+   m.sections.push({kind:"table",id,title,columns:ids.map(id=>({...column(id,labels[id]),requiredContext:["number","name","category"].includes(id),repeatOnHorizontalSplit:["number","name","category"].includes(id)})),rows:Array.from({length:end-start+1},(_,i)=>({id:id+"-"+(i+start),cells:Object.fromEntries(ids.map(c=>[c,c==="number"?I(i+start):c==="name"?text("طالب اختبار "+(i+start)):c==="category"?text(["الرواد","السنابل","البراعم"][i%3]):c==="rate"?D(92):c==="absent"?I(2):c.endsWith("_start")?text("الحديد 1"):c.endsWith("_end")?text("الحديد 20"):D(12.25)]))}))});
+ }
+ m.sections.push({kind:"kpis",id:"emerald-final",items:[k("emerald-final-present","حاضر",I(867)),k("emerald-final-absent","غائب",I(236)),k("emerald-final-late","متأخر",I(2)),k("emerald-final-excused","بعذر",I(1))]});
+ return m;
+}
+
 try{
  for(const type of types)await probe(type,3,false,false,393);
  await probe("guardian",75,true,false,393);
@@ -97,6 +119,8 @@ try{
  await probe("recitation_log",200,true,true,430);
  await probe("summary_compact",900,true,false,393,false);
  await probe("summary_compact",1694,true,false,393,false);
+ for(const type of types)await probe(type,3,true,false,393,false,true);
+ await probe("summary_compact",1694,true,true,430,true,true,compactFixture());
  fs.writeFileSync(path.join(out,"live-host-summary.json"),JSON.stringify(results,null,2));
  console.log("PASS live host: "+JSON.stringify(results));
 }finally{await browser.close()}
