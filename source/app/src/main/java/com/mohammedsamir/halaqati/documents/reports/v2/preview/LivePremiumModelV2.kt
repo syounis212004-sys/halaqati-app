@@ -636,6 +636,7 @@ internal object LivePremiumModelV2 {
         if(draft.type==ReportTypeV2.AWARDS)sections.addAll(emeraldBadgeSections(draft))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
+        val branding=draft.emeraldBranding?.takeIf{draft.type!=ReportTypeV2.GUARDIAN&&draft.role!=UserRole.GUARDIAN}
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,"emeraldLayout" to "family-v43",
             "title" to title,"locale" to "ar","direction" to "rtl","provenance" to mapOf(
                 "period" to mapOf("from" to draft.from,"to" to draft.to,"timezone" to "Asia/Gaza"),
@@ -643,6 +644,7 @@ internal object LivePremiumModelV2 {
                 "pendingLocalEdits" to false,"warningCodes" to warningCodes,
                 "generatedAtUtc" to Instant.ofEpochMilli(draft.readAtMillis).toString(),
                 "displayTimezone" to "Asia/Gaza","watermarkText" to WATERMARK,"redactedFieldCodes" to emptyList<String>()),
+            "emeraldBranding" to branding?.let{mapOf("halaqaName" to it.halaqaName,"halaqaLogo" to it.halaqaLogo,"centerName" to it.centerName,"centerLogo" to it.centerLogo)},
             "sections" to sections)
         // The contentHash slot identifies the diagnostic presentation only, not a snapshot hash.
         val hash = ReportCanonicalHasherV2.sha256Hex("live-diagnostic-v1:" + ReportCanonicalHasherV2.canonicalizeJcs(model))
