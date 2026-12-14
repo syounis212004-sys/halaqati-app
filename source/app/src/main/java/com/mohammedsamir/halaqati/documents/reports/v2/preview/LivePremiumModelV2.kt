@@ -321,7 +321,7 @@ internal object LivePremiumModelV2 {
                         id=="incomplete"->integer(recRows.count{it.quranRange?.let{q->q.start==null||q.end==null}!=false})
                         else->{
                             val column=MonthlyColumnV2.entries.firstOrNull{it.name.lowercase()==id}
-                            val v=metricRows.singleOrNull()?.metrics?.get(column)?.toBigDecimalOrNull()
+                            val v=column?.let{metricRows.singleOrNull()?.metrics?.get(it)}?.toBigDecimalOrNull()
                             if(v==null)missing else numeric(v)
                         }
                     }
@@ -463,7 +463,7 @@ internal object LivePremiumModelV2 {
         if(draft.type in com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes) sections.addAll(emeraldComprehensive(draft,monthly))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
-        val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,
+        val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,"emeraldLayout" to "family-v43",
             "title" to title,"locale" to "ar","direction" to "rtl","provenance" to mapOf(
                 "period" to mapOf("from" to draft.from,"to" to draft.to,"timezone" to "Asia/Gaza"),
                 "scopeAlias" to scope,"snapshotState" to "partial","consistencyState" to "unverified",
