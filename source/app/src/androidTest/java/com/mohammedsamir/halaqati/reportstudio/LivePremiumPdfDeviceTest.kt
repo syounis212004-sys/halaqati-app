@@ -122,4 +122,24 @@ class LivePremiumPdfDeviceTest {
         android.util.Log.i("HalaqatiReportPerf",timing)
         println("PREMIUM_ANDROID_PERFORMANCE "+timing)
     }
+
+    @Test fun emeraldComprehensivePrintsCompactRealNativeModel() {
+        val students=(1..44).map{n->com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s$n","STUDENT"+n.toString().padStart(3,'0'),
+            if(n>41)"tathbit" else "general_hifz",listOf("الرواد","السنابل","البراعم")[n%3])}
+        val dates=(1..27).map{"2026-11-"+it.toString().padStart(2,'0')}
+        val scope=com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,dates.map{"session-$it"})
+        val attendance=students.flatMap{s->dates.take(25).mapIndexed{i,d->LiveReportRow(s.id,s.name,d,"حاضر","a-${s.id}-$i","session-$d","attendance",recordedAttendance="present")}}
+        val rec=students.take(42).flatMap{s->dates.take(14).mapIndexed{i,d->
+            LiveReportRow(s.id,s.name,d,"RAWREC"+i,"r-${s.id}-$i","session-$d","recitation",
+                quranRange=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(if(s.track=="tathbit")"tathbit" else if(i%2==0)"new_hifz" else "sard",114,1,114,6,pages="1.25",mistakes="0"))}}
+        val draft=LiveReportDraft("synthetic","synthetic","2026-11-01","2026-11-30",ReportTypeV2.SUMMARY_COMPACT,123L,attendance+rec,"fixture",UserRole.TEACHER,1L,emeraldScope=scope)
+        val start=android.os.SystemClock.elapsedRealtime()
+        val model=LivePremiumModelV2.build(draft,"التقرير الشامل","حلقة اختبار")
+        val prepared=android.os.SystemClock.elapsedRealtime()
+        val result=runBlocking{LivePremiumPdfDraftV2.stage(compose.activity,model,true,false,true)}
+        val elapsed=android.os.SystemClock.elapsedRealtime()
+        assertTrue("Expected compact pages, not raw logs: "+result.pageCount,result.pageCount in 5..8)
+        File(compose.activity.cacheDir,"emerald-comprehensive.pdf").writeBytes(result.bytes)
+        android.util.Log.i("HalaqatiReportPerf","emeraldRows=${attendance.size+rec.size} modelMs=${prepared-start} pdfMs=${elapsed-prepared} pages=${result.pageCount}")
+    }
 }
