@@ -334,6 +334,24 @@ internal object LivePremiumModelV2 {
         if(noRec.isNotEmpty())sections.add(mapOf("kind" to "table","id" to "emerald-no-recitation","title" to "طلاب دون تسميع مسجل",
             "columns" to listOf(col("number","رقم","integer",true),col("name","اسم الطالب",required=true),col("category","الفئة"),col("rate","الحضور %","decimal")),
             "rows" to noRec.map{(i,s)->mapOf("id" to "emerald-no-recitation-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة"),"rate" to rate(byStudent[s.id].orEmpty()))) }))
+        val start=LocalDate.parse(draft.from)
+        val finish=LocalDate.parse(draft.to)
+        val bins=rec.groupBy{java.time.temporal.ChronoUnit.DAYS.between(start,LocalDate.parse(it.sessionDate))/7}.toSortedMap()
+        val chartId="emerald-weekly"
+        sections.add(mapOf("kind" to "table","id" to chartId,"title" to "الإنجاز الأسبوعي المسجل",
+            "columns" to listOf(col("week","الفترة",required=true),col("hifz","الحفظ","decimal"),col("sard","السرد","decimal"),col("tathbit","التثبيت","decimal")),
+            "rows" to bins.entries.mapIndexed{i,(week,weekRows)->
+                val first=start.plusDays(week*7);val last=minOf(finish,first.plusDays(6))
+                mapOf("id" to "$chartId-$i","cells" to mapOf("week" to text(first.toString()+" — "+last.toString()),
+                    "hifz" to sum(records(weekRows,"new_hifz")){it.pages},
+                    "sard" to sum(records(weekRows,"sard")){it.pages},
+                    "tathbit" to sum(records(weekRows,"tathbit")){it.pages}))
+            }))
+        sections.add(mapOf("kind" to "table","id" to "emerald-categories","title" to "الفئات الطلابية الحالية",
+            "columns" to listOf(col("category","الفئة",required=true),col("count","الطلاب","integer")),
+            "rows" to roster.groupingBy{it.category?:"غير محددة"}.eachCount().toSortedMap().entries.mapIndexed{i,(name,count)->
+                mapOf("id" to "emerald-category-$i","cells" to mapOf("category" to text(name),"count" to integer(count)))
+            }))
         val items=listOf("present" to ("حاضر" to status(att,"present")),"late" to ("متأخر" to status(att,"late")),
             "absent" to ("غائب" to status(att,"absent")),"excused" to ("بعذر" to status(att,"excused")))
         sections.add(mapOf("kind" to "kpis","id" to "emerald-final","items" to items.map{(id,p)->mapOf("id" to "emerald-final-"+id,"label" to p.first,"cell" to integer(p.second))}))
