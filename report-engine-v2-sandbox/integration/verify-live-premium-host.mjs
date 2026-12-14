@@ -96,6 +96,7 @@ try{
  await probe("summary_compact",121,true,false,393);
  await probe("recitation_log",200,true,true,430);
  await probe("summary_compact",900,true,false,393,false);
+ await probe("summary_compact",1694,true,false,393,false);
  fs.writeFileSync(path.join(out,"live-host-summary.json"),JSON.stringify(results,null,2));
  console.log("PASS live host: "+JSON.stringify(results));
 }finally{await browser.close()}
