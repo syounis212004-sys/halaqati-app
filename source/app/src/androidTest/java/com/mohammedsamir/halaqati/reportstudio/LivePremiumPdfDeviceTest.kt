@@ -30,8 +30,11 @@ class LivePremiumPdfDeviceTest {
             type = ReportTypeV2.ATTENDANCE, readAtMillis = 123L, rows = rows, binding = "fixture",
             role = UserRole.TEACHER, mutationEpoch = 1L
         )
+        val start = android.os.SystemClock.elapsedRealtime()
         val json=LivePremiumModelV2.build(draft,"اختبار PDF على Android","حلقة اختبار")
+        val prepared = android.os.SystemClock.elapsedRealtime()
         val result=runBlocking{LivePremiumPdfDraftV2.stage(compose.activity,json,true,false,false)}
+        android.util.Log.i("HalaqatiReportPerf", "rows=${rows.size} modelMs=${prepared-start} pdfMs=${android.os.SystemClock.elapsedRealtime()-prepared} pages=${result.pageCount}")
         assertTrue(result.pageCount>1)
         assertTrue(result.bytes.size>100)
         assertEquals("%PDF-",result.bytes.copyOfRange(0,5).toString(Charsets.US_ASCII))
@@ -102,5 +105,21 @@ class LivePremiumPdfDeviceTest {
             assertTrue(file.manifest.includesAllRows&&file.manifest.draftWatermarked)
             File(compose.activity.cacheDir,"monthly-customized."+format.extension).writeBytes(file.bytes)
         }
+    }
+    @Test fun reportWith200RecordsMeasuresActualPdfExtraction() {
+        val rows=(1..200).map { n ->
+            LiveReportRow("s$n","طالب اختبار $n","2026-12-01","PERF"+n.toString().padStart(4,'0'),"r$n","session")
+        }
+        val draft=LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",ReportTypeV2.RECITATION_LOG,123L,rows,"fixture",UserRole.TEACHER,1L)
+        val start=android.os.SystemClock.elapsedRealtime()
+        val model=LivePremiumModelV2.build(draft,"اختبار سرعة الاستخراج","حلقة اختبار")
+        val prepared=android.os.SystemClock.elapsedRealtime()
+        val result=runBlocking{LivePremiumPdfDraftV2.stage(compose.activity,model,true,false,true)}
+        val elapsed=android.os.SystemClock.elapsedRealtime()
+        assertTrue(result.pageCount>1)
+        assertEquals("%PDF-",result.bytes.copyOfRange(0,5).toString(Charsets.US_ASCII))
+        val timing="rows=200 modelMs=${prepared-start} pdfMs=${elapsed-prepared} pages=${result.pageCount}"
+        android.util.Log.i("HalaqatiReportPerf",timing)
+        println("PREMIUM_ANDROID_PERFORMANCE "+timing)
     }
 }
