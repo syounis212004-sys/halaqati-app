@@ -227,7 +227,7 @@ internal object LivePremiumModelV2 {
     }
 
     fun build(draft: LiveReportDraft, title: String, scope: String, monthly:MonthlyColumnsV2=MonthlyColumnsV2()): String {
-        require(draft.type in liveEvidenceFamilies && draft.rows.size < 1000)
+        require(draft.type in liveEvidenceFamilies && draft.rows.size <= com.mohammedsamir.halaqati.data.report.ReportStudioReadCount.MAX_REPORT_ROWS)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
         if (draft.type in studentEvidenceFamilies) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
