@@ -95,7 +95,70 @@ internal object LivePremiumModelV2 {
         return days[day.dayOfWeek.value - 1] + " " + day.dayOfMonth.toString().padStart(2, '0') + "/" + day.monthValue.toString().padStart(2, '0')
     }
 
+
+    private fun emeraldMatrixTables(draft:LiveReportDraft):List<Map<String,Any?>> {
+        val scope=requireNotNull(draft.emeraldScope)
+        val collator=java.text.Collator.getInstance(java.util.Locale("ar"))
+        val roster=scope.students.sortedWith{a,b->collator.compare(a.name,b.name).let{if(it==0)a.id.compareTo(b.id)else it}}
+        val days=scope.closedDates.distinct().sorted()
+        val byStudent=draft.rows.groupBy{it.studentId}
+        val matrix=draft.type==ReportTypeV2.RECITATION_MATRIX
+        val out=mutableListOf<Map<String,Any?>>()
+        fun col(id:String,label:String,context:Boolean=false,kind:String="text")=column(id,label,context)+("kind" to kind)
+        fun att(rows:List<LiveReportRow>)=rows.flatMap{if(it.matrixEntries.isEmpty())listOf(it)else it.matrixEntries}.filter{it.recordedAttendance!=null}
+        val allEvents=draft.rows.flatMap{if(it.matrixEntries.isEmpty())listOf(it)else it.matrixEntries}
+        val kpi=listOf("الطلاب النشطون" to roster.size,"الجلسات المغلقة" to scope.closedDates.size,
+            "سجلات الحضور" to att(draft.rows).size,"سجلات التسميع" to allEvents.count{it.quranRange!=null})
+        out.add(mapOf("kind" to "kpis","id" to "emerald-matrix-kpis","items" to kpi.mapIndexed{i,p->mapOf("id" to "emerald-matrix-kpi-$i","label" to p.first,"cell" to integer(p.second))}))
+        for((track,title) in listOf("general_hifz" to "الحفظ والسرد","tathbit" to "التثبيت","unknown" to "مسار آخر أو غير محدد")){
+            val group=roster.withIndex().filter{(_,s)->if(track=="unknown")s.track !in setOf("general_hifz","tathbit")else s.track==track}
+            if(group.isEmpty())continue
+            if(!matrix){
+                val id="emerald-attendance-$track"
+                val columns=listOf(col("number","رقم",true,"integer"),col("name","اسم الطالب",true),col("category","الفئة",true),
+                    col("present","حاضر",false,"integer"),col("absent","غياب",false,"integer"),col("late","متأخر",false,"integer"),col("excused","بعذر",false,"integer"),col("rate","الحضور %",false,"decimal"))
+                out.add(mapOf("kind" to "table","id" to id,"title" to "إجماليات الحضور · "+title,"columns" to columns,
+                    "rows" to group.map{(i,student)->
+                        val rows=att(byStudent[student.id].orEmpty())
+                        fun count(status:String)=rows.count{it.recordedAttendance==status}
+                        val rate=if(rows.isEmpty())mapOf("kind" to "missing","reason" to "غير مثبت")else{
+                            val p=java.math.BigDecimal(count("present")+count("late")).multiply(java.math.BigDecimal(100)).divide(java.math.BigDecimal(rows.size),2,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+                            mapOf("kind" to "decimal","value" to p,"display" to p,"unit" to null)
+                        }
+                        mapOf("id" to "$id-$i","cells" to mapOf("number" to integer(i+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"),
+                            "present" to integer(count("present")),"absent" to integer(count("absent")),"late" to integer(count("late")),"excused" to integer(count("excused")),"rate" to rate))
+                    }))
+            }
+            for((window,dates) in days.chunked(7).withIndex()){
+                val id="emerald-matrix-$track-$window"
+                val columns=listOf(col("number","رقم",true,"integer"),col("name","اسم الطالب",true),col("category","الفئة",true))+
+                    dates.mapIndexed{i,d->col("day-$i",dateLabel(LocalDate.parse(d))+(if(scope.closedKinds[d]?.split(',')?.contains("lesson")==true)" · تربوية"else""))}
+                val rows=group.map{(i,student)->
+                    val events=byStudent[student.id].orEmpty().groupBy{it.sessionDate}
+                    val cells=linkedMapOf<String,Any?>("number" to integer(i+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"))
+                    dates.forEachIndexed{j,d->cells["day-$j"]=text(dayDetails(events[d].orEmpty()))}
+                    mapOf("id" to "$id-$i","cells" to cells)
+                }
+                out.add(mapOf("kind" to "table","id" to id,"title" to (if(matrix)"مصفوفة التسميع · "else"مصفوفة الحضور · ")+title,
+                    "columns" to columns,"rows" to rows))
+            }
+        }
+        if(days.isEmpty())out.add(table("emerald-empty","لا توجد جلسات مغلقة مرئية",emptyList()))
+        val raw=allEvents.filter{it.quranRange!=null}
+        if(matrix){
+            val recorded=raw.map{it.studentId}.toSet()
+            val missing=roster.withIndex().filter{(_,s)->s.id !in recorded}
+            if(missing.isNotEmpty())out.add(mapOf("kind" to "table","id" to "emerald-matrix-no-recitation","title" to "طلاب دون تسميع مسجل",
+                "columns" to listOf(col("number","رقم",true,"integer"),col("name","اسم الطالب",true),col("category","الفئة")),
+                "rows" to missing.map{(i,s)->mapOf("id" to "emerald-matrix-missing-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة")))}))
+            out.add(table("emerald-appendix-recitation","ملحق التسميعات الأصلية",raw))
+        }
+        out.add(table("emerald-appendix-attendance","ملحق الحضور المسجل",att(draft.rows)))
+        return out
+    }
+
     private fun recordedMatrixTables(draft: LiveReportDraft): List<Map<String, Any?>> {
+        if(draft.emeraldScope!=null)return emeraldMatrixTables(draft)
         val days = draft.rows.map { LocalDate.parse(it.sessionDate) }.distinct().sorted()
         if (days.isEmpty()) return listOf(table("records", "السجلات المتاحة", emptyList()))
         val collator = java.text.Collator.getInstance(java.util.Locale("ar"))
@@ -136,8 +199,8 @@ internal object LivePremiumModelV2 {
                 val cells = headers.indices.associate { index ->
                     val date = values.getOrNull(index)
                     ("weekday-" + index) to text(if (date == null) "" else
-                        date.dayOfMonth.toString() + "\n" + dayDetails(byDate[date.toString()].orEmpty()).let {
-                            if (it == "—") "لا سجل مرئي" else it
+                        date.dayOfMonth.toString() + "\n" + (if(draft.emeraldScope?.closedKinds?.get(date.toString())?.split(',')?.contains("lesson")==true)"جلسة تربوية\n"else"") + dayDetails(byDate[date.toString()].orEmpty()).let {
+                            if (it == "—") { if(draft.emeraldScope!=null&&date.toString() !in draft.emeraldScope.closedDates) "لا توجد جلسة مغلقة" else "لا سجل مرئي" } else it
                         })
                 }
                 mapOf("id" to id + "-week-" + week, "cells" to cells)
@@ -449,8 +512,16 @@ internal object LivePremiumModelV2 {
                 }
                 // Keep full recorded rows in the canonical Office/PDF projection if a requested range
                 // exceeds the bounded calendar; don't truncate data or silently invent coverage.
-                if (calendar.isEmpty()) {
+                if (calendar.isEmpty()||draft.emeraldScope!=null) {
                     for (source in listOf("attendance", "recitation")) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                }
+                draft.emeraldScope?.students?.singleOrNull()?.let { student ->
+                    sections.add(mapOf("kind" to "identity","id" to "emerald-student-profile","title" to "بطاقة الطالب","fields" to listOf(
+                        mapOf("label" to "الطالب","cell" to text(student.name)),
+                        mapOf("label" to "الفئة","cell" to text(student.category?:"غير محددة")),
+                        mapOf("label" to "المسار","cell" to text(when(student.track){"general_hifz"->"الحفظ والسرد";"tathbit"->"التثبيت";else->student.track})))))
+                    val notes=grouped["recitation"].orEmpty().mapNotNull{r->r.teacherNote?.let{r.copy(detail=it)}}
+                    sections.add(table("emerald-student-notes","ملاحظات المحفّظ المسجلة",notes))
                 }
             } else {
                 for (source in sources) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
