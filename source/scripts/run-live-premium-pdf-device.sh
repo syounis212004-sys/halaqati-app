@@ -8,9 +8,18 @@ mapfile -t test < <(find out/cutover/device-apks -name '*-androidTest.apk' -type
 adb install -r -t "${app[0]}"
 adb install -r -t "${test[0]}"
 adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.reportstudio.LivePremiumPdfDeviceTest com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentation.txt"
-python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 4
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 5
 adb logcat -d -s HalaqatiReportPerf:I '*:S' > "$out/performance.txt"
 grep -q 'rows=200 modelMs=' "$out/performance.txt"
+grep -q 'emeraldRows=' "$out/performance.txt"
+adb exec-out run-as com.mohammedsamir.halaqati cat cache/emerald-comprehensive.pdf > "$out/emerald-comprehensive.pdf"
+pdftotext -layout "$out/emerald-comprehensive.pdf" "$out/emerald-comprehensive.txt"
+test "$(grep -oE 'STUDENT[0-9]{3}' "$out/emerald-comprehensive.txt" | sort -u | wc -l)" -eq 44
+! grep -q RAWREC "$out/emerald-comprehensive.txt"
+pages=$(pdfinfo "$out/emerald-comprehensive.pdf" | awk '/^Pages:/ {print $2}')
+test "$pages" -ge 5 && test "$pages" -le 8
+pdftoppm -f 1 -l 6 -r 100 -png "$out/emerald-comprehensive.pdf" "$out/emerald-comprehensive"
+
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   echo '### Android PDF extraction timings (synthetic)' >> "$GITHUB_STEP_SUMMARY"
   cat "$out/performance.txt" >> "$GITHUB_STEP_SUMMARY"
