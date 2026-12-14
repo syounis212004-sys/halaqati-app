@@ -191,11 +191,12 @@ class ReportStudioLiveReader internal constructor(
         if (guardianReport) require(track == "all" && sessionType == "all")
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
+        // Recheck immediately after each actual source attempt (even when disabled).
+        // An inapplicable branch performs no I/O and needs no extra remote profile/scope read.
         val atomic=if(type in atomicSessionFamilies)
-            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))) else null
-        recheck()
-        val special=if(type in atomicSpecialFamilies)port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)) else null
-        recheck()
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
+        val special=if(type in atomicSpecialFamilies)
+            port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
         val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
                 check(rows.size < ReportStudioReadCount.REQUEST_LIMIT && rows.all { it.sourceKind == "guardian" })
