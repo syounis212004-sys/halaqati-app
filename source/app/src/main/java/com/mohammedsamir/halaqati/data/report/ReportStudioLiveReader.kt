@@ -29,7 +29,7 @@ class LiveAttendanceDraft internal constructor(
 data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null)
 
 internal data class EmeraldRosterStudent(val id:String,val name:String,val track:String,val category:String?)
-internal data class EmeraldScopeEvidence(val students:List<EmeraldRosterStudent>,val closedDates:List<String>)
+internal data class EmeraldScopeEvidence(val students:List<EmeraldRosterStudent>,val closedDates:List<String>,val closedSessionIds:List<String>)
 internal val emeraldComprehensiveTypes=setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY)
 
 class LiveReportDraft internal constructor(
@@ -268,11 +268,12 @@ class ReportStudioLiveReader internal constructor(
             recheck()
             port.emeraldScope(accountId,halaqaId,from,to,track,sessionType)?.let {
                 check(it.students.map { student -> student.id }.distinct().size==it.students.size)
-                EmeraldScopeEvidence(Collections.unmodifiableList(it.students.toList()),Collections.unmodifiableList(it.closedDates.toList()))
+                EmeraldScopeEvidence(Collections.unmodifiableList(it.students.toList()),Collections.unmodifiableList(it.closedDates.toList()),Collections.unmodifiableList(it.closedSessionIds.toList()))
             }
         } else null
         val activeIds=scopeEvidence?.students?.map { it.id }?.toSet()
-        val scopedRows=if(activeIds==null)selected else selected.filter{it.studentId in activeIds}
+        val heldIds=scopeEvidence?.closedSessionIds?.toSet()
+        val scopedRows=if(activeIds==null)selected else selected.filter{it.studentId in activeIds && it.sessionId in requireNotNull(heldIds)}
         val at = clock()
         recheck()
         return LiveReportDraft(
