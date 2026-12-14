@@ -31,6 +31,31 @@ function charts(overview,final){const g=el('div','em-chart-grid');const read=(s,
  {label:'حاضر',value:read(final,'emerald-final-present'),color:'#11825d'},{label:'غائب',value:read(final,'emerald-final-absent'),color:'#b94049'},{label:'متأخر',value:read(final,'emerald-final-late'),color:'#d4ad64'},{label:'بعذر',value:read(final,'emerald-final-excused'),color:'#9aaea1'}],true),
  chart('الصفحات المسجلة حسب النشاط',[
  {label:'الحفظ',value:read(overview,'emerald-hifz')},{label:'السرد',value:read(overview,'emerald-sard')},{label:'التثبيت',value:read(overview,'emerald-tathbit')}],false));return g}
+function weeklyChart(section,line=false){
+ const panel=el('section','em-panel em-chart');panel.append(el('h3','',line?'اتجاه الإنجاز الأسبوعي':'الإنجاز المسجل حسب الأسبوع'));
+ const content=el('div','em-chart-content'),n=svg('svg',{viewBox:'0 0 320 140','aria-label':'الإنجاز الأسبوعي المسجل'});
+ const rows=section?.rows||[],keys=['hifz','sard','tathbit'],colors=['#11825d','#507eab','#9270a5'];
+ const values=rows.map(r=>keys.map(k=>numeric(r.cells[k]))),totals=values.map(v=>v.some(x=>x===null)?null:v.reduce((a,b)=>a+b,0)),max=Math.max(1,...totals.filter(v=>v!==null));
+ for(const f of [0,.25,.5,.75,1])n.append(svg('line',{x1:14,y1:111-92*f,x2:306,y2:111-92*f,stroke:'#c9dfd1','stroke-width':.8}));
+ const gap=292/Math.max(1,rows.length),points=[];
+ rows.forEach((r,i)=>{const x=20+gap*(i+.5),v=totals[i];
+   if(v!==null){
+    if(line){const y=111-92*v/max;points.push([x,y]);n.append(svg('circle',{cx:x,cy:y,r:2.6,fill:'#11825d'}))}
+    else{let y=111;values[i].forEach((a,k)=>{const h=92*a/max;y-=h;if(h>0)n.append(svg('rect',{x:x-Math.min(13,gap*.35),y,width:Math.min(26,gap*.7),height:h,fill:colors[k]}))})}
+    const label=svg('text',{x,y:Math.max(11,105-92*v/max),'text-anchor':'middle','font-size':8,fill:'#225d43'});label.textContent=String(Math.round(v*100)/100);n.append(label);
+   }else points.push(null);
+   const label=svg('text',{x,y:128,'text-anchor':'middle','font-size':8,fill:'#527564'});label.textContent=fmt(r.cells.week).slice(8,10)+'–'+fmt(r.cells.week).slice(-2);n.append(label);
+ });
+ if(line){for(let i=1;i<points.length;i++)if(points[i-1]&&points[i])n.append(svg('line',{x1:points[i-1][0],y1:points[i-1][1],x2:points[i][0],y2:points[i][1],stroke:'#11825d','stroke-width':1.8}))}
+ const legend=el('div','em-legend');keys.forEach((k,i)=>{const span=el('div'),l=el('span'),swatch=el('i');swatch.style.background=colors[i];l.append(swatch,document.createTextNode(['حفظ','سرد','تثبيت'][i]));span.append(l);legend.append(span)});
+ if(!rows.length)legend.append(el('span','','لا توجد سجلات مرئية'));content.append(n,legend);panel.append(content);return panel;
+}
+function finalCharts(overview,weekly,categories){
+ const g=el('div','em-chart-grid'),read=id=>numeric(overview.items.find(x=>x.id===id)?.cell);
+ g.append(chart('توزيع صفحات التسميع',[{label:'الحفظ',value:read('emerald-hifz')},{label:'السرد',value:read('emerald-sard')},{label:'التثبيت',value:read('emerald-tathbit')}],true),weeklyChart(weekly,true));
+ const category=chart('الفئات الطلابية الحالية',(categories?.rows||[]).map(r=>({label:fmt(r.cells.category),value:numeric(r.cells.count)})),false);
+ return [g,category];
+}
 function tableWindows(s,landscape){
  const cap=landscape?12:7,cols=s.columns.map((_,i)=>i);if(cols.length<=cap)return [cols];
  const fixed=cols.filter(i=>s.columns[i].requiredContext||s.columns[i].repeatOnHorizontalSplit);
@@ -89,11 +114,12 @@ async function render(root,model,style,request){
  const basis=chosen.filter(s=>s.kind==='notice').map(s=>s.message);
  const note=()=>el('p','em-note',basis.join(' · '));
  let current=null,fragments=0;
- const tableSections=chosen.filter(s=>s.kind==='table');
+ const weekly=chosen.find(s=>s.id==='emerald-weekly'),categories=chosen.find(s=>s.id==='emerald-categories');
+ const tableSections=chosen.filter(s=>s.kind==='table'&&!(compact&&['emerald-weekly','emerald-categories'].includes(s.id)));
  // Overview deliberately contains no detailed log tables.
  const kpis=compact?[overview]:chosen.filter(s=>s.kind==='kpis');
  if(kpis.length){const p=page('نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
-  if(compact){const c=charts(overview,final);p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
+  if(compact){const c=charts(overview,final);if(weekly)c.replaceChild(weeklyChart(weekly),c.lastChild);p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
   const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('نطاق البيانات وملاحظات التقرير');q.body.append(n);check(q)}check(p)
  }
  let actualCells=0,expectedCells=0;
@@ -120,7 +146,7 @@ async function render(root,model,style,request){
  }
  need(actualCells===expectedCells,'EMERALD_CELL_COVERAGE');
  for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind))){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
- if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final),charts(overview,final),note());check(p);fragments++}
+ if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final));const blocks=weekly&&categories?finalCharts(overview,weekly,categories):[charts(overview,final)];for(const block of blocks){p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات الملخص');q.body.append(n);check(q)}check(p);fragments++}
  else if(!kpis.length&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
  if(!pages.length){const p=page(title);p.body.append(el('p','em-note','لا توجد سجلات مرئية'));check(p)}
  pages.forEach((p,i)=>{p.sheet.dataset.page=String(i+1);p.counter.textContent=String(i+1).padStart(2,'0')+' / '+String(pages.length).padStart(2,'0');check(p)});
