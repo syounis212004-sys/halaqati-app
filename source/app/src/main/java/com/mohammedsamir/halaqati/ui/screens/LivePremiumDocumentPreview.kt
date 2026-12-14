@@ -24,6 +24,7 @@ private val liveAssets = mapOf(
     "system-v2/document-model-adapter.js" to "text/javascript",
     "system-v2/measured-planner.js" to "text/javascript", "system-v2/measured-pages.js" to "text/javascript",
     "system-v2/measured-pages.css" to "text/css",
+    "system-v2/emerald-family-pages.css" to "text/css", "system-v2/emerald-family-pages.js" to "text/javascript",
     "system-v2/tokens.css" to "text/css", "system-v2/components.css" to "text/css",
     "system-v2/paper.svg" to "image/svg+xml", "premium/assets/pattern.png" to "image/png",
     "cairo.ttf" to "font/ttf"
@@ -35,7 +36,7 @@ internal object LivePremiumRequest {
         val quoted = ReportCanonicalHasherV2.canonicalizeJcs(modelJson)
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         return "window.HALAQATI_LIVE_REQUEST={model:JSON.parse(" + quoted +
-            "),style:" + style.json() + ",compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + "};"
+            "),style:" + style.json() + ",compact:" + compact + ",economic:" + economic + ",paged:" + paged + ",landscape:" + landscape + ",cover:" + style.cover + ",includeDetails:" + style.includeDetails + "};"
     }
 }
 private fun reject(status:Int=403) = WebResourceResponse("text/plain","UTF-8",status,
