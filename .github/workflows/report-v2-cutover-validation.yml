@@ -109,9 +109,41 @@ jobs:
           node-version: '20'
       - name: Install reference renderer
         run: |
+          set -euo pipefail
           npm install --no-save --package-lock=false playwright@1.56.0
-          npx playwright install --with-deps chromium
-          sudo apt-get install -y poppler-utils
+          # The hosted Ubuntu image normally has Chromium's shared libraries.
+          # Avoid unrelated third-party apt repositories on the fast path.
+          for attempt in 1 2 3; do
+            if npx playwright install chromium; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
+          smoke() {
+            node --input-type=module -e 'import {chromium} from "playwright"; const b=await chromium.launch({headless:true}); try { const p=await b.newPage(); await p.setContent("<h1>renderer ready</h1>"); await p.pdf(); } finally { await b.close(); }'
+          }
+          if ! smoke; then
+            # Disable Microsoft-only apt sources on the disposable runner.
+            # Do not change Ubuntu sources or signature verification.
+            for src in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$src" ] || continue
+              if grep -q 'packages.microsoft.com' "$src" && ! grep -E 'https?://' "$src" | grep -vq 'packages.microsoft.com'; then
+                sudo mv "$src" "$src.disabled"
+              fi
+            done
+            sudo apt-get -o Acquire::Retries=3 update
+            npx playwright install-deps chromium
+            smoke
+          fi
+          if ! command -v pdftotext >/dev/null || ! command -v pdfinfo >/dev/null || ! command -v pdftoppm >/dev/null || ! command -v pdffonts >/dev/null; then
+            for src in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$src" ] || continue
+              if grep -q 'packages.microsoft.com' "$src" && ! grep -E 'https?://' "$src" | grep -vq 'packages.microsoft.com'; then
+                sudo mv "$src" "$src.disabled"
+              fi
+            done
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y poppler-utils
+          fi
       - name: Render synthetic data with original Premium V2
         env:
           PROBE: ${{ matrix.probe }}
@@ -268,8 +300,17 @@ jobs:
           exit 1
       - name: Install independent PDF reader
         run: |
-          sudo apt-get update
-          sudo apt-get install -y poppler-utils
+          set -euo pipefail
+          if ! command -v pdftotext >/dev/null || ! command -v pdfinfo >/dev/null || ! command -v pdftoppm >/dev/null || ! command -v pdffonts >/dev/null; then
+            for src in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$src" ] || continue
+              if grep -q 'packages.microsoft.com' "$src" && ! grep -E 'https?://' "$src" | grep -vq 'packages.microsoft.com'; then
+                sudo mv "$src" "$src.disabled"
+              fi
+            done
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y poppler-utils
+          fi
       - name: Print PDF with actual Android WebView, using same-run APKs
         uses: reactivecircus/android-emulator-runner@v2
         with:
