@@ -515,7 +515,9 @@ internal object LivePremiumModelV2 {
             require(draft.rows.all { it.sourceKind == draft.type.wireName })
         }
         val sections = mutableListOf<Map<String, Any?>>()
-        val notice = when (draft.type) {
+        val notice = if(draft.emeraldScope!=null&&draft.type in com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes)
+            "يعرض الطلاب النشطين حاليًا والجلسات المغلقة ضمن الفترة. نسبة الحضور من الحالات المسجلة فقط، لا من حضور متوقع تاريخيًا. لا يثبت اكتمال العضوية التاريخية أو إنجاز الخطط."
+        else when (draft.type) {
             ReportTypeV2.SUMMARY_COMPACT -> "يعرض الحضور والتسميع المسجلين فقط. ليست هذه قائمة الطلاب الكاملة أو لقطة متسقة؛ لا تُحسب نسب الحضور أو إنجاز الخطط من هذه السجلات."
             ReportTypeV2.GUARDIAN -> "معاينة لولي الأمر تخص الطالب المحدد فقط. تعرض السجلات المرئية دون ترتيب أو مقارنة مع طلاب آخرين."
             ReportTypeV2.WEEKLY -> "أسابيع تبدأ يوم الاثنين. الأعداد للسجلات المرئية ضمن الفترة المختارة فقط، وليست نسبًا للحضور أو الإنجاز."
