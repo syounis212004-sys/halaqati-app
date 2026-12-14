@@ -35,7 +35,7 @@ internal object LiveDiagnosticDownloadV2 {
             MonthlyColumnsV2(reverseSurahs=monthly.reverseSurahs,order=monthly.order,includeDetails=true))
         else modelJson
         val artifact=LiveDiagnosticOfficeExportV2.render(exportJson,format,raw)
-        verify()
+        // publishWithUri verifies immediately before writing and again before making the file visible.
         publish(context,draft,artifact.bytes,format.extension,artifact.mimeType,::verify)
     }
 

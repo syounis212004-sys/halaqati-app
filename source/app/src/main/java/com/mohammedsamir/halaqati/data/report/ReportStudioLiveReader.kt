@@ -253,6 +253,13 @@ class ReportStudioLiveReader internal constructor(
             port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
         val special=if(type in atomicSpecialFamilies)
             port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
+        // Group atomic projections use only the returned evidence. Place the roster
+        // read directly after the post-RPC authorization so it also guards the roster.
+        // Never reuse this boundary across fallback I/O or individual validation.
+        val atomicGroup = atomic != null && (type in audienceTypes || type == ReportTypeV2.ATTENDANCE)
+        val atomicRoster = if (atomicGroup) {
+            port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
+        } else null
         val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
                 check(rows.size <= ReportStudioReadCount.MAX_REPORT_ROWS && rows.all { it.sourceKind == "guardian" })
@@ -271,8 +278,10 @@ class ReportStudioLiveReader internal constructor(
         val support = if (type == ReportTypeV2.ATTENDANCE && selected.any { it.closedAttendance != null }) {
             val keys = selected.filter { it.closedAttendance != null }.groupBy { it.studentId to it.sessionId }
             check(keys.keys.all { it.first.isNotBlank() && it.second.isNotBlank() })
-            recheck()
-            val links = atomic?.recitationRows() ?: port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
+            val links = atomic?.recitationRows() ?: run {
+                recheck()
+                port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
+            }
             check(links.size <= ReportStudioReadCount.MAX_REPORT_ROWS)
             val matched = links.filter { (it.studentId to it.sessionId) in keys }.map { link ->
                 check(link.recordId.isNotBlank() && keys.getValue(link.studentId to link.sessionId)
@@ -284,8 +293,11 @@ class ReportStudioLiveReader internal constructor(
             Collections.unmodifiableList(matched)
         } else null
         val scopeEvidence=if(type in emeraldScopedTypes && role!=UserRole.GUARDIAN) {
-            recheck()
-            port.emeraldScope(accountId,halaqaId,from,to,track,sessionType)?.let {
+            val roster = if (atomicGroup) atomicRoster else {
+                recheck()
+                port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
+            }
+            roster?.let {
                 check(it.students.map { student -> student.id }.distinct().size==it.students.size)
                 val students = when {
                     selectedIds.isNotEmpty() -> it.students.filter { student -> student.id in selectedIds }

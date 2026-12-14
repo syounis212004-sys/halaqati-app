@@ -5,6 +5,7 @@ import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import org.junit.Assert.*
 import org.junit.Test
+import com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2
 
 class ReportStudioLiveReaderTest {
     private val account = "12345678-1234-1234-1234-123456789abc"
@@ -427,6 +428,68 @@ class ReportStudioLiveReaderTest {
             reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.ATTENDANCE)
         }
         assertEquals(2,port.reads)
+    }
+
+    @Test fun atomicReadSyntheticBenchmark() {
+        val sessions = (1..8).map { AtomicSessionSourceV2.Session("s$it", "2026-12-0$it", "lesson", true) }
+        val roster = (1..44).map { EmeraldRosterStudent("p$it", "طالب $it", "general_hifz", null) }
+        val attendance = sessions.flatMap { session ->
+            roster.map { AtomicSessionSourceV2.Attendance("${session.id}-${it.id}", session, it.id, it.name, "present") }
+        }
+        val evidence = AtomicSessionSourceV2.Evidence(attendance, emptyList(), sessions, "a".repeat(64))
+        val scope = EmeraldScopeEvidence(roster, sessions.map { it.date }, sessions.map { it.id })
+        val elapsed = mutableListOf<Long>()
+        val calls = mutableSetOf<Int>()
+        repeat(35) { trial ->
+            var atomicReads = 0
+            val port = Port().apply {
+                atomicResult = evidence
+                onAtomic = { atomicReads++ }
+                brandingEnabled = true
+                rosterEvidence = scope
+            }
+            val reader = ReportStudioLiveReader(port, { 123L })
+            val start = System.nanoTime()
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-31", ReportTypeV2.SUMMARY_COMPACT)
+            val valid = reader.revalidate(draft)
+            val nanos = System.nanoTime() - start
+            assertTrue(valid)
+            assertEquals(352, draft.rows.size)
+            assertEquals(2, atomicReads)
+            assertEquals(2, port.rosterReads)
+            assertEquals(2, port.brandingReads)
+            assertEquals(0, port.reads)
+            assertEquals(port.profileReads, port.scopeReads)
+            calls.add(port.profileReads)
+            if (trial >= 5) elapsed.add(nanos)
+        }
+        elapsed.sort()
+        println("Synthetic reader, no network, 30 trials after 5 warmups: profile=scope=${calls.single()}, medianNs=${(elapsed[14]+elapsed[15])/2}, p95Ns=${elapsed[28]}")
+    }
+
+    @Test fun atomicRosterSharesOnlyTheImmediatelyPrecedingAuthorizationBoundary() {
+        val port = Port().apply {
+            atomicResult = AtomicSessionSourceV2.Evidence(emptyList(), emptyList(), emptyList(), "a".repeat(64))
+            rosterEvidence = EmeraldScopeEvidence(emptyList(), emptyList(), emptyList())
+            brandingEnabled = true
+        }
+        val reader = ReportStudioLiveReader(port)
+        fun summary() = reader.readReport(account, circle, "2026-12-01", "2026-12-31", ReportTypeV2.SUMMARY_COMPACT)
+        val draft = summary()
+        // Before source, after atomic/before roster, after roster/before branding, final.
+        assertEquals(4, port.profileReads)
+        assertEquals(4, port.scopeReads)
+        assertTrue(reader.revalidate(draft))
+        assertEquals(8, port.profileReads)
+        assertEquals(8, port.scopeReads)
+        port.onAtomic = { port.allowed = false }
+        assertThrows(IllegalStateException::class.java) { summary() }
+        assertEquals(2, port.rosterReads)
+        port.allowed = true
+        port.onAtomic = {}
+        port.onRoster = { port.epoch++ }
+        assertThrows(IllegalStateException::class.java) { summary() }
+        assertEquals(2, port.brandingReads)
     }
 
     @Test fun atomicRouteUsesOneEvidenceBundleAndRejectsChangedFingerprint(){
