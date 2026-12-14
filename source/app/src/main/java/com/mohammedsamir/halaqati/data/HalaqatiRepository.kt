@@ -5310,6 +5310,52 @@ class HalaqatiRepository(
         }
     }
 
+    /** Current roster and held dates only; not a reconstructed historical roster.
+     * All queries use the existing expected-account and RLS-scoped REST boundary. */
+    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
+        com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
+        val filters=ReportSessionScope(track,sessionType)
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        val start=java.time.LocalDate.parse(from)
+        val end=java.time.LocalDate.parse(to)
+        require(!end.isBefore(start))
+        val trackFilter=if(track=="all") "" else "&"+StudentTrackRules.postgrestFilter("track_code",track)
+        val roster=reportStudioSelect(owner,"students",
+            "select=id,full_name,track_code,category_id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active$trackFilter&order=id.asc&limit=1000")
+        val categoryIds=(0 until roster.length()).mapNotNull { i ->
+            roster.getJSONObject(i).optString("category_id").takeUnless { it.isBlank()||it=="null" }
+        }.distinct()
+        val categories=mutableMapOf<String,String>()
+        for(ids in categoryIds.chunked(100)) {
+            require(ids.all { java.util.UUID.fromString(it).toString()==it })
+            val data=reportStudioSelect(owner,"student_categories",
+                "select=id,name&id=in.(${ids.joinToString(",")})&order=id.asc&limit=1000")
+            for(i in 0 until data.length()) {
+                val row=data.getJSONObject(i); val id=row.getString("id")
+                check(id in ids && categories.put(id,row.getString("name"))==null)
+            }
+        }
+        val students=List(roster.length()) { i ->
+            val row=roster.getJSONObject(i)
+            check(row.getString("halaqa_id")==halaqa && row.getString("status")=="active")
+            val stored=row.getString("track_code")
+            filters.checkRow(stored,if(sessionType=="all")null else sessionType)
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent(
+                row.getString("id"),row.getString("full_name"),if(stored=="sard")"general_hifz" else stored,
+                categories[row.optString("category_id")])
+        }
+        val kind=if(sessionType=="all") "" else "&session_type=eq.$sessionType"
+        val sessions=reportStudioSelect(owner,"sessions",
+            "select=id,session_date,halaqa_id,status,session_type&halaqa_id=eq.$halaqa&status=eq.closed&session_date=gte.$from&session_date=lte.$to$kind&order=id.asc&limit=1000")
+        val dates=List(sessions.length()) { i ->
+            val row=sessions.getJSONObject(i); val day=java.time.LocalDate.parse(row.getString("session_date"))
+            check(row.getString("halaqa_id")==halaqa&&row.getString("status")=="closed"&&!day.isBefore(start)&&!day.isAfter(end))
+            check(sessionType=="all"||row.getString("session_type")==sessionType)
+            day.toString()
+        }.sorted()
+        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates)
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
