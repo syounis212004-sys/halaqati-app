@@ -108,10 +108,17 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
                         OutlinedButton({columnsOpen=true},enabled=!saving){Text("تخصيص أعمدة الحفظ والسرد")}
                         if(columnsOpen) MonthlyColumnsDialog(monthly,{columnsOpen=false}){monthly=it;columnPrefs.edit().putString(columnKey,it.encode()).apply();columnsOpen=false}
                     }
-                    val model = remember(result, scopeName,monthly) {
-                        runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName,monthly) }.getOrNull()
+                    // Keep expensive canonical model preparation off the UI thread.
+                    // A new scope or column set starts with no model; no stale export can be clicked.
+                    var prepared by remember(result, scopeName, monthly) { mutableStateOf<Result<String>?>(null) }
+                    LaunchedEffect(result, scopeName, monthly) {
+                        prepared = withContext(Dispatchers.Default) {
+                            runCatching { LivePremiumModelV2.build(result, reportStudioCatalog.getValue(result.type), scopeName, monthly) }
+                        }
                     }
-                    if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
+                    val model = prepared?.getOrNull()
+                    if (prepared == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else if (model == null) Text("تعذر تجهيز نموذج المعاينة.", color = MaterialTheme.colorScheme.error)
                     else {
                         var expandedPreview by remember { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
