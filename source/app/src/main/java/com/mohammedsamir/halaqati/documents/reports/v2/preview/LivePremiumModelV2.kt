@@ -108,7 +108,7 @@ internal object LivePremiumModelV2 {
         fun att(rows:List<LiveReportRow>)=rows.flatMap{if(it.matrixEntries.isEmpty())listOf(it)else it.matrixEntries}.filter{it.recordedAttendance!=null}
         val allEvents=draft.rows.flatMap{if(it.matrixEntries.isEmpty())listOf(it)else it.matrixEntries}
         val kpi=listOf("الطلاب النشطون" to roster.size,"الجلسات المغلقة" to scope.closedDates.size,
-            "سجلات الحضور" to att(draft.rows).size,"سجلات التسميع" to allEvents.count{it.quranRange!=null})
+            "سجلات الحضور" to att(draft.rows).size)+if(matrix)listOf("سجلات التسميع" to allEvents.count{it.quranRange!=null})else listOf("الغياب المسجل" to att(draft.rows).count{it.recordedAttendance=="absent"})
         out.add(mapOf("kind" to "kpis","id" to "emerald-matrix-kpis","items" to kpi.mapIndexed{i,p->mapOf("id" to "emerald-matrix-kpi-$i","label" to p.first,"cell" to integer(p.second))}))
         for((track,title) in listOf("general_hifz" to "الحفظ والسرد","tathbit" to "التثبيت","unknown" to "مسار آخر أو غير محدد")){
             val group=roster.withIndex().filter{(_,s)->if(track=="unknown")s.track !in setOf("general_hifz","tathbit")else s.track==track}
@@ -423,6 +423,87 @@ internal object LivePremiumModelV2 {
         return sections
     }
 
+
+    private fun emeraldPlanSections(draft:LiveReportDraft):List<Map<String,Any?>> {
+        val scope=draft.emeraldScope?:return emptyList()
+        val archives=draft.emeraldPlans?:return emptyList()
+        val students=scope.students.sortedWith{a,b->java.text.Collator.getInstance(java.util.Locale("ar")).compare(a.name,b.name).let{if(it==0)a.id.compareTo(b.id)else it}}
+        val missing=mapOf("kind" to "missing","reason" to "لا يوجد قياس أرشيفي")
+        fun dec(raw:String?):Map<String,Any?> {
+            val v=raw?.toBigDecimalOrNull()?.takeIf{it.signum()>=0}?:return missing
+            return mapOf("kind" to "decimal","value" to v.stripTrailingZeros().toPlainString(),"display" to v.setScale(2,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString(),"unit" to null)
+        }
+        fun rate(done:String?,target:String?):Map<String,Any?> {
+            val d=done?.toBigDecimalOrNull()?:return missing
+            val t=target?.toBigDecimalOrNull()?.takeIf{it.signum()>0}?:return missing
+            return dec(d.multiply(java.math.BigDecimal(100)).divide(t,2,java.math.RoundingMode.HALF_UP).toPlainString())
+        }
+        val byStudent=archives.groupBy{it.studentId}
+        val out=mutableListOf<Map<String,Any?>>()
+        val items=listOf("الطلاب النشطون" to students.size,"طلاب لهم أرشيف" to byStudent.size,"السجلات المؤرشفة" to archives.size,"طلاب دون أرشيف مرئي" to students.count{it.id !in byStudent})
+        out.add(mapOf("kind" to "kpis","id" to "emerald-plan-kpis","items" to items.mapIndexed{i,p->mapOf("id" to "emerald-plan-kpi-$i","label" to p.first,"cell" to integer(p.second))}))
+        for((track,label) in listOf("general_hifz" to "الحفظ والسرد","tathbit" to "التثبيت","unknown" to "مسار آخر")){
+            val group=students.withIndex().filter{(_,s)->if(track=="unknown")s.track !in setOf("general_hifz","tathbit")else s.track==track}
+            if(group.isEmpty())continue
+            val id="emerald-plan-$track"
+            val cols=listOf(column("number","رقم",true)+("kind" to "integer"),column("name","اسم الطالب",true),column("category","الفئة",true),column("month","شهر الأرشيف",true),
+                column("plan","الخطة"),column("target",if(track=="tathbit")"هدف التثبيت"else"هدف الحفظ")+("kind" to "decimal"),column("done","المنجز المسجل")+("kind" to "decimal"),column("rate","الإنجاز %")+("kind" to "decimal"))+
+                if(track=="general_hifz")listOf(column("sard_target","هدف السرد")+("kind" to "decimal"),column("sard_done","سرد منجز")+("kind" to "decimal"),column("sard_rate","السرد %")+("kind" to "decimal"))else emptyList()
+            val rows=group.flatMap{(index,student)->
+                val plans:List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive?> = byStudent[student.id]?.sortedWith(compareBy<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive>{it.month}.thenBy{it.title})?:listOf(null)
+                plans.mapIndexed{j,p->
+                    val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"),
+                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title)}?:missing),
+                        "target" to dec(p?.target),"done" to dec(p?.done),"rate" to rate(p?.done,p?.target))
+                    if(track=="general_hifz"){cells["sard_target"]=dec(p?.sardTarget);cells["sard_done"]=dec(p?.sardDone);cells["sard_rate"]=rate(p?.sardDone,p?.sardTarget)}
+                    mapOf("id" to "$id-$index-$j","cells" to cells)
+                }
+            }
+            out.add(mapOf("kind" to "table","id" to id,"title" to "أرشيف الخطط · "+label,"columns" to cols,"rows" to rows))
+        }
+        out.add(mapOf("kind" to "notice","id" to "emerald-plan-basis","severity" to "info","code" to "PLAN_ARCHIVE_BASIS","message" to "القيم من الأرشيف الشهري المسجل للفترات المتقاطعة مع الطلب؛ ليست إعادة حساب للخطة اليومية. عدم وجود أرشيف لا يعني عدم وجود خطة أو صفر إنجاز. تعريفات الخطط الحالية تبقى في الملحق."))
+        return out
+    }
+
+    private fun emeraldEducationSections(draft:LiveReportDraft):List<Map<String,Any?>> {
+        val scope=draft.emeraldScope?:return emptyList()
+        val states=linkedMapOf("normal" to "طبيعي","good" to "جيد","excellent" to "ممتاز","needs_attention" to "يحتاج متابعة","warning" to "تنبيه")
+        val roster=scope.students.sortedBy{it.name}
+        val byStudent=draft.rows.groupBy{it.studentId}
+        val items=states.map{(key,label)->Triple(key,label,draft.rows.count{it.behaviorState==key})}
+        val out=mutableListOf<Map<String,Any?>>()
+        out.add(mapOf("kind" to "kpis","id" to "emerald-education-kpis","items" to items.map{(key,label,n)->mapOf("id" to "emerald-behavior-"+key,"label" to label,"cell" to integer(n))}))
+        val id="emerald-education-summary"
+        val cols=listOf(column("number","رقم",true)+("kind" to "integer"),column("name","اسم الطالب",true),column("category","الفئة",true))+
+            states.map{(k,l)->column(k,l)+("kind" to "integer")}+listOf(column("unknown","غير مسجل")+("kind" to "integer"))
+        val rows=roster.mapIndexed{i,student->
+            val records=byStudent[student.id].orEmpty()
+            val cells=linkedMapOf<String,Any?>("number" to integer(i+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"))
+            states.keys.forEach{k->cells[k]=integer(records.count{it.behaviorState==k})}
+            cells["unknown"]=integer(records.count{it.behaviorState !in states.keys})
+            mapOf("id" to "$id-$i","cells" to cells)
+        }
+        out.add(mapOf("kind" to "table","id" to id,"title" to "كشف التقييمات التربوية المسجلة","columns" to cols,"rows" to rows))
+        out.add(table("emerald-education-notes","ملاحظات تربوية مسجلة",draft.rows.mapNotNull{r->r.teacherNote?.let{r.copy(detail=it)}}))
+        out.add(mapOf("kind" to "notice","id" to "emerald-education-basis","severity" to "info","code" to "RECORDED_BEHAVIOR","message" to "الأعداد للسلوكيات المرصودة فقط؛ غياب تقييم أو تعليق لا يعني صفر أداء. لا نحول الدرجة المسجلة إلى نسبة دون مقياس مثبت."))
+        return out
+    }
+
+    private fun emeraldBadgeSections(draft:LiveReportDraft):List<Map<String,Any?>> {
+        val scope=draft.emeraldScope?:return emptyList()
+        val badges=draft.emeraldBadges?:return emptyList()
+        val students=scope.students.associateBy{it.id}
+        val id="emerald-badges"
+        return listOf(mapOf("kind" to "kpis","id" to "emerald-award-kpis","items" to listOf(
+            mapOf("id" to "emerald-badge-count","label" to "الشارات المسجلة","cell" to integer(badges.size)),
+            mapOf("id" to "emerald-badge-students","label" to "طلاب حصلوا على شارات","cell" to integer(badges.map{it.studentId}.distinct().size)),
+            mapOf("id" to "emerald-award-count","label" to "نتائج التكريم المعتمدة المرئية","cell" to integer(draft.rows.size)))),
+            mapOf("kind" to "table","id" to id,"title" to "الشارات المكتسبة المسجلة",
+                "columns" to listOf(column("number","رقم",true)+("kind" to "integer"),column("name","اسم الطالب",true),column("category","الفئة"),column("badge","الشارة"),column("month","الشهر")),
+                "rows" to badges.mapIndexed{i,b->val s=students.getValue(b.studentId);mapOf("id" to "$id-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة"),"badge" to text(b.title),"month" to text(b.month.take(7))))}),
+            mapOf("kind" to "notice","id" to "emerald-award-basis","severity" to "info","code" to "AWARDS_BASIS","message" to "الشارات أحداث مكتسبة مرئية وليست ترتيبًا شهريًا. التكريم المعتمد من المصدر الرسمي الحالي؛ لا يُستنتج فائز من بيانات غير معتمدة."))
+    }
+
     fun build(draft: LiveReportDraft, title: String, scope: String, monthly:MonthlyColumnsV2=MonthlyColumnsV2()): String {
         require(draft.type in liveEvidenceFamilies && draft.rows.size <= com.mohammedsamir.halaqati.data.report.ReportStudioReadCount.MAX_REPORT_ROWS)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
@@ -550,6 +631,9 @@ internal object LivePremiumModelV2 {
         if (draft.rows.isEmpty()) sections.add(mapOf("kind" to "notice","id" to "empty","severity" to "info",
             "code" to "EMPTY_VISIBLE_RECORDS","message" to "لا توجد سجلات مرئية مطابقة لهذا الطلب؛ لا يعني ذلك عدم وجود طلاب أو جلسات."))
         if(draft.type in com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes) sections.addAll(emeraldComprehensive(draft,monthly))
+        if(draft.type==ReportTypeV2.PLANS)sections.addAll(emeraldPlanSections(draft))
+        if(draft.type in setOf(ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL))sections.addAll(emeraldEducationSections(draft))
+        if(draft.type==ReportTypeV2.AWARDS)sections.addAll(emeraldBadgeSections(draft))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,"emeraldLayout" to "family-v43",
