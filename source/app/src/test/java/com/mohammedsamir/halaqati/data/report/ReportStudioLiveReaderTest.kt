@@ -29,6 +29,31 @@ class ReportStudioLiveReaderTest {
         var profileReads = 0
         var scopeReads = 0
         var onAtomic: () -> Unit = {}
+        var brandingReads=0
+        var brandingEnabled=false
+        var brand:EmeraldBranding?=null
+        var onBranding:()->Unit={}
+        override val readsEmeraldBranding:Boolean get()=brandingEnabled
+        override fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? {
+            brandingReads++
+            onBranding()
+            return brand
+        }
+        var rosterReads = 0
+        var archiveReads = 0
+        var rosterEvidence: EmeraldScopeEvidence? = null
+        var onRoster: () -> Unit = {}
+        var onArchive: () -> Unit = {}
+        override fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String):EmeraldScopeEvidence? {
+            rosterReads++
+            onRoster()
+            return rosterEvidence
+        }
+        override fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String):List<EmeraldPlanArchive> {
+            archiveReads++
+            onArchive()
+            return emptyList()
+        }
         var ignoreStudentFilter = false
         val filters = mutableListOf<Pair<String, String>>()
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
@@ -392,13 +417,57 @@ class ReportStudioLiveReaderTest {
             val port = Port()
             val reader = ReportStudioLiveReader(port)
             val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
-            // Initial check, check after the applicable atomic-source attempt, final check.
-            assertEquals(3, port.profileReads)
-            assertEquals(3, port.scopeReads)
+            // Initial check, applicable source attempt, final check.
+            // Plans additionally checks before the actual roster source attempt.
+            val expected = if(type==ReportTypeV2.PLANS) 4 else 3
+            assertEquals(expected, port.profileReads)
+            assertEquals(expected, port.scopeReads)
+            assertEquals(if(type==ReportTypeV2.PLANS) 1 else 0, port.rosterReads)
+            assertEquals(0, port.archiveReads)
             assertTrue(reader.revalidate(draft))
-            assertEquals(6, port.profileReads)
-            assertEquals(6, port.scopeReads)
+            assertEquals(expected*2, port.profileReads)
+            assertEquals(expected*2, port.scopeReads)
         }
+    }
+
+    @Test fun plansChecksEachNewSourceAndRevalidatesWithoutRedundantReads() {
+        val port = Port()
+        port.rosterEvidence = EmeraldScopeEvidence(
+            listOf(EmeraldRosterStudent("student","اسم","general_hifz",null)),
+            emptyList(),emptyList())
+        val reader = ReportStudioLiveReader(port)
+        val draft = reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.PLANS)
+        assertEquals(5,port.profileReads)
+        assertEquals(5,port.scopeReads)
+        assertEquals(1,port.rosterReads)
+        assertEquals(1,port.archiveReads)
+        assertEquals(emptyList<EmeraldPlanArchive>(),draft.emeraldPlans)
+        assertTrue(reader.revalidate(draft))
+        assertEquals(10,port.profileReads)
+        assertEquals(10,port.scopeReads)
+        assertEquals(2,port.rosterReads)
+        assertEquals(2,port.archiveReads)
+    }
+
+    @Test fun plansScopeRevokedDuringRosterReadPreventsArchiveRead() {
+        val port = Port()
+        port.rosterEvidence = EmeraldScopeEvidence(emptyList(),emptyList(),emptyList())
+        port.onRoster = { port.allowed = false }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioLiveReader(port).readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.PLANS)
+        }
+        assertEquals(1,port.rosterReads)
+        assertEquals(0,port.archiveReads)
+    }
+
+    @Test fun plansScopeRevokedDuringArchiveReadPreventsDraft() {
+        val port = Port()
+        port.rosterEvidence = EmeraldScopeEvidence(emptyList(),emptyList(),emptyList())
+        port.onArchive = { port.allowed = false }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioLiveReader(port).readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.PLANS)
+        }
+        assertEquals(1,port.archiveReads)
     }
 
     @Test fun permissionRevokedByAtomicAttemptStillStopsBeforeFallback() {
@@ -463,5 +532,23 @@ class ReportStudioLiveReaderTest {
         assertTrue(reader.revalidate(draft))
         val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل","حلقة اختبار")
         assertTrue(model.contains("recorded-attendance")&&model.contains("recorded-recitation"))
+    }
+
+    @Test fun brandingIsRevalidatedAndPermissionRevocationStopsDraft() {
+        val port=Port()
+        port.brandingEnabled=true
+        port.brand=EmeraldBranding("حلقة اختبار",null,null,null)
+        val reader=ReportStudioLiveReader(port)
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.RECITATION_LOG)
+        assertEquals(port.brand,draft.emeraldBranding)
+        assertEquals(1,port.brandingReads)
+        assertEquals(4,port.profileReads)
+        assertTrue(reader.revalidate(draft))
+        port.brand=port.brand?.copy(halaqaName="حلقة معدلة")
+        assertFalse(reader.revalidate(draft))
+        port.onBranding={port.allowed=false}
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.RECITATION_LOG)
+        }
     }
 }

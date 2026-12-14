@@ -56,7 +56,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         var compact by remember { mutableStateOf(false) }
         var economic by remember { mutableStateOf(false) }
         var paged by remember { mutableStateOf(true) }
-        var landscape by remember { mutableStateOf(false) }
+        var landscape by remember(selected) { mutableStateOf(selected !in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.GUARDIAN, ReportTypeV2.BEHAVIOR_INDIVIDUAL)) }
         LaunchedEffect(selected, attempt) {
             draft = null
             failed = false

@@ -19,6 +19,9 @@ internal data class LivePremiumStyle(
     val table: String = "striped",
     val accent: String = "#07583d",
     val pattern: Boolean = true,
+    val cover: Boolean = true,
+    val includeDetails: Boolean = false,
+    val organizationLogos: Boolean = true,
 ) {
     fun json(): String = ReportCanonicalHasherV2.canonicalizeJcs(mapOf(
         "fontSize" to fontSize, "fontWeight" to if (bold) "600" else "400",
@@ -48,6 +51,9 @@ internal fun PremiumStyleDialog(initial: LivePremiumStyle, dismiss: () -> Unit, 
                 }
                 FilterChip(style.bold, { style = style.copy(bold = !style.bold) }, { Text("خط عريض") })
                 FilterChip(style.pattern, { style = style.copy(pattern = !style.pattern) }, { Text("زخرفة الورق الملوّن") })
+                FilterChip(style.organizationLogos, { style = style.copy(organizationLogos = !style.organizationLogos) }, { Text("شعارات الجهات المرتبطة") })
+                FilterChip(style.cover, { style = style.copy(cover = !style.cover) }, { Text("صفحة غلاف") })
+                FilterChip(style.includeDetails, { style = style.copy(includeDetails = !style.includeDetails) }, { Text("إرفاق السجلات التفصيلية في الشامل") })
                 TextButton({ style = LivePremiumStyle() }) { Text("استعادة الإعدادات الأصلية") }
                 Button({ apply(style) }, Modifier.fillMaxWidth()) { Text("تطبيق على المعاينة وملفات PDF والصور") }
             }

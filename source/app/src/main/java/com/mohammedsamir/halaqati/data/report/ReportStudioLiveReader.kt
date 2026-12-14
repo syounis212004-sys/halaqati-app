@@ -26,7 +26,15 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null)
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null, val teacherNote:String?=null, val behaviorState:String?=null, val behaviorScore:String?=null)
+
+internal data class EmeraldBranding(val halaqaName:String,val halaqaLogo:String?,val centerName:String?,val centerLogo:String?)
+internal data class EmeraldRosterStudent(val id:String,val name:String,val track:String,val category:String?)
+internal data class EmeraldPlanArchive(val studentId:String,val month:String,val planType:String,val title:String,val target:String?,val done:String?,val sardTarget:String?,val sardDone:String?)
+internal data class EmeraldBadge(val studentId:String,val code:String,val title:String,val month:String)
+internal data class EmeraldScopeEvidence(val students:List<EmeraldRosterStudent>,val closedDates:List<String>,val closedSessionIds:List<String>,val closedKinds:Map<String,String> = emptyMap())
+internal val emeraldComprehensiveTypes=setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY)
+internal val emeraldScopedTypes=emeraldComprehensiveTypes+setOf(ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.ATTENDANCE,ReportTypeV2.INDIVIDUAL,ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL,ReportTypeV2.PLANS,ReportTypeV2.AWARDS)
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -46,6 +54,10 @@ class LiveReportDraft internal constructor(
     internal val attendanceSupport: List<LiveReportRow>? = null,
     internal val atomicFingerprint: String? = null,
     internal val atomicActivityMetrics: List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>? = null,
+    internal val emeraldScope: EmeraldScopeEvidence? = null,
+    internal val emeraldPlans:List<EmeraldPlanArchive>? = null,
+    internal val emeraldBadges:List<EmeraldBadge>? = null,
+    internal val emeraldBranding:EmeraldBranding? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -76,6 +88,11 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    val readsEmeraldBranding:Boolean get()=false
+    fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? = null
+    fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String):EmeraldScopeEvidence? = null
+    fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String):List<EmeraldPlanArchive>? = null
+    fun emeraldBadges(accountId:String,halaqaId:String,from:String,to:String):List<EmeraldBadge>? = null
     fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2):AtomicSpecialEvidenceV2? = null
     /** null means explicitly disabled; any enabled-source failure must propagate. */
     fun atomic(accountId:String,request:AtomicSessionSourceV2.Request):AtomicSessionSourceV2.Evidence? = null
@@ -201,6 +218,11 @@ class ReportStudioLiveReader internal constructor(
         val choices = if (role == UserRole.GUARDIAN) {
             port.guardianChoices(accountId, halaqaId).toMap()
         } else {
+            val roster=if(type==ReportTypeV2.INDIVIDUAL) port.emeraldScope(accountId,halaqaId,from,to,track,sessionType) else null
+            if(roster!=null){
+                recheck()
+                return roster.students.associate{it.id to it.name}
+            }
             val atomic=if(type in atomicSessionFamilies) port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,null,atomicFamily(type))) else null
             (atomic?.project(type) ?: evidence(accountId, halaqaId, from, to, type, track, sessionType, null, ::recheck))
                 .associate { it.studentId to it.studentName }
@@ -237,7 +259,7 @@ class ReportStudioLiveReader internal constructor(
             source.toList()
         }
         if (studentId != null) {
-            check(selected.isNotEmpty() && selected.all {
+            check((selected.isNotEmpty() || type==ReportTypeV2.INDIVIDUAL) && selected.all {
                 it.studentId == studentId && it.studentName == selected.first().studentName
             })
         }
@@ -258,15 +280,46 @@ class ReportStudioLiveReader internal constructor(
             check(matched.map { it.recordId }.distinct().size == matched.size)
             Collections.unmodifiableList(matched)
         } else null
+        val scopeEvidence=if(type in emeraldScopedTypes && role!=UserRole.GUARDIAN) {
+            recheck()
+            port.emeraldScope(accountId,halaqaId,from,to,track,sessionType)?.let {
+                check(it.students.map { student -> student.id }.distinct().size==it.students.size)
+                val students=if(studentId==null)it.students else it.students.filter{student->student.id==studentId}.also{matched->check(matched.size==1)}
+                EmeraldScopeEvidence(Collections.unmodifiableList(students.toList()),Collections.unmodifiableList(it.closedDates.toList()),Collections.unmodifiableList(it.closedSessionIds.toList()),Collections.unmodifiableMap(it.closedKinds.toMap()))
+            }
+        } else null
+        if(studentId!=null&&selected.isEmpty())check(scopeEvidence?.students?.singleOrNull()?.id==studentId)
+        val activeIds=scopeEvidence?.students?.map { it.id }?.toSet()
+        val heldIds=scopeEvidence?.closedSessionIds?.toSet()
+        val scopedRows=when {
+            activeIds==null->selected
+            type==ReportTypeV2.PLANS->selected.filter{it.studentId.isBlank()||it.studentId in activeIds}
+            type==ReportTypeV2.AWARDS->selected // official award RPC remains authoritative; don't reinterpret its historical roster.
+            else->selected.filter{it.studentId in activeIds && it.sessionId in requireNotNull(heldIds)}
+        }
+        val archive=if(type==ReportTypeV2.PLANS&&activeIds!=null){
+            recheck()
+            port.emeraldPlans(accountId,halaqaId,from,to)?.filter{it.studentId in activeIds}?.let{Collections.unmodifiableList(it)}
+        }else null
+        val badges=if(type==ReportTypeV2.AWARDS&&activeIds!=null){
+            recheck()
+            port.emeraldBadges(accountId,halaqaId,from,to)?.filter{it.studentId in activeIds}?.let{Collections.unmodifiableList(it)}
+        }else null
+        val branding=if(type!=ReportTypeV2.GUARDIAN&&role!=UserRole.GUARDIAN&&port.readsEmeraldBranding){
+            recheck()
+            port.emeraldBranding(accountId,halaqaId)
+        }else null
         val at = clock()
         recheck()
         return LiveReportDraft(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
-            readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
+            readAtMillis = at, rows = Collections.unmodifiableList(scopedRows), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
+            emeraldScope = scopeEvidence, emeraldPlans = archive, emeraldBadges = badges, emeraldBranding = branding,
             atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
-                com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
+                val evidence=if(activeIds==null)it else it.copy(attendance=it.attendance.filter{a->a.student in activeIds&&a.session.id in requireNotNull(heldIds)},recitations=it.recitations.filter{r->r.student in activeIds&&r.session.id in requireNotNull(heldIds)},sessions=it.sessions.filter{s->s.id in requireNotNull(heldIds)},behavior=it.behavior.filter{b->b.student in activeIds&&b.session.id in requireNotNull(heldIds)})
+                com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(evidence)
             },
         )
     }
@@ -322,7 +375,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope && latest.emeraldPlans == draft.emeraldPlans && latest.emeraldBadges == draft.emeraldBadges && latest.emeraldBranding == draft.emeraldBranding
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -342,6 +395,11 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override val readsEmeraldBranding=true
+    override fun emeraldBranding(accountId:String,halaqaId:String)=repo.reportStudioEmeraldBranding(accountId,halaqaId)
+    override fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String)=repo.reportStudioEmeraldScope(accountId,halaqaId,from,to,track,sessionType)
+    override fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldPlans(accountId,halaqaId,from,to)
+    override fun emeraldBadges(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldBadges(accountId,halaqaId,from,to)
     override fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2)=repo.readAtomicSpecialCandidate(accountId,request)
     override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
     override fun guardianChoices(accountId: String, halaqaId: String) =
@@ -359,5 +417,5 @@ private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : L
     override fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String, sessionType: String, studentId: String?) =
         repo.reportStudioAttendance(accountId, halaqaId, from, to, track, sessionType, studentId)
     override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?) =
-        repo.reportStudioEvidence(accountId, halaqaId, from, to, type, track, sessionType, studentId)
+        repo.reportStudioEvidence(accountId, halaqaId, from, to, type, track, sessionType, studentId, includeTeacherNotes = type in setOf(ReportTypeV2.RECITATION_LOG,ReportTypeV2.BEHAVIOR_GROUP))
 }

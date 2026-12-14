@@ -5310,6 +5310,117 @@ class HalaqatiRepository(
         }
     }
 
+    /** Accept only bounded raster data already visible through the report account's RLS scope.
+     * Never resolve arbitrary paths, remote URLs, SVG or a different circle's logo. */
+    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        fun logo(raw:String?):String? {
+            if(raw.isNullOrBlank()||raw.length>300_000)return null
+            val mime=when{
+                raw.startsWith("data:image/jpeg;base64,")->"image/jpeg"
+                raw.startsWith("data:image/png;base64,")->"image/png"
+                else->return null
+            }
+            val data=raw.substringAfter(',')
+            if(data.isEmpty()||data.length%4!=0||data.any{it !in 'A'..'Z'&&it !in 'a'..'z'&&it !in '0'..'9'&&it!='+'&&it!='/'&&it!='='})return null
+            return try {
+                val bytes=android.util.Base64.decode(data,android.util.Base64.NO_WRAP)
+                val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                if(options.outMimeType!=mime||options.outWidth !in 1..2048||options.outHeight !in 1..2048||options.outWidth.toLong()*options.outHeight>2_000_000L)null
+                else "data:"+mime+";base64,"+android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+            }catch(_:IllegalArgumentException){null}
+        }
+        fun name(row:JSONObject)=row.getString("name").also{require(it.isNotBlank()&&it.length<=300)}
+        val rows=reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&active=is.true&id=eq.$halaqa&limit=2")
+        check(rows.length()==1)
+        val circle=rows.getJSONObject(0);check(circle.getString("id")==halaqa)
+        val centerId=circle.optString("center_id").takeUnless{it.isBlank()||it=="null"}
+        val center=if(centerId!=null){
+            require(java.util.UUID.fromString(centerId).toString()==centerId)
+            val visible=reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
+            check(visible.length()<=1)
+            if(visible.length()==1)visible.getJSONObject(0).also{check(it.getString("id")==centerId)}else null
+        }else null
+        return com.mohammedsamir.halaqati.data.report.EmeraldBranding(
+            name(circle),logo(circle.optString("logo_path")),center?.let(::name),center?.let{logo(it.optString("logo_path"))})
+    }
+
+    /** Current roster and held dates only; not a reconstructed historical roster. */
+    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
+        com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
+        val filters=ReportSessionScope(track,sessionType)
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        val start=java.time.LocalDate.parse(from)
+        val end=java.time.LocalDate.parse(to)
+        require(!end.isBefore(start))
+        val trackFilter=if(track=="all") "" else "&"+StudentTrackRules.postgrestFilter("track_code",track)
+        val roster=reportStudioSelect(owner,"students",
+            "select=id,full_name,track_code,category_id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active$trackFilter&order=id.asc&limit=1000")
+        val categoryIds=(0 until roster.length()).mapNotNull { i ->
+            roster.getJSONObject(i).optString("category_id").takeUnless { it.isBlank()||it=="null" }
+        }.distinct()
+        val categories=mutableMapOf<String,String>()
+        for(ids in categoryIds.chunked(100)) {
+            require(ids.all { java.util.UUID.fromString(it).toString()==it })
+            val data=reportStudioSelect(owner,"student_categories",
+                "select=id,name&id=in.(${ids.joinToString(",")})&order=id.asc&limit=1000")
+            for(i in 0 until data.length()) {
+                val row=data.getJSONObject(i); val id=row.getString("id")
+                check(id in ids && categories.put(id,row.getString("name"))==null)
+            }
+        }
+        val students=List(roster.length()) { i ->
+            val row=roster.getJSONObject(i)
+            check(row.getString("halaqa_id")==halaqa && row.getString("status")=="active")
+            val stored=row.getString("track_code")
+            filters.checkRow(stored,if(sessionType=="all")null else sessionType)
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent(
+                row.getString("id"),row.getString("full_name"),if(stored=="sard")"general_hifz" else stored,
+                categories[row.optString("category_id")])
+        }
+        val kind=if(sessionType=="all") "" else "&session_type=eq.$sessionType"
+        val sessions=reportStudioSelect(owner,"sessions",
+            "select=id,session_date,halaqa_id,status,session_type&halaqa_id=eq.$halaqa&status=eq.closed&session_date=gte.$from&session_date=lte.$to$kind&order=id.asc&limit=1000")
+        val dates=List(sessions.length()) { i ->
+            val row=sessions.getJSONObject(i); val day=java.time.LocalDate.parse(row.getString("session_date"))
+            check(row.getString("halaqa_id")==halaqa&&row.getString("status")=="closed"&&!day.isBefore(start)&&!day.isAfter(end))
+            check(sessionType=="all"||row.getString("session_type")==sessionType)
+            day.toString()
+        }.sorted()
+        val sessionIds=List(sessions.length()){sessions.getJSONObject(it).getString("id")}
+        val kinds=(0 until sessions.length()).map{sessions.getJSONObject(it)}.groupBy{it.getString("session_date")}.mapValues{(_,rows)->rows.map{it.getString("session_type")}.distinct().sorted().joinToString(",")}
+        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds,kinds)
+    }
+
+    internal fun reportStudioEmeraldPlans(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"smart_plan_month_archives",
+            "select=id,student_id,halaqa_id,period_month,plan_type,plan_title,target_pages,done_pages,sard_target_pages,sard_done_pages&halaqa_id=eq.$halaqa&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(r.getString("halaqa_id")==halaqa&&month in first..last&&month.dayOfMonth==1)
+            fun value(key:String)=if(r.isNull(key))null else r.get(key).toString().also{require(it.toBigDecimalOrNull()?.let{n->n.signum()>=0}==true)}
+            com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive(r.getString("student_id"),month.toString(),r.getString("plan_type"),r.optString("plan_title"),value("target_pages"),value("done_pages"),value("sard_target_pages"),value("sard_done_pages"))
+        }
+    }
+
+    internal fun reportStudioEmeraldBadges(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldBadge> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"student_badge_awards",
+            "select=id,student_id,badge_code,period_month,students!inner(halaqa_id,status),achievement_badge_definitions(title)&students.halaqa_id=eq.$halaqa&students.status=eq.active&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val student=r.getJSONObject("students");val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(student.getString("halaqa_id")==halaqa&&student.getString("status")=="active"&&month in first..last)
+            val code=r.getString("badge_code")
+            com.mohammedsamir.halaqati.data.report.EmeraldBadge(r.getString("student_id"),code,r.optJSONObject("achievement_badge_definitions")?.optString("title")?.takeIf{it.isNotBlank()}?:code,month.toString())
+        }
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
@@ -5349,6 +5460,7 @@ class HalaqatiRepository(
         owner: String, halaqa: String, from: String, to: String,
         type: ReportTypeV2,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
+        includeTeacherNotes: Boolean = false,
     ): List<LiveReportRow> {
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
@@ -5420,9 +5532,9 @@ class HalaqatiRepository(
             ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                 "recitation_entries" to "points,activity_type"
             ReportTypeV2.RECITATION_LOG ->
-                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"+(if(includeTeacherNotes)",teacher_note" else "")
             ReportTypeV2.BEHAVIOR_GROUP ->
-                "student_daily_notes" to "behavior,behavior_score"
+                "student_daily_notes" to ("behavior,behavior_score"+(if(includeTeacherNotes)",teacher_comment" else ""))
             else -> error("Unsupported evidence family")
         }
         val rows = reportStudioSelect(owner, table,
@@ -5471,6 +5583,12 @@ class HalaqatiRepository(
                 recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
                     runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
                 } else null,
+                teacherNote = if(includeTeacherNotes) {
+                    val key=if(type==ReportTypeV2.BEHAVIOR_GROUP)"teacher_comment" else "teacher_note"
+                    if(row.isNull(key))null else row.getString(key).trim().takeUnless{it.isBlank()||it=="null"}
+                } else null,
+                behaviorState = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior"))row.getString("behavior") else null,
+                behaviorScore = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior_score"))row.get("behavior_score").toString() else null,
             )
         }
         if (type == ReportTypeV2.LEADERS) {
