@@ -15,6 +15,7 @@ class ReportStudioLiveReaderTest {
         var atomicFailure = false
         override fun atomic(accountId:String,request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
             check(!atomicFailure)
+            onAtomic()
             return atomicResult
         }
         var marker = "session-a"
@@ -25,6 +26,9 @@ class ReportStudioLiveReaderTest {
         var frozen = false
         var rows = listOf(validRow)
         var reads = 0
+        var profileReads = 0
+        var scopeReads = 0
+        var onAtomic: () -> Unit = {}
         var ignoreStudentFilter = false
         val filters = mutableListOf<Pair<String, String>>()
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
@@ -34,8 +38,8 @@ class ReportStudioLiveReaderTest {
         override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
             reportRows.map { it.copy(sourceKind = "guardian") }
         override fun binding(accountId: String) = marker
-        override fun profile(accountId: String) = Profile(account, "test", role, "approved", frozen = frozen)
-        override fun scopeAllowed(accountId: String, halaqaId: String) = allowed
+        override fun profile(accountId: String): Profile { profileReads++; return Profile(account, "test", role, "approved", frozen = frozen) }
+        override fun scopeAllowed(accountId: String, halaqaId: String): Boolean { scopeReads++; return allowed }
         override fun pending(accountId: String) = pending
         override fun mutationEpoch() = epoch
         override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?): List<LiveReportRow> {
@@ -382,5 +386,27 @@ class ReportStudioLiveReaderTest {
         assertEquals("behavior",evidence.project(ReportTypeV2.BEHAVIOR_INDIVIDUAL).single().sourceKind)
         assertTrue(evidence.project(ReportTypeV2.PROGRAM).single().detail.contains("80"))
         assertEquals("course_completion",evidence.project(ReportTypeV2.COURSE_COMPLETION).single().sourceKind)
+    }
+    @Test fun reportDoesNotRepeatAuthorizationForAnUncalledSource() {
+        for (type in listOf(ReportTypeV2.RECITATION_LOG, ReportTypeV2.PLANS)) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            // Initial check, check after the applicable atomic-source attempt, final check.
+            assertEquals(3, port.profileReads)
+            assertEquals(3, port.scopeReads)
+            assertTrue(reader.revalidate(draft))
+            assertEquals(6, port.profileReads)
+            assertEquals(6, port.scopeReads)
+        }
+    }
+
+    @Test fun permissionRevokedByAtomicAttemptStillStopsBeforeFallback() {
+        val port = Port()
+        port.onAtomic = { port.allowed = false }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioLiveReader(port).readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.RECITATION_LOG)
+        }
+        assertEquals(0, port.reads)
     }
 }
