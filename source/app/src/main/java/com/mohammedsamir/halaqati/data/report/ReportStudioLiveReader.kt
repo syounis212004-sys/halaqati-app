@@ -386,5 +386,5 @@ private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : L
     override fun attendance(accountId: String, halaqaId: String, from: String, to: String, track: String, sessionType: String, studentId: String?) =
         repo.reportStudioAttendance(accountId, halaqaId, from, to, track, sessionType, studentId)
     override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?) =
-        repo.reportStudioEvidence(accountId, halaqaId, from, to, type, track, sessionType, studentId)
+        repo.reportStudioEvidence(accountId, halaqaId, from, to, type, track, sessionType, studentId, includeTeacherNotes = type==ReportTypeV2.RECITATION_LOG)
 }
