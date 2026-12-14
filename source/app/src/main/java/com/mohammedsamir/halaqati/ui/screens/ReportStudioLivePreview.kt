@@ -167,6 +167,7 @@ internal fun StudioReportSetup(
 private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSettings, close: () -> Unit, fail: () -> Unit) {
     var rendered by remember(ready) { mutableStateOf<Boolean?>(null) }
     var actions by remember { mutableStateOf(false) }
+    val pdf = remember(ready, settings) { LivePremiumImageV2.PreviewPdf() }
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -195,7 +196,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    StudioExportActions(ready, settings, fail)
+                    StudioExportActions(ready, settings, fail, pdf)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
             }
@@ -204,7 +205,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit) {
+private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit, pdf: LivePremiumImageV2.PreviewPdf) {
     val (result, model) = ready
     val (request, monthly, style, compact, economic, paged, landscape) = settings
     val scopeName = request.name
@@ -223,7 +224,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
                 try {
                     val name = LivePremiumImageV2.publish(
                         context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly,
+                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf,
                     )
                     saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
                 } catch (e: LivePremiumImageV2.PageOutOfRange) {

@@ -15,11 +15,34 @@ import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
 
 /** Rasterize a complete, watermarked page at 144 dpi, independent of preview zoom. */
 internal object LivePremiumImageV2 {
+    /** One entry owned by the preview, never the repository, Activity or persistent storage.
+     * Only reached after fresh authorization, data and exact model verification. */
+    internal class PreviewPdf(private val maxBytes: Int = 6 * 1024 * 1024) {
+        private data class Key(val model: String, val compact: Boolean, val economic: Boolean,
+                               val landscape: Boolean, val style: LivePremiumStyle)
+        private val mutex = Mutex()
+        private var last: Pair<Key, LivePremiumPdfDraftV2.Staged>? = null
+
+        suspend fun obtain(model: String, compact: Boolean, economic: Boolean, landscape: Boolean,
+                           style: LivePremiumStyle, render: suspend () -> LivePremiumPdfDraftV2.Staged)
+            : LivePremiumPdfDraftV2.Staged = mutex.withLock {
+            val key = Key(model, compact, economic, landscape, style)
+            last?.takeIf { it.first == key }?.let { return@withLock it.second }
+            last = null
+            val result = render()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (result.bytes.size <= maxBytes) last = key to result
+            result
+        }
+    }
+
     class PageOutOfRange(val count: Int) : IllegalArgumentException()
 
     fun render(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int): ByteArray {
@@ -59,6 +82,7 @@ internal object LivePremiumImageV2 {
         title: String, scopeName: String, modelJson: String, compact: Boolean,
         economic: Boolean, landscape: Boolean, imagePage: Int?, share: Boolean, style: LivePremiumStyle = LivePremiumStyle(),
         monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
+        pdf: PreviewPdf = PreviewPdf(),
     ): String = withContext(Dispatchers.IO) {
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
@@ -72,7 +96,9 @@ internal object LivePremiumImageV2 {
         }
         verify()
         check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
-        val staged = LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
+        val staged = pdf.obtain(modelJson, compact, economic, landscape, style) {
+            LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
+        }
         job.ensureActive()
         val bytes = if (imagePage == null) staged.bytes else render(context, staged, imagePage - 1)
         val mime = if (imagePage == null) "application/pdf" else "image/png"
