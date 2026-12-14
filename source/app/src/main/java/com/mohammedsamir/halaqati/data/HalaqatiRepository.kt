@@ -5310,29 +5310,6 @@ class HalaqatiRepository(
         }
     }
 
-    /** Only the selected circle and its explicitly linked, RLS-visible center.
-     * No global search, hardcoded logo, remote URL or cross-circle fallback. */
-    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String):com.mohammedsamir.halaqati.data.report.EmeraldReportBranding {
-        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
-        val rows=reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&id=eq.$halaqa&active=is.true&limit=2")
-        check(rows.length()==1)
-        val circle=rows.getJSONObject(0)
-        check(circle.getString("id")==halaqa)
-        fun name(row:JSONObject)=row.getString("name").also{require(it.isNotBlank()&&it.length<=256&&it.none(Char::isISOControl))}
-        fun logo(row:JSONObject)=com.mohammedsamir.halaqati.data.report.EmeraldLogoAsset.validated(
-            row.optString("logo_path").takeUnless{row.isNull("logo_path")})
-        val centerId=circle.optString("center_id").takeUnless{circle.isNull("center_id")||it.isBlank()}
-        val center=if(centerId==null)null else {
-            require(UUID.fromString(centerId).toString()==centerId)
-            val data=reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
-            check(data.length()<=1)
-            if(data.length()==0)null else data.getJSONObject(0).also{check(it.getString("id")==centerId)}
-        }
-        return com.mohammedsamir.halaqati.data.report.EmeraldReportBranding(name(circle),logo(circle),center?.let(::name),center?.let(::logo))
-    }
-
-    /** Current roster and held dates only; not a reconstructed historical roster.
-     * All queries use the existing expected-account and RLS-scoped REST boundary. */
     /** Accept only bounded raster data already visible through the report account's RLS scope.
      * Never resolve arbitrary paths, remote URLs, SVG or a different circle's logo. */
     internal fun reportStudioEmeraldBranding(owner:String,halaqa:String):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
@@ -5369,6 +5346,7 @@ class HalaqatiRepository(
             name(circle),logo(circle.optString("logo_path")),center?.let(::name),center?.let{logo(it.optString("logo_path"))})
     }
 
+    /** Current roster and held dates only; not a reconstructed historical roster. */
     internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
         com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
         val filters=ReportSessionScope(track,sessionType)
