@@ -28,6 +28,10 @@ class LiveAttendanceDraft internal constructor(
 /** A recorded source row, not an official metric or a complete roster. */
 data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null)
 
+internal data class EmeraldRosterStudent(val id:String,val name:String,val track:String,val category:String?)
+internal data class EmeraldScopeEvidence(val students:List<EmeraldRosterStudent>,val closedDates:List<String>)
+internal val emeraldComprehensiveTypes=setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY)
+
 class LiveReportDraft internal constructor(
     val accountId: String,
     val halaqaId: String,
@@ -46,6 +50,7 @@ class LiveReportDraft internal constructor(
     internal val attendanceSupport: List<LiveReportRow>? = null,
     internal val atomicFingerprint: String? = null,
     internal val atomicActivityMetrics: List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>? = null,
+    internal val emeraldScope: EmeraldScopeEvidence? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -76,6 +81,7 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String):EmeraldScopeEvidence? = null
     fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2):AtomicSpecialEvidenceV2? = null
     /** null means explicitly disabled; any enabled-source failure must propagate. */
     fun atomic(accountId:String,request:AtomicSessionSourceV2.Request):AtomicSessionSourceV2.Evidence? = null
@@ -258,14 +264,24 @@ class ReportStudioLiveReader internal constructor(
             check(matched.map { it.recordId }.distinct().size == matched.size)
             Collections.unmodifiableList(matched)
         } else null
+        val scopeEvidence=if(type in emeraldComprehensiveTypes && role!=UserRole.GUARDIAN) {
+            recheck()
+            port.emeraldScope(accountId,halaqaId,from,to,track,sessionType)?.let {
+                check(it.students.map { student -> student.id }.distinct().size==it.students.size)
+                EmeraldScopeEvidence(Collections.unmodifiableList(it.students.toList()),Collections.unmodifiableList(it.closedDates.toList()))
+            }
+        } else null
+        val activeIds=scopeEvidence?.students?.map { it.id }?.toSet()
+        val scopedRows=if(activeIds==null)selected else selected.filter{it.studentId in activeIds}
         val at = clock()
         recheck()
         return LiveReportDraft(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
-            readAtMillis = at, rows = Collections.unmodifiableList(selected), binding = binding,
+            readAtMillis = at, rows = Collections.unmodifiableList(scopedRows), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
-            atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
+            emeraldScope = scopeEvidence,
+            atomicActivityMetrics = atomic?.takeIf { scopeEvidence==null && type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
                 com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(it)
             },
         )
@@ -322,7 +338,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -342,6 +358,7 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String)=repo.reportStudioEmeraldScope(accountId,halaqaId,from,to,track,sessionType)
     override fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2)=repo.readAtomicSpecialCandidate(accountId,request)
     override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
     override fun guardianChoices(accountId: String, halaqaId: String) =
