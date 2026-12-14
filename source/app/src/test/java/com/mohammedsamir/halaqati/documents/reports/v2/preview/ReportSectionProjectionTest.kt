@@ -6,6 +6,7 @@ import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import com.mohammedsamir.halaqati.model.UserRole
 import org.junit.Assert.*
 import org.junit.Test
+import com.mohammedsamir.halaqati.documents.reports.v2.export.ExportCellV2
 
 class ReportSectionProjectionTest {
     private val day = "2026-11-01"
@@ -35,5 +36,23 @@ class ReportSectionProjectionTest {
         assertThrows(IllegalArgumentException::class.java) {
             DocumentModelP6BridgeV2.adaptLiveDiagnostic(model.replace("حاضر","تم"), raw=true)
         }
+    }
+
+    @Test fun recitationFieldsRemainOrderedAndTypedInFormattedOfficeTables() {
+        val row=LiveReportRow("s",student.name,day,"نص تفصيلي مستبعد","r","session","recitation",
+            quranRange=RecordedQuranRangeV2("new_hifz",114,1,114,6,mistakes="0",evaluation="excellent"))
+        val records=LiveReportDraft("account","circle",day,day,ReportTypeV2.RECITATION_LOG,123L,
+            listOf(row),"token",UserRole.TEACHER,1L)
+        val fields=listOf("end","start","points","mistakes","evaluation","activity")
+        val config=MonthlyColumnsV2(tableColumns=mapOf("records" to fields))
+        val model=LivePremiumModelV2.build(records,"سجل","حلقة",config)
+        val table=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model,visibleOnly=true).table
+        assertEquals(listOf("name")+fields,table.columns.map { it.id })
+        val cells=table.rows.single().cellsByColumnId
+        assertEquals(table.columns.map { it.id }.toSet(),cells.keys)
+        assertTrue(cells["mistakes"] is ExportCellV2.NumericCell)
+        assertTrue(cells["points"] is ExportCellV2.MissingCell)
+        assertTrue(model.contains("ممتاز"))
+        assertFalse(model.contains(row.detail))
     }
 }

@@ -30,16 +30,44 @@ internal object LivePremiumModelV2 {
         "id" to id, "label" to label, "kind" to "text", "unit" to null,
         "requiredContext" to context, "repeatOnHorizontalSplit" to context
     )
-    private fun table(id: String, title: String, rows: List<LiveReportRow>, nameLabel: String = "الطالب", dateLabel: String = "تاريخ الجلسة"): Map<String, Any?> = mapOf(
-        "kind" to "table", "id" to id, "title" to title,
-        "columns" to listOf(column("name", nameLabel, true),
-            column("date", dateLabel, true), column("detail", "التفاصيل")),
-        "rows" to rows.mapIndexed { i, row ->
-            mapOf("id" to "$id-$i", "cells" to mapOf("name" to text(row.studentName),
-                "date" to text(row.sessionDate), "detail" to text(row.detail)))
-        }
-    )
+    internal val recitationFields=mapOf("activity" to "النشاط","start" to "بداية التسميع","end" to "نهاية التسميع",
+        "pages" to "الصفحات","mistakes" to "الأخطاء","prompts" to "التلقين","evaluation" to "التقييم","points" to "النقاط")
+    private val activities=mapOf("new_hifz" to "حفظ جديد","review_near" to "مراجعة قريبة","review_far" to "مراجعة بعيدة",
+        "sard" to "سرد","tathbit" to "تثبيت","tilawah" to "تلاوة","test" to "اختبار")
+    private val evaluations=mapOf("excellent" to "ممتاز","very_good" to "جيد جدًا","good" to "جيد","repeat" to "إعادة","not_rated" to "غير مقيّم")
+    private val numericFields=setOf("pages","mistakes","prompts","points")
 
+    private fun recitationCell(id:String,row:LiveReportRow):Map<String,Any?> {
+        val missing=mapOf("kind" to "missing","reason" to "غير مسجل")
+        val q=row.quranRange ?: return missing
+        return when(id) {
+            "activity" -> text(activities[q.activity] ?: q.activity)
+            "evaluation" -> q.evaluation?.let { text(evaluations[it] ?: it) } ?: missing
+            "start","end" -> (if(id=="start") q.start else q.end)?.let {
+                text(com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.surah)+" "+it.ayah)
+            } ?: missing
+            else -> {
+                val raw=when(id) { "pages" -> q.pages; "mistakes" -> q.mistakes; "prompts" -> q.prompts; "points" -> q.points; else -> null }
+                val n=raw?.toBigDecimalOrNull()?.takeIf { it.precision()<=40 && it.scale() in -20..20 } ?: return missing
+                val v=n.stripTrailingZeros().toPlainString()
+                mapOf("kind" to "decimal","value" to v,"display" to v,"unit" to null)
+            }
+        }
+    }
+
+    private fun table(id:String,title:String,rows:List<LiveReportRow>,nameLabel:String="الطالب",
+                      dateLabel:String="تاريخ الجلسة",recitationSelection:List<String>?=null):Map<String,Any?> {
+        // Derive optional cells from recorded fields only. Do not parse the human-readable detail.
+        val extra=recitationSelection.orEmpty().filter { it in recitationFields }
+        val columns=listOf(column("name",nameLabel,true),column("date",dateLabel,true),column("detail","التفاصيل"))+
+            extra.map { column(it,recitationFields.getValue(it))+("kind" to if(it in numericFields) "decimal" else "text") }
+        return mapOf("kind" to "table","id" to id,"title" to title,"columns" to columns,
+            "rows" to rows.mapIndexed { i,row ->
+                val cells=linkedMapOf("name" to text(row.studentName),"date" to text(row.sessionDate),"detail" to text(row.detail))
+                extra.forEach { cells[it]=recitationCell(it,row) }
+                mapOf("id" to "$id-$i","cells" to cells)
+            })
+    }
 
     // Presentation only: actual records stay in the reader. No missing record is inferred to be absence.
     private fun compactRange(q: com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2): String {
@@ -97,7 +125,7 @@ internal object LivePremiumModelV2 {
     }
 
 
-    private fun emeraldMatrixTables(draft:LiveReportDraft):List<Map<String,Any?>> {
+    private fun emeraldMatrixTables(draft:LiveReportDraft,config:MonthlyColumnsV2):List<Map<String,Any?>> {
         val scope=requireNotNull(draft.emeraldScope)
         val collator=java.text.Collator.getInstance(java.util.Locale("ar"))
         val roster=scope.students.sortedWith{a,b->collator.compare(a.name,b.name).let{if(it==0)a.id.compareTo(b.id)else it}}
@@ -152,14 +180,14 @@ internal object LivePremiumModelV2 {
             if(missing.isNotEmpty())out.add(mapOf("kind" to "table","id" to "emerald-matrix-no-recitation","title" to "طلاب دون تسميع مسجل",
                 "columns" to listOf(col("number","رقم",true,"integer"),col("name","اسم الطالب",true),col("category","الفئة")),
                 "rows" to missing.map{(i,s)->mapOf("id" to "emerald-matrix-missing-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة")))}))
-            out.add(table("emerald-appendix-recitation","ملحق التسميعات الأصلية",raw))
+            out.add(table("emerald-appendix-recitation","ملحق التسميعات الأصلية",raw,recitationSelection=config.tableColumns["emerald-appendix-recitation"]))
         }
         out.add(table("emerald-appendix-attendance","ملحق الحضور المسجل",att(draft.rows)))
         return out
     }
 
-    private fun recordedMatrixTables(draft: LiveReportDraft): List<Map<String, Any?>> {
-        if(draft.emeraldScope!=null)return emeraldMatrixTables(draft)
+    private fun recordedMatrixTables(draft: LiveReportDraft, config:MonthlyColumnsV2): List<Map<String, Any?>> {
+        if(draft.emeraldScope!=null)return emeraldMatrixTables(draft,config)
         val days = draft.rows.map { LocalDate.parse(it.sessionDate) }.distinct().sorted()
         if (days.isEmpty()) return listOf(table("records", "السجلات المتاحة", emptyList()))
         val collator = java.text.Collator.getInstance(java.util.Locale("ar"))
@@ -617,6 +645,9 @@ internal object LivePremiumModelV2 {
             val labels = mapOf("guardian" to "متابعة الطالب", "attendance" to "الحضور المسجل", "recitation" to "التسميع المسجل",
                 "behavior" to "التقييمات التربوية", "points" to "نقاط التسميع")
             val grouped = draft.rows.groupBy { it.sourceKind }
+            fun recordedTable(source:String)=table("recorded-$source",labels.getValue(source),grouped[source].orEmpty(),
+                recitationSelection=if(source=="recitation" && draft.type!=ReportTypeV2.GUARDIAN)
+                    monthly.tableColumns["recorded-recitation"] else null)
             require(grouped.keys.all { it in sources })
             val counts = sources.map { source ->
                 mapOf("id" to "$source-records", "label" to "عدد سجلات " + labels.getValue(source),
@@ -633,12 +664,12 @@ internal object LivePremiumModelV2 {
                 val calendar = individualCalendar(draft)
                 sections.addAll(calendar)
                 for (source in sources.filter { it !in setOf("attendance", "recitation") }) {
-                    sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                    sections.add(recordedTable(source))
                 }
                 // Keep full recorded rows in the canonical model if a requested range
                 // exceeds the bounded calendar; don't truncate data or silently invent coverage.
                 if (calendar.isEmpty()||draft.emeraldScope!=null) {
-                    for (source in listOf("attendance", "recitation")) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                    for (source in listOf("attendance", "recitation")) sections.add(recordedTable(source))
                 }
                 draft.emeraldScope?.students?.singleOrNull()?.let { student ->
                     sections.add(mapOf("kind" to "identity","id" to "emerald-student-profile","title" to "بطاقة الطالب","fields" to listOf(
@@ -649,7 +680,7 @@ internal object LivePremiumModelV2 {
                     sections.add(table("emerald-student-notes","ملاحظات المحفّظ المسجلة",notes))
                 }
             } else {
-                for (source in sources) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
+                for (source in sources) sections.add(recordedTable(source))
             }
         } else {
             sections.add(mapOf("kind" to "kpis","id" to "recorded-counts","items" to listOf(
@@ -664,11 +695,11 @@ internal object LivePremiumModelV2 {
                 else -> "تاريخ الجلسة"
             }
             if (draft.type in setOf(ReportTypeV2.RECITATION_MATRIX, ReportTypeV2.ATTENDANCE)) {
-                sections.addAll(recordedMatrixTables(draft))
+                sections.addAll(recordedMatrixTables(draft,monthly))
             } else {
                 sections.add(table("records", "السجلات المتاحة", draft.rows,
                     nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
-                    dateLabel = dateLabel))
+                    dateLabel = dateLabel,recitationSelection=if(draft.type==ReportTypeV2.RECITATION_LOG) monthly.tableColumns["records"] else null))
             }
         }
         draft.atomicActivityMetrics?.takeIf { it.isNotEmpty() }?.let { sections.add(activityMetrics(it)) }

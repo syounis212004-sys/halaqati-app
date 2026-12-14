@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.layout.*
+import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,7 +23,9 @@ private data class ContentTable(
 private fun tablesFor(type:ReportTypeV2, config:MonthlyColumnsV2) = buildList<ContentTable> {
     val tracks=mapOf("general_hifz" to "الحفظ والسرد","tathbit" to "التثبيت","unknown" to "مسار غير محدد")
     fun records(id:String,title:String) {
-        add(ContentTable(id,title,mapOf("date" to "التاريخ أو الفترة","detail" to "التفاصيل")))
+        val recitation=id=="recorded-recitation" || id=="emerald-appendix-recitation" || type==ReportTypeV2.RECITATION_LOG
+        val base=mapOf("date" to "التاريخ أو الفترة","detail" to if(recitation) "النص الأصلي بجميع تفاصيله" else "التفاصيل")
+        add(ContentTable(id,title,if(recitation) base+LivePremiumModelV2.recitationFields else base,base.keys.toList()))
     }
     when(type) {
         in monthlyRangeFamilies,ReportTypeV2.WEEKLY -> {
@@ -62,6 +65,7 @@ private fun tablesFor(type:ReportTypeV2, config:MonthlyColumnsV2) = buildList<Co
             add(ContentTable("emerald-education-summary","التقييمات",mapOf("normal" to "طبيعي","good" to "جيد",
                 "excellent" to "ممتاز","needs_attention" to "يحتاج متابعة","warning" to "تنبيه","unknown" to "غير مسجل")))
             records("emerald-education-notes","الملاحظات")
+            records(if(type==ReportTypeV2.BEHAVIOR_GROUP) "records" else "recorded-behavior","تفاصيل التقييمات")
         }
         ReportTypeV2.AWARDS -> {
             add(ContentTable("emerald-badges","الشارات",mapOf("category" to "الفئة","badge" to "الشارة","month" to "الشهر")))
@@ -69,6 +73,11 @@ private fun tablesFor(type:ReportTypeV2, config:MonthlyColumnsV2) = buildList<Co
         }
         ReportTypeV2.GUARDIAN -> Unit // Fixed single-child contract in both JS and Office validators.
         else -> records("records","السجلات")
+    }
+    if(type in setOf(ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL,ReportTypeV2.STUDENT_TREND)) {
+        add(ContentTable("closed-activity-metrics","مؤشرات النشاط عند توفرها",mapOf(
+            "samples" to "السجلات","pages" to "الصفحات المسجلة","pageSamples" to "سجلات بصفحات",
+            "quality" to "الجودة الموزونة","qualitySamples" to "سجلات مقيّمة بوزن موجب")))
     }
 }
 
