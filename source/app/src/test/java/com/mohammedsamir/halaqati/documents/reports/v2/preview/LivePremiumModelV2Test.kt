@@ -168,4 +168,28 @@ class LivePremiumModelV2Test {
         assertFalse(model.contains("لا توجد جلسة"))
         assertFalse(model.contains("private-student"))
     }
+
+    @Test fun emeraldComprehensiveSeparatesTracksIncludesNoRecitationAndPreservesSourceTables() {
+        val students=(1..44).map { n -> com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s$n","طالب اختبار "+n.toString().padStart(2,'0'),if(n>41)"tathbit" else "general_hifz","الرواد") }
+        val dates=(1..27).map{"2026-11-"+it.toString().padStart(2,'0')}
+        val scope=com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,dates.map{"session-$it"})
+        val records=students.flatMap{s->
+            dates.take(25).mapIndexed{i,d->LiveReportRow(s.id,s.name,d,"حاضر","a-${s.id}-$i","session-$d","attendance",recordedAttendance="present")}
+        }+students.take(42).flatMap{s->
+            dates.take(14).mapIndexed{i,d->LiveReportRow(s.id,s.name,d,"تسميع","r-${s.id}-$i","session-$d","recitation",
+                quranRange=com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(if(s.track=="tathbit")"tathbit" else "new_hifz",114,1,114,6,pages="1",mistakes="0"))}
+        }
+        val draft=LiveReportDraft("account","circle","2026-11-01","2026-11-30",ReportTypeV2.SUMMARY_COMPACT,123L,records,"token",UserRole.TEACHER,1L,emeraldScope=scope)
+        val model=LivePremiumModelV2.build(draft,"التقرير الشامل","حلقة اختبار")
+        val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertTrue(plan.tableIds.containsAll(listOf("recorded-attendance","recorded-recitation","emerald-general_hifz","emerald-tathbit","emerald-no-recitation")))
+        assertTrue(model.contains("emerald-overview")&&model.contains("emerald-final"))
+        assertTrue(model.contains("طالب اختبار 44"))
+        assertFalse(model.contains("session-2026"))
+        assertTrue(model.contains("family-v43"))
+        for(format in listOf(ExportFormatV2.XLSX,ExportFormatV2.DOCX)){
+            val output=LiveDiagnosticOfficeExportV2.render(model,format)
+            assertTrue(output.manifest.includesAllRows&&output.manifest.draftWatermarked)
+        }
+    }
 }
