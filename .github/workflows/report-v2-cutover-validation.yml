@@ -171,6 +171,16 @@ jobs:
           cat > source/app/google-services.json <<'JSON'
           {"project_info":{"project_number":"123456789012","project_id":"halaqati-v12-debug-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
           JSON
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Generate and verify independent P0 golden vectors before Android JVM tests
+        run: |
+          set -euo pipefail
+          fixture=docs/superpowers/specs/2026-12-06-report-engine-v2/fixtures/p0-golden-vectors.json
+          mkdir -p "$(dirname "$fixture")"
+          node report-engine-v2-sandbox/node/verify-p0.mjs "$fixture"
+          test -s "$fixture"
       - name: Compile and assemble the debug APK once before fan-out
         working-directory: source
         env:
