@@ -8,7 +8,7 @@ mapfile -t test < <(find out/cutover/device-apks -name '*-androidTest.apk' -type
 adb install -r -t "${app[0]}"
 adb install -r -t "${test[0]}"
 adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.reportstudio.LivePremiumPdfDeviceTest com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentation.txt"
-python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 5
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 6
 adb logcat -d -s HalaqatiReportPerf:I '*:S' > "$out/performance.txt"
 grep -q 'rows=200 modelMs=' "$out/performance.txt"
 grep -q 'emeraldRows=' "$out/performance.txt"
@@ -19,6 +19,24 @@ test "$(grep -oE 'STUDENT[0-9]{3}' "$out/emerald-comprehensive.txt" | sort -u | 
 pages=$(pdfinfo "$out/emerald-comprehensive.pdf" | awk '/^Pages:/ {print $2}')
 test "$pages" -ge 5 && test "$pages" -le 8
 pdftoppm -f 1 -l 6 -r 100 -png "$out/emerald-comprehensive.pdf" "$out/emerald-comprehensive"
+# The synthetic branding test must contain real image objects, not just labels.
+pdfimages -list "$out/emerald-comprehensive.pdf" > "$out/emerald-comprehensive-images.txt"
+awk '$1 ~ /^[0-9]+$/ && $3=="image" {n++} END {exit(n>=1?0:1)}' "$out/emerald-comprehensive-images.txt"
+grep -q TEST-HALAQA "$out/emerald-comprehensive.txt"
+mkdir -p "$out/scoped-catalog"
+adb exec-out run-as com.mohammedsamir.halaqati tar -C cache/emerald-scoped-catalog -cf - . | tar -xf - -C "$out/scoped-catalog"
+test "$(find "$out/scoped-catalog" -name '*.pdf' | wc -l)" -eq 6
+for pdf in "$out"/scoped-catalog/*.pdf; do
+  pdftotext -layout "$pdf" "${pdf%.pdf}.txt"
+  grep -q TEST-HALAQA "${pdf%.pdf}.txt"
+  grep -q SCOPED001 "${pdf%.pdf}.txt"
+  pdfimages -list "$pdf" | awk '$1 ~ /^[0-9]+$/ && $3=="image" {n++} END {exit(n>=1?0:1)}'
+done
+grep -q NOTE-FIXTURE "$out/scoped-catalog/individual.txt"
+grep -q PLAN-FIXTURE "$out/scoped-catalog/plans.txt"
+grep -q EDU-FIXTURE "$out/scoped-catalog/behavior_group.txt"
+grep -q BADGE-FIXTURE "$out/scoped-catalog/awards.txt"
+
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   echo '### Android PDF extraction timings (synthetic)' >> "$GITHUB_STEP_SUMMARY"
