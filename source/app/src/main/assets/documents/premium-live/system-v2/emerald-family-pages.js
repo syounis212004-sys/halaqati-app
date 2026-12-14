@@ -137,7 +137,16 @@ async function render(root,model,style,request){
     let count=empty?0:Math.min(remaining,s.id.startsWith('student-calendar-')?6:landscape?19:25);
     let panel=tablePanel(s,source,indices,from,count,wi,windows.length);current.body.append(panel);
     if(!fits(current)&&current.body.children.length>1){panel.remove();current=page(s.title||title,'تابع');current.body.append(panel)}
-    while(!fits(current)&&count>1){panel.remove();count=Math.max(1,Math.floor(count/2));panel=tablePanel(s,source,indices,from,count,wi,windows.length);current.body.append(panel)}
+    if(!fits(current)&&count>1){
+     // Find the largest fitting row group, not half-full pages after a one-row overflow.
+     panel.remove();let lo=1,hi=count-1,best=0;
+     while(lo<=hi){
+      const mid=Math.floor((lo+hi)/2),candidate=tablePanel(s,source,indices,from,mid,wi,windows.length);
+      current.body.append(candidate);const ok=fits(current);candidate.remove();
+      if(ok){best=mid;lo=mid+1}else hi=mid-1;
+     }
+     count=Math.max(1,best);panel=tablePanel(s,source,indices,from,count,wi,windows.length);current.body.append(panel);
+    }
     check(current);actualCells+=count*indices.length;fragments+=Math.max(1,count);from+=count;empty=false;
     if(from<s.rows.length)current=null;
    }
