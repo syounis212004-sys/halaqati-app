@@ -5354,7 +5354,8 @@ class HalaqatiRepository(
             day.toString()
         }.sorted()
         val sessionIds=List(sessions.length()){sessions.getJSONObject(it).getString("id")}
-        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds)
+        val kinds=(0 until sessions.length()).map{sessions.getJSONObject(it)}.groupBy{it.getString("session_date")}.mapValues{(_,rows)->rows.map{it.getString("session_type")}.distinct().sorted().joinToString(",")}
+        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds,kinds)
     }
 
     internal fun reportStudioAttendance(
@@ -5467,7 +5468,7 @@ class HalaqatiRepository(
             ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                 "recitation_entries" to "points,activity_type"
             ReportTypeV2.RECITATION_LOG ->
-                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at,teacher_note"
             ReportTypeV2.BEHAVIOR_GROUP ->
                 "student_daily_notes" to "behavior,behavior_score"
             else -> error("Unsupported evidence family")
@@ -5518,6 +5519,7 @@ class HalaqatiRepository(
                 recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
                     runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
                 } else null,
+                teacherNote = if(type==ReportTypeV2.RECITATION_LOG && !row.isNull("teacher_note")) row.getString("teacher_note").trim().takeUnless{it.isBlank()||it=="null"} else null,
             )
         }
         if (type == ReportTypeV2.LEADERS) {
