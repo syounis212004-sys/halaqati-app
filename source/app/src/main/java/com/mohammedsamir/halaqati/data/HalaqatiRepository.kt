@@ -5358,6 +5358,34 @@ class HalaqatiRepository(
         return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds,kinds)
     }
 
+    internal fun reportStudioEmeraldPlans(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"smart_plan_month_archives",
+            "select=id,student_id,halaqa_id,period_month,plan_type,plan_title,target_pages,done_pages,sard_target_pages,sard_done_pages&halaqa_id=eq.$halaqa&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(r.getString("halaqa_id")==halaqa&&month in first..last&&month.dayOfMonth==1)
+            fun value(key:String)=if(r.isNull(key))null else r.get(key).toString().also{require(it.toBigDecimalOrNull()?.signum() in setOf(0,1))}
+            com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive(r.getString("student_id"),month.toString(),r.getString("plan_type"),r.optString("plan_title"),value("target_pages"),value("done_pages"),value("sard_target_pages"),value("sard_done_pages"))
+        }
+    }
+
+    internal fun reportStudioEmeraldBadges(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldBadge> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"student_badge_awards",
+            "select=id,student_id,badge_code,period_month,students!inner(halaqa_id,status),achievement_badge_definitions(title)&students.halaqa_id=eq.$halaqa&students.status=eq.active&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val student=r.getJSONObject("students");val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(student.getString("halaqa_id")==halaqa&&student.getString("status")=="active"&&month in first..last)
+            val code=r.getString("badge_code")
+            com.mohammedsamir.halaqati.data.report.EmeraldBadge(r.getString("student_id"),code,r.optJSONObject("achievement_badge_definitions")?.optString("title")?.takeIf{it.isNotBlank()}?:code,month.toString())
+        }
+    }
+
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
@@ -5471,7 +5499,7 @@ class HalaqatiRepository(
             ReportTypeV2.RECITATION_LOG ->
                 "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"+(if(includeTeacherNotes)",teacher_note" else "")
             ReportTypeV2.BEHAVIOR_GROUP ->
-                "student_daily_notes" to "behavior,behavior_score"
+                "student_daily_notes" to ("behavior,behavior_score"+(if(includeTeacherNotes)",teacher_comment" else ""))
             else -> error("Unsupported evidence family")
         }
         val rows = reportStudioSelect(owner, table,
@@ -5520,7 +5548,12 @@ class HalaqatiRepository(
                 recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
                     runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
                 } else null,
-                teacherNote = if(includeTeacherNotes && type==ReportTypeV2.RECITATION_LOG && !row.isNull("teacher_note")) row.getString("teacher_note").trim().takeUnless{it.isBlank()||it=="null"} else null,
+                teacherNote = if(includeTeacherNotes) {
+                    val key=if(type==ReportTypeV2.BEHAVIOR_GROUP)"teacher_comment" else "teacher_note"
+                    if(row.isNull(key))null else row.getString(key).trim().takeUnless{it.isBlank()||it=="null"}
+                } else null,
+                behaviorState = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior"))row.getString("behavior") else null,
+                behaviorScore = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior_score"))row.get("behavior_score").toString() else null,
             )
         }
         if (type == ReportTypeV2.LEADERS) {
