@@ -1,0 +1,130 @@
+/* Canonical Emerald page compositor. No network, raw HTML, or authority changes. */
+(()=>{'use strict';
+const need=(x,m)=>{if(!x)throw Error(m)};
+const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=String(txt);return n};
+const ns='http://www.w3.org/2000/svg';
+function svg(tag,attrs={}){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n}
+const family={
+ summary_compact:'التقرير الشامل',summary_analytic:'التقرير التحليلي',weekly:'التقرير الأسبوعي',monthly:'التقرير الشهري',
+ recitation_matrix:'تقرير التسميع',recitation_log:'سجل التسميع',individual:'تقرير الطالب',student_trend:'اتجاه الطالب',guardian:'متابعة الطالب',
+ plans:'تقرير الخطط',attendance:'تقرير الحضور',behavior_group:'التقرير التربوي',behavior_individual:'التقرير التربوي للطالب',
+ points:'النقاط',leaders:'المتصدرون',awards:'التكريم',program:'البرامج',course_completion:'إتمام الدورة',competition:'المسابقات'};
+const comprehensive=new Set(['summary_compact','summary_analytic','weekly','monthly']);
+const fmt=c=>{if(c.kind==='missing')return '—';if(c.kind==='decimal')return c.display+(c.unit?' '+c.unit:'');if(c.kind==='integer')return String(c.value);if(c.kind==='boolean')return c.value?'نعم':'لا';return c.display??c.value??'—'};
+const numeric=c=>c&&['decimal','integer'].includes(c.kind)&&Number.isFinite(Number(c.value))?Number(c.value):null;
+function ornament(){const n=svg('svg',{viewBox:'0 0 160 160','aria-hidden':'true'});n.classList.add('em-orn');for(const [r,c] of [[73,'#b1d5be'],[63,'#91c4a7'],[50,'#bbdcca'],[39,'#9bc9af'],[24,'#b1d5be']]){const points=Array.from({length:16},(_,i)=>{const a=i*Math.PI/8-Math.PI/2,d=i%2?r*.765:r;return (80+d*Math.cos(a)).toFixed(1)+','+(80+d*Math.sin(a)).toFixed(1)}).join(' ');n.append(svg('polygon',{points,fill:'none',stroke:c,'stroke-width':1.25}))}return n}
+function icon(){const n=svg('svg',{viewBox:'0 0 24 24','aria-hidden':'true'});n.append(svg('path',{d:'M12 6C9 4 5 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-2-1-6-1-9 1zm0 0v14',fill:'none'}));return n}
+function cards(s){const grid=el('div','em-kpis');for(const item of s.items){const card=el('div','em-kpi'),label=el('div','em-kpi-label',item.label),v=el('div','em-kpi-value',fmt(item.cell));label.append(icon());card.append(label,v);card.dataset.kpiId=item.id;v.dataset.canonicalCell=JSON.stringify(item.cell);if(item.delta)card.append(el('small','em-note','التغير: '+fmt(item.delta)));grid.append(card)}return grid}
+function chart(title,items,ring){
+ const p=el('section','em-panel em-chart');p.append(el('h3','',title));
+ const c=el('div','em-chart-content'),legend=el('div','em-legend'),n=svg('svg',{viewBox:ring?'0 0 180 140':'0 0 280 140','aria-hidden':'true'});
+ const colors=['#11825d','#507eab','#9270a5','#bd414a','#d4ad64'];
+ const valid=items.filter(x=>x.value!==null&&x.value>=0),total=valid.reduce((a,b)=>a+b.value,0);
+ if(ring){n.append(svg('circle',{cx:90,cy:70,r:45,fill:'none',stroke:'#d5e5db','stroke-width':18}));let off=0;const circ=2*Math.PI*45;
+  if(total>0)items.forEach((x,i)=>{if(x.value===null||x.value<=0)return;const len=x.value/total*circ;n.append(svg('circle',{cx:90,cy:70,r:45,fill:'none',stroke:x.color||colors[i%colors.length],'stroke-width':18,'stroke-dasharray':len+' '+(circ-len),'stroke-dashoffset':-off,transform:'rotate(-90 90 70)'}));off+=len});
+  const t=svg('text',{x:90,y:75,'text-anchor':'middle',fill:'#07573e','font-size':15,'font-weight':700});t.textContent=valid.length?String(Math.round(total*100)/100):'—';n.append(t);
+ }else{const max=Math.max(1,...valid.map(x=>x.value));items.forEach((x,i)=>{const y=7+i*130/Math.max(1,items.length),w=x.value===null?0:x.value/max*245;n.append(svg('rect',{x:5,y,width:245,height:Math.min(19,100/items.length),rx:4,fill:'#dce9df'}));if(w>0)n.append(svg('rect',{x:250-w,y,width:w,height:Math.min(19,100/items.length),rx:4,fill:x.color||colors[i%colors.length]}))})}
+ items.forEach((x,i)=>{const row=el('div'),l=el('span'),key=el('i');key.style.background=x.color||colors[i%colors.length];l.append(key,document.createTextNode(x.label));row.append(l,el('strong','',x.value===null?'—':String(x.value)));legend.append(row)});
+ c.append(n,legend);p.append(c);return p;
+}
+function charts(overview,final){const g=el('div','em-chart-grid');const read=(s,id)=>numeric(s?.items.find(x=>x.id===id)?.cell);g.append(chart('توزيع الحضور المسجل',[
+ {label:'حاضر',value:read(final,'emerald-final-present'),color:'#11825d'},{label:'غائب',value:read(final,'emerald-final-absent'),color:'#b94049'},{label:'متأخر',value:read(final,'emerald-final-late'),color:'#d4ad64'},{label:'بعذر',value:read(final,'emerald-final-excused'),color:'#9aaea1'}],true),
+ chart('الصفحات المسجلة حسب النشاط',[
+ {label:'الحفظ',value:read(overview,'emerald-hifz')},{label:'السرد',value:read(overview,'emerald-sard')},{label:'التثبيت',value:read(overview,'emerald-tathbit')}],false));return g}
+function tableWindows(s,landscape){
+ const cap=landscape?12:7,cols=s.columns.map((_,i)=>i);if(cols.length<=cap)return [cols];
+ const fixed=cols.filter(i=>s.columns[i].requiredContext||s.columns[i].repeatOnHorizontalSplit);
+ const rest=cols.filter(i=>!fixed.includes(i)),room=cap-fixed.length;need(room>0,'TOO_MANY_REQUIRED_COLUMNS');
+ const out=[];for(let i=0;i<rest.length;i+=room)out.push([...fixed,...rest.slice(i,i+room)]);return out;
+}
+function tablePanel(s,source,indices,from,count,windowNo,windowCount){
+ const panel=el('section','em-panel'),title=el('div','em-panel-title',s.title||'البيانات');
+ title.append(el('small','',s.rows.length?(from+1)+'–'+(from+count)+' من '+s.rows.length+(windowCount>1?' · الأعمدة '+(windowNo+1)+' / '+windowCount:''):'لا توجد سجلات'));
+ panel.append(title);const t=el('table','em-table'),cg=el('colgroup');
+ const weights=indices.map(i=>{const id=s.columns[i].id;return id==='number'?4:id==='name'?23:id==='category'?10:id==='detail'?48:id==='rate'?12:10});
+ const total=weights.reduce((a,b)=>a+b,0);weights.forEach(w=>{const col=el('col');col.style.width=w/total*100+'%';cg.append(col)});t.append(cg);
+ const head=el('thead'),hr=el('tr');indices.forEach(i=>{const th=el('th','',s.columns[i].label);th.dataset.columnId=s.columns[i].id;hr.append(th)});head.append(hr);t.append(head);
+ const tb=el('tbody');if(!s.rows.length){const tr=el('tr'),td=el('td','','لا توجد سجلات مرئية في هذا القسم');td.colSpan=indices.length;tr.dataset.emptyState='true';tr.append(td);tb.append(tr)}
+ for(let r=from;r<from+count;r++){
+  const original=source[r],row=el('tr');need(original,'MISSING_VALIDATED_ROW');row.dataset.rowId=original.dataset.rowId;
+  indices.forEach(i=>{const td=original.cells[i].cloneNode(true),col=s.columns[i].id,cell=s.rows[r].cells[col];
+   if(cell.kind==='missing')td.textContent='—';
+   if(col==='category'){const tag=el('span','',td.textContent);let v=td.textContent;tag.dataset.category=v.includes('سنابل')?'0':v.includes('رواد')?'1':v.includes('براعم')?'2':'3';td.replaceChildren(tag)}
+   if(col==='rate'&&numeric(cell)!==null){const v=numeric(cell),m=el('div','em-meter');m.dataset.low=String(v<60);const track=el('i'),fill=el('b');fill.style.width=Math.min(100,Math.max(0,v))+'%';track.append(fill);m.append(el('span','',fmt(cell)+'%'),track);td.replaceChildren(m)}
+   row.append(td)
+  });tb.append(row)
+ }
+ t.append(tb);panel.append(t);if(s.id.startsWith('student-calendar-'))panel.classList.add('em-calendar');return panel;
+}
+async function render(root,model,style,request){
+ need(model.emeraldLayout==='family-v43'&&family[model.reportType],'INVALID_EMERALD_LAYOUT');
+ const compact=comprehensive.has(model.reportType)&&model.sections.some(x=>x.id==='emerald-overview');
+ const overview=model.sections.find(s=>s.id==='emerald-overview'),final=model.sections.find(s=>s.id==='emerald-final');
+ // No display-time recalculation of student metrics; native model owns the typed cells.
+ const detailIds=new Set(['recorded-attendance','recorded-recitation']);
+ const chosen=compact?model.sections.filter(s=>s.id==='diagnostic'||s.id.startsWith('emerald-')||(request.includeDetails===true&&detailIds.has(s.id))):model.sections;
+ // Canonical adapter checks all selected cell contracts, and the guardian projection remains strict.
+ const validated=HalaqatiLiveDocumentAdapter.render({...model,sections:chosen},{diagnosticOnly:true,style});
+ const nodes=new Map();for(const n of validated.children){const id=n.dataset.modelSectionId;if(id){if(!nodes.has(id))nodes.set(id,[]);nodes.get(id).push(n)}}
+ const landscape=style.orientation==='landscape',w=landscape?297:210,h=landscape?210:297;
+ const pad={narrow:8,balanced:9,wide:14}[style.margins];need(pad,'INVALID_MARGIN');
+ await document.fonts.load(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي');await document.fonts.ready;
+ need(document.fonts.check(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي'),'FONT_NOT_READY');
+ root.replaceChildren();root.dataset.mode=request.paged?'paged':'continuous';root.style.overflowX='auto';
+ const print=document.createElement('style');print.textContent='@page{size:'+w+'mm '+h+'mm;margin:0} @media print{html,body,#preview{padding:0!important;margin:0!important;overflow:visible!important}}';document.head.append(print);
+ const pages=[],period=model.provenance.period.from+' — '+model.provenance.period.to,scope=model.provenance.scopeAlias,title=family[model.reportType];
+ const brand=()=>{const b=el('span','em-brand');b.append(icon(),document.createTextNode('حلقاتي'));return b};
+ function page(name,sub='',cover=false){
+  const sheet=el('div','sheet em-sheet '+(landscape?'em-landscape':'em-portrait'));sheet.style.width=w+'mm';sheet.style.height=(h-.1)+'mm';
+  const a=el('article','rpt-document emerald-doc');a.dir='rtl';a.dataset.diagnostic='true';a.dataset.contentHash=model.contentHash;a.dataset.modelVersion=model.version;a.dataset.reportType=model.reportType;HalaqatiStyleConfig.apply(a,style);a.style.setProperty('--em-pad',pad+'mm');a.style.setProperty('--em-table-size',Math.max(10,Number(style.fontSize)-.5)+'px');
+  const header=el('header','em-head'),org=el('div');org.append(el('strong','',scope),el('small','',title));
+  const edition=el('div','em-edition','EMERALD LIQUID GLASS / V4.3');if(style.pattern&&!style.economic)edition.prepend(ornament());header.append(org,edition);a.append(header);
+  const body=el('div','em-body');
+  if(!cover){const hero=el('div','em-hero'),copy=el('div');copy.append(el('h1','',name));if(sub)copy.append(el('p','',sub));hero.append(copy,el('span','em-period',period));a.append(hero)}
+  a.append(body);const footer=el('footer','em-footer'),counter=el('span','page-number','999 / 999');footer.append(brand(),el('span','',model.provenance.watermarkText),counter);a.append(footer);sheet.append(a);root.append(sheet);const p={sheet,a,body,counter};pages.push(p);need(pages.length<=300,'PAGE_LIMIT');return p
+ }
+ function fits(p){return p.body.scrollHeight<=p.body.clientHeight+2&&p.body.scrollWidth<=p.body.clientWidth+2}
+ function check(p){need(fits(p),'EMERALD_PAGE_OVERFLOW');need(p.a.scrollHeight<=p.a.clientHeight+2,'EMERALD_SHEET_OVERFLOW')}
+ if(request.cover!==false){const p=page(title,'',true),frame=el('section','em-cover');if(style.pattern&&!style.economic)frame.append(ornament());const top=el('div','em-cover-top');top.append(brand());const t=el('div','em-cover-title');t.append(el('small','','التقارير التعليمية'),el('h1','',model.title),el('h2','',scope));const meta=el('div','em-cover-meta');for(const [k,v] of [['النطاق',scope],['الفترة',period],['حالة التقرير','مسودة · غير معتمدة'],['الإصدار','Emerald V4.3']]){const m=el('div');m.append(el('small','',k),el('strong','',v));meta.append(m)}frame.append(top,t,meta);p.body.append(frame);check(p)}
+ const basis=chosen.filter(s=>s.kind==='notice').map(s=>s.message);
+ const note=()=>el('p','em-note',basis.join(' · '));
+ let current=null,fragments=0;
+ const tableSections=chosen.filter(s=>s.kind==='table');
+ // Overview deliberately contains no detailed log tables.
+ const kpis=compact?[overview]:chosen.filter(s=>s.kind==='kpis');
+ if(kpis.length){const p=page('نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
+  if(compact){const c=charts(overview,final);p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
+  const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('نطاق البيانات وملاحظات التقرير');q.body.append(n);check(q)}check(p)
+ }
+ let actualCells=0,expectedCells=0;
+ for(const s0 of tableSections){
+  const s={...s0,rows:[...(s0.summaryRows||[]),...s0.rows]};
+  const table=nodes.get(s.id)?.find(n=>n.classList.contains('rpt-table-wrap'))?.querySelector('table');need(table,'MISSING_VALIDATED_TABLE');
+  const source=[...table.querySelectorAll('tbody tr[data-row-id]')];need(source.length===s.rows.length,'VALIDATED_ROW_COVERAGE');
+  const windows=tableWindows(s,landscape);
+  for(let wi=0;wi<windows.length;wi++){
+   const indices=windows[wi];expectedCells+=s.rows.length*indices.length;
+   let from=0,empty=!s.rows.length;
+   while(from<s.rows.length||empty){
+    if(!current)current=page(s.title||title,wi?'تابع الأعمدة':'كشف السجلات / الطلاب');
+    const remaining=s.rows.length-from;
+    let count=empty?0:Math.min(remaining,s.id.startsWith('student-calendar-')?6:landscape?19:25);
+    let panel=tablePanel(s,source,indices,from,count,wi,windows.length);current.body.append(panel);
+    if(!fits(current)&&current.body.children.length>1){panel.remove();current=page(s.title||title,'تابع');current.body.append(panel)}
+    while(!fits(current)&&count>1){panel.remove();count=Math.max(1,Math.floor(count/2));panel=tablePanel(s,source,indices,from,count,wi,windows.length);current.body.append(panel)}
+    check(current);actualCells+=count*indices.length;fragments+=Math.max(1,count);from+=count;empty=false;
+    if(from<s.rows.length)current=null;
+   }
+   if(wi<windows.length-1)current=null;
+  }
+ }
+ need(actualCells===expectedCells,'EMERALD_CELL_COVERAGE');
+ for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind))){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
+ if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final),charts(overview,final),note());check(p);fragments++}
+ else if(!kpis.length&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
+ if(!pages.length){const p=page(title);p.body.append(el('p','em-note','لا توجد سجلات مرئية'));check(p)}
+ pages.forEach((p,i)=>{p.sheet.dataset.page=String(i+1);p.counter.textContent=String(i+1).padStart(2,'0')+' / '+String(pages.length).padStart(2,'0');check(p)});
+ root.dataset.pageCount=String(pages.length);root.dataset.fragmentCount=String(Math.max(1,fragments));root.dataset.emeraldFamily=model.reportType;root.dataset.emeraldCells=String(actualCells);root.dataset.emeraldCompact=String(compact);
+}
+window.HalaqatiEmeraldFamilyPages=Object.freeze({render});
+})();
