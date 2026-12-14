@@ -5312,6 +5312,42 @@ class HalaqatiRepository(
 
     /** Current roster and held dates only; not a reconstructed historical roster.
      * All queries use the existing expected-account and RLS-scoped REST boundary. */
+    /** Accept only bounded raster data already visible through the report account's RLS scope.
+     * Never resolve arbitrary paths, remote URLs, SVG or a different circle's logo. */
+    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        fun logo(raw:String?):String? {
+            if(raw.isNullOrBlank()||raw.length>300_000)return null
+            val mime=when{
+                raw.startsWith("data:image/jpeg;base64,")->"image/jpeg"
+                raw.startsWith("data:image/png;base64,")->"image/png"
+                else->return null
+            }
+            val data=raw.substringAfter(',')
+            if(data.isEmpty()||data.length%4!=0||data.any{it !in 'A'..'Z'&&it !in 'a'..'z'&&it !in '0'..'9'&&it!='+'&&it!='/'&&it!='='})return null
+            return try {
+                val bytes=android.util.Base64.decode(data,android.util.Base64.NO_WRAP)
+                val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                if(options.outMimeType!=mime||options.outWidth !in 1..2048||options.outHeight !in 1..2048||options.outWidth.toLong()*options.outHeight>2_000_000L)null
+                else "data:"+mime+";base64,"+android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+            }catch(_:IllegalArgumentException){null}
+        }
+        fun name(row:JSONObject)=row.getString("name").also{require(it.isNotBlank()&&it.length<=300)}
+        val rows=reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&active=is.true&id=eq.$halaqa&limit=2")
+        check(rows.length()==1)
+        val circle=rows.getJSONObject(0);check(circle.getString("id")==halaqa)
+        val centerId=circle.optString("center_id").takeUnless{it.isBlank()||it=="null"}
+        val center=if(centerId!=null){
+            require(java.util.UUID.fromString(centerId).toString()==centerId)
+            val visible=reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
+            check(visible.length()<=1)
+            if(visible.length()==1)visible.getJSONObject(0).also{check(it.getString("id")==centerId)}else null
+        }else null
+        return com.mohammedsamir.halaqati.data.report.EmeraldBranding(
+            name(circle),logo(circle.optString("logo_path")),center?.let(::name),center?.let{logo(it.optString("logo_path"))})
+    }
+
     internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
         com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
         val filters=ReportSessionScope(track,sessionType)
