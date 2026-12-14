@@ -25,3 +25,9 @@
 .em-sheet.em-portrait .em-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.em-sheet.em-portrait .em-chart-grid{grid-template-columns:1fr}.em-sheet.em-portrait .em-chart svg{height:28mm}
 @media screen{#preview[data-mode="continuous"] .em-sheet{margin:0 auto 6px;max-width:none}#preview[data-mode="paged"] .em-sheet{border:0!important}}
 @media print{.em-sheet{margin:0!important;border:0!important;box-shadow:none!important}}
+
+/* Compact comprehensive sheets: retain readable Cairo size, use the approved dense row rhythm. */
+.em-landscape .em-table th{padding:1.05mm .6mm}
+.em-landscape .em-table td{padding:.85mm .65mm}
+.em-landscape .em-calendar td{padding:1.5mm}
+.em-sheet .em-panel-title{line-height:1.35}
