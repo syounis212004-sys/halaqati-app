@@ -75,7 +75,7 @@ function tablePanel(s,source,indices,from,count,windowNo,windowCount){
   indices.forEach(i=>{const td=original.cells[i].cloneNode(true),col=s.columns[i].id,cell=s.rows[r].cells[col];
    if(cell.kind==='missing')td.textContent='—';
    if(col==='category'){const tag=el('span','',td.textContent);let v=td.textContent;tag.dataset.category=v.includes('سنابل')?'0':v.includes('رواد')?'1':v.includes('براعم')?'2':'3';td.replaceChildren(tag)}
-   if(col==='rate'&&numeric(cell)!==null){const v=numeric(cell),m=el('div','em-meter');m.dataset.low=String(v<60);const track=el('i'),fill=el('b');fill.style.width=Math.min(100,Math.max(0,v))+'%';track.append(fill);m.append(el('span','',fmt(cell)+'%'),track);td.replaceChildren(m)}
+   if((col==='rate'||col==='sard_rate')&&numeric(cell)!==null){const v=numeric(cell),m=el('div','em-meter');m.dataset.low=String(v<60);const track=el('i'),fill=el('b');fill.style.width=Math.min(100,Math.max(0,v))+'%';track.append(fill);m.append(el('span','',fmt(cell)+'%'),track);td.replaceChildren(m)}
    row.append(td)
   });tb.append(row)
  }
@@ -88,7 +88,15 @@ async function render(root,model,style,request){
  // No display-time recalculation of student metrics; native model owns the typed cells.
  const detailIds=new Set(['recorded-attendance','recorded-recitation']);
  const scopedStudent=model.reportType==='individual'&&model.sections.some(s=>s.id==='emerald-student-profile');
- const chosen=compact?model.sections.filter(s=>s.id==='diagnostic'||s.id.startsWith('emerald-')||(request.includeDetails===true&&detailIds.has(s.id))):model.sections.filter(s=>request.includeDetails===true||(!s.id.startsWith('emerald-appendix-')&&!(scopedStudent&&detailIds.has(s.id))));
+ const plans=model.reportType==='plans'&&model.sections.some(s=>s.id==='emerald-plan-kpis');
+ const education=['behavior_group','behavior_individual'].includes(model.reportType)&&model.sections.some(s=>s.id==='emerald-education-kpis');
+ const awards=model.reportType==='awards'&&model.sections.some(s=>s.id==='emerald-award-kpis');
+ let chosen=compact?model.sections.filter(s=>s.id==='diagnostic'||s.id.startsWith('emerald-')||(request.includeDetails===true&&detailIds.has(s.id))):model.sections.filter(s=>request.includeDetails===true||(!s.id.startsWith('emerald-appendix-')&&!(scopedStudent&&detailIds.has(s.id))));
+ if(plans||education||awards){
+   const emerald=chosen.filter(s=>s.id.startsWith('emerald-'));
+   const other=chosen.filter(s=>!s.id.startsWith('emerald-')&&(request.includeDetails===true||awards||s.kind!=='table'));
+   chosen=[...other.filter(s=>s.kind==='notice'),...emerald,...other.filter(s=>s.kind!=='notice')];
+ }
  // Canonical adapter checks all selected cell contracts, and the guardian projection remains strict.
  const validated=HalaqatiLiveDocumentAdapter.render({...model,sections:chosen},{diagnosticOnly:true,style});
  const nodes=new Map();for(const n of validated.children){const id=n.dataset.modelSectionId;if(id){if(!nodes.has(id))nodes.set(id,[]);nodes.get(id).push(n)}}
@@ -157,6 +165,17 @@ async function render(root,model,style,request){
  need(actualCells===expectedCells,'EMERALD_CELL_COVERAGE');
  for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind)&&s.id!=='emerald-student-profile')){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
  if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final));const blocks=weekly&&categories?finalCharts(overview,weekly,categories):[charts(overview,final)];for(const block of blocks){p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات الملخص');q.body.append(n);check(q)}check(p);fragments++}
+ else if(education||plans||awards||scopedStudent||model.sections.some(s=>s.id==='emerald-matrix-kpis')){
+   const p=page('ملخص ختامي','المؤشرات والبيانات المثبتة');
+   const preferred=kpis.filter(s=>s.id.startsWith('emerald-'));
+   const group=preferred.length?preferred:kpis;
+   for(const s of group){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}
+   if(education){
+    const k=chosen.find(s=>s.id==='emerald-education-kpis');
+    if(k){const block=chart('توزيع الحالات التربوية المسجلة',k.items.map((x,i)=>({label:x.label,value:numeric(x.cell),color:['#75b49a','#358d73','#0b6e4a','#d7a34e','#b7464c'][i]})),true);p.body.append(block);if(!fits(p)){block.remove();const q=page('توزيع الحالات');q.body.append(block);check(q)}}
+   }
+   const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات التقرير');q.body.append(n);check(q)}check(p);fragments++;
+ }
  else if(!kpis.length&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
  if(!pages.length){const p=page(title);p.body.append(el('p','em-note','لا توجد سجلات مرئية'));check(p)}
  pages.forEach((p,i)=>{p.sheet.dataset.page=String(i+1);p.counter.textContent=String(i+1).padStart(2,'0')+' / '+String(pages.length).padStart(2,'0');check(p)});
