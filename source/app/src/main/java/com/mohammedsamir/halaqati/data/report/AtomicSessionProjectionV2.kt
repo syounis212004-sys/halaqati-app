@@ -39,7 +39,7 @@ internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:B
     }
     val br=behavior.map{v->LiveReportRow(v.student,v.name,v.session.date,
         "السلوك المسجل: "+(v.behavior?:"غير مسجل")+" · الدرجة المسجلة: "+(v.score?:"غير مسجل"),v.id,v.session.id,
-        if(type==ReportTypeV2.BEHAVIOR_GROUP) "record" else "behavior")}
+        if(type==ReportTypeV2.BEHAVIOR_GROUP) "record" else "behavior",behaviorState=v.behavior,behaviorScore=v.score)}
     val points=recitations.map{v->LiveReportRow(v.student,v.name,v.session.date,
         "نقاط التسميع المسجلة: "+(v.fields["points"]?:"غير مسجل")+" · النشاط: "+v.activity+" · لا تشمل النقاط الإضافية غير المنسوبة للحلقة",
         v.id,v.session.id,if(type==ReportTypeV2.INDIVIDUAL)"points" else "record")}
