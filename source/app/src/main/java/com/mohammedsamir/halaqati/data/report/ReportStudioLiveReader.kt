@@ -28,6 +28,7 @@ class LiveAttendanceDraft internal constructor(
 /** A recorded source row, not an official metric or a complete roster. */
 data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null, val teacherNote:String?=null, val behaviorState:String?=null, val behaviorScore:String?=null)
 
+internal data class EmeraldBranding(val halaqaName:String,val halaqaLogo:String?,val centerName:String?,val centerLogo:String?)
 internal data class EmeraldRosterStudent(val id:String,val name:String,val track:String,val category:String?)
 internal data class EmeraldPlanArchive(val studentId:String,val month:String,val planType:String,val title:String,val target:String?,val done:String?,val sardTarget:String?,val sardDone:String?)
 internal data class EmeraldBadge(val studentId:String,val code:String,val title:String,val month:String)
@@ -56,6 +57,7 @@ class LiveReportDraft internal constructor(
     internal val emeraldScope: EmeraldScopeEvidence? = null,
     internal val emeraldPlans:List<EmeraldPlanArchive>? = null,
     internal val emeraldBadges:List<EmeraldBadge>? = null,
+    internal val emeraldBranding:EmeraldBranding? = null,
 )
 
 internal val studentEvidenceFamilies = setOf(
@@ -86,6 +88,8 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    val readsEmeraldBranding:Boolean get()=false
+    fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? = null
     fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String):EmeraldScopeEvidence? = null
     fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String):List<EmeraldPlanArchive>? = null
     fun emeraldBadges(accountId:String,halaqaId:String,from:String,to:String):List<EmeraldBadge>? = null
@@ -301,6 +305,10 @@ class ReportStudioLiveReader internal constructor(
             recheck()
             port.emeraldBadges(accountId,halaqaId,from,to)?.filter{it.studentId in activeIds}?.let{Collections.unmodifiableList(it)}
         }else null
+        val branding=if(type!=ReportTypeV2.GUARDIAN&&role!=UserRole.GUARDIAN&&port.readsEmeraldBranding){
+            recheck()
+            port.emeraldBranding(accountId,halaqaId)
+        }else null
         val at = clock()
         recheck()
         return LiveReportDraft(
@@ -308,7 +316,7 @@ class ReportStudioLiveReader internal constructor(
             readAtMillis = at, rows = Collections.unmodifiableList(scopedRows), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
-            emeraldScope = scopeEvidence, emeraldPlans = archive, emeraldBadges = badges,
+            emeraldScope = scopeEvidence, emeraldPlans = archive, emeraldBadges = badges, emeraldBranding = branding,
             atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
                 val evidence=if(activeIds==null)it else it.copy(attendance=it.attendance.filter{a->a.student in activeIds&&a.session.id in requireNotNull(heldIds)},recitations=it.recitations.filter{r->r.student in activeIds&&r.session.id in requireNotNull(heldIds)},sessions=it.sessions.filter{s->s.id in requireNotNull(heldIds)},behavior=it.behavior.filter{b->b.student in activeIds&&b.session.id in requireNotNull(heldIds)})
                 com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricsV2.compute(evidence)
@@ -367,7 +375,7 @@ class ReportStudioLiveReader internal constructor(
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType)
         latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope && latest.emeraldPlans == draft.emeraldPlans && latest.emeraldBadges == draft.emeraldBadges
+            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope && latest.emeraldPlans == draft.emeraldPlans && latest.emeraldBadges == draft.emeraldBadges && latest.emeraldBranding == draft.emeraldBranding
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -387,6 +395,8 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override val readsEmeraldBranding=true
+    override fun emeraldBranding(accountId:String,halaqaId:String)=repo.reportStudioEmeraldBranding(accountId,halaqaId)
     override fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String)=repo.reportStudioEmeraldScope(accountId,halaqaId,from,to,track,sessionType)
     override fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldPlans(accountId,halaqaId,from,to)
     override fun emeraldBadges(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldBadges(accountId,halaqaId,from,to)
