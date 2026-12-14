@@ -108,10 +108,32 @@ async function render(root,model,style,request){
  const print=document.createElement('style');print.textContent='@page{size:'+w+'mm '+h+'mm;margin:0} @media print{html,body,#preview{padding:0!important;margin:0!important;overflow:visible!important}}';document.head.append(print);
  const pages=[],period=model.provenance.period.from+' — '+model.provenance.period.to,scope=model.provenance.scopeAlias,title=family[model.reportType];
  const brand=()=>{const b=el('span','em-brand');b.append(icon(),document.createTextNode('حلقاتي'));return b};
+ // Only raster data URIs in the native, hashed model; no arbitrary URLs or markup.
+ const branding=model.reportType==='guardian'?null:model.emeraldBranding;
+ const safeLogo=v=>typeof v==='string'&&v.length<=300000&&/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
+ const logos=[];
+ if(branding&&request.organizationLogos!==false&&style.logo!=='none'){
+  for(const [name,url] of [[branding.halaqaName,branding.halaqaLogo],[branding.centerName,branding.centerLogo]]){
+   if(typeof name==='string'&&name.length<=300&&safeLogo(url)){
+    const image=new Image();image.src=url;
+    try{await image.decode();if(image.naturalWidth>0&&image.naturalHeight>0&&image.naturalWidth<=2048&&image.naturalHeight<=2048&&image.naturalWidth*image.naturalHeight<=2000000)logos.push({name,url})}catch(_){}
+   }
+  }
+ }
+ const organization=(cover=false)=>{
+  const box=el('div','em-organization'+(cover?' em-organization--cover':''));
+  const names=el('div','em-org-names');
+  names.append(el('strong','',branding?.halaqaName||scope));
+  if(branding?.centerName)names.append(el('small','',branding.centerName));
+  if(!cover)names.append(el('small','',title));
+  box.append(names);
+  for(const item of logos){const img=el('img','em-org-logo');img.src=item.url;img.alt=item.name;img.decoding='sync';box.append(img)}
+  return box;
+ };
  function page(name,sub='',cover=false){
   const sheet=el('div','sheet em-sheet '+(landscape?'em-landscape':'em-portrait'));sheet.style.width=w+'mm';sheet.style.height=(h-.1)+'mm';
   const a=el('article','rpt-document emerald-doc');a.dir='rtl';a.dataset.diagnostic='true';a.dataset.contentHash=model.contentHash;a.dataset.modelVersion=model.version;a.dataset.reportType=model.reportType;HalaqatiStyleConfig.apply(a,style);a.style.setProperty('--em-pad',pad+'mm');a.style.setProperty('--em-table-size',Math.max(10,Number(style.fontSize)-.5)+'px');
-  const header=el('header','em-head'),org=el('div');org.append(el('strong','',scope),el('small','',title));
+  const header=el('header','em-head'),org=organization();
   const edition=el('div','em-edition','EMERALD LIQUID GLASS / V4.3');if(style.pattern&&!style.economic)edition.prepend(ornament());header.append(org,edition);a.append(header);
   const body=el('div','em-body');
   if(!cover){const hero=el('div','em-hero'),copy=el('div');copy.append(el('h1','',name));if(sub)copy.append(el('p','',sub));hero.append(copy,el('span','em-period',period));a.append(hero)}
@@ -119,7 +141,7 @@ async function render(root,model,style,request){
  }
  function fits(p){return p.body.scrollHeight<=p.body.clientHeight+2&&p.body.scrollWidth<=p.body.clientWidth+2}
  function check(p){need(fits(p),'EMERALD_PAGE_OVERFLOW');need(p.a.scrollHeight<=p.a.clientHeight+2,'EMERALD_SHEET_OVERFLOW')}
- if(request.cover!==false){const p=page(title,'',true),frame=el('section','em-cover');if(style.pattern&&!style.economic)frame.append(ornament());const top=el('div','em-cover-top');top.append(brand());const t=el('div','em-cover-title');t.append(el('small','','التقارير التعليمية'),el('h1','',model.title),el('h2','',scope));const meta=el('div','em-cover-meta');for(const [k,v] of [['النطاق',scope],['الفترة',period],['حالة التقرير','مسودة · غير معتمدة'],['الإصدار','Emerald V4.3']]){const m=el('div');m.append(el('small','',k),el('strong','',v));meta.append(m)}frame.append(top,t,meta);p.body.append(frame);check(p)}
+ if(request.cover!==false){const p=page(title,'',true),frame=el('section','em-cover');if(style.pattern&&!style.economic)frame.append(ornament());const top=el('div','em-cover-top');top.append(organization(true),brand());const t=el('div','em-cover-title');t.append(el('small','','التقارير التعليمية'),el('h1','',model.title),el('h2','',scope));const meta=el('div','em-cover-meta');for(const [k,v] of [['النطاق',scope],['الفترة',period],['حالة التقرير','مسودة · غير معتمدة'],['الإصدار','Emerald V4.3']]){const m=el('div');m.append(el('small','',k),el('strong','',v));meta.append(m)}frame.append(top,t,meta);p.body.append(frame);check(p)}
  const basis=chosen.filter(s=>s.kind==='notice').map(s=>s.message);
  const note=()=>el('p','em-note',basis.join(' · '));
  let current=null,fragments=0;
