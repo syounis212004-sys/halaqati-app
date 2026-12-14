@@ -29,6 +29,16 @@ class ReportStudioLiveReaderTest {
         var profileReads = 0
         var scopeReads = 0
         var onAtomic: () -> Unit = {}
+        var brandingReads=0
+        var brandingEnabled=false
+        var brand:EmeraldBranding?=null
+        var onBranding:()->Unit={}
+        override val readsEmeraldBranding:Boolean get()=brandingEnabled
+        override fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? {
+            brandingReads++
+            onBranding()
+            return brand
+        }
         var rosterReads = 0
         var archiveReads = 0
         var rosterEvidence: EmeraldScopeEvidence? = null
@@ -522,5 +532,23 @@ class ReportStudioLiveReaderTest {
         assertTrue(reader.revalidate(draft))
         val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل","حلقة اختبار")
         assertTrue(model.contains("recorded-attendance")&&model.contains("recorded-recitation"))
+    }
+
+    @Test fun brandingIsRevalidatedAndPermissionRevocationStopsDraft() {
+        val port=Port()
+        port.brandingEnabled=true
+        port.brand=EmeraldBranding("حلقة اختبار",null,null,null)
+        val reader=ReportStudioLiveReader(port)
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.RECITATION_LOG)
+        assertEquals(port.brand,draft.emeraldBranding)
+        assertEquals(1,port.brandingReads)
+        assertEquals(4,port.profileReads)
+        assertTrue(reader.revalidate(draft))
+        port.brand=port.brand?.copy(halaqaName="حلقة معدلة")
+        assertFalse(reader.revalidate(draft))
+        port.onBranding={port.allowed=false}
+        assertThrows(IllegalStateException::class.java){
+            reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.RECITATION_LOG)
+        }
     }
 }
