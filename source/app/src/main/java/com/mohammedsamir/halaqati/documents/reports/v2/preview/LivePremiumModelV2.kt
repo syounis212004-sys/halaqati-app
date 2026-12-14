@@ -226,6 +226,122 @@ internal object LivePremiumModelV2 {
             "columns" to cols,"rows" to rows)
     }
 
+
+    /** Dedicated V4.3 visual projection. Raw source tables remain in the canonical model for Office. */
+    private fun emeraldComprehensive(draft:LiveReportDraft,config:MonthlyColumnsV2):List<Map<String,Any?>> {
+        val scope=draft.emeraldScope?:return emptyList()
+        val roster=scope.students.sortedWith { a,b ->
+            val cmp=java.text.Collator.getInstance(java.util.Locale("ar")).compare(a.name,b.name)
+            if(cmp!=0)cmp else a.id.compareTo(b.id)
+        }
+        val byStudent=draft.rows.groupBy{it.studentId}
+        val missing=mapOf("kind" to "missing","reason" to "غير مثبت")
+        fun numeric(n:java.math.BigDecimal)=mapOf("kind" to "decimal","value" to n.stripTrailingZeros().toPlainString(),
+            "display" to n.setScale(2,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString(),"unit" to null)
+        fun sum(rows:List<LiveReportRow>,field:(com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2)->String?):Map<String,Any?> {
+            val values=rows.map{it.quranRange?.let(field)?.toBigDecimalOrNull()}
+            return if(values.any{it==null})missing else numeric(values.filterNotNull().fold(java.math.BigDecimal.ZERO){a,b->a+b})
+        }
+        fun records(rows:List<LiveReportRow>,activity:String)=rows.filter{it.sourceKind=="recitation"&&it.quranRange?.activity==activity}
+        fun endpoint(rows:List<LiveReportRow>,end:Boolean):Map<String,Any?> {
+            if(rows.isEmpty())return missing
+            val date=if(end)rows.maxOf{it.sessionDate}else rows.minOf{it.sessionDate}
+            val boundary=rows.filter{it.sessionDate==date}
+            val chosen=if(boundary.size==1)boundary.single() else if(boundary.all{it.recordedAt!=null}) {
+                val sorted=boundary.sortedWith(compareBy<LiveReportRow>{it.recordedAt}.thenBy{it.recordId})
+                if(end)sorted.last()else sorted.first()
+            } else {
+                val locations=boundary.map{if(end)it.quranRange?.end else it.quranRange?.start}
+                if(locations.distinct().size!=1)return missing
+                boundary.first()
+            }
+            val location=if(end)chosen.quranRange?.end else chosen.quranRange?.start
+            return location?.let{text(com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.surah)+" "+it.ayah)}?:missing
+        }
+        fun status(rows:List<LiveReportRow>,state:String)=rows.count{it.sourceKind=="attendance"&&it.recordedAttendance==state}
+        fun rate(rows:List<LiveReportRow>):Map<String,Any?> {
+            val a=rows.filter{it.sourceKind=="attendance"}
+            if(a.isEmpty()||a.any{it.recordedAttendance==null})return missing
+            val p=status(a,"present")+status(a,"late")
+            return numeric(java.math.BigDecimal(p).multiply(java.math.BigDecimal(100)).divide(java.math.BigDecimal(a.size),2,java.math.RoundingMode.HALF_UP))
+        }
+        val rec=draft.rows.filter{it.sourceKind=="recitation"}
+        val att=draft.rows.filter{it.sourceKind=="attendance"}
+        val overview=mapOf("kind" to "kpis","id" to "emerald-overview","items" to listOf(
+            "active" to ("الطلاب النشطون" to integer(roster.size)),
+            "sessions" to ("الجلسات المغلقة" to integer(scope.closedDates.size)),
+            "rate" to ("الحضور المسجل %" to rate(att)),
+            "pages" to ("إجمالي الصفحات المسجلة" to sum(rec){it.pages}),
+            "hifz" to ("صفحات الحفظ" to sum(records(rec,"new_hifz")){it.pages}),
+            "sard" to ("صفحات السرد" to sum(records(rec,"sard")){it.pages}),
+            "tathbit" to ("صفحات التثبيت" to sum(records(rec,"tathbit")){it.pages}),
+            "absence" to ("الغياب المسجل" to integer(status(att,"absent")))
+        ).map{(id,p)->mapOf("id" to "emerald-"+id,"label" to p.first,"cell" to p.second)})
+        val sections=mutableListOf<Map<String,Any?>>(overview)
+        fun col(id:String,label:String,kind:String="text",required:Boolean=false)=column(id,label,required)+("kind" to kind)
+        val general=listOf("rate" to "الحضور %","absent" to "غياب","hifz_start" to "بداية الحفظ","hifz_end" to "نهاية الحفظ",
+            "hifz_pages" to "حفظ / ص","sard_start" to "بداية السرد","sard_end" to "نهاية السرد","sard_pages" to "سرد / ص","mistakes" to "أخطاء")
+        val fixed=listOf("rate" to "الحضور %","absent" to "غياب","tathbit_start" to "بداية التثبيت","tathbit_end" to "نهاية التثبيت","tathbit_pages" to "تثبيت / ص","mistakes" to "أخطاء")
+        val other=listOf("rate" to "الحضور %","absent" to "غياب","total_pages" to "إجمالي الصفحات","recitations" to "التسميعات")
+        val defaults=MonthlyColumnV2.defaults
+        val typed=setOf("rate","hifz_pages","sard_pages","tathbit_pages","total_pages","mistakes")
+        val ints=setOf("absent","present","late","excused","attendance","recitations","incomplete")
+        val ordered=roster.withIndex().toList()
+        for((track,title) in listOf("general_hifz" to "طلاب الحفظ والسرد","tathbit" to "طلاب مسار التثبيت","unknown" to "طلاب بمسار آخر أو غير محدد")){
+            val group=ordered.filter{(_,s)->if(track=="unknown")s.track !in setOf("general_hifz","tathbit") else s.track==track}
+            if(group.isEmpty())continue
+            val chosen=if(config.columns==defaults)when(track){"general_hifz"->general;"tathbit"->fixed;else->other} else {
+                val selected=config.columns.map{it.name.lowercase() to it.label}.filter{(id,_)->
+                    when(track){"tathbit"->!id.startsWith("hifz_")&&!id.startsWith("sard_");"general_hifz"->!id.startsWith("tathbit_");else->true}
+                }
+                if(track=="tathbit")listOf("tathbit_start" to "بداية التثبيت","tathbit_end" to "نهاية التثبيت")+selected else selected
+            }
+            val tableId="emerald-"+track
+            val cols=listOf(col("number","رقم","integer",true),col("name","اسم الطالب",required=true),col("category","الفئة",required=true))+
+                chosen.map{(id,label)->col(id,label,when{ id in ints->"integer";id.endsWith("_start")||id.endsWith("_end")->"text";id in typed->"decimal";else->config.columns.firstOrNull{it.name.lowercase()==id}?.cellKind?:"text"})}
+            val tableRows=group.map{(index,student)->
+                val rows=byStudent[student.id].orEmpty()
+                val recRows=rows.filter{it.sourceKind=="recitation"}
+                val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"))
+                val metricRows=if(config.columns==defaults)emptyList()else monthlyRangesV2(rows,config)
+                chosen.forEach{(id,_)->
+                    val activity=when{ id.startsWith("hifz_")->"new_hifz";id.startsWith("sard_")->"sard";id.startsWith("tathbit_")->"tathbit";else->null}
+                    val relevant=if(activity==null)recRows else records(recRows,activity)
+                    cells[id]=when{
+                        id=="rate"->rate(rows)
+                        id in setOf("absent","present","late","excused")->integer(status(rows,id))
+                        id=="attendance"->integer(rows.count{it.sourceKind=="attendance"})
+                        id=="recitations"->integer(recRows.size)
+                        id.endsWith("_start")->endpoint(relevant,false)
+                        id.endsWith("_end")->endpoint(relevant,true)
+                        id in setOf("hifz_pages","sard_pages","tathbit_pages","total_pages")->sum(relevant){it.pages}
+                        id=="mistakes"->sum(recRows){it.mistakes}
+                        id=="prompts"->sum(recRows){it.prompts}
+                        id=="points"->sum(recRows){it.points}
+                        id=="incomplete"->integer(recRows.count{it.quranRange?.let{q->q.start==null||q.end==null}!=false})
+                        else->{
+                            val column=MonthlyColumnV2.entries.firstOrNull{it.name.lowercase()==id}
+                            val v=metricRows.singleOrNull()?.metrics?.get(column)?.toBigDecimalOrNull()
+                            if(v==null)missing else numeric(v)
+                        }
+                    }
+                }
+                mapOf("id" to "$tableId-$index","cells" to cells)
+            }
+            sections.add(mapOf("kind" to "table","id" to tableId,"title" to title,"columns" to cols,"rows" to tableRows))
+        }
+        val noRec=ordered.filter{(_,s)->byStudent[s.id].orEmpty().none{it.sourceKind=="recitation"}}
+        if(noRec.isNotEmpty())sections.add(mapOf("kind" to "table","id" to "emerald-no-recitation","title" to "طلاب دون تسميع مسجل",
+            "columns" to listOf(col("number","رقم","integer",true),col("name","اسم الطالب",required=true),col("category","الفئة"),col("rate","الحضور %","decimal")),
+            "rows" to noRec.map{(i,s)->mapOf("id" to "emerald-no-recitation-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة"),"rate" to rate(byStudent[s.id].orEmpty()))) }))
+        val items=listOf("present" to ("حاضر" to status(att,"present")),"late" to ("متأخر" to status(att,"late")),
+            "absent" to ("غائب" to status(att,"absent")),"excused" to ("بعذر" to status(att,"excused")))
+        sections.add(mapOf("kind" to "kpis","id" to "emerald-final","items" to items.map{(id,p)->mapOf("id" to "emerald-final-"+id,"label" to p.first,"cell" to integer(p.second))}))
+        sections.add(mapOf("kind" to "notice","id" to "emerald-basis","severity" to "info","code" to "MONTHLY_RECORDED_RANGE",
+            "message" to "الطلاب النشطون حاليًا فقط، والجلسات المغلقة في الفترة. نسبة الحضور من السجلات الموجودة؛ غير المسجل ليس غيابًا. الحدود أول وآخر تسميع زمني مثبت لكل نشاط؛ النطاق لا يثبت الاتصال. المصادر غير ذرية ولا تثبت العضوية التاريخية. التفاصيل الكاملة متاحة في Excel وWord وتقارير الحضور والتسميع."))
+        return sections
+    }
+
     fun build(draft: LiveReportDraft, title: String, scope: String, monthly:MonthlyColumnsV2=MonthlyColumnsV2()): String {
         require(draft.type in liveEvidenceFamilies && draft.rows.size <= com.mohammedsamir.halaqati.data.report.ReportStudioReadCount.MAX_REPORT_ROWS)
         require(title.isNotBlank() && title.length <= 160 && scope.isNotBlank() && scope.length <= 4000)
@@ -344,6 +460,7 @@ internal object LivePremiumModelV2 {
         draft.atomicActivityMetrics?.takeIf { it.isNotEmpty() }?.let { sections.add(activityMetrics(it)) }
         if (draft.rows.isEmpty()) sections.add(mapOf("kind" to "notice","id" to "empty","severity" to "info",
             "code" to "EMPTY_VISIBLE_RECORDS","message" to "لا توجد سجلات مرئية مطابقة لهذا الطلب؛ لا يعني ذلك عدم وجود طلاب أو جلسات."))
+        if(draft.type in com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes) sections.addAll(emeraldComprehensive(draft,monthly))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,
