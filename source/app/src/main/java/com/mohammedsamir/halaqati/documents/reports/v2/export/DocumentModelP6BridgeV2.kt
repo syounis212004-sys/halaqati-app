@@ -61,7 +61,7 @@ internal object DocumentModelP6BridgeV2 {
         adapt(model,snapshot,mode="compact")
 
     /** Self-hash binds the diagnostic presentation, not permission or official provenance. */
-    internal fun adaptLiveDiagnostic(modelJson:String):Plan {
+    internal fun adaptLiveDiagnostic(modelJson:String, visibleOnly:Boolean=false, raw:Boolean=false):Plan {
         require(modelJson.length<=8_000_000)
         val m=MinimalJsonParser(modelJson).parse().obj()
         require(ReportCanonicalHasherV2.canonicalizeJcs(m)==modelJson)
@@ -92,10 +92,29 @@ internal object DocumentModelP6BridgeV2 {
             "state" to "partial","consistency" to mapOf("state" to "unverified"),"pendingLocalEdits" to false,
             "period" to p["period"].obj(),"engineVersion" to "v2.0",
             "contractRevision" to 2,"metricVersion" to "recorded-evidence-v1")
-        return adapt(m,source,mode="diagnostic")
+        require(!(visibleOnly && raw))
+        val all = m.list("sections").map { it.obj() }
+        unique(all.map { id(it.s("id")) })
+        val selected = when {
+            m.s("reportType") == "guardian" -> all
+            raw -> {
+                val records = all.filter {
+                    val key = it.s("id")
+                    it.s("kind") == "table" && (key == "records" || key.startsWith("recorded-") ||
+                        key.startsWith("emerald-appendix-") || key == "emerald-badges")
+                }
+                if (records.isEmpty()) all else all.filter { it.s("kind") == "notice" || it in records }
+            }
+            visibleOnly && m["presentation"] != null -> {
+                val byId = all.associateBy { it.s("id") }
+                m["presentation"].obj().list("visible").map { byId.getValue(it as String) }
+            }
+            else -> all
+        }
+        return adapt(m,source,mode="diagnostic",selected=selected)
     }
 
-    private fun adapt(model:Map<String,Any?>, snapshot:Map<String,Any?>, mode:String):Plan {
+    private fun adapt(model:Map<String,Any?>, snapshot:Map<String,Any?>, mode:String, selected:List<Map<String,Any?>>?=null):Plan {
         val family=model.s("reportType")
         require(model.s("version")=="0.1"&&(family!="guardian" || mode=="diagnostic")){"GUARDIAN_OR_UNSUPPORTED_MODEL"}
         require(snapshot.s("reportType")==family&&snapshot.s("contentHash")==model.s("contentHash")){"SOURCE_MISMATCH"}
@@ -116,7 +135,7 @@ internal object DocumentModelP6BridgeV2 {
             else -> error("UNSUPPORTED_CONVERSION_MODE")
         }
         require(p.s("snapshotState")==snapshot.s("state")&&p.s("consistencyState")==snapshot["consistency"].obj().s("state")&&p.b("pendingLocalEdits")==snapshot.b("pendingLocalEdits")&&period==snapshot["period"].obj()){"SOURCE_PROVENANCE_MISMATCH"}
-        val sections=model.list("sections").map{it.obj()};unique(sections.map{id(it.s("id"))})
+        val sections=selected ?: model.list("sections").map{it.obj()};unique(sections.map{id(it.s("id"))})
         val marker=when(mode){"synthetic"->"SYNTHETIC_ONLY";"compact"->"STAGED_CANDIDATE_ONLY";else->"LIVE_DIAGNOSTIC_ONLY"}
         require(sections.any { it["kind"]=="notice"&&it["code"]==marker }){"DRAFT_MARKER"}
         val tables=mutableListOf<ExportSectionV2.TableSection>();val extras=mutableListOf<ExportSectionV2>();val kpis=mutableListOf<ExportKpiV2>();val signatures=mutableListOf<String>()

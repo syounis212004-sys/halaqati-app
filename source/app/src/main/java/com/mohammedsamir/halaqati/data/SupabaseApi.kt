@@ -13,6 +13,49 @@ import java.util.Base64
 
 class SupabaseException(message: String, val status: Int = 0, val sqlState: String? = null, val errorCode: String? = null) : Exception(message)
 
+/**
+ * Debug-only measurements for synchronous reader calls. No URL, request body,
+ * account or response content is retained. Bytes are decoded UTF-8 payloads.
+ */
+internal object ReportNetworkStats {
+    enum class Stage { PICKER, READ }
+    data class Sample(val stage: Stage, val attempts: Int, val bytes: Long, val networkNanos: Long, val completed: Boolean)
+    private class Counter(var attempts: Int = 0, var bytes: Long = 0L, var nanos: Long = 0L)
+    private val current = ThreadLocal<Counter>()
+    private val recent = ArrayDeque<Sample>()
+
+    fun <T> measure(stage: Stage, block: () -> T): T {
+        if (!BuildConfig.DEBUG) return block()
+        val previous = current.get()
+        val counter = Counter()
+        current.set(counter)
+        var completed = false
+        try {
+            return block().also { completed = true }
+        } finally {
+            if (previous == null) current.remove() else current.set(previous)
+            synchronized(recent) {
+                if (recent.size >= 256) recent.removeFirst()
+                recent.addLast(Sample(stage, counter.attempts, counter.bytes, counter.nanos, completed))
+            }
+        }
+    }
+
+    fun snapshot(): List<Sample> = synchronized(recent) { recent.toList() }
+    fun requestStarted(): Long? {
+        if (!BuildConfig.DEBUG) return null
+        val counter = current.get() ?: return null
+        counter.attempts++
+        return System.nanoTime()
+    }
+    fun requestFinished(start: Long) {
+        current.get()?.let { it.nanos += System.nanoTime() - start }
+    }
+    fun responseBytes(bytes: Long) {
+        current.get()?.let { it.bytes += bytes }
+    }
+}
+
 class SupabaseApi(private val sessionStore: SecureSessionStore) {
     private val requestScope = AccountRequestScope()
     private val authStateLock = Any()
@@ -62,15 +105,29 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     ): String {
         if (auth && bearerOverride == null && sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
         val connection = connection(url, method, auth, prefer, bearerOverride)
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val started = ReportNetworkStats.requestStarted()
+        val code: Int
+        val text: String
+        try {
+            if (body != null) {
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        } finally {
+            if (started != null) ReportNetworkStats.requestFinished(started)
         }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         if (auth && bearerOverride == null) checkedSession()
-        if (BuildConfig.DEBUG) RequestStats.global.recordResponse(method, url, text)
+        if (BuildConfig.DEBUG) {
+            if (started == null) RequestStats.global.recordResponse(method, url, text)
+            else {
+                val bytes = text.toByteArray(Charsets.UTF_8).size.toLong()
+                ReportNetworkStats.responseBytes(bytes)
+                RequestStats.global.record(method, url, bytes)
+            }
+        }
         if (code !in 200..299) {
             val json = runCatching { JSONObject(text) }.getOrNull()
             val detail = json?.optString("message").orEmpty()

@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.data.report.ReportRowOrder
 import com.mohammedsamir.halaqati.data.report.MonthlyColumnV2
 import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
 import com.mohammedsamir.halaqati.data.report.monthlyRangeFamilies
@@ -273,6 +274,8 @@ internal object LivePremiumModelV2 {
                 MonthlyColumnV2.HIFZ_END->endpoint(r.hifzEnd)
                 MonthlyColumnV2.SARD_START->endpoint(r.sardStart)
                 MonthlyColumnV2.SARD_END->endpoint(r.sardEnd)
+                MonthlyColumnV2.TATHBIT_START->endpoint(r.tathbitStart)
+                MonthlyColumnV2.TATHBIT_END->endpoint(r.tathbitEnd)
                 MonthlyColumnV2.ATTENDANCE->integer(r.attendance)
                 MonthlyColumnV2.RECITATIONS->integer(r.recitations)
                 MonthlyColumnV2.INCOMPLETE->integer(r.incomplete)
@@ -285,16 +288,17 @@ internal object LivePremiumModelV2 {
             }}
             mapOf("id" to "monthly-range-$i","cells" to cells)
         }
-        return mapOf("kind" to "table","id" to "monthly-quran-range","title" to "حدود الحفظ والسرد الشهرية المرصودة",
+        return mapOf("kind" to "table","id" to "monthly-quran-range","title" to "حدود الحفظ والسرد والتثبيت الشهرية المرصودة",
             "columns" to cols,"rows" to rows)
     }
 
 
-    /** Dedicated V4.3 visual projection. Raw source tables remain in the canonical model for Office. */
+    /** Dedicated V4.3 visual projection. Only explicitly requested raw exports include unselected records. */
     private fun emeraldComprehensive(draft:LiveReportDraft,config:MonthlyColumnsV2):List<Map<String,Any?>> {
         val scope=draft.emeraldScope?:return emptyList()
+        val collator=java.text.Collator.getInstance(java.util.Locale("ar"))
         val roster=scope.students.sortedWith { a,b ->
-            val cmp=java.text.Collator.getInstance(java.util.Locale("ar")).compare(a.name,b.name)
+            val cmp=collator.compare(a.name,b.name)
             if(cmp!=0)cmp else a.id.compareTo(b.id)
         }
         val byStudent=draft.rows.groupBy{it.studentId}
@@ -342,31 +346,25 @@ internal object LivePremiumModelV2 {
         ).map{(id,p)->mapOf("id" to "emerald-"+id,"label" to p.first,"cell" to p.second)})
         val sections=mutableListOf<Map<String,Any?>>(overview)
         fun col(id:String,label:String,kind:String="text",required:Boolean=false)=column(id,label,required)+("kind" to kind)
-        val general=listOf("rate" to "الحضور %","absent" to "غياب","hifz_start" to "بداية الحفظ","hifz_end" to "نهاية الحفظ",
-            "hifz_pages" to "حفظ / ص","sard_start" to "بداية السرد","sard_end" to "نهاية السرد","sard_pages" to "سرد / ص","mistakes" to "أخطاء")
-        val fixed=listOf("rate" to "الحضور %","absent" to "غياب","tathbit_start" to "بداية التثبيت","tathbit_end" to "نهاية التثبيت","tathbit_pages" to "تثبيت / ص","mistakes" to "أخطاء")
-        val other=listOf("rate" to "الحضور %","absent" to "غياب","total_pages" to "إجمالي الصفحات","recitations" to "التسميعات")
-        val defaults=MonthlyColumnV2.defaults
+        val labels=mapOf("rate" to "الحضور %","absent" to "غياب","hifz_pages" to "حفظ / ص",
+            "sard_pages" to "سرد / ص","tathbit_pages" to "تثبيت / ص","mistakes" to "أخطاء","recitations" to "التسميعات")
         val typed=setOf("rate","hifz_pages","sard_pages","tathbit_pages","total_pages","mistakes")
         val ints=setOf("absent","present","late","excused","attendance","recitations","incomplete")
         val ordered=roster.withIndex().toList()
         for((track,title) in listOf("general_hifz" to "طلاب الحفظ والسرد","tathbit" to "طلاب مسار التثبيت","unknown" to "طلاب بمسار آخر أو غير محدد")){
             val group=ordered.filter{(_,s)->if(track=="unknown")s.track !in setOf("general_hifz","tathbit") else s.track==track}
             if(group.isEmpty())continue
-            val chosen=if(config.columns==defaults)when(track){"general_hifz"->general;"tathbit"->fixed;else->other} else {
-                val selected=config.columns.map{it.name.lowercase() to it.label}.filter{(id,_)->
-                    when(track){"tathbit"->!id.startsWith("hifz_")&&!id.startsWith("sard_");"general_hifz"->!id.startsWith("tathbit_");else->true}
-                }
-                if(track=="tathbit")listOf("tathbit_start" to "بداية التثبيت","tathbit_end" to "نهاية التثبيت")+selected else selected
-            }
+            val available=config.trackChoices(track)
+            val chosen=config.trackFields(track).map { id -> id to (labels[id] ?: available.getValue(id)) }
+            val needsMetrics=chosen.any { (id,_) -> id in setOf("hifz_quality","sard_quality","review_pages","tilawah_pages","test_pages") }
             val tableId="emerald-"+track
             val cols=listOf(col("number","رقم","integer",true),col("name","اسم الطالب",required=true),col("category","الفئة",required=true))+
-                chosen.map{(id,label)->col(id,label,when{ id in ints->"integer";id.endsWith("_start")||id.endsWith("_end")->"text";id in typed->"decimal";else->config.columns.firstOrNull{it.name.lowercase()==id}?.cellKind?:"text"})}
+                chosen.map{(id,label)->col(id,label,when{ id in ints->"integer";id.endsWith("_start")||id.endsWith("_end")->"text";id in typed->"decimal";else->MonthlyColumnV2.entries.firstOrNull{it.name.lowercase()==id}?.cellKind?:"text"})}
             val tableRows=group.map{(index,student)->
                 val rows=byStudent[student.id].orEmpty()
                 val recRows=rows.filter{it.sourceKind=="recitation"}
                 val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"))
-                val metricRows=if(config.columns==defaults)emptyList()else monthlyRangesV2(rows,config)
+                val metricRows=if(needsMetrics) monthlyRangesV2(rows,config) else emptyList()
                 chosen.forEach{(id,_)->
                     val activity=when{ id.startsWith("hifz_")->"new_hifz";id.startsWith("sard_")->"sard";id.startsWith("tathbit_")->"tathbit";else->null}
                     val relevant=if(activity==null)recRows else records(recRows,activity)
@@ -419,7 +417,7 @@ internal object LivePremiumModelV2 {
             "absent" to ("غائب" to status(att,"absent")),"excused" to ("بعذر" to status(att,"excused")))
         sections.add(mapOf("kind" to "kpis","id" to "emerald-final","items" to items.map{(id,p)->mapOf("id" to "emerald-final-"+id,"label" to p.first,"cell" to integer(p.second))}))
         sections.add(mapOf("kind" to "notice","id" to "emerald-basis","severity" to "info","code" to "MONTHLY_RECORDED_RANGE",
-            "message" to "الطلاب النشطون حاليًا فقط، والجلسات المغلقة في الفترة. نسبة الحضور من السجلات الموجودة؛ غير المسجل ليس غيابًا. الحدود أول وآخر تسميع زمني مثبت لكل نشاط؛ النطاق لا يثبت الاتصال. المصادر غير ذرية ولا تثبت العضوية التاريخية. التفاصيل الكاملة متاحة في Excel وWord وتقارير الحضور والتسميع."))
+            "message" to "الطلاب النشطون حاليًا فقط، والجلسات المغلقة في الفترة. نسبة الحضور من السجلات الموجودة؛ غير المسجل ليس غيابًا. الحدود أول وآخر تسميع زمني مثبت لكل نشاط؛ النطاق لا يثبت الاتصال. المصادر غير ذرية ولا تثبت العضوية التاريخية. للسجلات التفصيلية اختر إرفاقها أو تصدير البيانات الخام."))
         return sections
     }
 
@@ -502,6 +500,50 @@ internal object LivePremiumModelV2 {
                 "columns" to listOf(column("number","رقم",true)+("kind" to "integer"),column("name","اسم الطالب",true),column("category","الفئة"),column("badge","الشارة"),column("month","الشهر")),
                 "rows" to badges.mapIndexed{i,b->val s=students.getValue(b.studentId);mapOf("id" to "$id-$i","cells" to mapOf("number" to integer(i+1),"name" to text(s.name),"category" to text(s.category?:"غير محددة"),"badge" to text(b.title),"month" to text(b.month.take(7))))}),
             mapOf("kind" to "notice","id" to "emerald-award-basis","severity" to "info","code" to "AWARDS_BASIS","message" to "الشارات أحداث مكتسبة مرئية وليست ترتيبًا شهريًا. التكريم المعتمد من المصدر الرسمي الحالي؛ لا يُستنتج فائز من بيانات غير معتمدة."))
+    }
+
+    /** Keep row IDs stable across presentation changes. Repeated plan rows share a student number. */
+    @Suppress("UNCHECKED_CAST")
+    private fun configureTable(section:Map<String,Any?>, config:MonthlyColumnsV2):Map<String,Any?> {
+        if (section["kind"]!="table") return section
+        val id=section.getValue("id") as String
+        val columns=section.getValue("columns") as List<Map<String,Any?>>
+        val byId=columns.associateBy { it.getValue("id") as String }
+        require(byId.size==columns.size) { "DUPLICATE_COLUMN" }
+        val selection=config.tableColumns[id]
+        val numbered="number" in byId
+        val sort=config.order!=ReportRowOrder.SOURCE && "name" in byId
+        if(!numbered && !sort && selection==null) return section
+        val visible=if(selection==null) columns else {
+            fun fixedColumn(c:Map<String,Any?>)=c["requiredContext"]==true && c["id"]!="date"
+            val fixed=columns.filter(::fixedColumn)
+            fixed + selection.map { byId.getValue(it) }.filterNot(::fixedColumn)
+        }
+        val keys=visible.map { it["id"] as String }.toSet()
+        require(keys.isNotEmpty() && keys.size==visible.size)
+        fun cells(row:Map<String,Any?>)=row.getValue("cells") as Map<String,Map<String,Any?>>
+        val rows=section.getValue("rows") as List<Map<String,Any?>>
+        val ordered=if(!sort) rows else {
+            val collator=java.text.Collator.getInstance(java.util.Locale("ar"))
+            fun compare(a:Map<String,Any?>,b:Map<String,Any?>,key:String)=
+                collator.compare(cells(a)[key]?.get("value").toString(),cells(b)[key]?.get("value").toString())
+            rows.sortedWith { a,b ->
+                val category=if(config.order==ReportRowOrder.CATEGORY) compare(a,b,"category") else 0
+                if(category!=0) category else if(config.order==ReportRowOrder.NAME_DESC) compare(b,a,"name") else compare(a,b,"name")
+            }
+        }
+        val numbers=mutableMapOf<Any?,Int>()
+        val projected=ordered.map { row ->
+            val original=cells(row)
+            val filtered=if(selection!=null) original.filterKeys { it in keys } else original
+            if(numbered) {
+                val previous=original.getValue("number").getValue("value")
+                val number=numbers.getOrPut(previous) { numbers.size+1 }
+                if (previous==number && selection==null) row
+                else row + ("cells" to (filtered + ("number" to integer(number))))
+            } else if(selection!=null) row + ("cells" to filtered) else row
+        }
+        return section + mapOf("columns" to visible,"rows" to projected)
     }
 
     fun build(draft: LiveReportDraft, title: String, scope: String, monthly:MonthlyColumnsV2=MonthlyColumnsV2()): String {
@@ -593,7 +635,7 @@ internal object LivePremiumModelV2 {
                 for (source in sources.filter { it !in setOf("attendance", "recitation") }) {
                     sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
                 }
-                // Keep full recorded rows in the canonical Office/PDF projection if a requested range
+                // Keep full recorded rows in the canonical model if a requested range
                 // exceeds the bounded calendar; don't truncate data or silently invent coverage.
                 if (calendar.isEmpty()||draft.emeraldScope!=null) {
                     for (source in listOf("attendance", "recitation")) sections.add(table("recorded-$source", labels.getValue(source), grouped[source].orEmpty()))
@@ -639,6 +681,7 @@ internal object LivePremiumModelV2 {
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
         val branding=draft.emeraldBranding?.takeIf{draft.type!=ReportTypeV2.GUARDIAN&&draft.role!=UserRole.GUARDIAN}
+        val projectedSections=projectReportSections(sections,monthly).map { configureTable(it,monthly) }
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,"emeraldLayout" to "family-v43",
             "title" to title,"locale" to "ar","direction" to "rtl","provenance" to mapOf(
                 "period" to mapOf("from" to draft.from,"to" to draft.to,"timezone" to "Asia/Gaza"),
@@ -647,9 +690,9 @@ internal object LivePremiumModelV2 {
                 "generatedAtUtc" to Instant.ofEpochMilli(draft.readAtMillis).toString(),
                 "displayTimezone" to "Asia/Gaza","watermarkText" to WATERMARK,"redactedFieldCodes" to emptyList<String>()),
             "emeraldBranding" to branding?.let{mapOf("halaqaName" to it.halaqaName,"halaqaLogo" to it.halaqaLogo,"centerName" to it.centerName,"centerLogo" to it.centerLogo)},
-            "sections" to sections)
+            "presentation" to reportPresentation(projectedSections,monthly),
+            "sections" to projectedSections)
         // The contentHash slot identifies the diagnostic presentation only, not a snapshot hash.
-        val hash = ReportCanonicalHasherV2.sha256Hex("live-diagnostic-v1:" + ReportCanonicalHasherV2.canonicalizeJcs(model))
-        return ReportCanonicalHasherV2.canonicalizeJcs(model + ("contentHash" to hash))
+        return liveDiagnosticJson(model)
     }
 }

@@ -42,3 +42,8 @@
 .em-organization--cover strong{display:block;font-size:14px;color:var(--rpt-accent)}
 .em-organization--cover small{font-size:11px;color:#466e58}
 .em-sheet .rpt-economy .em-org-logo{filter:grayscale(1)}
+
+/* Apply density before measuring row windows, including print. */
+.emerald-doc.rpt-density-compact .em-table td{padding-block:.8mm}
+.emerald-doc[data-table-style="grid"] .em-table :is(th,td){border:1px solid #b7d9c5}
+.emerald-doc[data-table-style="ruled"] .em-table tr:nth-child(even) td:not([data-emerald-state]){background:transparent}

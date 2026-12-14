@@ -60,12 +60,12 @@ internal object LivePremiumPdfDraftV2 {
         n
     }
 
-    private suspend fun print(view:WebView,file:File,landscape:Boolean,expected:Int):Unit=withTimeout(45000L){
+    private suspend fun print(view:WebView,file:File,media:PrintAttributes.MediaSize,expected:Int):Unit=withTimeout(45000L){
         suspendCancellableCoroutine<Unit>{cont->
             val adapter=view.createPrintDocumentAdapter("Halaqati V2 draft")
             val descriptor=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE)
             val attrs=PrintAttributes.Builder()
-                .setMediaSize(if(landscape)PrintAttributes.MediaSize.ISO_A4.asLandscape()else PrintAttributes.MediaSize.ISO_A4.asPortrait())
+                .setMediaSize(media)
                 .setResolution(PrintAttributes.Resolution("halaqati-v2","Halaqati V2",600,600))
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .setColorMode(PrintAttributes.COLOR_MODE_COLOR).build()
@@ -89,6 +89,13 @@ internal object LivePremiumPdfDraftV2 {
     internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle()):Staged=withContext(Dispatchers.IO){
         val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(modelJson)
         check(!plan.official&&plan.table.provenance.requiresDraftWatermark)
+        val paper = when(style.paper) {
+            "A4" -> PrintAttributes.MediaSize.ISO_A4
+            "A3" -> PrintAttributes.MediaSize.ISO_A3
+            "Letter" -> PrintAttributes.MediaSize.NA_LETTER
+            else -> error("INVALID_PAPER")
+        }
+        val media = if (landscape) paper.asLandscape() else paper.asPortrait()
         val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
         try{
             val expected=withContext(Dispatchers.Main.immediate){
@@ -96,8 +103,8 @@ internal object LivePremiumPdfDraftV2 {
                 check(!owner.isFinishing&&!owner.isDestroyed)
                 val root=owner.window.decorView as ViewGroup
                 val density=owner.resources.displayMetrics.density
-                val w=ceil((if(landscape)1123 else 794)*density.toDouble()).toInt()
-                val h=ceil((if(landscape)794 else 1123)*density.toDouble()).toInt()
+                val w=ceil(ceil(media.widthMils * 96.0 / 1000) * density).toInt()
+                val h=ceil(ceil(media.heightMils * 96.0 / 1000) * density).toInt()
                 val host=FrameLayout(owner).apply{
                     isClickable=false;isFocusable=false
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -110,8 +117,8 @@ internal object LivePremiumPdfDraftV2 {
                     root.addView(host,ViewGroup.LayoutParams(w,h))
                     view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
                     view.layout(0,0,w,h)
-                    val n=measuredCount(view,plan.table.provenance.contentHash)
-                    print(view,file,landscape,n)
+                    val n=traceReportStage("printLayout") { measuredCount(view,plan.table.provenance.contentHash) }
+                    traceReportStage("pdfWrite") { print(view,file,media,n) }
                     n
                 }finally{
                     host.removeView(view);root.removeView(host);view.stopLoading();view.destroy()
@@ -123,10 +130,13 @@ internal object LivePremiumPdfDraftV2 {
             val renderer=try{PdfRenderer(fd)}catch(t:Throwable){fd.close();throw t}
             renderer.use{
                 check(it.pageCount==expected){"PDF_PAGE_COUNT_MISMATCH"}
-                val w=if(landscape)842 else 595
-                val h=if(landscape)595 else 842
-                for(i in 0 until it.pageCount)it.openPage(i).use{page->
-                    check(abs(page.width-w)<=3&&abs(page.height-h)<=3){"PDF_PAGE_SIZE_MISMATCH"}
+                val w=media.widthMils * 72.0 / 1000
+                val h=media.heightMils * 72.0 / 1000
+                for(i in 0 until it.pageCount) {
+                    coroutineContext.ensureActive()
+                    it.openPage(i).use{page->
+                        check(abs(page.width-w)<=3&&abs(page.height-h)<=3){"PDF_PAGE_SIZE_MISMATCH"}
+                    }
                 }
             }
             val bytes=file.readBytes()

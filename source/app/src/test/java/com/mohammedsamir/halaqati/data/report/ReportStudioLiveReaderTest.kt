@@ -59,6 +59,14 @@ class ReportStudioLiveReaderTest {
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
         var requested: ReportTypeV2? = null
         var onRead: () -> Unit = {}
+        var onChoices: () -> Unit = {}
+        val choicesRead = mutableListOf<Pair<String, Boolean>>()
+        override fun studentRoster(accountId: String, halaqaId: String, track: String, activeOnly: Boolean): Map<String, String> {
+            check(accountId == account && halaqaId == circle)
+            choicesRead.add(track to activeOnly)
+            onChoices()
+            return reportRows.associate { it.studentId to it.studentName }
+        }
         override fun guardianChoices(accountId: String, halaqaId: String) = reportRows.associate { it.studentId to it.studentName }
         override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
             reportRows.map { it.copy(sourceKind = "guardian") }
@@ -222,6 +230,51 @@ class ReportStudioLiveReaderTest {
             port.onRead = { port.allowed = false }
             assertThrows(IllegalStateException::class.java) { readPeriod() }
             assertEquals(3, port.reads)
+        }
+    }
+
+    @Test fun audienceIsFrozenAndRecheckedAgainstActiveRosterBeforeExport() {
+        val one = "12345678-1234-1234-1234-123456789aaa"
+        val two = "12345678-1234-1234-1234-123456789bbb"
+        val port = Port()
+        val roster = listOf(one, two).map { EmeraldRosterStudent(it, "اسم", "general_hifz", "فئة") }
+        port.rosterEvidence = EmeraldScopeEvidence(roster, listOf("2026-12-01"), listOf("held"))
+        port.rows = listOf(one,two).map { validRow.copy(studentId = it, sessionId = "held") }
+        port.reportRows = listOf(one,two).map { port.reportRows.single().copy(studentId = it, sessionId = "held") }
+        val reader = ReportStudioLiveReader(port)
+        fun readGroup(ids: Set<String>, type: ReportTypeV2 = ReportTypeV2.SUMMARY_COMPACT) =
+            reader.readReport(account, circle, "2026-12-01", "2026-12-11", type, audience = ids)
+        assertThrows(IllegalArgumentException::class.java) { readGroup(setOf(one), ReportTypeV2.AWARDS) }
+        assertThrows(IllegalArgumentException::class.java) { readGroup(setOf("")) }
+        assertEquals(0, port.reads)
+        val ids = mutableSetOf(one)
+        val draft = readGroup(ids)
+        ids.clear()
+        assertEquals(setOf(one), draft.audience)
+        assertEquals(listOf(one), draft.emeraldScope!!.students.map { it.id })
+        assertEquals(listOf(one,one), draft.rows.map { it.studentId })
+        assertTrue(reader.revalidate(draft))
+        port.rosterEvidence = port.rosterEvidence!!.copy(students = roster.drop(1))
+        assertFalse(reader.revalidate(draft))
+        assertThrows(IllegalStateException::class.java) { readGroup(setOf(one, two)) }
+        port.rosterEvidence = null
+        assertThrows(IllegalStateException::class.java) { readGroup(setOf(one)) }
+    }
+
+    @Test fun pickerReadsOnlyScopedRosterAndRechecksAccessBeforeReturningNames() {
+        for (type in studentEvidenceFamilies - ReportTypeV2.GUARDIAN) {
+            val port = Port().apply { atomicFailure = true }
+            val reader = ReportStudioLiveReader(port)
+            fun pick() = reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", type, "tathbit", "review")
+            assertEquals(mapOf("student" to "اسم"), pick())
+            assertEquals(listOf("tathbit" to (type == ReportTypeV2.INDIVIDUAL)), port.choicesRead)
+            assertEquals(2, port.profileReads)
+            assertEquals(2, port.scopeReads)
+            assertEquals(0, port.reads + port.rosterReads + port.brandingReads + port.archiveReads)
+            port.onChoices = { port.allowed = false }
+            assertThrows(IllegalStateException::class.java) { pick() }
+            assertThrows(IllegalStateException::class.java) { pick() }
+            assertEquals(2, port.choicesRead.size)
         }
     }
 
@@ -549,6 +602,37 @@ class ReportStudioLiveReaderTest {
         port.onBranding={port.allowed=false}
         assertThrows(IllegalStateException::class.java){
             reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.RECITATION_LOG)
+        }
+    }
+}
+
+class ReportNetworkStatsTest {
+    @Test fun debugSamplesAreBoundedAndUnrelatedCallsExcludedAfterFailure() {
+        if (!com.mohammedsamir.halaqati.BuildConfig.DEBUG) return
+        val stats = com.mohammedsamir.halaqati.data.ReportNetworkStats
+        val read = com.mohammedsamir.halaqati.data.ReportNetworkStats.Stage.READ
+        val picker = com.mohammedsamir.halaqati.data.ReportNetworkStats.Stage.PICKER
+        assertNull(stats.requestStarted())
+        repeat(260) { stats.measure(read) { Unit } }
+        assertThrows(IllegalStateException::class.java) {
+            stats.measure(picker) {
+                repeat(2) {
+                    val start = checkNotNull(stats.requestStarted())
+                    stats.requestFinished(start)
+                    stats.responseBytes(73L)
+                }
+                error("simulated denial")
+            }
+        }
+        assertNull(stats.requestStarted())
+        val samples = stats.snapshot()
+        assertEquals(256, samples.size)
+        with(samples.last()) {
+            assertEquals(picker, stage)
+            assertEquals(2, attempts)
+            assertEquals(146L, bytes)
+            assertTrue(networkNanos >= 0L)
+            assertFalse(completed)
         }
     }
 }

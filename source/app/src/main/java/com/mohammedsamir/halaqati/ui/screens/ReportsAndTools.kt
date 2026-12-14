@@ -63,6 +63,10 @@ import androidx.core.content.res.ResourcesCompat
 import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.BuildConfig
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.data.ReportNetworkStats
+import com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent
+import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
+import com.mohammedsamir.halaqati.data.report.audienceTypes
 import com.mohammedsamir.halaqati.data.ImportRules
 import com.mohammedsamir.halaqati.data.LocalAccountScopeRules
 import com.mohammedsamir.halaqati.data.SafetyScoring
@@ -409,7 +413,7 @@ private fun EmeraldFamilyPicker(selected: ReportTypeV2, onSelected: (ReportTypeV
                     modifier = Modifier.fillMaxWidth(), searchable = false,
                 )
             }
-            Text("اختر الفترة والنطاق، ثم خصص العرض والأعمدة من المعاينة.", style = MaterialTheme.typography.bodySmall)
+            Text("اختر الفترة والنطاق، ثم خصص العرض والأعمدة قبل إنشاء التقرير.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -421,20 +425,29 @@ private fun GuardianPremiumPreview(account: String, from: String, to: String, re
         var children by remember { mutableStateOf<List<Student>?>(null) }
         var failed by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf("") }
-        LaunchedEffect(Unit) {
+        var requested by remember { mutableStateOf(false) }
+        if (requested) LaunchedEffect(Unit) {
             com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) {
-                    AppGraph.repo.guardianChildren(forceRefresh = true, requireFresh = true)
+                    ReportNetworkStats.measure(
+                        ReportNetworkStats.Stage.PICKER
+                    ) { AppGraph.repo.guardianChildren(forceRefresh = true, requireFresh = true) }
                 }
             }.onSuccess {
-                if (AppGraph.repo.currentUserId() == account) children = it
+                if (AppGraph.repo.currentUserId() == account) children = it else failed = true
             }.onFailure { failed = true }
+            requested = false
         }
         val roster = children.orEmpty()
         when {
-            failed -> Text("تعذر التحقق من ارتباط الأبناء بالحساب", Modifier.padding(16.dp))
-            children == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            roster.isEmpty() -> Text("لا يوجد أبناء مرتبطون بالحساب", Modifier.padding(16.dp))
+            requested -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            roster.isEmpty() -> Column(Modifier.padding(12.dp)) {
+                if (failed) Text("تعذر التحقق من ارتباط الأبناء بالحساب")
+                else if (children != null) Text("لا يوجد أبناء مرتبطون بالحساب")
+                OutlinedButton(onClick = { failed = false; requested = true }) {
+                    Text(if (failed || children != null) "إعادة المحاولة" else "اختيار الابن")
+                }
+            }
             else -> {
                 HalaqatiLazySelectField(
                     label = "الابن", selectedKey = selected, options = roster.map { it.id to it.fullName },
@@ -464,23 +477,29 @@ private fun ScopedPremiumPreview(
         val individual = type in com.mohammedsamir.halaqati.data.report.studentEvidenceFamilies
         var selected by remember { mutableStateOf<String?>(null) }
         var choices by remember { mutableStateOf(emptyMap<String, String>()) }
-        var loading by remember { mutableStateOf(individual) }
+        var loading by remember { mutableStateOf(false) }
+        var attempted by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         if (individual) {
-            LaunchedEffect(Unit) {
+            if (loading) LaunchedEffect(Unit) {
                 com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                     withContext(Dispatchers.IO) {
-                        com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader(AppGraph.repo)
+                        ReportStudioLiveReader(AppGraph.repo)
                             .studentChoices(account, scope, from, to, type, track, sessionType)
                     }
-                }.onSuccess { if (AppGraph.repo.currentUserId() == account) choices = it }
+                }.onSuccess { if (AppGraph.repo.currentUserId() == account) choices = it else failed = true }
                     .onFailure { failed = true }
                 loading = false
             }
             when {
                 loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                failed -> Text("تعذر تحميل الطلاب. حدّث الصفحة أو راجع النطاق المحدد.", Modifier.padding(16.dp))
-                choices.isEmpty() -> Text("لا توجد سجلات طلاب في الفترة المحددة", Modifier.padding(16.dp))
+                choices.isEmpty() -> Column(Modifier.padding(12.dp)) {
+                    if (failed) Text("تعذر تحميل الطلاب. راجع النطاق المحدد.")
+                    else if (attempted) Text("لا يوجد طلاب ضمن هذا النطاق والمسار")
+                    OutlinedButton(onClick = { failed = false; attempted = true; loading = true }) {
+                        Text(if (attempted) "إعادة المحاولة" else "اختيار الطالب")
+                    }
+                }
                 else -> HalaqatiLazySelectField(
                     label = "الطالب", selectedKey = selected.orEmpty(), options = choices.toList(),
                     onSelected = { selected = it }, modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -488,11 +507,96 @@ private fun ScopedPremiumPreview(
                 )
             }
         }
+        var audience by remember { mutableStateOf(emptySet<String>()) }
+        if (type in audienceTypes) {
+            var picking by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { picking = true }, modifier = Modifier.weight(1f)) {
+                    Text(if (audience.isEmpty()) "تصفية الطلاب والفئات" else "تعديل التحديد (${audience.size})")
+                }
+                if (audience.isNotEmpty()) TextButton(onClick = { audience = emptySet() }) { Text("جميع الطلاب") }
+            }
+            if (picking) ReportAudiencePicker(account, scope, track, from, to, audience,
+                onDismiss = { picking = false }, onApply = { audience = it; picking = false })
+        }
         val hasPreviewData = !individual || selected in choices.keys
         if (!loading && hasPreviewData) key(selected) {
-            ReportStudioLivePreview(account, scope, name, from, to, type, refresh, selected, track, sessionType)
+            val label = if (audience.isEmpty()) name else "$name · طلاب محددون (${audience.size})"
+            ReportStudioLivePreview(account, scope, label, from, to, type, refresh, selected, track, sessionType,
+                audience = audience)
         }
     }
+}
+
+@Composable
+private fun ReportAudiencePicker(
+    account: String, scope: String, track: String, from: String, to: String, current: Set<String>,
+    onDismiss: () -> Unit, onApply: (Set<String>) -> Unit,
+) {
+    var roster by remember { mutableStateOf<List<EmeraldRosterStudent>?>(null) }
+    var selection by remember { mutableStateOf(current) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        failed = false
+        com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+            withContext(Dispatchers.IO) {
+                ReportNetworkStats.measure(ReportNetworkStats.Stage.PICKER) {
+                    ReportStudioLiveReader(AppGraph.repo).checkedRead(account, setOf(scope), from, to) {
+                        AppGraph.repo.reportStudioEmeraldRoster(account, scope, track).also { students ->
+                            check(students.map { it.id }.toSet().size == students.size)
+                        }
+                    }
+                }
+            }
+        }.onSuccess { students ->
+            if (AppGraph.repo.currentUserId() == account) {
+                selection = current.intersect(students.map { it.id }.toSet())
+                roster = students
+            } else failed = true
+        }.onFailure { failed = true }
+    }
+    val groups = remember(roster) { roster.orEmpty().groupBy { it.categoryId } }
+    HalaqatiAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تحديد الطلاب (${selection.size})") },
+        text = {
+            when {
+                failed -> OutlinedButton(onClick = { attempt++ }) { Text("تعذر تحميل الطلاب، إعادة المحاولة") }
+                roster == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                groups.isEmpty() -> Text("لا يوجد طلاب نشطون في النطاق المحدد")
+                else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    groups.forEach { (category, students) ->
+                        item(key = "group:$category") {
+                            val ids = remember(students) { students.map { it.id }.toSet() }
+                            val all = selection.containsAll(ids)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = all, onCheckedChange = { checked ->
+                                    selection = if (checked) selection + ids else selection - ids
+                                })
+                                Text((students.first().category ?: "بلا فئة ظاهرة") + " (${ids.size})",
+                                    fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        items(students, key = { it.id }) { student ->
+                            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = student.id in selection, onCheckedChange = { checked ->
+                                    selection = if (checked) selection + student.id else selection - student.id
+                                })
+                                Text(student.name)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = roster != null && selection.isNotEmpty(), onClick = { onApply(selection.toSet()) }) {
+                Text("تطبيق التحديد")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+    )
 }
 
 private fun formatNumber(value: Double): String =

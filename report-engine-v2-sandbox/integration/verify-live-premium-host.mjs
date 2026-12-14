@@ -26,12 +26,21 @@ function model(type,n){
     {kind:"kpis",id:"kpis",items:[{id:"count",label:"السجلات المرئية",cell:{kind:"integer",value:n}}]},
     {kind:"table",id:type==="guardian"?"recorded-guardian":"records",title:"سجلات الاختبار",columns:[column("name","الطالب"),column("date","التاريخ"),column("detail","التفاصيل")],rows}]};
 }
-fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
+fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true,executablePath:process.env.REPORT_CHROMIUM});
 const results=[];
-async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,provided=null,brandingCase=null){
+async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,provided=null,brandingCase=null,paper=null,wide=false){
  const m=provided||model(type,n);if(emerald)m.emeraldLayout='family-v43';
+ if(wide){
+   const table=m.sections.find(s=>s.kind==="table");
+   for(let i=0;i<11;i++){
+     const key="extra"+i;
+     table.columns.push(column(key,key));
+     for(const row of table.rows)row.cells[key]=text(row.id+"-"+key);
+   }
+ }
  if(brandingCase)m.emeraldBranding={halaqaName:"Synthetic scope",halaqaLogo:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOUrIhgIAUwkaR6VMOohiGlAQD7rQEJ/t8uIQAAAABJRU5ErkJggg==",centerName:"Synthetic linked center",centerLogo:"https://bad.invalid/logo.png"};
  const request={model:m,compact:true,economic:false,paged,landscape,organizationLogos:brandingCase!=="hidden"};
+ if(paper)Object.assign(request,{style:{paper,tableStyle:"grid"},showHeader:false,showFooter:false});
  const p=await browser.newPage({viewport:{width,height:900}});
  // Count rows inside deep clones. This detects quadratic cloning independent of machine speed.
  await p.addInitScript(()=>{
@@ -67,7 +76,28 @@ async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,pr
      cloneStats:window.__reportCloneStats,requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
   });
   assert.equal(evidence.state,"ready",JSON.stringify(evidence));assert.equal(evidence.mode,paged?"paged":"continuous");
-  if(provided){
+  if(paper){
+    const layout=await p.evaluate(()=>[...document.querySelectorAll(".sheet")].map(s=>[
+      s.style.width,!!s.querySelector(".em-head"),!!s.querySelector(".em-footer .em-brand"),!!s.querySelector(".page-number")]));
+    assert.ok(layout.length>0);
+    for(const row of layout)assert.deepEqual(row,[paper==="A3"?"420mm":"215.9mm",false,false,true]);
+  }
+  if(provided?.presentation){
+    const presentation=await p.evaluate(()=>[
+      document.querySelectorAll("#preview .em-kpi, #preview .em-chart").length,
+      document.querySelector("#preview").textContent.split("اختبار غير معتمد").length-1
+    ]);
+    assert.deepEqual(presentation,[0,1],"hidden KPIs must stay hidden; show the diagnostic notice once");
+  }
+  if(wide){
+    const table=m.sections.find(s=>s.kind==="table");
+    const cells=await p.evaluate(()=>[...document.querySelectorAll(".em-table tbody tr")].flatMap(row=>
+      [...row.cells].map(td=>[row.dataset.rowId,td.dataset.columnId,td.textContent])));
+    // Seven slots per portrait window. One ID column repeats in each of three windows.
+    const expected=table.rows.flatMap(row=>table.columns.flatMap(({id})=>
+        Array.from({length:id==="name"?3:1},()=>[row.id,id,row.cells[id].value])));
+    assert.deepEqual(cells.sort(),expected.sort());
+  }else if(provided){
     assert.equal(evidence.compact,"true");assert.ok(evidence.pages<=8,JSON.stringify(evidence));assert.equal(evidence.rows.length,44);
     assert.equal(new Set(evidence.rows).size,44);assert.ok(evidence.rows.every(id=>id.startsWith("emerald-")));
   }else{
@@ -115,6 +145,14 @@ function compactFixture(){
 }
 
 try{
+ await probe("recitation_log",44,true,false,393,false,true,null,null,null,true);
+ const hidden=compactFixture();
+ hidden.sections=hidden.sections.filter(s=>s.kind!=="kpis");
+ hidden.sections.push({kind:"notice",id:"emerald-basis",severity:"info",code:"MONTHLY_RECORDED_RANGE",message:"حدود تجريبية"});
+ hidden.presentation={visible:hidden.sections.filter(s=>s.id!=="recorded-attendance").map(s=>s.id),hiddenCharts:["chart-pages","chart-attendance"]};
+ await probe("summary_compact",1694,true,true,430,false,true,hidden);
+ await probe("recitation_log",3,true,true,430,true,true,null,null,"A3");
+ await probe("attendance",3,true,false,393,true,true,null,null,"Letter");
  for(const type of types)await probe(type,3,false,false,393);
  await probe("guardian",75,true,false,393);
  await probe("attendance",0,false,false,320);

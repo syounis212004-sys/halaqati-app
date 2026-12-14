@@ -83,7 +83,7 @@ function tablePanel(s,source,indices,from,count,windowNo,windowCount){
 }
 async function render(root,model,style,request){
  need(model.emeraldLayout==='family-v43'&&family[model.reportType],'INVALID_EMERALD_LAYOUT');
- const compact=comprehensive.has(model.reportType)&&model.sections.some(x=>x.id==='emerald-overview');
+ const compact=comprehensive.has(model.reportType)&&model.sections.some(x=>x.id==='emerald-overview'||x.id==='emerald-basis');
  const overview=model.sections.find(s=>s.id==='emerald-overview'),final=model.sections.find(s=>s.id==='emerald-final');
  // No display-time recalculation of student metrics; native model owns the typed cells.
  const detailIds=new Set(['recorded-attendance','recorded-recitation']);
@@ -97,10 +97,23 @@ async function render(root,model,style,request){
    const other=chosen.filter(s=>!s.id.startsWith('emerald-')&&(request.includeDetails===true||awards||s.kind!=='table'));
    chosen=[...other.filter(s=>s.kind==='notice'),...emerald,...other.filter(s=>s.kind!=='notice')];
  }
+ // The hashed native projection supersedes legacy request flags. Never narrow the guardian contract.
+ if(model.presentation && model.reportType!=='guardian'){
+   const byId=new Map(model.sections.map(s=>[s.id,s]));
+   chosen=model.presentation.visible.map(id=>byId.get(id));
+   need(chosen.every(Boolean)&&chosen.some(s=>s.id==='diagnostic'),'INVALID_PRESENTATION');
+ }
+ const hiddenCharts=new Set(model.presentation?.hiddenCharts||[]);
+ const showPages=!hiddenCharts.has('chart-pages')&&['emerald-hifz','emerald-sard','emerald-tathbit'].every(id=>overview?.items.some(i=>i.id===id));
  // Canonical adapter checks all selected cell contracts, and the guardian projection remains strict.
+ performance.mark("report-dom-start");
  const validated=HalaqatiLiveDocumentAdapter.render({...model,sections:chosen},{diagnosticOnly:true,style});
  const nodes=new Map();for(const n of validated.children){const id=n.dataset.modelSectionId;if(id){if(!nodes.has(id))nodes.set(id,[]);nodes.get(id).push(n)}}
- const landscape=style.orientation==='landscape',w=landscape?297:210,h=landscape?210:297;
+ performance.measure("report-dom","report-dom-start");
+ performance.mark("report-assets-start");
+ const landscape=style.orientation==='landscape';
+ const [short,long]={A4:[210,297],A3:[297,420],Letter:[215.9,279.4]}[style.paper];
+ const w=landscape?long:short,h=landscape?short:long;
  const pad={narrow:8,balanced:9,wide:14}[style.margins];need(pad,'INVALID_MARGIN');
  await document.fonts.load(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي');await document.fonts.ready;
  need(document.fonts.check(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي'),'FONT_NOT_READY');
@@ -120,6 +133,8 @@ async function render(root,model,style,request){
    }
   }
  }
+ performance.measure("report-assets","report-assets-start");
+ performance.mark("report-pages-start");
  const organization=(cover=false)=>{
   const box=el('div','em-organization'+(cover?' em-organization--cover':''));
   const names=el('div','em-org-names');
@@ -134,30 +149,35 @@ async function render(root,model,style,request){
   const sheet=el('div','sheet em-sheet '+(landscape?'em-landscape':'em-portrait'));sheet.style.width=w+'mm';sheet.style.height=(h-.1)+'mm';
   const a=el('article','rpt-document emerald-doc');a.dir='rtl';a.dataset.diagnostic='true';a.dataset.contentHash=model.contentHash;a.dataset.modelVersion=model.version;a.dataset.reportType=model.reportType;HalaqatiStyleConfig.apply(a,style);a.style.setProperty('--em-pad',pad+'mm');a.style.setProperty('--em-table-size',Math.max(10,Number(style.fontSize)-.5)+'px');
   const header=el('header','em-head'),org=organization();
-  const edition=el('div','em-edition','EMERALD LIQUID GLASS / V4.3');if(style.pattern&&!style.economic)edition.prepend(ornament());header.append(org,edition);a.append(header);
+  const edition=el('div','em-edition','EMERALD LIQUID GLASS / V4.3');if(style.pattern&&!style.economic)edition.prepend(ornament());header.append(org,edition);if(request.showHeader!==false)a.append(header);
   const body=el('div','em-body');
   if(!cover){const hero=el('div','em-hero'),copy=el('div');copy.append(el('h1','',name));if(sub)copy.append(el('p','',sub));hero.append(copy,el('span','em-period',period));a.append(hero)}
-  a.append(body);const footer=el('footer','em-footer'),counter=el('span','page-number','999 / 999');footer.append(brand(),el('span','',model.provenance.watermarkText),counter);a.append(footer);sheet.append(a);root.append(sheet);const p={sheet,a,body,counter};pages.push(p);need(pages.length<=300,'PAGE_LIMIT');return p
+  a.append(body);const footer=el('footer','em-footer'),counter=el('span','page-number','999 / 999');if(request.showFooter!==false)footer.append(brand());footer.append(el('span','',model.provenance.watermarkText),counter);a.append(footer);sheet.append(a);root.append(sheet);const p={sheet,a,body,counter};pages.push(p);need(pages.length<=300,'PAGE_LIMIT');return p
  }
  function fits(p){return p.body.scrollHeight<=p.body.clientHeight+2&&p.body.scrollWidth<=p.body.clientWidth+2}
  function check(p){need(fits(p),'EMERALD_PAGE_OVERFLOW');need(p.a.scrollHeight<=p.a.clientHeight+2,'EMERALD_SHEET_OVERFLOW')}
  if(request.cover!==false){const p=page(title,'',true),frame=el('section','em-cover');if(style.pattern&&!style.economic)frame.append(ornament());const top=el('div','em-cover-top');top.append(organization(true),brand());const t=el('div','em-cover-title');t.append(el('small','','التقارير التعليمية'),el('h1','',model.title),el('h2','',scope));const meta=el('div','em-cover-meta');for(const [k,v] of [['النطاق',scope],['الفترة',period],['حالة التقرير','مسودة · غير معتمدة'],['الإصدار','Emerald V4.3']]){const m=el('div');m.append(el('small','',k),el('strong','',v));meta.append(m)}frame.append(top,t,meta);p.body.append(frame);check(p)}
- const basis=chosen.filter(s=>s.kind==='notice').map(s=>s.message);
+ const basis=[...new Set(chosen.filter(s=>s.kind==='notice').map(s=>s.message))];
  const note=()=>el('p','em-note',basis.join(' · '));
  let current=null,fragments=0;
  const weekly=chosen.find(s=>s.id==='emerald-weekly'),categories=chosen.find(s=>s.id==='emerald-categories');
  const tableSections=chosen.filter(s=>s.kind==='table'&&!(compact&&['emerald-weekly','emerald-categories'].includes(s.id)));
  // Overview deliberately contains no detailed log tables.
- const kpis=compact?[overview]:chosen.filter(s=>s.kind==='kpis');
- if(kpis.length){const p=page(scopedStudent?'بطاقة الطالب':'نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');if(scopedStudent){const profile=el('section','em-panel em-block');for(const n of nodes.get('emerald-student-profile')||[])profile.append(n.cloneNode(true));p.body.append(profile);check(p)}for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
-  if(compact){const c=charts(overview,final);if(weekly)c.replaceChild(weeklyChart(weekly),c.lastChild);p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
+ const kpis=compact?[overview].filter(Boolean):chosen.filter(s=>s.kind==='kpis');
+ if(kpis.length||scopedStudent||compact){const p=page(scopedStudent?'بطاقة الطالب':'نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');if(scopedStudent){const profile=el('section','em-panel em-block');for(const n of nodes.get('emerald-student-profile')||[])profile.append(n.cloneNode(true));p.body.append(profile);check(p)}for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
+  if(compact){
+   const c=charts(overview,final);
+   if(weekly)c.replaceChild(weeklyChart(weekly),c.lastChild);else c.lastChild.remove();
+   if(!final||hiddenCharts.has('chart-attendance'))c.firstChild.remove();
+   if(c.childElementCount){p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
+  }
   const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('نطاق البيانات وملاحظات التقرير');q.body.append(n);check(q)}check(p)
  }
  let actualCells=0,expectedCells=0;
  for(const s0 of tableSections){
   const s={...s0,rows:[...(s0.summaryRows||[]),...s0.rows]};
   const table=nodes.get(s.id)?.find(n=>n.classList.contains('rpt-table-wrap'))?.querySelector('table');need(table,'MISSING_VALIDATED_TABLE');
-  const source=[...table.querySelectorAll('tbody tr[data-row-id]')];need(source.length===s.rows.length,'VALIDATED_ROW_COVERAGE');
+  const source=[...table.querySelectorAll('tbody tr[data-row-id]')];need(source.length===s.rows.length&&source.every((row,i)=>row.dataset.rowId===s.rows[i].id),'VALIDATED_ROW_COVERAGE');
   const windows=tableWindows(s,landscape);
   for(let wi=0;wi<windows.length;wi++){
    const indices=windows[wi];expectedCells+=s.rows.length*indices.length;
@@ -186,21 +206,36 @@ async function render(root,model,style,request){
  }
  need(actualCells===expectedCells,'EMERALD_CELL_COVERAGE');
  for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind)&&s.id!=='emerald-student-profile')){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
- if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final));const blocks=weekly&&categories?finalCharts(overview,weekly,categories):[charts(overview,final)];for(const block of blocks){p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات الملخص');q.body.append(n);check(q)}check(p);fragments++}
- else if(education||plans||awards||scopedStudent||model.sections.some(s=>s.id==='emerald-matrix-kpis')){
+ if(compact){
+   const blocks=final?[cards(final)]:[];
+   const [grid,category]=finalCharts(overview||{items:[]},weekly,categories);
+   if(!weekly)grid.lastChild.remove();
+   if(!showPages)grid.firstChild.remove();
+   if(grid.childElementCount)blocks.push(grid);
+   if(categories)blocks.push(category);
+   let p;
+   for(const block of blocks){
+     if(!p)p=page('ملخص ختامي','الحضور وحجم العمل المسجل');
+     p.body.append(block);
+     if(!fits(p)){block.remove();p=page('ملخص ختامي · تابع');p.body.append(block)}
+     check(p);fragments++;
+   }
+ }
+ else if(kpis.length&&(education||plans||awards||scopedStudent||model.sections.some(s=>s.id==='emerald-matrix-kpis'))){
    const p=page('ملخص ختامي','المؤشرات والبيانات المثبتة');
    const preferred=kpis.filter(s=>s.id.startsWith('emerald-'));
    const group=preferred.length?preferred:kpis;
    for(const s of group){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}
    if(education){
     const k=chosen.find(s=>s.id==='emerald-education-kpis');
-    if(k){const block=chart('توزيع الحالات التربوية المسجلة',k.items.map((x,i)=>({label:x.label,value:numeric(x.cell),color:['#75b49a','#358d73','#0b6e4a','#d7a34e','#b7464c'][i]})),true);p.body.append(block);if(!fits(p)){block.remove();const q=page('توزيع الحالات');q.body.append(block);check(q)}}
+    if(k&&k.items.length===5&&!hiddenCharts.has('chart-behavior')){const block=chart('توزيع الحالات التربوية المسجلة',k.items.map((x,i)=>({label:x.label,value:numeric(x.cell),color:['#75b49a','#358d73','#0b6e4a','#d7a34e','#b7464c'][i]})),true);p.body.append(block);if(!fits(p)){block.remove();const q=page('توزيع الحالات');q.body.append(block);check(q)}}
    }
-   const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات التقرير');q.body.append(n);check(q)}check(p);fragments++;
+   check(p);fragments++;
  }
- else if(!kpis.length&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
+ else if(!kpis.length&&!scopedStudent&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
  if(!pages.length){const p=page(title);p.body.append(el('p','em-note','لا توجد سجلات مرئية'));check(p)}
  pages.forEach((p,i)=>{p.sheet.dataset.page=String(i+1);p.counter.textContent=String(i+1).padStart(2,'0')+' / '+String(pages.length).padStart(2,'0');check(p)});
+ performance.measure("report-pages","report-pages-start");
  root.dataset.pageCount=String(pages.length);root.dataset.fragmentCount=String(Math.max(1,fragments));root.dataset.emeraldFamily=model.reportType;root.dataset.emeraldCells=String(actualCells);root.dataset.emeraldCompact=String(compact);
 }
 window.HalaqatiEmeraldFamilyPages=Object.freeze({render});

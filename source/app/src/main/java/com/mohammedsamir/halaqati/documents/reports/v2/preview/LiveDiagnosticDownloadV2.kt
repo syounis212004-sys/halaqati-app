@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.mohammedsamir.halaqati.data.HalaqatiRepository
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,7 @@ import java.util.UUID
  * No official receipt, archive entry or unmarked fallback is created. */
 internal object LiveDiagnosticDownloadV2 {
     suspend fun saveOffice(context:Context,repo:HalaqatiRepository,draft:LiveReportDraft,
-        title:String,scopeName:String,modelJson:String,format:ExportFormatV2,monthly:com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2()):String = withContext(Dispatchers.IO) {
+        title:String,scopeName:String,modelJson:String,format:ExportFormatV2,monthly:MonthlyColumnsV2=MonthlyColumnsV2(),raw:Boolean=false):String = withContext(Dispatchers.IO) {
         val reader=ReportStudioLiveReader(repo)
         val jobContext=coroutineContext
         fun verify(){
@@ -29,7 +30,11 @@ internal object LiveDiagnosticDownloadV2 {
         }
         verify()
         check(LivePremiumModelV2.build(draft,title,scopeName,monthly)==modelJson){"PREVIEW_CHANGED"}
-        val artifact=LiveDiagnosticOfficeExportV2.render(modelJson,format)
+        // Rebuild from the same authorized, filtered draft only after verifying the preview.
+        val exportJson = if (raw) LivePremiumModelV2.build(draft, "$title — بيانات خام", scopeName,
+            MonthlyColumnsV2(reverseSurahs=monthly.reverseSurahs,order=monthly.order,includeDetails=true))
+        else modelJson
+        val artifact=LiveDiagnosticOfficeExportV2.render(exportJson,format,raw)
         verify()
         publish(context,draft,artifact.bytes,format.extension,artifact.mimeType,::verify)
     }

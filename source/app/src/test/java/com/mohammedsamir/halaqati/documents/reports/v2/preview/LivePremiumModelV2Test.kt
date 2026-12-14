@@ -9,6 +9,10 @@ import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import com.mohammedsamir.halaqati.model.UserRole
 import org.junit.Assert.*
 import org.junit.Test
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
+import com.mohammedsamir.halaqati.data.report.MonthlyColumnV2
+import com.mohammedsamir.halaqati.data.report.ReportRowOrder
+import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
 
 class LivePremiumModelV2Test {
     private val attendance = LiveReportRow(studentId = "private-student", studentName = "علي",
@@ -116,6 +120,23 @@ class LivePremiumModelV2Test {
     private fun LiveReportDraft.copyForTest(rows:List<LiveReportRow>)=
         LiveReportDraft(accountId,halaqaId,from,to,type,readAtMillis,rows,binding,role,mutationEpoch,studentId)
 
+    @Test fun explicitSelectionMatchingDefaultsIsNotReplacedByPreset() {
+        val old="reverse|"+MonthlyColumnV2.defaults.joinToString(","){it.name}
+        val defaults=MonthlyColumnsV2.decode(old)
+        assertFalse(defaults.explicit)
+        assertTrue("rate" in defaults.trackFields("general_hifz"))
+        val explicit=defaults.copy(explicit=true)
+        assertEquals(MonthlyColumnV2.defaults.map{it.name.lowercase()}, explicit.trackFields("general_hifz"))
+        assertEquals(listOf("attendance","recitations","incomplete"),explicit.trackFields("tathbit"))
+        val custom=explicit.copy(tableColumns=mapOf("emerald-tathbit" to listOf("tathbit_end","mistakes")),
+            order=ReportRowOrder.CATEGORY,hiddenSections=setOf("period-counts"),hiddenKpis=setOf("attended"),
+            includeDetails=true,templates=mapOf("قالب | : ; +" to explicit.encode()))
+        assertEquals(custom,MonthlyColumnsV2.decode(custom.encode()))
+        assertEquals(listOf("tathbit_end","mistakes"),custom.trackFields("tathbit"))
+        assertEquals(explicit.trackFields("general_hifz"),custom.trackFields("general_hifz"))
+        assertTrue(runCatching { custom.copy(tableColumns=mapOf("records" to listOf("detail","detail"))) }.isFailure)
+    }
+
     @Test fun columnPreferencesRoundTripAndRecoverMalformedValues(){
         val config=com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(
             listOf(com.mohammedsamir.halaqati.data.report.MonthlyColumnV2.SARD_END,
@@ -185,6 +206,18 @@ class LivePremiumModelV2Test {
         assertTrue(plan.tableIds.containsAll(listOf("recorded-attendance","recorded-recitation","emerald-general_hifz","emerald-tathbit","emerald-no-recitation")))
         assertTrue(model.contains("emerald-overview")&&model.contains("emerald-final"))
         assertTrue(model.contains("طالب اختبار 44"))
+        val config=MonthlyColumnsV2(tableColumns=mapOf("emerald-tathbit" to listOf("mistakes","tathbit_end")),
+            order=ReportRowOrder.NAME_DESC)
+        val edited=LivePremiumModelV2.build(draft,"التقرير الشامل","حلقة اختبار",config)
+        DocumentModelP6BridgeV2.adaptLiveDiagnostic(edited)
+        val sections=(MinimalJsonParser(edited).parse() as Map<*,*>)["sections"] as List<*>
+        val fixed=sections.filterIsInstance<Map<*,*>>().single { it["id"]=="emerald-tathbit" }
+        val ids=(fixed["columns"] as List<*>).map { (it as Map<*,*>)["id"] }
+        assertEquals(listOf("number","name","category","mistakes","tathbit_end"),ids)
+        val projected=(fixed["rows"] as List<*>).map { (it as Map<*,*>)["cells"] as Map<*,*> }
+        assertTrue(projected.all { it.keys==ids.toSet() })
+        assertEquals(listOf("1","2","3"),projected.map { (it["number"] as Map<*,*>)["value"].toString() })
+        assertEquals("طالب اختبار 44",(projected.first()["name"] as Map<*,*>)["value"])
         assertFalse(model.contains("session-2026"))
         assertTrue(model.contains("family-v43"))
         for(format in listOf(ExportFormatV2.XLSX,ExportFormatV2.DOCX)){

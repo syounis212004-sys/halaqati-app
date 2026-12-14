@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** Rasterize a complete, watermarked A4 page at 144 dpi, independent of preview zoom. */
+/** Rasterize a complete, watermarked page at 144 dpi, independent of preview zoom. */
 internal object LivePremiumImageV2 {
     class PageOutOfRange(val count: Int) : IllegalArgumentException()
 
@@ -35,7 +35,7 @@ internal object LivePremiumImageV2 {
             renderer.use {
                 check(it.pageCount == staged.pageCount)
                 it.openPage(index).use { page ->
-                    check(page.width in 1..845 && page.height in 1..845)
+                    check(page.width in 1..1194 && page.height in 1..1194 && page.width * page.height <= 1_010_000)
                     val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
                     try {
                         bitmap.eraseColor(Color.WHITE)

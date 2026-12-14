@@ -5346,14 +5346,33 @@ class HalaqatiRepository(
             name(circle),logo(circle.optString("logo_path")),center?.let(::name),center?.let{logo(it.optString("logo_path"))})
     }
 
-    /** Current roster and held dates only; not a reconstructed historical roster. */
-    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
-        com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
-        val filters=ReportSessionScope(track,sessionType)
-        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
-        val start=java.time.LocalDate.parse(from)
-        val end=java.time.LocalDate.parse(to)
-        require(!end.isBefore(start))
+    /** Picker metadata only. Historical trend/behavior may include inactive students. */
+    internal fun reportStudioStudentChoices(
+        owner: String, halaqa: String, track: String, activeOnly: Boolean,
+    ): Map<String, String> {
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val filters = ReportSessionScope(track, "all")
+        val trackFilter = if (track == "all") "" else "&" + StudentTrackRules.postgrestFilter("track_code", track)
+        val statusFilter = if (activeOnly) "&status=eq.active" else ""
+        val rows = reportStudioSelect(owner, "students",
+            "select=id,full_name,halaqa_id,status,track_code&halaqa_id=eq.$halaqa$statusFilter$trackFilter&order=id.asc&limit=1000")
+        return buildMap {
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                check(row.getString("halaqa_id") == halaqa && (!activeOnly || row.getString("status") == "active"))
+                filters.checkRow(row.getString("track_code"), null)
+                val id = row.reportText("id")
+                check(java.util.UUID.fromString(id).toString() == id)
+                check(put(id, row.reportText("full_name")) == null)
+            }
+        }
+    }
+
+    /** Student/category metadata only. The caller authorizes the scope before and after this read. */
+    internal fun reportStudioEmeraldRoster(owner: String, halaqa: String, track: String):
+        List<com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent> {
+        val filters = ReportSessionScope(track, "all")
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val trackFilter=if(track=="all") "" else "&"+StudentTrackRules.postgrestFilter("track_code",track)
         val roster=reportStudioSelect(owner,"students",
             "select=id,full_name,track_code,category_id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active$trackFilter&order=id.asc&limit=1000")
@@ -5370,15 +5389,26 @@ class HalaqatiRepository(
                 check(id in ids && categories.put(id,row.getString("name"))==null)
             }
         }
-        val students=List(roster.length()) { i ->
+        return List(roster.length()) { i ->
             val row=roster.getJSONObject(i)
             check(row.getString("halaqa_id")==halaqa && row.getString("status")=="active")
             val stored=row.getString("track_code")
-            filters.checkRow(stored,if(sessionType=="all")null else sessionType)
+            filters.checkRow(stored, null)
             com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent(
                 row.getString("id"),row.getString("full_name"),if(stored=="sard")"general_hifz" else stored,
-                categories[row.optString("category_id")])
+                categories[row.optString("category_id")], row.optString("category_id").takeIf { it in categories })
         }
+    }
+
+    /** Current roster and held dates only; not a reconstructed historical roster. */
+    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
+        com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
+        ReportSessionScope(track,sessionType)
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        val start=java.time.LocalDate.parse(from)
+        val end=java.time.LocalDate.parse(to)
+        require(!end.isBefore(start))
+        val students = reportStudioEmeraldRoster(owner, halaqa, track)
         val kind=if(sessionType=="all") "" else "&session_type=eq.$sessionType"
         val sessions=reportStudioSelect(owner,"sessions",
             "select=id,session_date,halaqa_id,status,session_type&halaqa_id=eq.$halaqa&status=eq.closed&session_date=gte.$from&session_date=lte.$to$kind&order=id.asc&limit=1000")
