@@ -31,3 +31,14 @@
 .em-landscape .em-table td{padding:.85mm .65mm}
 .em-landscape .em-calendar td{padding:1.5mm}
 .em-sheet .em-panel-title{line-height:1.35}
+
+/* Real linked organization branding uses fixed bounded geometry; never adds unmeasured height. */
+.em-organization{display:flex;align-items:center;gap:2mm;min-width:0;max-width:74%}
+.em-org-names{min-width:0;overflow-wrap:anywhere}
+.em-org-names small{display:block;font-size:8.5px;line-height:1.2}
+.em-org-logo{display:block;object-fit:contain;width:9mm;height:9mm;border-radius:1.6mm;background:#f8fcf9;flex:none;padding:.6mm;border:1px solid #c7dfd0}
+.em-cover-top{justify-content:space-between}
+.em-organization--cover .em-org-logo{width:16mm;height:16mm;border-radius:2.6mm;padding:1mm}
+.em-organization--cover strong{display:block;font-size:14px;color:var(--rpt-accent)}
+.em-organization--cover small{font-size:11px;color:#466e58}
+.em-sheet .rpt-economy .em-org-logo{filter:grayscale(1)}
