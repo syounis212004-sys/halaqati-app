@@ -192,4 +192,31 @@ class LivePremiumModelV2Test {
             assertTrue(output.manifest.includesAllRows&&output.manifest.draftWatermarked)
         }
     }
+
+    @Test fun emeraldScopedFamiliesKeepMissingArchiveAndMissingAttendanceDistinct() {
+        val students=listOf(
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s1","طالب 1","general_hifz","الرواد"),
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s2","طالب 2","tathbit",null))
+        val scope=com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,listOf("2026-11-01","2026-11-03"),listOf("session1","session3"),mapOf("2026-11-03" to "lesson"))
+        val a=LiveReportRow("s1","طالب 1","2026-11-01","غائب","a1","session1","attendance",recordedAttendance="absent")
+        fun draft(type:ReportTypeV2,rows:List<LiveReportRow>,student:String?=null)=LiveReportDraft("a","b","2026-11-01","2026-11-30",type,123L,rows,"token",UserRole.TEACHER,1L,student,emeraldScope=scope)
+        val matrix=LivePremiumModelV2.build(draft(ReportTypeV2.RECITATION_MATRIX,listOf(a)),"تسميع","حلقة")
+        assertTrue(matrix.contains("emerald-matrix-general_hifz-0")&&matrix.contains("emerald-matrix-tathbit-0")&&matrix.contains("تربوية"))
+        assertTrue(matrix.contains("طالب 2")&&matrix.contains("غائب"))
+        assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(matrix).tableIds.contains("emerald-appendix-attendance"))
+        val archive=com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive("s1","2026-11-01","hifz","خطة", "20","25","30","15")
+        val plan=LiveReportDraft("a","b","2026-11-01","2026-11-30",ReportTypeV2.PLANS,123L,emptyList(),"token",UserRole.TEACHER,1L,emeraldScope=scope,emeraldPlans=listOf(archive))
+        val p=LivePremiumModelV2.build(plan,"خطط","حلقة")
+        assertTrue(p.contains("125")&&p.contains("لا يوجد قياس أرشيفي"))
+        assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(p).tableIds.containsAll(listOf("emerald-plan-general_hifz","emerald-plan-tathbit")))
+        val behavior=a.copy(sourceKind="record",behaviorState="excellent",teacherNote="ملاحظة مسجلة")
+        val edu=LivePremiumModelV2.build(draft(ReportTypeV2.BEHAVIOR_GROUP,listOf(behavior)),"تربوي","حلقة")
+        assertTrue(edu.contains("emerald-behavior-excellent")&&edu.contains("ملاحظة مسجلة"))
+        assertTrue(DocumentModelP6BridgeV2.adaptLiveDiagnostic(edu).tableIds.contains("emerald-education-summary"))
+        val badge=com.mohammedsamir.halaqati.data.report.EmeraldBadge("s1","consistency","استمرارية","2026-11-01")
+        val awards=LiveReportDraft("a","b","2026-11-01","2026-11-30",ReportTypeV2.AWARDS,123L,emptyList(),"token",UserRole.TEACHER,1L,emeraldScope=scope,emeraldBadges=listOf(badge))
+        val awardModel=LivePremiumModelV2.build(awards,"تكريم","حلقة")
+        assertTrue(awardModel.contains("استمرارية")&&awardModel.contains("emerald-badges"))
+        assertFalse(DocumentModelP6BridgeV2.adaptLiveDiagnostic(awardModel).official)
+    }
 }
