@@ -21,9 +21,9 @@ manifest={
     # workflow (input "mandatory"). Default is optional; use mandatory only for releases that fix wrong data or security.
     'mandatory':os.environ.get('HALAQATI_MANDATORY','false').strip().lower()=='true',
     'notes':[
-        "تنظيم شاشة التقارير ضمن سبع عائلات وتحسين المعاينة والتكبير.",
-        "تحسين الهوية البصرية الزمردية ومصفوفة التسميع والحضور وتقويم الطالب.",
-        "الحفاظ على صلاحيات التقارير وسلامة الإصدار السابق."
+        "تسريع تجهيز صفحات التقارير الكبيرة وتقليل العمليات المكررة.",
+        "دعم قراءة التقارير التي تتجاوز ألف سجل ضمن حدود آمنة، مع منع عرض بيانات ناقصة.",
+        "تحسين استجابة المعاينة مع الحفاظ على التصميم والصلاحيات."
     ]
 }
 (out/'version.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
