@@ -5353,7 +5353,8 @@ class HalaqatiRepository(
             check(sessionType=="all"||row.getString("session_type")==sessionType)
             day.toString()
         }.sorted()
-        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates)
+        val sessionIds=List(sessions.length()){sessions.getJSONObject(it).getString("id")}
+        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds)
     }
 
     internal fun reportStudioAttendance(
