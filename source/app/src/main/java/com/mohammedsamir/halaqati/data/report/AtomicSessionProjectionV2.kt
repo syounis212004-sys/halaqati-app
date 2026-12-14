@@ -60,6 +60,6 @@ internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:B
             "attendance:"+v.recordId,v.sessionId,type.wireName)}
         else->ar+r
     }
-    check(rows.size<ReportStudioReadCount.REQUEST_LIMIT)
+    check(rows.size<=ReportStudioReadCount.MAX_REPORT_ROWS)
     return rows
 }
