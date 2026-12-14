@@ -5367,7 +5367,7 @@ class HalaqatiRepository(
         return List(rows.length()){i->
             val r=rows.getJSONObject(i);val month=java.time.LocalDate.parse(r.getString("period_month"))
             check(r.getString("halaqa_id")==halaqa&&month in first..last&&month.dayOfMonth==1)
-            fun value(key:String)=if(r.isNull(key))null else r.get(key).toString().also{require(it.toBigDecimalOrNull()?.signum() in setOf(0,1))}
+            fun value(key:String)=if(r.isNull(key))null else r.get(key).toString().also{require(it.toBigDecimalOrNull()?.let{n->n.signum()>=0}==true)}
             com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive(r.getString("student_id"),month.toString(),r.getString("plan_type"),r.optString("plan_title"),value("target_pages"),value("done_pages"),value("sard_target_pages"),value("sard_done_pages"))
         }
     }
