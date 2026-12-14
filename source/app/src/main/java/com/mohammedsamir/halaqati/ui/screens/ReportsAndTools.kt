@@ -247,8 +247,10 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
                     }
                 }
                 if (staff) item {
-                    StudioPicker(family, programReports, preferences) { choice ->
-                        family = choice
+                    if (programReports) {
+                        StudioPicker(family, programReports, preferences) { choice -> family = choice }
+                    } else {
+                        EmeraldFamilyPicker(family) { choice -> family = choice }
                     }
                 }
                 if (staff && halaqaId == "all" && circles.isNotEmpty() &&
@@ -384,6 +386,33 @@ private fun ReportStudioContent(profile: Profile, pending: Int, onRefresh: () ->
     }
 }
 
+
+
+@Composable
+private fun EmeraldFamilyPicker(selected: ReportTypeV2, onSelected: (ReportTypeV2) -> Unit) {
+    val families = emeraldFamilyOptions(false)
+    val current = families.entries.firstOrNull { selected in it.value } ?: families.entries.first()
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("عائلة التقرير", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            HalaqatiLazySelectField(
+                label = "نوع التقرير", selectedKey = current.key,
+                options = families.keys.map { it to it },
+                onSelected = { name -> families[name]?.firstOrNull()?.let(onSelected) },
+                modifier = Modifier.fillMaxWidth(), searchable = false,
+            )
+            if (current.value.size > 1) {
+                HalaqatiLazySelectField(
+                    label = "تخصيص نوع العرض", selectedKey = selected.wireName,
+                    options = current.value.map { it.wireName to reportStudioCatalog.getValue(it) },
+                    onSelected = { key -> current.value.firstOrNull { it.wireName == key }?.let(onSelected) },
+                    modifier = Modifier.fillMaxWidth(), searchable = false,
+                )
+            }
+            Text("اختر الفترة والنطاق، ثم خصص العرض والأعمدة من المعاينة.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 
 @Composable
 private fun GuardianPremiumPreview(account: String, from: String, to: String, refresh: Int) {

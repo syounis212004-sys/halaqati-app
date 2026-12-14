@@ -26,7 +26,7 @@ class LiveAttendanceDraft internal constructor(
 )
 
 /** A recorded source row, not an official metric or a complete roster. */
-data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null)
+data class LiveReportRow(val studentId: String, val studentName: String, val sessionDate: String, val detail: String, val recordId: String = "", val sessionId: String = "", val sourceKind: String = "record", val closedAttendance: String? = null, val quranRange: RecordedQuranRangeV2? = null, val recordedAttendance:String?=null, val matrixEntries:List<LiveReportRow> = emptyList(), val recordedAt:String?=null)
 
 class LiveReportDraft internal constructor(
     val accountId: String,
@@ -63,7 +63,7 @@ internal val liveEvidenceFamilies = studentEvidenceFamilies + setOf(
 internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation: List<LiveReportRow>): List<LiveReportRow> {
     val events = attendance.map {
         check(it.sessionId.isNotBlank() && it.recordId.isNotBlank())
-        LiveReportRow(it.studentId, it.studentName, it.sessionDate, "الحضور المسجل: ${it.status}", it.recordId, it.sessionId)
+        LiveReportRow(it.studentId, it.studentName, it.sessionDate, "الحضور المسجل: ${it.status}", it.recordId, it.sessionId, sourceKind = "attendance", recordedAttendance = it.status)
     } + recitation
     return events.groupBy {
         check(it.sessionId.isNotBlank() && it.recordId.isNotBlank())
@@ -71,7 +71,7 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
     }.values.map { group ->
         val first = group.first()
         check(group.all { it.studentName == first.studentName && it.sessionDate == first.sessionDate })
-        first.copy(detail = group.joinToString(" · ") { it.detail }, recordId = group.joinToString(",") { it.recordId })
+        first.copy(detail = group.joinToString(" · ") { it.detail }, recordId = group.joinToString(",") { it.recordId }, matrixEntries = group.map { it.copy(matrixEntries = emptyList()) })
     }.sortedWith(compareBy<LiveReportRow> { it.studentName }.thenBy { it.studentId }.thenBy { it.sessionDate }.thenBy { it.sessionId })
 }
 

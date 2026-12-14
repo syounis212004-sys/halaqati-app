@@ -39,3 +39,11 @@
 #preview[data-mode="paged"]{overflow-x:auto;padding:0;max-width:100%}
 #preview[data-mode="paged"] .sheet{margin:0 auto 12px;box-shadow:0 2px 12px #0002}
 @media print{html,body{padding:0!important;margin:0!important;background:white!important}#preview[data-mode="paged"]{overflow:visible!important;padding:0!important;max-width:none!important}#preview[data-mode="paged"] .sheet{margin:0!important;box-shadow:none!important}}
+
+.sheet.sheet--emerald{background:linear-gradient(145deg,#e4f3e9,#fbfdfb 68%,#e8f5ed)!important}
+.sheet.sheet--economy{background:#fff!important}
+.sheet__ornament{position:absolute;width:12mm;height:12mm;pointer-events:none;top:1mm;left:1mm}
+.sheet__ornament--bottom{top:auto;left:auto;bottom:1mm;right:1mm;transform:rotate(180deg)}
+/* Browser preview and print retain the same measured page width and placement. */
+@media screen{#preview[data-mode="paged"] .sheet{box-shadow:none;border:1px solid #bfd7c8}}
+@media print{#preview[data-mode="paged"] .sheet{border:0;box-shadow:none}}
