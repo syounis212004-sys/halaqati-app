@@ -86,7 +86,7 @@ internal object LivePremiumModelV2 {
         }
         val unknown = rows.filter { it.recordedAttendance == null && it.quranRange == null }.map { it.detail }
         val pieces = ranges + unknown
-        val attendanceText = status?.takeIf { it != "حاضر" || pieces.isEmpty() }
+        val attendanceText = status?.takeIf { it != "حاضر" || pieces.isEmpty() } ?: if(states.isEmpty()&&typed.isNotEmpty())"لا سجل حضور" else null
         return (listOfNotNull(attendanceText) + pieces).joinToString("\n").ifBlank { "—" }
     }
 
@@ -447,13 +447,13 @@ internal object LivePremiumModelV2 {
             if(group.isEmpty())continue
             val id="emerald-plan-$track"
             val cols=listOf(column("number","رقم",true)+("kind" to "integer"),column("name","اسم الطالب",true),column("category","الفئة",true),column("month","شهر الأرشيف",true),
-                column("plan","الخطة"),column("target",if(track=="tathbit")"هدف التثبيت"else"هدف الحفظ")+("kind" to "decimal"),column("done","المنجز المسجل")+("kind" to "decimal"),column("rate","الإنجاز %")+("kind" to "decimal"))+
+                column("plan","الخطة"),column("target","هدف الخطة المؤرشفة")+("kind" to "decimal"),column("done","المنجز المسجل")+("kind" to "decimal"),column("rate","الإنجاز %")+("kind" to "decimal"))+
                 if(track=="general_hifz")listOf(column("sard_target","هدف السرد")+("kind" to "decimal"),column("sard_done","سرد منجز")+("kind" to "decimal"),column("sard_rate","السرد %")+("kind" to "decimal"))else emptyList()
             val rows=group.flatMap{(index,student)->
                 val plans:List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive?> = byStudent[student.id]?.sortedWith(compareBy<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive>{it.month}.thenBy{it.title})?:listOf(null)
                 plans.mapIndexed{j,p->
                     val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"),
-                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title)}?:missing),
+                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title+" · "+it.planType)}?:missing),
                         "target" to dec(p?.target),"done" to dec(p?.done),"rate" to rate(p?.done,p?.target))
                     if(track=="general_hifz"){cells["sard_target"]=dec(p?.sardTarget);cells["sard_done"]=dec(p?.sardDone);cells["sard_rate"]=rate(p?.sardDone,p?.sardTarget)}
                     mapOf("id" to "$id-$index-$j","cells" to cells)
