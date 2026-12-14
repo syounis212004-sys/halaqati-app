@@ -5397,6 +5397,7 @@ class HalaqatiRepository(
         owner: String, halaqa: String, from: String, to: String,
         type: ReportTypeV2,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
+        includeTeacherNotes: Boolean = false,
     ): List<LiveReportRow> {
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
@@ -5468,7 +5469,7 @@ class HalaqatiRepository(
             ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
                 "recitation_entries" to "points,activity_type"
             ReportTypeV2.RECITATION_LOG ->
-                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at,teacher_note"
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"+(if(includeTeacherNotes)",teacher_note" else "")
             ReportTypeV2.BEHAVIOR_GROUP ->
                 "student_daily_notes" to "behavior,behavior_score"
             else -> error("Unsupported evidence family")
@@ -5519,7 +5520,7 @@ class HalaqatiRepository(
                 recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
                     runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
                 } else null,
-                teacherNote = if(type==ReportTypeV2.RECITATION_LOG && !row.isNull("teacher_note")) row.getString("teacher_note").trim().takeUnless{it.isBlank()||it=="null"} else null,
+                teacherNote = if(includeTeacherNotes && type==ReportTypeV2.RECITATION_LOG && !row.isNull("teacher_note")) row.getString("teacher_note").trim().takeUnless{it.isBlank()||it=="null"} else null,
             )
         }
         if (type == ReportTypeV2.LEADERS) {
