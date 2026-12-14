@@ -78,6 +78,9 @@ import java.time.Period
 import java.time.YearMonth
 import com.mohammedsamir.halaqati.data.hifzSpanEntryOf
 
+// Shell chrome is hidden only while a live session workspace is mounted.
+internal val LocalSessionWorkspaceActive = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+
 @Composable
 private fun CompactFilterSelect(
     label: String,
@@ -2447,6 +2450,11 @@ private fun SessionRosterScreen(
     val notRecited = sessionSummary.notRecited
     val unmarked = sessionSummary.unmarked
 
+    val workspaceActive = LocalSessionWorkspaceActive.current
+    DisposableEffect(workspaceActive, session.id) {
+        workspaceActive(true)
+        onDispose { workspaceActive(false) }
+    }
     val focusedStudent = students.firstOrNull { it.id == focusedStudentId }
     val rosterListState = androidx.compose.foundation.lazy.rememberLazyListState()
     androidx.activity.compose.BackHandler(
@@ -2491,7 +2499,7 @@ private fun SessionRosterScreen(
                         ) {
                             com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 56.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(student.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                Text(student.fullName, style = MaterialTheme.typography.titleLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold)
                                 Text(
                                     listOfNotNull(
                                     when (state) {
@@ -2566,7 +2574,17 @@ private fun SessionRosterScreen(
                                                     onClick = { selected = SessionRecitationTarget(student, pair.first, snapshotForActivity(student.id, pair.first)) },
                                                     modifier = itemModifier.fillMaxWidth().heightIn(min = 48.dp),
                                                 ) {
-                                                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Icon(
+                                                        when (pair.first) {
+                                                            "new_hifz", "tathbit" -> Icons.Default.MenuBook
+                                                            "review_near" -> Icons.Default.Replay
+                                                            "sard" -> Icons.Default.RecordVoiceOver
+                                                            "test" -> Icons.Default.Assignment
+                                                            else -> Icons.Default.Mic
+                                                        },
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
                                                     Spacer(Modifier.width(6.dp))
                                                     Text(pair.second, fontWeight = FontWeight.SemiBold)
                                                 }
@@ -2797,6 +2815,7 @@ private fun SessionRosterScreen(
                                     IconButton(
                                         onClick = { focusedStudentId = student.id },
                                         modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                                        colors = IconButtonDefaults.iconButtonColors(containerColor = cardAccent.copy(alpha = .09f), contentColor = MaterialTheme.colorScheme.primary),
                                     ) {
                                         Icon(
                                             Icons.Default.KeyboardArrowLeft,
@@ -2806,7 +2825,6 @@ private fun SessionRosterScreen(
                                 }
 
                                 recitations[student.id].orEmpty().filterNot { it.id in hiddenRecitationIds }.lastOrNull()
-
                                     ?.let { latest ->
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Icon(Icons.Default.AutoStories, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
@@ -3237,7 +3255,7 @@ private fun SessionWorkspaceHeader(
     onEdit: (() -> Unit)? = null,
 ) {
     val hero = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Hero
-    val ivory = Color(0xFFF5EDD9)
+    val ivory = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = hero,
@@ -3275,7 +3293,7 @@ private fun SessionWorkspaceHeader(
                         Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = ivory)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ivory)
                     }
                     if (onEdit != null) {
