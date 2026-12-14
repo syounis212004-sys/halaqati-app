@@ -87,7 +87,8 @@ async function render(root,model,style,request){
  const overview=model.sections.find(s=>s.id==='emerald-overview'),final=model.sections.find(s=>s.id==='emerald-final');
  // No display-time recalculation of student metrics; native model owns the typed cells.
  const detailIds=new Set(['recorded-attendance','recorded-recitation']);
- const chosen=compact?model.sections.filter(s=>s.id==='diagnostic'||s.id.startsWith('emerald-')||(request.includeDetails===true&&detailIds.has(s.id))):model.sections;
+ const scopedStudent=model.reportType==='individual'&&model.sections.some(s=>s.id==='emerald-student-profile');
+ const chosen=compact?model.sections.filter(s=>s.id==='diagnostic'||s.id.startsWith('emerald-')||(request.includeDetails===true&&detailIds.has(s.id))):model.sections.filter(s=>request.includeDetails===true||(!s.id.startsWith('emerald-appendix-')&&!(scopedStudent&&detailIds.has(s.id))));
  // Canonical adapter checks all selected cell contracts, and the guardian projection remains strict.
  const validated=HalaqatiLiveDocumentAdapter.render({...model,sections:chosen},{diagnosticOnly:true,style});
  const nodes=new Map();for(const n of validated.children){const id=n.dataset.modelSectionId;if(id){if(!nodes.has(id))nodes.set(id,[]);nodes.get(id).push(n)}}
@@ -118,7 +119,7 @@ async function render(root,model,style,request){
  const tableSections=chosen.filter(s=>s.kind==='table'&&!(compact&&['emerald-weekly','emerald-categories'].includes(s.id)));
  // Overview deliberately contains no detailed log tables.
  const kpis=compact?[overview]:chosen.filter(s=>s.kind==='kpis');
- if(kpis.length){const p=page('نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
+ if(kpis.length){const p=page(scopedStudent?'بطاقة الطالب':'نظرة عامة','المؤشرات المستندة إلى البيانات المسجلة');if(scopedStudent){const profile=el('section','em-panel em-block');for(const n of nodes.get('emerald-student-profile')||[])profile.append(n.cloneNode(true));p.body.append(profile);check(p)}for(const s of kpis){const block=cards(s);p.body.append(block);if(!fits(p)){block.remove();const q=page('المؤشرات · تابع');q.body.append(block);check(q)}fragments++}
   if(compact){const c=charts(overview,final);if(weekly)c.replaceChild(weeklyChart(weekly),c.lastChild);p.body.append(c);if(!fits(p)){c.remove();const q=page('تحليل المؤشرات');q.body.append(c);check(q)}}
   const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('نطاق البيانات وملاحظات التقرير');q.body.append(n);check(q)}check(p)
  }
@@ -154,7 +155,7 @@ async function render(root,model,style,request){
   }
  }
  need(actualCells===expectedCells,'EMERALD_CELL_COVERAGE');
- for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind))){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
+ for(const s of chosen.filter(s=>['identity','chart','signature'].includes(s.kind)&&s.id!=='emerald-student-profile')){const p=page(s.title||'تفاصيل إضافية');const block=el('section','em-panel em-block');for(const n of nodes.get(s.id)||[])block.append(n.cloneNode(true));p.body.append(block);check(p);fragments++}
  if(compact){const p=page('ملخص ختامي','الحضور وحجم العمل المسجل');p.body.append(cards(final));const blocks=weekly&&categories?finalCharts(overview,weekly,categories):[charts(overview,final)];for(const block of blocks){p.body.append(block);if(!fits(p)){block.remove();const q=page('ملخص ختامي · تابع');q.body.append(block);check(q)}}const n=note();p.body.append(n);if(!fits(p)){n.remove();const q=page('ملاحظات الملخص');q.body.append(n);check(q)}check(p);fragments++}
  else if(!kpis.length&&basis.length){const p=page('ملاحظات التقرير');p.body.append(note());check(p);fragments++}
  if(!pages.length){const p=page(title);p.body.append(el('p','em-note','لا توجد سجلات مرئية'));check(p)}
