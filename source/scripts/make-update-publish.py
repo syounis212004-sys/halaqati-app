@@ -21,9 +21,9 @@ manifest={
     # workflow (input "mandatory"). Default is optional; use mandatory only for releases that fix wrong data or security.
     'mandatory':os.environ.get('HALAQATI_MANDATORY','false').strip().lower()=='true',
     'notes':[
-        "قوالب التقارير الزمردية الجديدة مع غلاف ولوحات مؤشرات وجداول تحليلية.",
-        "تقرير شامل مختصر، مصفوفات التسميع والحضور وتقويم الطالب وأرشيف الخطط.",
-        "شعارات الجهات المرتبطة وخيارات تخصيص العرض مع تحسينات أداء التقارير."
+        "بدء تجهيز التقرير عند الضغط على إنشاء التقرير، مع الإلغاء وإعادة المحاولة.",
+        "تخصيص الجداول والأقسام قبل المعاينة وحفظ قوالب المحتوى لكل نوع.",
+        "معاينة مستقلة وخيارات إضافية للورق والتصدير إلى PDF والصور وExcel وWord."
     ]
 }
 (out/'version.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
