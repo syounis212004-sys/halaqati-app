@@ -15,6 +15,7 @@ class ReportStudioLiveReaderTest {
         var atomicFailure = false
         override fun atomic(accountId:String,request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
             check(!atomicFailure)
+            onAtomic()
             return atomicResult
         }
         var marker = "session-a"
@@ -25,6 +26,9 @@ class ReportStudioLiveReaderTest {
         var frozen = false
         var rows = listOf(validRow)
         var reads = 0
+        var profileReads = 0
+        var scopeReads = 0
+        var onAtomic: () -> Unit = {}
         var ignoreStudentFilter = false
         val filters = mutableListOf<Pair<String, String>>()
         var reportRows = listOf(LiveReportRow("student", "اسم", "2026-12-01", "تسميع"))
@@ -34,8 +38,8 @@ class ReportStudioLiveReaderTest {
         override fun guardian(accountId: String, halaqaId: String, from: String, to: String, studentId: String) =
             reportRows.map { it.copy(sourceKind = "guardian") }
         override fun binding(accountId: String) = marker
-        override fun profile(accountId: String) = Profile(account, "test", role, "approved", frozen = frozen)
-        override fun scopeAllowed(accountId: String, halaqaId: String) = allowed
+        override fun profile(accountId: String): Profile { profileReads++; return Profile(account, "test", role, "approved", frozen = frozen) }
+        override fun scopeAllowed(accountId: String, halaqaId: String): Boolean { scopeReads++; return allowed }
         override fun pending(accountId: String) = pending
         override fun mutationEpoch() = epoch
         override fun report(accountId: String, halaqaId: String, from: String, to: String, type: ReportTypeV2, track: String, sessionType: String, studentId: String?): List<LiveReportRow> {
@@ -278,8 +282,8 @@ class ReportStudioLiveReaderTest {
 
     @Test fun compactRejectsOverflowAcrossBothSources() {
         val port=Port()
-        port.rows=List(500){validRow}
-        port.reportRows=List(500){LiveReportRow("student","اسم","2026-12-01","تسميع")}
+        port.rows=List(2500){validRow}
+        port.reportRows=List(2501){LiveReportRow("student","اسم","2026-12-01","تسميع")}
         val reader=ReportStudioLiveReader(port)
         assertThrows(IllegalStateException::class.java){
             reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
@@ -382,5 +386,82 @@ class ReportStudioLiveReaderTest {
         assertEquals("behavior",evidence.project(ReportTypeV2.BEHAVIOR_INDIVIDUAL).single().sourceKind)
         assertTrue(evidence.project(ReportTypeV2.PROGRAM).single().detail.contains("80"))
         assertEquals("course_completion",evidence.project(ReportTypeV2.COURSE_COMPLETION).single().sourceKind)
+    }
+    @Test fun reportDoesNotRepeatAuthorizationForAnUncalledSource() {
+        for (type in listOf(ReportTypeV2.RECITATION_LOG, ReportTypeV2.PLANS)) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            val draft = reader.readReport(account, circle, "2026-12-01", "2026-12-11", type)
+            // Initial check, check after the applicable atomic-source attempt, final check.
+            assertEquals(3, port.profileReads)
+            assertEquals(3, port.scopeReads)
+            assertTrue(reader.revalidate(draft))
+            assertEquals(6, port.profileReads)
+            assertEquals(6, port.scopeReads)
+        }
+    }
+
+    @Test fun permissionRevokedByAtomicAttemptStillStopsBeforeFallback() {
+        val port = Port()
+        port.onAtomic = { port.allowed = false }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioLiveReader(port).readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.RECITATION_LOG)
+        }
+        assertEquals(0, port.reads)
+    }
+    @Test fun orderedPagesAccept1750RowsAndRejectChangingEvidence() {
+        val ids = (1..1750).map { it.toString().padStart(6, '0') }
+        var calls = 0
+        val result = ReportStudioReadCount.readOrderedPages<String>({ it }) { offset ->
+            calls++
+            val page = ids.drop(offset).take(1000)
+            "${offset}-${offset+page.size-1}/1750" to page
+        }
+        assertEquals(ids, result)
+        assertEquals(2, calls)
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioReadCount.readOrderedPages<String>({ it }) { offset ->
+                val page = ids.drop(offset).take(1000)
+                "${offset}-${offset+page.size-1}/${if(offset==0)1750 else 1751}" to page
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioReadCount.readOrderedPages<String>({ it }) { offset ->
+                if(offset==0) "0-999/1750" to ids.take(1000)
+                else "1000-1749/1750" to ids.drop(999).take(750)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioReadCount.readOrderedPages<String>({ it }) { _ -> "0-999/5001" to ids.take(1000) }
+        }
+    }
+
+    @Test fun orderedPagesKeepSingleRequestAtExactCapAndRejectUnknownCount() {
+        val ids=(1..1000).map{it.toString().padStart(6,'0')}
+        var calls=0
+        val result=ReportStudioReadCount.readOrderedPages<String>({it}) { offset ->
+            assertEquals(0,offset); calls++
+            "0-999/1000" to ids
+        }
+        assertEquals(ids,result);assertEquals(1,calls)
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioReadCount.readOrderedPages<String>({it}) { "0-999/*" to ids }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            ReportStudioReadCount.readOrderedPages<String>({it}) { "0-499/1750" to ids.take(500) }
+        }
+        assertTrue(ReportStudioReadCount.readOrderedPages<String>({it}) { "*/0" to emptyList() }.isEmpty())
+    }
+
+    @Test fun combinedMonthBeyondOnePageCanBuildAndRevalidate() {
+        val port=Port()
+        port.rows=List(1106){i->validRow.copy(recordId="a"+i)}
+        port.reportRows=List(588){i->LiveReportRow("student","اسم","2026-12-01","تسميع",recordId="r"+i)}
+        val reader=ReportStudioLiveReader(port,{123L})
+        val draft=reader.readReport(account,circle,"2026-12-01","2026-12-31",ReportTypeV2.SUMMARY_COMPACT)
+        assertEquals(1694,draft.rows.size)
+        assertTrue(reader.revalidate(draft))
+        val model=com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2.build(draft,"الشامل","حلقة اختبار")
+        assertTrue(model.contains("recorded-attendance")&&model.contains("recorded-recitation"))
     }
 }

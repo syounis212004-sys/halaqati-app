@@ -35,27 +35,53 @@ async function render(root,article,model,style){
  const shell=()=>{const x=article.cloneNode(false);x.style.width='100%';return x};
  const meas=shell();measure.append(meas);
  const wrap=nodes=>{const x=document.createElement('div');x.className='fragment';for(const n of nodes)x.append(n.cloneNode(true));return x};
- const bySection=id=>[...article.children].filter(x=>x.dataset.modelSectionId===id);
+ const sectionNodes=new Map();
+ for(const node of article.children){
+   const id=node.dataset.modelSectionId;
+   if(id!==undefined){if(!sectionNodes.has(id))sectionNodes.set(id,[]);sectionNodes.get(id).push(node);}
+ }
+ const bySection=id=>sectionNodes.get(id)||[];
  const header=wrap([...article.children].filter(x=>!x.dataset.modelSectionId&&!x.matches('.rpt-footer')));header.classList.add('repeat-context');
  const originalFooter=article.querySelector('.rpt-footer');need(originalFooter,'MISSING_FOOTER');
  const footer=wrap([originalFooter]);const counter=document.createElement('span');counter.className='page-number';counter.textContent='9999 / 9999';footer.append(counter);
- const parts=new Map(),headers=new Map();
- function tablePart(source,row=null,stripe=false){
-   const t=source.cloneNode(true),table=t.querySelector('table');need(table,'MISSING_TABLE');
-   if(row){table.querySelector('thead')?.remove();table.querySelector('caption')?.remove();table.querySelector('tbody').replaceChildren(row.cloneNode(true));}
-   else table.querySelector('tbody')?.remove();
-   const f=wrap([t]);f.dataset.part=row?'row':'header';f.dataset.stripe=stripe&&style.tableStyle==='striped'?'yes':'no';return f;
+ const parts=new Map(),headers=new Map(),tableSources=new Map();
+ function indexedTable(id,nodes){
+   if(tableSources.has(id))return tableSources.get(id);
+   const source=nodes.find(n=>n.classList.contains('rpt-table-wrap'));need(source,'MISSING_TABLE');
+   const table=source.querySelector('table');need(table,'MISSING_TABLE');
+   const rows=new Map();
+   [...table.querySelectorAll('tbody tr')].forEach((row,index)=>{
+     need(!rows.has(row.dataset.rowId),'DUPLICATE_ROW_ID');
+     rows.set(row.dataset.rowId,{row,index});
+   });
+   const entry={source,table,rows};tableSources.set(id,entry);return entry;
+ }
+ function tablePart(entry,row=null,stripe=false){
+   // Clone only the shell and the requested row/header, never the entire source table.
+   const {source,table:original}=entry;
+   const t=source.cloneNode(false),table=original.cloneNode(false);
+   for(const child of source.children){
+     t.append(child===original?table:child.cloneNode(true));
+   }
+   for(const child of original.children){
+     if(child.tagName==='TBODY'){
+       if(row){const body=child.cloneNode(false);body.append(row.cloneNode(true));table.append(body);}
+     }else if(!row||!['THEAD','CAPTION'].includes(child.tagName)){
+       table.append(child.cloneNode(true));
+     }
+   }
+   const f=document.createElement('div');f.className='fragment';f.append(t);
+   f.dataset.part=row?'row':'header';f.dataset.stripe=stripe&&style.tableStyle==='striped'?'yes':'no';return f;
  }
  try{
    for(const e of expected){
      const nodes=bySection(e.sectionId);need(nodes.length,'MISSING_SECTION');
      if(e.role==='tableTitle'){
-       const table=nodes.find(n=>n.classList.contains('rpt-table-wrap'));need(table,'MISSING_TABLE');
-       parts.set(e.id,wrap(nodes.filter(n=>n!==table)));headers.set(e.forTable,tablePart(table));
+       const entry=indexedTable(e.sectionId,nodes);
+       parts.set(e.id,wrap(nodes.filter(n=>n!==entry.source)));headers.set(e.forTable,tablePart(entry));
      }else if(e.rowId!==undefined){
-       const table=nodes.find(n=>n.classList.contains('rpt-table-wrap'));need(table,'MISSING_TABLE');
-       const rows=[...table.querySelectorAll('tbody tr')],idx=rows.findIndex(r=>r.dataset.rowId===e.rowId);
-       need(idx>=0,'MISSING_ROW');parts.set(e.id,tablePart(table,rows[idx],idx%2===1));
+       const entry=indexedTable(e.sectionId,nodes),item=entry.rows.get(e.rowId);
+       need(item,'MISSING_ROW');parts.set(e.id,tablePart(entry,item.row,item.index%2===1));
      }else parts.set(e.id,wrap(nodes));
    }
    meas.append(header,footer,...parts.values(),...headers.values());
@@ -80,7 +106,7 @@ async function render(root,article,model,style){
    const pageStyle=document.createElement('style');
    pageStyle.textContent='@page{size:'+mm(width)+' '+mm(height)+';margin:0;background:white;@bottom-left{content:none}@bottom-right{content:none}}';
    document.head.append(pageStyle);
-   const seen=[];
+   const seen=[],overflowChecks=[],sheets=document.createDocumentFragment();
    for(const pg of plan.pages){
      const sheet=document.createElement('div');sheet.className='sheet';sheet.dataset.page=String(pg.pageNumber);
      sheet.style.width=mm(width);sheet.style.height=mm(height-100);
@@ -97,7 +123,7 @@ async function render(root,article,model,style){
          sheet.append(svg);
        }
      }
-     const doc=shell();sheet.append(doc);root.append(sheet);
+     const doc=shell();sheet.append(doc);sheets.append(sheet);
      for(const pl of pg.placements){
        const src=pl.kind==='header'?header:pl.kind==='footer'?footer:pl.kind==='tableHeader'?headers.get(pl.tableId):pl.kind==='fragment'?parts.get(pl.fragmentId):null;
        need(src,'MISSING_PLACEMENT_SOURCE');
@@ -107,9 +133,14 @@ async function render(root,article,model,style){
        if(pl.kind==='footer')copy.querySelector('.page-number').textContent=pg.pageNumber+' / '+pg.pageCount;
        box.append(copy);doc.append(box);
        if(pl.kind==='fragment')seen.push(pl.fragmentId);
-       const b=box.getBoundingClientRect(),c=copy.getBoundingClientRect();
-       need(c.height<=b.height+.5&&copy.scrollWidth<=box.clientWidth+2,'DOM_OVERFLOW:'+pl.id);
+       overflowChecks.push({box,copy,id:pl.id});
      }
+   }
+   // Complete DOM writes first; then run the same overflow checks in one read phase.
+   root.append(sheets);
+   for(const {box,copy,id} of overflowChecks){
+     const b=box.getBoundingClientRect(),c=copy.getBoundingClientRect();
+     need(c.height<=b.height+.5&&copy.scrollWidth<=box.clientWidth+2,'DOM_OVERFLOW:'+id);
    }
    need(seen.length===expected.length&&seen.every((id,i)=>id===expected[i].id),'RENDER_COVERAGE');
    root.dataset.pageCount=String(plan.pages.length);

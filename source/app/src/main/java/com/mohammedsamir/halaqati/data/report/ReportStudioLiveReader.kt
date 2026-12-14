@@ -95,6 +95,37 @@ internal object ReportStudioReadCount {
     fun isComplete(contentRange: String?, size: Int): Boolean =
         size in 0 until REQUEST_LIMIT &&
             contentRange == if (size == 0) "*/0" else "0-${size - 1}/$size"
+
+    // Bound aggregate memory independently of the PostgREST page limit.
+    const val MAX_REPORT_ROWS = 5000
+
+    /** Ordered, exact-count diagnostic reads. Not a database snapshot. Any inconsistency fails closed. */
+    fun <T> readOrderedPages(id: (T) -> String, read: (Int) -> Pair<String?, List<T>>): List<T> {
+        val all = ArrayList<T>()
+        var total: Int? = null
+        var previous: String? = null
+        while (true) {
+            val offset = all.size
+            val (range, page) = read(offset)
+            if (offset == 0 && range == "*/0" && page.isEmpty()) return emptyList()
+            val m = Regex("([0-9]+)-([0-9]+)/([0-9]+)").matchEntire(range.orEmpty())
+                ?: error("Report source count unavailable")
+            val first = m.groupValues[1].toIntOrNull()
+            val last = m.groupValues[2].toIntOrNull()
+            val count = m.groupValues[3].toIntOrNull() ?: error("Report count invalid")
+            check(count in 1..MAX_REPORT_ROWS && (total == null || total == count)) { "Report source count changed or exceeds safe limit" }
+            total = count
+            check(offset < count && first == offset && page.size == minOf(REQUEST_LIMIT, count-offset) &&
+                last == offset+page.size-1) { "Report source page incomplete" }
+            for (row in page) {
+                val key = id(row)
+                check(key.isNotBlank() && (previous?.let { key > it } ?: true)) { "Report source order or identity changed" }
+                previous = key
+                all.add(row)
+            }
+            if (all.size == count) return all
+        }
+    }
 }
 
 /** Blocking I/O; Android caller runs on Dispatchers.IO. Neither cache nor export is permitted. */
@@ -149,7 +180,7 @@ class ReportStudioLiveReader internal constructor(
         val role = authorize(accountId, halaqaId, binding, epoch)
         val rows = Collections.unmodifiableList(port.attendance(accountId, halaqaId, from, to).toList())
         val at = clock()
-        check(rows.size < ReportStudioReadCount.REQUEST_LIMIT)
+        check(rows.size <= ReportStudioReadCount.MAX_REPORT_ROWS)
         check(role == authorize(accountId, halaqaId, binding, epoch)) { "Report role changed" }
         return LiveAttendanceDraft(accountId, halaqaId, from, to, at, rows, binding, role, epoch)
     }
@@ -191,14 +222,15 @@ class ReportStudioLiveReader internal constructor(
         if (guardianReport) require(track == "all" && sessionType == "all")
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
+        // Recheck immediately after each actual source attempt (even when disabled).
+        // An inapplicable branch performs no I/O and needs no extra remote profile/scope read.
         val atomic=if(type in atomicSessionFamilies)
-            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))) else null
-        recheck()
-        val special=if(type in atomicSpecialFamilies)port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)) else null
-        recheck()
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
+        val special=if(type in atomicSpecialFamilies)
+            port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
         val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
-                check(rows.size < ReportStudioReadCount.REQUEST_LIMIT && rows.all { it.sourceKind == "guardian" })
+                check(rows.size <= ReportStudioReadCount.MAX_REPORT_ROWS && rows.all { it.sourceKind == "guardian" })
             }
         } else {
             val source = evidence(accountId, halaqaId, from, to, type, track, sessionType, studentId, ::recheck)
@@ -216,7 +248,7 @@ class ReportStudioLiveReader internal constructor(
             check(keys.keys.all { it.first.isNotBlank() && it.second.isNotBlank() })
             recheck()
             val links = atomic?.recitationRows() ?: port.report(accountId, halaqaId, from, to, ReportTypeV2.RECITATION_LOG, track, sessionType, studentId)
-            check(links.size < ReportStudioReadCount.REQUEST_LIMIT)
+            check(links.size <= ReportStudioReadCount.MAX_REPORT_ROWS)
             val matched = links.filter { (it.studentId to it.sessionId) in keys }.map { link ->
                 check(link.recordId.isNotBlank() && keys.getValue(link.studentId to link.sessionId)
                     .all { it.sessionDate == link.sessionDate })
@@ -282,7 +314,7 @@ class ReportStudioLiveReader internal constructor(
             }
             else -> records(type)
         }
-        check(source.size < ReportStudioReadCount.REQUEST_LIMIT)
+        check(source.size <= ReportStudioReadCount.MAX_REPORT_ROWS)
         return source
     }
 

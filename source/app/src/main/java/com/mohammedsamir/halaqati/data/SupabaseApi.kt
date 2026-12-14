@@ -381,15 +381,26 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         }
     }
 
-    /** Exactly one report read; never pages non-atomically or silently accepts a server cap. */
+    /** Bounded, ordered diagnostic reads; never claim atomicity or silently accept a server cap. */
     internal fun selectReportStudioComplete(table: String, query: String): JSONArray {
-        var range: String? = null
-        val text = call("${BuildConfig.SUPABASE_URL}/rest/v1/$table?$query",
-            prefer = "count=exact", responseRange = { range = it })
-        val rows = JSONArray(text)
-        check(com.mohammedsamir.halaqati.data.report.ReportStudioReadCount.isComplete(range, rows.length())) {
-            "Report source incomplete or count unavailable"
+        fun fetch(q: String): Pair<String?, JSONArray> {
+            var range: String? = null
+            val text = call("${BuildConfig.SUPABASE_URL}/rest/v1/$table?$q",
+                prefer = "count=exact", responseRange = { range = it })
+            return range to JSONArray(text)
         }
+        val parts = query.split('&')
+        val count = com.mohammedsamir.halaqati.data.report.ReportStudioReadCount
+        // Only existing report queries with a unique id order may span pages.
+        if ("order=id.asc" in parts && "limit=1000" in parts && parts.none { it.startsWith("offset=") }) {
+            val rows = count.readOrderedPages<JSONObject>({ it.getString("id") }) { offset ->
+                val (range, page) = fetch(if(offset==0)query else "$query&offset=$offset")
+                range to List(page.length()) { page.getJSONObject(it) }
+            }
+            return JSONArray().also { out -> rows.forEach { out.put(it) } }
+        }
+        val (range, rows) = fetch(query)
+        check(count.isComplete(range, rows.length())) { "Report source incomplete or count unavailable" }
         return rows
     }
 

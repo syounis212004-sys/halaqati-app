@@ -28,9 +28,22 @@ function model(type,n){
 }
 fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({headless:true});
 const results=[];
-async function probe(type,n,paged,landscape,width){
+async function probe(type,n,paged,landscape,width,printPdf=true){
  const m=model(type,n),request={model:m,compact:true,economic:false,paged,landscape};
  const p=await browser.newPage({viewport:{width,height:900}});
+ // Count rows inside deep clones. This detects quadratic cloning independent of machine speed.
+ await p.addInitScript(()=>{
+  const original=Node.prototype.cloneNode;
+  window.__reportCloneStats={maxRows:0,rows:0,calls:0};
+  Node.prototype.cloneNode=function(deep){
+   if(deep&&this.nodeType===1){
+    const count=(this.matches('tbody tr')?1:0)+this.querySelectorAll('tbody tr').length;
+    const s=window.__reportCloneStats;s.maxRows=Math.max(s.maxRows,count);s.rows+=count;s.calls++;
+   }
+   return original.call(this,deep);
+  };
+ });
+ const started=performance.now();
  const external=[],errors=[];
  p.on("pageerror",e=>errors.push(e.message));
  await p.route("**/*",async route=>{
@@ -49,7 +62,7 @@ async function probe(type,n,paged,landscape,width){
    return {localized:!root.textContent.includes("LIVE_DIAGNOSTIC_ONLY")&&!root.textContent.includes("unverified"),state:root.dataset.state,mode:root.dataset.mode,pages:Number(root.dataset.pageCount||0),
      rows:rows.map(r=>r.dataset.rowId),emptyStates:root.querySelectorAll("tr[data-empty-state=true]").length,literal:root.textContent.includes('<img src="https://bad.invalid/pixel"'),
      noExecutable:!window.BAD&&!root.querySelector("img[src*='bad.invalid']")&&!root.querySelector("script"),
-     requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
+     cloneStats:window.__reportCloneStats,requestCleared:window.HALAQATI_LIVE_REQUEST===undefined,diagnostic:!!root.querySelector("[data-diagnostic='true']")};
   });
   assert.equal(evidence.state,"ready",JSON.stringify(evidence));assert.equal(evidence.mode,paged?"paged":"continuous");
   assert.deepEqual(evidence.rows,Array.from({length:n},(_,i)=>"r"+i));assert.equal(evidence.literal,n>0);assert.equal(evidence.emptyStates,n===0?1:0);
@@ -62,6 +75,10 @@ async function probe(type,n,paged,landscape,width){
   },m);assert.ok(rejected.every(Boolean));
   if(paged){
    assert.ok(evidence.pages>1);
+   assert.ok(evidence.cloneStats.maxRows<=1,JSON.stringify(evidence.cloneStats));
+   assert.ok(evidence.cloneStats.rows<=4*n,JSON.stringify(evidence.cloneStats));
+  }
+  if(paged&&printPdf){
    const pdf=path.join(out,type+"-"+n+"-"+(landscape?"landscape":"portrait")+".pdf");
    await p.pdf({path:pdf,preferCSSPageSize:true,printBackground:true});
    const info=execFileSync("pdfinfo",[pdf],{encoding:"utf8"}),fonts=execFileSync("pdffonts",[pdf],{encoding:"utf8"});
@@ -69,7 +86,7 @@ async function probe(type,n,paged,landscape,width){
    const cairo=fonts.split("\n").filter(l=>/Cairo/i.test(l));
    assert.ok(cairo.length&&cairo.every(l=>l.trim().split(/\s+/).at(-5)==="yes"),fonts);
   }
-  results.push({type,n,paged,landscape,width,pages:evidence.pages,rows:evidence.rows.length,official:false});
+  results.push({type,n,paged,landscape,width,pages:evidence.pages,rows:evidence.rows.length,cloneStats:evidence.cloneStats,elapsedMs:Math.round(performance.now()-started),official:false});
  }finally{await p.close()}
 }
 try{
@@ -78,6 +95,8 @@ try{
  await probe("attendance",0,false,false,320);
  await probe("summary_compact",121,true,false,393);
  await probe("recitation_log",200,true,true,430);
+ await probe("summary_compact",900,true,false,393,false);
+ await probe("summary_compact",1694,true,false,393,false);
  fs.writeFileSync(path.join(out,"live-host-summary.json"),JSON.stringify(results,null,2));
  console.log("PASS live host: "+JSON.stringify(results));
 }finally{await browser.close()}
