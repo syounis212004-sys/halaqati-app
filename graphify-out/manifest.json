@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "source/app/build.gradle.kts": {
-    "mtime": 1797245836.795159,
-    "seen": 1797287944.0518613,
-    "ast_hash": "48117084a802267fbf019db09f51d801",
+    "mtime": 1797288263.5400403,
+    "seen": 1797288268.7492273,
+    "ast_hash": "487e2370fae2b21afaf87dbe9e14e71e",
     "semantic_hash": ""
   },
   "source/app/schemas/com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase/1.json": {
@@ -2574,9 +2574,9 @@
     "semantic_hash": ""
   },
   "source/scripts/make-update-publish.py": {
-    "mtime": 1797245836.894503,
-    "seen": 1797287944.0531824,
-    "ast_hash": "6e875508e8eea075d3752823c4896e82",
+    "mtime": 1797288263.566353,
+    "seen": 1797288268.7502325,
+    "ast_hash": "8c81e84983798786637615732796f331",
     "semantic_hash": ""
   },
   "source/scripts/manifest-contract-check.py": {
@@ -6540,9 +6540,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportStudioLiveReader.kt": {
-    "mtime": 1797247604.1229708,
-    "seen": 1797287944.0520306,
-    "ast_hash": "44a6372563d06b9a2d95bd4aec75707b",
+    "mtime": 1797288849.7227967,
+    "seen": 1797288871.6887722,
+    "ast_hash": "1f839431529995f2b7ed91d67f71dea6",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/archive/AndroidDraftArchiveV2.kt": {
@@ -6618,15 +6618,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioLivePreview.kt": {
-    "mtime": 1797247711.2402415,
-    "seen": 1797287944.0524566,
-    "ast_hash": "f90a079553c14008d6975a64e7e125a5",
+    "mtime": 1797288917.1153948,
+    "seen": 1797288958.700035,
+    "ast_hash": "8b7d0c11640ec8edf2edac5dad41e6d2",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/report/ReportStudioLiveReaderTest.kt": {
-    "mtime": 1797247583.030626,
-    "seen": 1797287944.052568,
-    "ast_hash": "7afcc16567c355634d9d89d9d2e397ad",
+    "mtime": 1797288836.466211,
+    "seen": 1797288871.6893106,
+    "ast_hash": "62e3d6dbf0ab0d5c1eeb513ff0875f1b",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/StudioPremiumDraftHtmlTest.kt": {
@@ -7380,15 +7380,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LiveDiagnosticDownloadV2.kt": {
-    "mtime": 1797247438.8277898,
-    "seen": 1797287944.0520735,
-    "ast_hash": "f4a6bb229cc29e3830e317bcbdd59f92",
+    "mtime": 1797288880.7816308,
+    "seen": 1797288892.3037298,
+    "ast_hash": "80e9c7526aed9fa27d547ab29ba378e2",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/LivePremiumModelV2.kt": {
-    "mtime": 1797247691.4214685,
-    "seen": 1797287944.0520768,
-    "ast_hash": "ed169db8c8abb02b8beb00f8846d32aa",
+    "mtime": 1797288863.1550386,
+    "seen": 1797288871.6887984,
+    "ast_hash": "6ea9f3d4463c9222c00bda5f93183a66",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/domain/report/v2/SessionEvidenceDecoderV2.kt": {
@@ -7452,9 +7452,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumImageV2.kt": {
-    "mtime": 1797247445.0183558,
-    "seen": 1797287944.0522723,
-    "ast_hash": "a63c4dc5e2d5d7098157fd9a50b562cc",
+    "mtime": 1797288917.1149757,
+    "seen": 1797288958.700001,
+    "ast_hash": "19642a3999b9540d12582dc8f2362153",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumPdfDraftV2.kt": {
@@ -8178,15 +8178,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportContentEditor.kt": {
-    "mtime": 1797247466.0155969,
-    "seen": 1797287944.0524309,
-    "ast_hash": "bd21fc6d0a25662e66e9f8c30b5317e5",
+    "mtime": 1797288842.8140697,
+    "seen": 1797288871.6891274,
+    "ast_hash": "ed5ea2da77c1c41af161ab6d8c2b5346",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportGenerationViewModel.kt": {
-    "mtime": 1797247711.2409565,
-    "seen": 1797287944.0524323,
-    "ast_hash": "1a3019a2252ed491ef893115d2e23260",
+    "mtime": 1797288819.7390478,
+    "seen": 1797288871.6891296,
+    "ast_hash": "65aa302539aabd1f32760b8760253cbd",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportRenderTrace.kt": {
@@ -8208,21 +8208,21 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/documents/reports/v2/preview/ReportSectionProjectionTest.kt": {
-    "mtime": 1797247691.4188042,
-    "seen": 1797287944.052573,
-    "ast_hash": "566a1a231719a149b05398b1c1ccfcbd",
+    "mtime": 1797288863.1552815,
+    "seen": 1797288871.6893196,
+    "ast_hash": "993d9fa5344b49088075345564442946",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/screens/LivePremiumStyleTest.kt": {
-    "mtime": 1797247616.3682532,
-    "seen": 1797287944.0526297,
-    "ast_hash": "8ffa46904f9628b3ed50a8e771e804ae",
+    "mtime": 1797288917.114683,
+    "seen": 1797288958.7002447,
+    "ast_hash": "d8d34b6a2a6a743df2225b92b226ff4b",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/screens/ReportStudioGenerationTest.kt": {
-    "mtime": 1797288050.637455,
-    "seen": 1797288111.7464995,
-    "ast_hash": "b54671705c8493848fac642d78a0562f",
+    "mtime": 1797288845.9558163,
+    "seen": 1797288871.6894047,
+    "ast_hash": "0347668e1944e0162e5e55bf8e616954",
     "semantic_hash": ""
   },
   "docs/report-studio-r2/emerald-v43/CANONICAL-CUTOVER.md": {
