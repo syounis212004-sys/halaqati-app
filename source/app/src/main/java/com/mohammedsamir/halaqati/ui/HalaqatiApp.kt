@@ -194,6 +194,9 @@ private fun MainShell(
     val scope = rememberCoroutineScope()
     var deepLinkedStudentId by remember { mutableStateOf<String?>(null) }
     val current = nav.currentBackStackEntryAsState().value?.destination?.route ?: AppDestination.Home.route
+    var sessionWorkspaceActive by remember { mutableStateOf(false) }
+    val onSessionWorkspaceActive = remember { { active: Boolean -> sessionWorkspaceActive = active } }
+    val sessionWorkspaceVisible = current == AppDestination.Sessions.route && sessionWorkspaceActive
     remember(current) { com.mohammedsamir.halaqati.ui.components.HalaqatiEnterClock.screenOpened(); current }
 
     androidx.compose.runtime.SideEffect { com.mohammedsamir.halaqati.documents.LogoPolicy.builtIn = profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN }
@@ -314,6 +317,7 @@ private fun MainShell(
     }
 
     CompositionLocalProvider(
+        LocalSessionWorkspaceActive provides onSessionWorkspaceActive,
         LocalGoldenShellActions provides GoldenShellActions(
             roleLabel = roleTitle(profile.role),
             online = sync.online,
@@ -334,7 +338,7 @@ private fun MainShell(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = true,
+        gesturesEnabled = !sessionWorkspaceVisible,
         drawerContent = {
             // RC27.29: the menu is a full-screen page (width and height); the content adds the system-bar insets itself.
             Surface(
@@ -355,7 +359,7 @@ private fun MainShell(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                GoldenBottomBar(
+                if (!sessionWorkspaceVisible) GoldenBottomBar(
                     role = profile.role,
                     currentRoute = current,
                     drawerOpen = drawerState.isOpen,
