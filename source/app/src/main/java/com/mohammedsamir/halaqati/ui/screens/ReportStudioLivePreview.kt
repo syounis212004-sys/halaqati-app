@@ -166,9 +166,26 @@ internal fun StudioReportSetup(
 
 @Composable
 private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSettings, close: () -> Unit, fail: () -> Unit) {
-    var rendered by remember(ready) { mutableStateOf<Boolean?>(null) }
-    var actions by remember { mutableStateOf(false) }
+    var rendered by remember(ready, settings) { mutableStateOf<Boolean?>(null) }
+    var actions by remember(ready, settings) { mutableStateOf(false) }
     val pdf = ready.pdf
+    val context = LocalContext.current
+    val pdfMode = settings.paged && android.os.Build.VERSION.SDK_INT >= 29
+    var prepared by remember(ready, settings) { mutableStateOf<LivePremiumImageV2.PreviewPdf.Prepared?>(null) }
+    if (pdfMode) LaunchedEffect(ready, settings) {
+        try {
+            val artifact = pdf.prepare(ready.model, settings.compact, settings.economic, settings.landscape, settings.style) {
+                LivePremiumPdfDraftV2.stage(context, ready.model, settings.compact, settings.economic,
+                    settings.landscape, settings.style)
+            }
+            currentCoroutineContext().ensureActive()
+            check(AppGraph.repo.currentUserId() == ready.draft.accountId &&
+                AppGraph.repo.localMutationEpoch.value == ready.draft.mutationEpoch)
+            prepared = artifact
+            rendered = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { rendered = false }
+    }
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -184,7 +201,12 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                     false -> Text("تعذر عرض التقرير. عُد إلى الإعدادات وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                     true -> Unit
                 }
-                LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
+                if (pdfMode) {
+                    val artifact = prepared
+                    if (artifact != null && rendered == true) StagedPdfPreview(artifact.staged,
+                        Modifier.fillMaxWidth().weight(1f), onFailure = { rendered = false })
+                    else Spacer(Modifier.weight(1f))
+                } else LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
                     Modifier.fillMaxWidth().weight(1f), paged = settings.paged, landscape = settings.landscape,
                     style = settings.style, onReady = { rendered = it })
                 Button({ actions = true }, enabled = rendered == true, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
@@ -197,7 +219,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    StudioExportActions(ready, settings, fail, pdf)
+                    StudioExportActions(ready, settings, fail, pdf, prepared)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
             }
@@ -206,7 +228,8 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit, pdf: LivePremiumImageV2.PreviewPdf) {
+private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit,
+                                pdf: LivePremiumImageV2.PreviewPdf, prepared: LivePremiumImageV2.PreviewPdf.Prepared?) {
     val (result, model) = ready
     val (request, monthly, style, compact, economic, paged, landscape) = settings
     val scopeName = request.name
@@ -225,7 +248,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
                 try {
                     val name = LivePremiumImageV2.publish(
                         context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf,
+                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf, prepared,
                     )
                     saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
                 } catch (e: LivePremiumImageV2.PageOutOfRange) {

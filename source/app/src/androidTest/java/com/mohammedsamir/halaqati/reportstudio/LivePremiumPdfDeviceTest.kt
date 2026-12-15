@@ -48,6 +48,33 @@ class LivePremiumPdfDeviceTest {
         println("PREMIUM_ANDROID_PDF_PAGES="+result.pageCount)
     }
 
+    @Test fun pagedPreviewAndExportReuseExactVerifiedPdf() = runBlocking {
+        val draft = LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",
+            ReportTypeV2.ATTENDANCE,123L,emptyList(),"fixture",UserRole.TEACHER,1L)
+        val model = LivePremiumModelV2.build(draft,"اختبار","حلقة اختبار")
+        val cache = LivePremiumImageV2.PreviewPdf()
+        val style = com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle()
+        var renders = 0
+        val prepared = cache.prepare(model,false,false,false,style) {
+            renders++
+            LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style)
+        }
+        val pages = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.mohammedsamir.halaqati.ui.screens.StagedPdfPages.open(compose.activity.cacheDir,prepared.staged)
+        }
+        try {
+            val bitmap = pages.page(0)
+            assertTrue(bitmap.width > 0 && bitmap.height > 0)
+            bitmap.recycle()
+        } finally { pages.close() }
+        val reused = cache.obtain(model,false,false,false,style) { error("Unexpected second render") }
+        assertSame(prepared.staged,reused)
+        assertEquals(1,renders)
+        assertTrue(prepared.matches(cache,model,false,false,false,style))
+        assertFalse(prepared.matches(cache,model,false,false,true,style))
+        assertFalse(prepared.matches(LivePremiumImageV2.PreviewPdf(),model,false,false,false,style))
+    }
+
     @Test fun everyExportableFamilyPrintsThroughAndroid() {
         val folder = File(compose.activity.cacheDir, "premium-catalog").apply { mkdirs() }
         for (type in ReportTypeV2.entries) {

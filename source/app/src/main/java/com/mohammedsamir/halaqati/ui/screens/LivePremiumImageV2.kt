@@ -25,14 +25,22 @@ internal object LivePremiumImageV2 {
     /** One entry owned by a verified generation, never an Activity or persistent storage.
      * Only reached after fresh authorization, data and exact model verification. */
     internal class PreviewPdf(private val maxBytes: Int = 6 * 1024 * 1024) {
-        private data class Key(val model: String, val compact: Boolean, val economic: Boolean,
-                               val landscape: Boolean, val style: LivePremiumStyle)
-        private val mutex = Mutex()
-        private var last: Pair<Key, LivePremiumPdfDraftV2.Staged>? = null
+        internal data class Key(val model: String, val compact: Boolean, val economic: Boolean,
+                                val landscape: Boolean, val style: LivePremiumStyle)
+        internal class Prepared internal constructor(
+            private val owner: PreviewPdf, private val key: Key, val staged: LivePremiumPdfDraftV2.Staged,
+        ) {
+            fun matches(cache: PreviewPdf, model: String, compact: Boolean, economic: Boolean,
+                        landscape: Boolean, style: LivePremiumStyle): Boolean =
+                owner === cache && key == Key(model, compact, economic, landscape, style)
+        }
 
-        suspend fun obtain(model: String, compact: Boolean, economic: Boolean, landscape: Boolean,
-                           style: LivePremiumStyle, render: suspend () -> LivePremiumPdfDraftV2.Staged)
-            : LivePremiumPdfDraftV2.Staged = mutex.withLock {
+        private val mutex = Mutex()
+        private var last: Pair<Key, Prepared>? = null
+
+        suspend fun prepare(model: String, compact: Boolean, economic: Boolean, landscape: Boolean,
+                            style: LivePremiumStyle, render: suspend () -> LivePremiumPdfDraftV2.Staged)
+            : Prepared = mutex.withLock {
             val key = Key(model, compact, economic, landscape, style)
             last?.takeIf { it.first == key }?.let {
                 return@withLock traceReportStage("pdfCacheHit") { it.second }
@@ -40,9 +48,14 @@ internal object LivePremiumImageV2 {
             last = null
             val result = traceReportStage("pdfCacheMiss") { render() }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (result.bytes.size <= maxBytes) last = key to result
-            result
+            Prepared(this, key, result).also {
+                if (result.bytes.size <= maxBytes) last = key to it
+            }
         }
+
+        suspend fun obtain(model: String, compact: Boolean, economic: Boolean, landscape: Boolean,
+                           style: LivePremiumStyle, render: suspend () -> LivePremiumPdfDraftV2.Staged)
+            : LivePremiumPdfDraftV2.Staged = prepare(model, compact, economic, landscape, style, render).staged
     }
 
     class PageOutOfRange(val count: Int) : IllegalArgumentException()
@@ -85,6 +98,7 @@ internal object LivePremiumImageV2 {
         economic: Boolean, landscape: Boolean, imagePage: Int?, share: Boolean, style: LivePremiumStyle = LivePremiumStyle(),
         monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
         pdf: PreviewPdf = PreviewPdf(),
+        prepared: PreviewPdf.Prepared? = null,
     ): String = withContext(Dispatchers.IO) {
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
@@ -98,11 +112,14 @@ internal object LivePremiumImageV2 {
             finally { android.os.Trace.endSection() }
             job.ensureActive()
         }
-        verify()
+        if (prepared != null) check(prepared.matches(pdf, modelJson, compact, economic, landscape, style))
+        // The paged preview already staged the exact bytes. No new print job for PDF saving.
+        // The two publication checks still run before writing and before visibility; share checks again.
+        if (prepared == null || imagePage != null) verify()
         traceReportStage("exportModelVerify") {
             check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
         }
-        val staged = pdf.obtain(modelJson, compact, economic, landscape, style) {
+        val staged = prepared?.staged ?: pdf.obtain(modelJson, compact, economic, landscape, style) {
             LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
         }
         job.ensureActive()

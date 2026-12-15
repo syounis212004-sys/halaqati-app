@@ -48,8 +48,7 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Contribution Home shortcut remains deferred in discovery decisions.
 - Historical security-review findings require current-code verification; do not
   report them as present production vulnerabilities without reproducing them.
-- Graphify 0.9.121 has partial AST results for 21 existing files and cannot infer
-  all SQL/runtime relationships. Check `graphify-out/coverage.json`, then source.
+- Graphify 0.9.121 has partial AST results for 21 existing files and cannot infer all SQL/runtime relationships. Check `graphify-out/coverage.json`, then source.
 - All supported documentation has structural sections/links; seven selected
   architecture/decision documents have semantic enrichment. No full-text LLM
   rescan is needed for ordinary future tasks.
