@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Only synthetic tests in a disposable CI emulator. Never publishes an APK.
+set -euo pipefail
+out=out/native-results
+mkdir -p "$out/pdf"
+pkg=com.mohammedsamir.halaqati
+runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+mapfile -t app < <(find out/native-build -name app-debug.apk -type f)
+mapfile -t test < <(find out/native-build -name '*-androidTest.apk' -type f)
+[[ ${#app[@]} -eq 1 && ${#test[@]} -eq 1 ]]
+adb install -r -t "${app[0]}"
+adb install -r -t "${test[0]}"
+adb shell getprop ro.build.version.sdk > "$out/device-api.txt"
+git rev-parse HEAD > "$out/commit.txt"
+suite=com.mohammedsamir.halaqati.reports.experiment
+family_status=0
+adb shell am instrument -w -r -e class "$suite.NativeReportFamilyParityTest" "$runner" | tee "$out/families.txt" || family_status=$?
+grep -q 'OK (1 test)' "$out/families.txt" || family_status=1
+remote=files/native-report-synthetic-qa
+transfer_status=0
+listing="$(adb shell -T run-as "$pkg" ls -1 "$remote")" || transfer_status=1
+while IFS= read -r name; do
+  [[ -n "$name" ]] || continue
+  [[ "$name" =~ ^[a-z_]+-(native|web)\.pdf$ || "$name" =~ ^[a-z_]+-model\.json$ || "$name" == summary.csv || "$name" == failures.txt ]] || { transfer_status=1; continue; }
+  copied=0
+  for attempt in 1 2 3; do
+    meta="$(timeout 60s adb shell -T run-as "$pkg" sha256sum "$remote/$name")" || continue
+    read -r expected _ <<< "$meta"
+    [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || continue
+    if timeout 60s adb shell -T run-as "$pkg" cat "$remote/$name" > "$out/pdf/$name.part"; then
+      actual="$(sha256sum "$out/pdf/$name.part")"
+      if [[ "${actual%% *}" == "$expected" ]]; then
+        mv "$out/pdf/$name.part" "$out/pdf/$name"
+        copied=1
+        break
+      fi
+    fi
+  done
+  if (( copied == 0 )); then transfer_status=1; rm -f "$out/pdf/$name.part"; fi
+done <<< "$listing"
+geometry_status=0
+text_status=0
+python3 source/scripts/native-report-qa-audit.py "$out/pdf" | tee "$out/geometry.txt" || geometry_status=$?
+python3 source/scripts/native-report-pdf-text-audit.py "$out/pdf" --out "$out/text-audit.json" || text_status=$?
+run_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+timing_status=0
+adb shell am instrument -w -r -e class "$suite.NativeReportComparisonTest" -e nativeReportRepeats 20 -e nativeReportRunId "$run_id" "$runner" | tee "$out/timing-tests.txt" || timing_status=$?
+grep -q 'OK (3 tests)' "$out/timing-tests.txt" || timing_status=1
+adb logcat -d -s NativeReportComparison:I '*:S' > "$out/timing-log.txt"
+performance_status=0
+python3 source/scripts/native-report-performance-audit.py "$out/timing-log.txt" "$run_id" --out "$out/performance.json" || performance_status=$?
+printf 'family=%s\ntransfer=%s\ngeometry=%s\ntext=%s\ntiming=%s\nperformance=%s\nvisual_review=pending\n' "$family_status" "$transfer_status" "$geometry_status" "$text_status" "$timing_status" "$performance_status" > "$out/status.txt"
+# Emulator timings are diagnostics only; target hardware and human review remain mandatory.
+(( family_status == 0 && transfer_status == 0 && geometry_status == 0 && text_status == 0 && timing_status == 0 && performance_status == 0 ))
