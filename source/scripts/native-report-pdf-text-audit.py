@@ -87,7 +87,15 @@ def contains_marker(text, marker):
     )
 
 
-def audit(directory):
+def mupdf_pages(path):
+    # Optional independent extractor for QA of synthetic artifacts only.
+    # It handles native Arabic drawing order differently from Poppler.
+    import pymupdf
+    with pymupdf.open(path) as document:
+        return [page.get_text("text", sort=False) for page in document]
+
+
+def audit(directory, *, include_mupdf=False):
     rows = []
     for family in sorted(FAMILIES):
         model_path = directory / (family + "-model.json")
@@ -109,13 +117,26 @@ def audit(directory):
                 raise ValueError("Poppler page count differs by extraction mode: " + str(path))
             # Keep both extraction orders. Physical pages never share text.
             variants = [(normalize(page), normalize(raw)) for page, raw in zip(pages, raw_pages)]
+            alternative = None
+            if include_mupdf:
+                alternative = [normalize(page) for page in mupdf_pages(path)]
+                if len(alternative) != len(pages):
+                    raise ValueError("MuPDF page count differs from Poppler: " + str(path))
             missing = [{"section": s, "row": r, "column": c}
                        for s, r, c, v in expected
                        if not any(contains(text, v) for pair in variants for text in pair)]
             marker = model["provenance"]["watermarkText"]
             missing_marker = [i + 1 for i, pair in enumerate(variants)
                               if not marker or not any(contains_marker(text, marker) for text in pair)]
-            rows.append({"family": family, "engine": engine, "pages": len(pages), "pages_with_text": sum(bool(p.strip()) for p in pages),
+            # Report independently recovered cells, without clearing unresolved Poppler
+            # findings or changing the acceptance exit code.
+            unresolved = {(m["section"], m["row"], m["column"]) for m in missing}
+            recovered = [{"section": s, "row": r, "column": c}
+                         for s, r, c, v in expected
+                         if alternative is not None and (s, r, c) in unresolved
+                         and any(contains(page, v) for page in alternative)]
+            rows.append({"family": family, "engine": engine, "pages": len(pages),
+                         **({"mupdf_recovered_cells": recovered} if include_mupdf else {}), "pages_with_text": sum(bool(p.strip()) for p in pages),
                          "nonmissing_cells_checked": len(expected),
                          "unmatched_cells": missing, "pages_without_full_marker": missing_marker,
                          "status": "review" if missing or missing_marker or not pages else "text-smoke-pass"})
@@ -126,8 +147,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--mupdf-diagnostics", action="store_true",
+                        help="for synthetic artifacts only; requires locally installed PyMuPDF")
     args = parser.parse_args()
-    result = audit(args.directory)
+    result = audit(args.directory, include_mupdf=args.mupdf_diagnostics)
     payload = {"scope": "synthetic extraction smoke test only; visual review and exact cell mapping are still required",
                "results": result}
     args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
