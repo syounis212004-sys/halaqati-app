@@ -122,7 +122,36 @@ internal object NativeReportPlanV2 {
                     Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])), chartRatio = values[index] / maximum)
                 }, Layout.CHART)
         }
+        fun tableChart(key: String, title: String, source: String, labelKey: String, valueKeys: List<String>): Table? {
+            if (key in hidden) return null
+            val section = chosen.firstOrNull { it.s("id") == source && it.s("kind") == "table" } ?: return null
+            val rows = section.list("rows").map { it.obj() }
+            if (rows.isEmpty() || rows.size > 366) return null
+            val samples = rows.map sample@{ row ->
+                val cells = row["cells"].obj()
+                val numbers = valueKeys.map { k ->
+                    val c = cells[k]?.obj() ?: return null
+                    if (c.s("kind") !in setOf("integer", "decimal")) return@sample null
+                    c["value"].toString().toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return@sample null
+                }
+                numbers.fold(java.math.BigDecimal.ZERO) { acc, v -> acc.add(v) }
+            }
+            if (samples.all { it == null }) return null
+            val maximum = samples.filterNotNull().maxOrNull()!!.max(java.math.BigDecimal.ONE)
+            return Table(key, title, listOf(Column("label", "الفترة / الفئة"), Column("value", "القيمة المسجلة")),
+                rows.mapIndexed { index, row ->
+                    val cells = row["cells"].obj()
+                    val value = samples[index]
+                    Row(row.s("id"), listOf(cell(cells[labelKey]), value?.stripTrailingZeros()?.toPlainString() ?: "غير متاح"),
+                        chartRatio = value?.divide(maximum, 8, java.math.RoundingMode.HALF_UP)?.toDouble())
+                }, Layout.CHART)
+        }
         return listOfNotNull(
+            tableChart("chart-weekly", "اتجاه الإنجاز الأسبوعي المسجل", "emerald-weekly", "week", listOf("hifz", "sard", "tathbit")),
+            tableChart("chart-categories", "الفئات الطلابية الحالية", "emerald-categories", "category", listOf("count")),
+            chart("chart-behavior", "توزيع الحالات التربوية المسجلة", "emerald-education-kpis", listOf(
+                "emerald-behavior-normal", "emerald-behavior-good", "emerald-behavior-excellent",
+                "emerald-behavior-needs_attention", "emerald-behavior-warning")),
             chart("chart-attendance", "توزيع الحضور المسجل", "emerald-final", listOf(
                 "emerald-final-present", "emerald-final-absent", "emerald-final-late", "emerald-final-excused")),
             chart("chart-pages", "الصفحات المسجلة حسب النشاط", "emerald-overview", listOf(
