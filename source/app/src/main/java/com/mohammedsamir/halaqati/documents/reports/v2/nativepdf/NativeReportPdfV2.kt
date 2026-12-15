@@ -49,7 +49,7 @@ internal object NativeReportPdfV2 {
             val (width, height) = if (landscape) shortLong.second to shortLong.first else shortLong
             val margin = when (style.margins) { "narrow" -> 23; "balanced" -> 26; "wide" -> 40; else -> error("NATIVE_MARGIN") }
             val available = width - 2 * margin
-            val bodyTop = margin + 142
+            val bodyTop = margin + (if (style.showHeader) 115 else 85)
             val bodyBottom = height - margin - 26
             val pad = if (compact) 4 else 7
             val accent = if (economic) Color.BLACK else Color.parseColor(style.accent)
@@ -92,7 +92,7 @@ internal object NativeReportPdfV2 {
                     val headingLayout = layout(heading, subtitlePaint, available)
                     require(headingLayout.height <= 30) { "NATIVE_SECTION_TITLE_TOO_LONG" }
                     val header = measure(band.indexes.map { table.columns[it].label }, band.widths, headerPaint)
-                    val capacity = bodyBottom - bodyTop - header.height
+                    val capacity = bodyBottom - bodyTop - header.height - headingLayout.height - 10
                     require(capacity > 0)
                     var used = 0
                     var current = mutableListOf<Row>()
@@ -121,6 +121,23 @@ internal object NativeReportPdfV2 {
                 }
             }
             require(pages.isNotEmpty())
+            // Pack complete measured fragments in sequence. Each fragment repeats its own
+            // header; no split inside a measured row, and no section is skipped.
+            val sheets = mutableListOf<MutableList<Page>>()
+            var remaining = 0
+            fun fragmentHeight(fragment: Page): Int =
+                layout(fragment.title, subtitlePaint, available).height + 10 +
+                    fragment.header.height + fragment.rows.sumOf { it.height }
+            for (fragment in pages) {
+                val h = fragmentHeight(fragment)
+                require(h <= bodyBottom - bodyTop)
+                if (sheets.isEmpty() || h > remaining) {
+                    sheets.add(mutableListOf())
+                    remaining = bodyBottom - bodyTop
+                }
+                sheets.last().add(fragment)
+                remaining -= h
+            }
             // Explicitly measure fixed page text; never clip long scope/title/watermark.
             val title = layout(plan.title, titlePaint, available)
             val scope = layout((if (style.showHeader) "حلقاتي · " else "") + plan.scope + "  |  " + plan.period, normal, available)
@@ -148,6 +165,8 @@ internal object NativeReportPdfV2 {
                         kind == NativeReportPlanV2.Layout.KPI && i == 1 -> Color.rgb(220, 238, 230)
                         kind == NativeReportPlanV2.Layout.IDENTITY && i == 0 -> Color.rgb(230, 239, 235)
                         kind == NativeReportPlanV2.Layout.AWARD && index % 2 == 0 -> Color.rgb(247, 241, 224)
+                        kind == NativeReportPlanV2.Layout.RANKING && i == 0 -> Color.rgb(228, 239, 233)
+                        kind == NativeReportPlanV2.Layout.PLAN && i == 0 -> Color.rgb(233, 242, 249)
                         style.table == "striped" && index % 2 == 0 -> Color.rgb(239, 246, 243)
                         else -> Color.WHITE
                     }
@@ -191,7 +210,7 @@ internal object NativeReportPdfV2 {
                     canvas.drawBitmap(logo, null, RectF(left, y, left + logo.width * factor, y + logo.height * factor), imagePaint)
                 }
             }
-            val totalPages = pages.size + if (style.cover) 1 else 0
+            val totalPages = sheets.size + if (style.cover) 1 else 0
             require(totalPages in 1..300)
             fun footer(canvas: Canvas, pageNumber: Int) {
                 val label = (if (style.showFooter) "حلقاتي · " else "") +
@@ -222,7 +241,7 @@ internal object NativeReportPdfV2 {
                             val coverScope = layout(plan.scope, paint(16f, accent), available - 32)
                             val coverPeriod = layout(plan.period, normal, available - 32)
                             var top = margin + 145f
-                            for (block in listOf(coverTitle, coverScope, coverPeriod, watermark)) {
+                            for (block in listOf(coverTitle, coverScope, coverPeriod, layout(plan.watermark, subtitlePaint, available - 32))) {
                                 require(top + block.height <= bodyBottom - 18) { "NATIVE_COVER_OVERFLOW" }
                                 drawText(canvas, block, margin + 16f, top)
                                 top += block.height + 18f
@@ -230,7 +249,7 @@ internal object NativeReportPdfV2 {
                             footer(canvas, 1)
                         } finally { pdf.finishPage(page) }
                     }
-                    pages.forEachIndexed { index, spec ->
+                    sheets.forEachIndexed { index, fragments ->
                         job.ensureActive()
                         val number = index + 1 + if (style.cover) 1 else 0
                         val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, number).create())
@@ -240,15 +259,21 @@ internal object NativeReportPdfV2 {
                             drawText(canvas, title, margin.toFloat(), margin.toFloat())
                             drawText(canvas, scope, margin.toFloat(), margin + 31f)
                             drawText(canvas, watermark, margin.toFloat(), margin + 58f)
-                            drawText(canvas, layout(spec.title, subtitlePaint, available), margin.toFloat(), margin + 79f)
-                            if (style.showHeader) branding(canvas, margin + 109f)
+                            if (style.showHeader) branding(canvas, margin + 81f)
                             if (style.pattern && !economic) ornament(canvas, margin + 8f, margin + 8f, 6f)
                             var y = bodyTop
-                            drawRow(canvas, spec.header, spec.widths, y, true, 0, spec.kind)
-                            y += spec.header.height
-                            spec.rows.forEachIndexed { i, row ->
-                                drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
-                                y += row.height
+                            for (spec in fragments) {
+                                job.ensureActive()
+                                val label = layout(spec.title, subtitlePaint, available)
+                                drawText(canvas, label, margin.toFloat(), y.toFloat())
+                                y += label.height + 4
+                                drawRow(canvas, spec.header, spec.widths, y, true, 0, spec.kind)
+                                y += spec.header.height
+                                spec.rows.forEachIndexed { i, row ->
+                                    drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
+                                    y += row.height
+                                }
+                                y += 6
                             }
                             check(y <= bodyBottom)
                             footer(canvas, number)
