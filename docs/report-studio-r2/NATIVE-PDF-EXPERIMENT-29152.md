@@ -22,3 +22,19 @@ P6: CI and device tests; compare P50/P95 and memory with baseline; acceptance ta
 
 ## Initial implementation
 The Android instrumentation spike intentionally accepts only a synthetic row fixture; no real students, no permission bypass, no export action. It reports local native rendering duration; this is not a head-to-head benchmark until the equivalent WebView fixture is implemented and tested. Production behavior is unchanged.
+
+## Pre-build checkpoint (2026-12-15)
+Implemented in app main source, intentionally not reachable from production:
+- NativeReportPlanV2: canonical diagnostic bridge validation, visible section ordering, guardian scope contract, notices/KPIs/identity/tables, explicit missing values, custom column order, repeated context and complete column bands. Rejects unsupported section kinds or KPI semantics.
+- NativeReportPdfV2: Cairo and StaticLayout RTL text, page dimensions A4/A3/Letter, landscape, density, margins, accent, grid/ruled/striped tables, repeated headers, measured multiline rows, per-page mandatory draft marker, numbered pages, optional brand text, size/page/cell bounds, cancellation checks and private temp file cleanup. Native font sizing converts CSS px to PDF pt.
+- JVM tests: monthly Quran ranges, single-child model, tampered model, column bands, synthetic fixtures for all 19 families.
+- Android tests: original synthetic spike and same-model direct PDF versus WebView timing, at 20/120/1000 rows, alternating order. Two measurements per engine are a smoke test, NOT a reliable p95. Log tag NativeReportComparison. No Android build or device test requested at this checkpoint.
+
+Remaining hard gates: cover/pattern/organization logo support; specialized calendars, charts, badges, full visual parity and PDF text extraction/cell coverage, actual device timings and memory, all 19 families on actual authorized inputs. Current native layout uses generic tables for all section types and must not be treated as an Emerald replacement. Keep production UI/export on current renderer; no automatic native selection until all parity and scope checks pass. Do not introduce offline source reads or weaken revalidation merely to speed up saving. Authorized snapshot/local store and pending-edit isolation remain P5 design/verification work.
+
+Next commands (after explicit build approval, from source/):
+- ./gradlew :app:testDebugUnitTest --tests '*NativeReportPlanV2Test'
+- ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.reports.experiment.NativeReportComparisonTest
+- Repeat on target devices; retain timing, page count, text/cell and visual results before selecting renderer. Do not sign/publish an APK from this experiment before acceptance.
+
+No version bump, RLS/Supabase change, main merge, build, or release requested.
