@@ -77,8 +77,8 @@ def audit(directory):
             rows.append({"family": family, "status": "missing model"})
             continue
         model = json.loads(model_path.read_text(encoding="utf-8"))
-        if model["reportType"] != family:
-            raise ValueError("Wrong report family: " + family)
+        if model["reportType"] != family or model["provenance"]["scopeAlias"] != "حلقة تجريبية":
+            raise ValueError("Not an expected synthetic QA model: " + family)
         expected = list(selected_values(model))
         for engine in ("native", "web"):
             path = directory / (family + "-" + engine + ".pdf")
