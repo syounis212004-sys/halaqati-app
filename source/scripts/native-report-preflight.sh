@@ -19,6 +19,7 @@ export ANDROID_SERIAL="$serial"
 adb shell getprop ro.build.version.sdk > "$out/device-api.txt"
 adb shell getprop ro.product.model > "$out/device-model.txt"
 git rev-parse HEAD > "$out/commit.txt"
+python3 scripts/test-native-report-performance-audit.py 2>&1 | tee "$out/host-audit-tests.log"
 # Tests are synthetic; do not use a device containing production student records.
 pkg=com.mohammedsamir.halaqati
 family_test=com.mohammedsamir.halaqati.reports.experiment.NativeReportFamilyParityTest
