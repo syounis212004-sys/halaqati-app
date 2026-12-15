@@ -281,6 +281,8 @@ internal object NativeReportPdfV2 {
                             drawText(canvas, scope, margin.toFloat(), scopeY.toFloat())
                             drawText(canvas, watermark, margin.toFloat(), watermarkY.toFloat())
                             if (style.showHeader) branding(canvas, brandY.toFloat())
+                            // Keep the optional ornament outside the measured text region.
+                            ornament(canvas, margin / 2f, titleY + 9f, 6f)
                             var y = bodyTop
                             for (spec in fragments) {
                                 job.ensureActive()
