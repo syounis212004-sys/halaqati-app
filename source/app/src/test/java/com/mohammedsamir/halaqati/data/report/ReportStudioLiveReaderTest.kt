@@ -128,6 +128,21 @@ class ReportStudioLiveReaderTest {
         port.epoch++
         assertFalse(reader.revalidate(draft))
     }
+    @Test fun staleLocalBindingRejectsBeforeRemoteProfileOrEvidenceReads() {
+        for (change in listOf<(Port) -> Unit>({ it.epoch++ }, { it.pending = 1 }, { it.marker = "session-b" })) {
+            val port = Port()
+            val reader = ReportStudioLiveReader(port)
+            val attendance = read(reader)
+            val report = reader.readReport(account, circle, "2026-12-01", "2026-12-11", ReportTypeV2.RECITATION_LOG)
+            val reads = port.reads
+            val profiles = port.profileReads
+            change(port)
+            assertFalse(reader.revalidate(attendance))
+            assertFalse(reader.revalidate(report))
+            assertEquals(reads, port.reads)
+            assertEquals(profiles, port.profileReads)
+        }
+    }
     @Test fun scopeRevocationDuringReadCannotPublish() {
         val port = Port()
         val reader = ReportStudioLiveReader(port)
