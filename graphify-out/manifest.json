@@ -7344,9 +7344,9 @@
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/reportstudio/LivePremiumPdfDeviceTest.kt": {
-    "mtime": 1797346548.3146029,
-    "seen": 1797346655.801975,
-    "ast_hash": "d9fdd14b3fb4a4bf334ecb6487aa21c8",
+    "mtime": 1797347038.9797468,
+    "seen": 1797347090.7157092,
+    "ast_hash": "9b50384200b470686753f15441760179",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/report/ReportOutcomes.kt": {
@@ -7512,9 +7512,9 @@
     "semantic_hash": ""
   },
   "source/scripts/run-live-premium-pdf-device.sh": {
-    "mtime": 1797346252.1139793,
-    "seen": 1797346655.8049135,
-    "ast_hash": "1e42bd4c7004067c062bcea7873eb595",
+    "mtime": 1797347025.184988,
+    "seen": 1797347090.7171917,
+    "ast_hash": "0783bc818a79ab839a5f38f34cd3409a",
     "semantic_hash": ""
   },
   "source/scripts/verify-report-v2-cutover.py": {
@@ -8364,9 +8364,69 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/ATOMIC-29151-VERIFY.md": {
-    "mtime": 1797346580.0563414,
-    "seen": 1797346655.8052013,
-    "ast_hash": "83c0fb7750aca682330183637f0a93e9",
+    "mtime": 1797347075.5816996,
+    "seen": 1797347090.7174134,
+    "ast_hash": "4d8a57a37c61a6580fe09dc3610fe09e",
+    "semantic_hash": ""
+  },
+  "source/migration/proposals/report_v2_special_arabic.sql": {
+    "mtime": 1797346767.9052582,
+    "seen": 1797346817.1232145,
+    "ast_hash": "fb68218872048c54436d63a96bfe726b",
+    "semantic_hash": ""
+  },
+  "source/migration/tests/report_v2_special_arabic.sql": {
+    "mtime": 1797346767.907387,
+    "seen": 1797346817.1232889,
+    "ast_hash": "354172645df9d93355d7205ca874eb69",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/bench.mjs": {
+    "mtime": 1797347075.5756278,
+    "seen": 1797347090.7154427,
+    "ast_hash": "6f5287b5b3d691a2dbc0a3b9a561b482",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/env.sh": {
+    "mtime": 1797347075.5757828,
+    "seen": 1797347090.715446,
+    "ast_hash": "7bdd8b5fb24136b850328cb54338fe4e",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/summarize.py": {
+    "mtime": 1797347075.575811,
+    "seen": 1797347090.7154503,
+    "ast_hash": "fe6916f4e65d24941ffbbe0c77fedac5",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/visual.py": {
+    "mtime": 1797347075.575848,
+    "seen": 1797347090.7154527,
+    "ast_hash": "73af20178201bcb74f60f9b04d444a8a",
+    "semantic_hash": ""
+  },
+  "source/migration/proposals/report_v2_teacher_canary.sql": {
+    "mtime": 1797346868.535423,
+    "seen": 1797347090.716686,
+    "ast_hash": "e7ed1f25ff023bcedb64656a92845a7c",
+    "semantic_hash": ""
+  },
+  "source/migration/tests/report_v2_teacher_canary.sql": {
+    "mtime": 1797346868.5434232,
+    "seen": 1797347090.7167637,
+    "ast_hash": "b626f982c199b7f2a6847a54330c539c",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/pdf-measurements.md": {
+    "mtime": 1797347075.579416,
+    "seen": 1797347090.717427,
+    "ast_hash": "9c61f1932802acd8f65902ce3b5d41fa",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/production-sql.txt": {
+    "mtime": 1797347075.5816996,
+    "seen": 1797347090.7174282,
+    "ast_hash": "a9618c0ca97388917c0980a4d5ab4f12",
     "semantic_hash": ""
   }
 }

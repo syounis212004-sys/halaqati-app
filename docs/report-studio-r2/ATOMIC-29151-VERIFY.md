@@ -13,3 +13,25 @@ Before these tests, the main authenticated pg_stat_statements entry for the lega
 One EXPLAIN (ANALYZE, BUFFERS) on the underlying legacy SELECT took 3832.85 ms at the root during concurrent probes. Indexed attendance bitmap heap scans consumed 2625.19 ms over 24 loops (26,438 shared hits) and indexed recitation scans 988.85 ms (17,365 hits). Neither scan discarded rows by filter. The plan found the relevant rows efficiently. Separate probes over 100 already-visible attendance rows measured aggregate time less the supplying CTE scan. Extra calls to may_access_record took 129.05 ms, can_access_student 72.35 ms, current_role 1.93 ms and assoc_ok(assoc_of_student(...)) 1.90 ms. These are isolated additional costs. PostgreSQL may short-circuit conditions, so do not sum them as exact policy time. No evidence justifies adding indexes or weakening RLS.
 
 The deployed V2 proof re-executes that RLS-heavy candidate. The existing log_change trigger covers inserts, updates, deletes and truncates for profiles, associations, memberships, circles, students, sessions, categories and recitations. It misses centers entirely and truncation of attendance and notes. A Room sync cursor alone cannot attest to this snapshot. A safe proof needs complete invalidation including old and new scopes on moves, permission and policy changes, and commit ordering. A sequence maximum alone can miss a late commit. Do not accept a local hit based on age or that cursor.
+
+## Interleaved live database timings
+
+Thirty rounds, each with three sequential EXPLAIN (ANALYZE, BUFFERS) calls on the same teacher scope and 30-day all/all filter, each in its own read-only transaction. Each query materialized the result once and measured its JSON text length. Execution time excludes planning, network, client, and Android memory. The scoped data were live, without a long-held snapshot. The hit count was constant per arm. A few diagnostic probes ran concurrently in early rounds.
+
+| Query | n | Median ms | P95 ms (nearest rank) | Median vs old | Shared hits | Physical reads |
+|---|---:|---:|---:|---:|---:|---:|
+| Old atomic RPC alone | 30 | 2584.97 | 3508.99 | +0.00% | 47067 | 0 |
+| V2 full SELECT | 30 | 2678.39 | 3508.03 | +3.61% | 47593 | 0 |
+| V2 proof SELECT, mismatched digest | 30 | 2666.30 | 4081.98 | +3.15% | 47593 | 0 |
+
+The old JSON was 532,938 bytes in the parity check, excluding metadata fetched separately by Android. The timed proof used a valid-form all-zero digest to exercise the full comparison path without returning records. The 156-byte successful match above was verified separately. Neither timing measures the entire save path. A smaller response did not reduce median database time.
+
+## Changes and gates
+
+The staff reader now consumes the role already checked before and after the repository RPC. It keeps the original binding, mutation epoch, local queues and subsequent authorization boundaries. On each enabled legacy staff read this removes two profile and two circle lookups by construction. On V2 the source is one snapshot, reopen one proof and prepared PDF publication two proofs, plus one for sharing. These are call-site counts excluding transport retries. They are not production device measurements.
+
+The special RPC migration was tested in isolated PostgreSQL 17.5 against the prior production body. Only presentation expressions changed. The installed body hash is 4fc6db692c890fd774e6bda9deeb8cb7. Authenticated invoker, denial and original row metadata checks passed.
+
+The teacher canary fixture covers signed-in cohort selection, denied circles, inactive, frozen, pending, guardian, admin and supervisor profiles. The scoped counter fixture is separate and is not deployed. With 900 added synthetic recitations, 30 interleaved hash and scoped proof calls on PostgreSQL 17.5 measured 122.378/196.036 and 2.166/16.217 ms median/P95 under shared CPU load. Production changes require historical and hidden-row RLS dependency proof, contention and WAL verification. Do not enable this new endpoint by changing the V2 gate.
+
+[Browser measurements](measurements-29151/pdf-measurements.md) cover print, readiness, component timings, resource sizes, heap and image comparison. The raw [SQL trials](measurements-29151/production-sql.txt) columns are iteration, variant, execution milliseconds, shared hits and physical reads.
