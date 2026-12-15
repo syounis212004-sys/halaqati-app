@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1797346596.6016104,
-    "seen": 1797346655.805059,
-    "ast_hash": "d0233fa9b95c2b3149becdccaef3dbc4",
+    "mtime": 1797348040.3417141,
+    "seen": 1797348054.3792453,
+    "ast_hash": "5674c54df200e29690aadbac68cf2148",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -8364,9 +8364,9 @@
     "semantic_hash": ""
   },
   "docs/report-studio-r2/ATOMIC-29151-VERIFY.md": {
-    "mtime": 1797347075.5816996,
-    "seen": 1797347090.7174134,
-    "ast_hash": "4d8a57a37c61a6580fe09dc3610fe09e",
+    "mtime": 1797348040.3364587,
+    "seen": 1797348054.3793385,
+    "ast_hash": "b84c259053c7b15a04bed9753d1da4b8",
     "semantic_hash": ""
   },
   "source/migration/proposals/report_v2_special_arabic.sql": {
@@ -8427,6 +8427,12 @@
     "mtime": 1797347075.5816996,
     "seen": 1797347090.7174282,
     "ast_hash": "a9618c0ca97388917c0980a4d5ab4f12",
+    "semantic_hash": ""
+  },
+  "docs/report-studio-r2/measurements-29151/production-match.txt": {
+    "mtime": 1797348040.3364587,
+    "seen": 1797348054.3793793,
+    "ast_hash": "1563393eb4ac3e8dbd2471716488e56b",
     "semantic_hash": ""
   }
 }
