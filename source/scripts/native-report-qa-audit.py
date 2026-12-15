@@ -24,15 +24,16 @@ def main(directory):
     if (root / "failures.txt").read_text(encoding="utf-8").strip():
         failures.append("device test recorded failures")
     rows = list(csv.DictReader((root / "summary.csv").open(encoding="utf-8")))
-    if len(rows) != 19 or len({r["family"] for r in rows}) != 19:
+    expected = set("summary_compact summary_analytic recitation_matrix recitation_log weekly monthly plans individual student_trend attendance behavior_individual behavior_group points leaders awards program course_completion competition guardian".split())
+    if len(rows) != 19 or {r["family"] for r in rows} != expected:
         failures.append("expected 19 unique synthetic report families")
     for row in rows:
         family = row["family"]
         if not re.fullmatch(r"[a-z_]+", family):
             raise ValueError("invalid family")
         model = json.loads((root / f"{family}-model.json").read_text(encoding="utf-8"))
-        assert model["reportType"] == family
-        assert model["provenance"]["scopeAlias"] == "حلقة تجريبية"
+        if model["reportType"] != family or model["provenance"]["scopeAlias"] != "حلقة تجريبية":
+            raise ValueError("Not an expected synthetic QA model: " + family)
         for engine in ("native", "web"):
             pdf = root / f"{family}-{engine}.pdf"
             info = run("pdfinfo", str(pdf))
@@ -41,6 +42,14 @@ def main(directory):
                 failures.append(f"{family}/{engine}: page count")
             if pdf.stat().st_size != int(row[f"{engine}_bytes"]):
                 failures.append(f"{family}/{engine}: byte count")
+            page_total = int(row[f"{engine}_pages"])
+            if not 1 <= page_total <= 300:
+                failures.append(f"{family}/{engine}: page limit")
+                continue
+            geometry = run("pdfinfo", "-f", "1", "-l", str(page_total), str(pdf))
+            sizes = re.findall(r"^Page\s+\d+\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts", geometry, re.M)
+            if len(sizes) != page_total or any(not (1 <= float(w) <= 1194 and 1 <= float(h) <= 1194 and float(w) * float(h) <= 1010000) for w, h in sizes):
+                failures.append(f"{family}/{engine}: page geometry")
             text = run("pdftotext", "-enc", "UTF-8", str(pdf), "-")
             compact = normalized(text)
             if not compact or not any("\u0600" <= c <= "\u06ff" for c in compact):
