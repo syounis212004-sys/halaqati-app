@@ -332,3 +332,31 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.device-output.outputs.artifact-url }}
         run: echo "[Download Android PDF, PNG and checks]($ARTIFACT_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+  core-revision-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: core_revision_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d core_revision_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test actual revision RPC in isolated database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" mkdir -p /tmp/core/tests /tmp/core/proposals
+          docker cp source/migration/proposals/report_v2_core_revision_v1.sql "$PG_CONTAINER:/tmp/core/proposals/"
+          docker cp source/migration/tests/report_v2_core_revision_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
+          docker exec "$PG_CONTAINER" psql -X -U postgres -d core_revision_fixture -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_core_revision_fixture.sql
