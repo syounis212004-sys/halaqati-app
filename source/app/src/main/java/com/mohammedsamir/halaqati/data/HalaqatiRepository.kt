@@ -5209,7 +5209,7 @@ class HalaqatiRepository(
     }
 
     /** Only the supported core family uses this RPC. Null means an explicitly unavailable capability. */
-    private fun reportStudioCoreRevisionCall(owner:String,halaqa:String,from:String,to:String,revision:String?):JSONObject? =
+    private fun reportStudioCoreRevisionCall(owner:String,halaqa:String,from:String,to:String,track:String,kind:String,revision:String?):JSONObject? =
         api.withExpectedAccount(owner) {
             val binding=reportStudioSessionBinding(owner)
             val epoch=localMutationEpoch.value
@@ -5218,16 +5218,16 @@ class HalaqatiRepository(
                 check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
             }
             checkCurrent()
-            val raw=try { withAuthRetry { api.rpc("report_v2_core_revision",JSONObject()
+            val raw=try { withAuthRetry { api.rpc("report_v2_atomic_revision",JSONObject()
                 .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to)
-                .put("p_revision",revision?:JSONObject.NULL)) } }
+                .put("p_track",track).put("p_kind",kind).put("p_revision",revision?:JSONObject.NULL)) } }
             catch(e:SupabaseException) {
                 if(e.status==404 && e.sqlState=="PGRST202" && revision==null) return@withExpectedAccount null
                 throw e
             }
             checkCurrent()
             val obj=JSONObject(raw)
-            check(obj.get("schemaVersion")==1)
+            check(obj.get("schemaVersion")==2)
             if(obj.getString("status")=="unsupported") {
                 check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status"))
                 return@withExpectedAccount null
@@ -5238,26 +5238,24 @@ class HalaqatiRepository(
             obj
         }
 
-    internal fun reportStudioCoreSnapshot(owner:String,halaqa:String,from:String,to:String):com.mohammedsamir.halaqati.data.report.CoreReportSnapshot? {
-        val response=reportStudioCoreRevisionCall(owner,halaqa,from,to,null) ?: return null
+    internal fun reportStudioCoreSnapshot(owner:String,halaqa:String,from:String,to:String,track:String,kind:String):com.mohammedsamir.halaqati.data.report.CoreReportSnapshot? {
+        val response=reportStudioCoreRevisionCall(owner,halaqa,from,to,track,kind,null) ?: return null
         check(response.getString("status")=="snapshot")
         val snapshot=response.getJSONObject("snapshot")
-        check(snapshot.keys().asSequence().toSet()==setOf("circle","centers","roster","categories","sessions","attendance","recitations"))
-        val attendance=snapshot.getJSONArray("attendance")
-        val recitations=snapshot.getJSONArray("recitations")
-        check(attendance.length()+recitations.length()<=5000)
+        check(snapshot.keys().asSequence().toSet()==setOf("atomic","circle","centers","roster","categories","sessions"))
+        val request=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request(halaqa,from,to,track,kind,null,"session")
+        val atomic=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(snapshot.getJSONObject("atomic").toString(),request)
         return com.mohammedsamir.halaqati.data.report.CoreReportSnapshot(
             response.getString("revision"), UserRole.from(response.getString("role")),
-            reportStudioAttendance(owner,halaqa,from,to,snapshotRows=attendance),
-            reportStudioEvidence(owner,halaqa,from,to,ReportTypeV2.RECITATION_LOG,includeTeacherNotes=true,snapshotRows=recitations),
-            reportStudioEmeraldScope(owner,halaqa,from,to,"all","all",snapshot),
+            atomic,
+            reportStudioEmeraldScope(owner,halaqa,from,to,track,kind,snapshot),
             reportStudioEmeraldBranding(owner,halaqa,snapshot),
         )
     }
 
     internal fun reportStudioCoreRevisionMatches(draft:com.mohammedsamir.halaqati.data.report.LiveReportDraft):Boolean {
         val revision=checkNotNull(draft.coreRevision)
-        val response=reportStudioCoreRevisionCall(draft.accountId,draft.halaqaId,draft.from,draft.to,revision) ?: return false
+        val response=reportStudioCoreRevisionCall(draft.accountId,draft.halaqaId,draft.from,draft.to,draft.track,draft.sessionType,revision) ?: return false
         return response.getString("status")=="match" && response.getString("revision")==revision &&
             UserRole.from(response.getString("role"))==draft.role && response.isNull("snapshot")
     }

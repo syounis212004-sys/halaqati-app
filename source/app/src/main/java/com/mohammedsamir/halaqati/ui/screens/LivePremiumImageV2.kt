@@ -30,6 +30,15 @@ internal object LivePremiumImageV2 {
         internal class Prepared internal constructor(
             private val owner: PreviewPdf, private val key: Key, val staged: LivePremiumPdfDraftV2.Staged,
         ) {
+            private val modelMutex = Mutex()
+            private data class Checked(val draft:LiveReportDraft,val title:String,val scope:String,
+                val columns:com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2)
+            private var checked:Checked?=null
+            suspend fun verifyModel(draft:LiveReportDraft,title:String,scope:String,
+                columns:com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2,verify:()->Unit) = modelMutex.withLock {
+                val expected=Checked(draft,title,scope,columns)
+                if(checked!=expected) { verify(); checked=expected }
+            }
             fun matches(cache: PreviewPdf, model: String, compact: Boolean, economic: Boolean,
                         landscape: Boolean, style: LivePremiumStyle): Boolean =
                 owner === cache && key == Key(model, compact, economic, landscape, style)
@@ -116,8 +125,10 @@ internal object LivePremiumImageV2 {
         // The paged preview already staged the exact bytes. No new print job for PDF saving.
         // The two publication checks still run before writing and before visibility; share checks again.
         if (prepared == null || imagePage != null) verify()
+        fun verifyModel() { check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson) }
         traceReportStage("exportModelVerify") {
-            check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
+            if(prepared!=null) prepared.verifyModel(draft,title,scopeName,monthly,::verifyModel)
+            else verifyModel()
         }
         val staged = prepared?.staged ?: pdf.obtain(modelJson, compact, economic, landscape, style) {
             LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)

@@ -117,8 +117,8 @@ internal class ReportGenerationViewModel : ViewModel() {
                     check(valid())
                     val draft = withContext(Dispatchers.IO) {
                         if (previous == null) read() else previous.second.draft.also {
-                            // Revalidation performs one fresh, fully authorized read and compares
-                            // the source. Never fall back to a cached draft after a mismatch.
+                            // Revalidation compares a fresh authorized proof or the legacy full read.
+                            // Never fall back to a cached draft after a mismatch.
                             check(requireNotNull(revalidate)(it))
                         }
                     }

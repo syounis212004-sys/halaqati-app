@@ -52,7 +52,7 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         } finally { android.os.Trace.endSection() }
         currentCoroutineContext().ensureActive()
         android.os.Trace.beginSection("ReportStudio.revalidate")
-        try { result.also { check(reader.revalidate(it)) } } finally { android.os.Trace.endSection() }
+        try { result.also { if(it.coreRevision==null) check(reader.revalidate(it)) } } finally { android.os.Trace.endSection() }
     }, revalidate = { draft ->
         android.os.Trace.beginSection("ReportStudio.revalidateEdit")
         try { ReportStudioLiveReader(AppGraph.repo).revalidate(draft) }

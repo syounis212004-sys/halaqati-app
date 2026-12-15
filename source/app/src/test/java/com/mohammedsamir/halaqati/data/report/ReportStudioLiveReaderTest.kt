@@ -23,7 +23,7 @@ class ReportStudioLiveReaderTest {
         var coreReads=0
         var coreChecks=0
         var revisionMatches=true
-        override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String):CoreReportSnapshot? {
+        override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String,track:String,kind:String):CoreReportSnapshot? {
             coreReads++
             return core
         }
@@ -107,19 +107,25 @@ class ReportStudioLiveReaderTest {
     @Test fun coreSnapshotUsesSingleEvidenceAndRevisionOnlyWithLocalGuards() {
         val row=validRow.copy(recordId="a",sessionId="s",sessionClosed=true)
         val rec=LiveReportRow("student","اسم","2026-12-01","تسميع","r","s")
+        val session=AtomicSessionSourceV2.Session("s","2026-12-01","lesson",true)
+        val atomic=AtomicSessionSourceV2.Evidence(listOf(AtomicSessionSourceV2.Attendance("a",session,"student","اسم","present")),
+            listOf(AtomicSessionSourceV2.Recitation("r",session,"student","اسم","new_hifz",mapOf("pages" to "2"))),
+            listOf(session),"fixture-fingerprint")
         val scope=EmeraldScopeEvidence(listOf(EmeraldRosterStudent("student","اسم","general_hifz",null)),
             listOf("2026-12-01"),listOf("s"))
         val branding=EmeraldBranding("circle",null,null,null)
         val port=Port().apply {
-            rows=listOf(row); reportRows=listOf(rec); rosterEvidence=scope; brandingEnabled=true; brand=branding
+            rows=listOf(row); reportRows=listOf(rec); rosterEvidence=scope; brandingEnabled=true; brand=branding; atomicResult=atomic
         }
         val reader=ReportStudioLiveReader(port)
         fun monthly()=reader.readReport(account,circle,"2026-12-01","2026-12-31",ReportTypeV2.MONTHLY)
         val legacy=monthly()
-        port.core=CoreReportSnapshot("a".repeat(64),UserRole.TEACHER,listOf(row),listOf(rec),scope,branding)
+        port.core=CoreReportSnapshot("a".repeat(64),UserRole.TEACHER,atomic,scope,branding)
         val reads=port.reads;val profileReads=port.profileReads
         val draft=monthly()
         assertEquals(legacy.rows,draft.rows)
+        assertEquals(legacy.atomicFingerprint,draft.atomicFingerprint)
+        assertEquals(legacy.atomicActivityMetrics,draft.atomicActivityMetrics)
         assertEquals(legacy.emeraldScope,draft.emeraldScope)
         assertEquals(legacy.emeraldBranding,draft.emeraldBranding)
         assertEquals("a".repeat(64),draft.coreRevision)

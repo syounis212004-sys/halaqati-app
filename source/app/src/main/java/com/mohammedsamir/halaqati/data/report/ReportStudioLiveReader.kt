@@ -65,7 +65,7 @@ class LiveReportDraft internal constructor(
 )
 
 internal data class CoreReportSnapshot(val revision:String,val role:UserRole,
-    val attendance:List<LiveAttendanceRow>,val recitations:List<LiveReportRow>,
+    val atomic:AtomicSessionSourceV2.Evidence,
     val scope:EmeraldScopeEvidence,val branding:EmeraldBranding)
 
 internal val studentEvidenceFamilies = setOf(
@@ -96,7 +96,7 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
-    fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String):CoreReportSnapshot? = null
+    fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String,track:String,kind:String):CoreReportSnapshot? = null
     fun coreRevisionMatches(draft:LiveReportDraft):Boolean = false
     val readsEmeraldBranding:Boolean get()=false
     fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? = null
@@ -265,37 +265,28 @@ class ReportStudioLiveReader internal constructor(
         val epoch = port.mutationEpoch()
         val guardianReport = type == ReportTypeV2.GUARDIAN
         if (guardianReport) require(track == "all" && sessionType == "all")
-        // The core snapshot and its revision are produced by one RLS-invoker SQL statement.
-        // Never attach a revision to the older multi-request evidence.
-        if(type in emeraldComprehensiveTypes && track=="all" && sessionType=="all" &&
-            studentId==null && selectedIds.isEmpty() &&
-            java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(from),LocalDate.parse(to))<=366) {
-            fun current()=port.pending(accountId)==0 && port.mutationEpoch()==epoch && port.binding(accountId)==binding
+        // All source evidence, scope and branding are covered by the same server proof.
+        // Filtered group reports use the very same atomic projection as the legacy route.
+        val coreEligible=type in (emeraldComprehensiveTypes + setOf(ReportTypeV2.ATTENDANCE,ReportTypeV2.RECITATION_MATRIX)) &&
+            studentId==null && java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(from),LocalDate.parse(to)) in 0L..366L
+        fun current()=port.pending(accountId)==0 && port.mutationEpoch()==epoch && port.binding(accountId)==binding
+        val core=if(coreEligible) {
             check(current())
-            val core=port.coreSnapshot(accountId,halaqaId,from,to)
-            if(core!=null) {
-                check(current() && core.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
-                check(core.revision.matches(Regex("[0-9a-f]{64}")))
-                val scope=EmeraldScopeEvidence(Collections.unmodifiableList(core.scope.students.toList()),
-                    Collections.unmodifiableList(core.scope.closedDates.toList()),
-                    Collections.unmodifiableList(core.scope.closedSessionIds.toList()),
-                    Collections.unmodifiableMap(core.scope.closedKinds.toMap()))
-                val students=scope.students.map { it.id }.toSet()
-                val sessions=scope.closedSessionIds.toSet()
-                check(students.size==scope.students.size && sessions.size==scope.closedSessionIds.size)
-                val rows=core.attendance.map(::recordedAttendanceRow)+core.recitations.map { it.copy(sourceKind="recitation") }
-                check(rows.size<=ReportStudioReadCount.MAX_REPORT_ROWS)
+            port.coreSnapshot(accountId,halaqaId,from,to,track,sessionType).also {
                 check(current())
-                return@measure LiveReportDraft(accountId,halaqaId,from,to,type,clock(),
-                    Collections.unmodifiableList(rows.filter { it.studentId in students && it.sessionId in sessions }),
-                    binding,core.role,epoch,emeraldScope=scope,emeraldBranding=core.branding,coreRevision=core.revision)
+                if(it!=null) {
+                    check(it.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                    check(it.revision.matches(Regex("[0-9a-f]{64}")))
+                }
             }
+        } else null
+        val role = core?.role ?: authorize(accountId, halaqaId, binding, epoch, guardianReport)
+        fun recheck() {
+            if(core!=null) check(current()) else check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
         }
-        val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
-        fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
         // Recheck immediately after each actual source attempt (even when disabled).
         // An inapplicable branch performs no I/O and needs no extra remote profile/scope read.
-        val atomic=if(type in atomicSessionFamilies)
+        val atomic=core?.atomic ?: if(type in atomicSessionFamilies)
             port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
         val special=if(type in atomicSpecialFamilies)
             port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
@@ -304,7 +295,7 @@ class ReportStudioLiveReader internal constructor(
         // Never reuse this boundary across fallback I/O or individual validation.
         val atomicGroup = atomic != null && (type in audienceTypes || type == ReportTypeV2.ATTENDANCE)
         val atomicRoster = if (atomicGroup) {
-            port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
+            core?.scope ?: port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
         } else null
         val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
@@ -375,15 +366,15 @@ class ReportStudioLiveReader internal constructor(
         }else null
         val branding=if(type!=ReportTypeV2.GUARDIAN&&role!=UserRole.GUARDIAN&&port.readsEmeraldBranding){
             recheck()
-            port.emeraldBranding(accountId,halaqaId)
-        }else null
+            core?.branding ?: port.emeraldBranding(accountId,halaqaId)
+        }else core?.branding
         val at = clock()
         recheck()
         LiveReportDraft(
             accountId = accountId, halaqaId = halaqaId, from = from, to = to, type = type,
             readAtMillis = at, rows = Collections.unmodifiableList(scopedRows), binding = binding,
             role = role, mutationEpoch = epoch, studentId = studentId, track = track, sessionType = sessionType,
-            audience = selectedIds,
+            audience = selectedIds, coreRevision=core?.revision,
             attendanceSupport = support, atomicFingerprint = atomic?.fingerprint?:special?.fingerprint,
             emeraldScope = scopeEvidence, emeraldPlans = archive, emeraldBadges = badges, emeraldBranding = branding,
             atomicActivityMetrics = atomic?.takeIf { type in setOf(ReportTypeV2.SUMMARY_COMPACT,ReportTypeV2.SUMMARY_ANALYTIC,ReportTypeV2.WEEKLY,ReportTypeV2.MONTHLY,ReportTypeV2.STUDENT_TREND,ReportTypeV2.RECITATION_LOG,ReportTypeV2.RECITATION_MATRIX,ReportTypeV2.INDIVIDUAL) }?.let {
@@ -459,7 +450,7 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
-    override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioCoreSnapshot(accountId,halaqaId,from,to)
+    override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String,track:String,kind:String)=repo.reportStudioCoreSnapshot(accountId,halaqaId,from,to,track,kind)
     override fun coreRevisionMatches(draft:LiveReportDraft)=repo.reportStudioCoreRevisionMatches(draft)
     override val readsEmeraldBranding=true
     override fun emeraldBranding(accountId:String,halaqaId:String)=repo.reportStudioEmeraldBranding(accountId,halaqaId)
