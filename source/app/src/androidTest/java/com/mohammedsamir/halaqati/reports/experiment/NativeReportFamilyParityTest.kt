@@ -96,6 +96,14 @@ class NativeReportFamilyParityTest {
                         val col = table.columns.indexOfFirst { it.id == "plan" }
                         if (col < 0) emptyList() else table.rows.map { it.cells[col] }
                     }
+                    val archived = plan.tables.first { it.id == "emerald-plan-general_hifz" }
+                    val typeIndex = archived.columns.indexOfFirst { it.id == "plan" }
+                    val rateIndex = archived.columns.indexOfFirst { it.id == "rate" }
+                    val sardRateIndex = archived.columns.indexOfFirst { it.id == "sard_rate" }
+                    val recorded = archived.rows.single { it.cells[typeIndex].startsWith("خطة تجريبية") }
+                    assertEquals(mapOf(rateIndex to 50.0, sardRateIndex to 50.0), recorded.rateMeters)
+                    val missing = archived.rows.single { it.cells[typeIndex].startsWith("أرشيف تجريبي") }
+                    assertTrue(missing.rateMeters.isEmpty())
                     assertEquals(setOf("خطة تجريبية · الحفظ والسرد", "خطة تجريبية · التثبيت",
                         "أرشيف تجريبي · نوع خطة غير محدد"), labels.toSet())
                 }

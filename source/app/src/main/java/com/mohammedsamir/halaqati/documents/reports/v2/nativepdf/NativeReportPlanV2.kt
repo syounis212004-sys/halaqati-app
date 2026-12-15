@@ -11,7 +11,7 @@ import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
  */
 internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
-    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null)
+    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null, val rateMeters: Map<Int, Double> = emptyMap())
     data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
     enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART, SIGNATURE }
     data class Brand(val name: String, val dataUri: String?)
@@ -90,7 +90,13 @@ internal object NativeReportPlanV2 {
                         val row = value.obj()
                         val cells = row["cells"].obj()
                         require(cells.keys == columns.map { it.id }.toSet())
-                        Row(row.s("id"), columns.map { tableCell(it.id, cells.getValue(it.id)) }, summary)
+                        val meters = columns.mapIndexedNotNull { index, column ->
+                            if (column.id != "rate" && column.id != "sard_rate") return@mapIndexedNotNull null
+                            val raw = cells.getValue(column.id).obj()
+                            if (raw.s("kind") !in setOf("integer", "decimal")) return@mapIndexedNotNull null
+                            raw["value"]?.toString()?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { index to it }
+                        }.toMap()
+                        Row(row.s("id"), columns.map { tableCell(it.id, cells.getValue(it.id)) }, summary, rateMeters = meters)
                     }
                     Table(id, actual.s("title"), columns, rows(actual["summaryRows"] as? List<*> ?: emptyList<Any>(), true) +
                         rows(actual.list("rows"), false),

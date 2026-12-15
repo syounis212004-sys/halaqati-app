@@ -33,7 +33,7 @@ import kotlin.math.max
  */
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap())
     private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
@@ -96,10 +96,10 @@ internal object NativeReportPdfV2 {
                 if (key != null) layouts[key] = result
                 return result
             }
-            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true): Row {
+            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true, rateMeters: Map<Int, Double> = emptyMap()): Row {
                 require(values.size == widths.size)
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
-                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null) 7 else 0)), summary, chartRatio, counted)
+                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null || rateMeters.isNotEmpty()) 7 else 0)), summary, chartRatio, counted, rateMeters)
             }
             // Measure actual header content before pagination so longer Arabic names and
             // report titles neither overlap nor force an artificial fixed-height rejection.
@@ -149,7 +149,10 @@ internal object NativeReportPdfV2 {
                         current.add(row)
                     } else for (row in table.rows) {
                         job.ensureActive()
-                        val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal, row.summary, row.chartRatio)
+                        val bandMeters = if (row.rateMeters.isEmpty()) emptyMap() else band.indexes
+                            .mapIndexedNotNull { local, absolute -> row.rateMeters[absolute]?.let { local to it } }.toMap()
+                        val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal,
+                            row.summary, row.chartRatio, rateMeters = bandMeters)
                         require(measured.height <= capacity) { "NATIVE_ROW_TOO_TALL" }
                         if (used + measured.height > capacity) flush()
                         current.add(measured)
@@ -214,6 +217,23 @@ internal object NativeReportPdfV2 {
                     }
                     drawText(canvas, cell, left + pad.toFloat(), y + pad.toFloat())
                     if (!header && row.counted) drawnCells++
+                    if (!header) row.rateMeters[i]?.let { value ->
+                        val xRight = right - pad.toFloat()
+                        val xLeft = left + pad.toFloat()
+                        val bottom = (y + row.height - 3).toFloat()
+                        val top = bottom - 4f
+                        fill.color = if (economic) Color.LTGRAY else 0xffd6e6db.toInt()
+                        canvas.drawRoundRect(xLeft, top, xRight, bottom, 2f, 2f, fill)
+                        val length = ((xRight - xLeft) * (value.coerceIn(0.0, 100.0) / 100.0)).toFloat()
+                        if (length > 0f) {
+                            fill.color = when {
+                                economic -> Color.DKGRAY
+                                value < 60.0 -> 0xffb94049.toInt()
+                                else -> 0xff118258.toInt()
+                            }
+                            canvas.drawRoundRect(xRight - length, top, xRight, bottom, 2f, 2f, fill)
+                        }
+                    }
                     if (!header && kind == NativeReportPlanV2.Layout.SIGNATURE && i == 1) {
                         fill.color = if (economic) Color.DKGRAY else accent
                         canvas.drawLine(left + pad.toFloat(), (y + row.height - 6).toFloat(),
