@@ -78,6 +78,7 @@ internal fun StudioReportSetup(
     val controller = androidx.lifecycle.viewmodel.compose.viewModel<ReportGenerationViewModel>(
         key = "studio-${request.account}-${request.scope}"
     )
+    val reuseCache = LocalReportReuseCache.current
     val context = LocalContext.current
     val activity = remember(context) {
         generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
@@ -101,11 +102,11 @@ internal fun StudioReportSetup(
         val defaultLandscape = selected !in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.GUARDIAN, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
         var landscape by remember { mutableStateOf(prefs.getBoolean("$keyName.landscape", defaultLandscape)) }
         val settings = StudioSettings(request, monthly, style, compact, economic, paged, landscape)
-        DisposableEffect(controller, request) {
-            controller.attach(settings)
+        DisposableEffect(controller, request, reuseCache) {
+            controller.attach(settings, reuseCache)
             onDispose { controller.detach(activity?.isChangingConfigurations == true) }
         }
-        LaunchedEffect(controller, settings) { controller.attach(settings) }
+        LaunchedEffect(controller, settings, reuseCache) { controller.attach(settings, reuseCache) }
         val state = controller.stateFor(settings)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
@@ -167,7 +168,7 @@ internal fun StudioReportSetup(
 private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSettings, close: () -> Unit, fail: () -> Unit) {
     var rendered by remember(ready) { mutableStateOf<Boolean?>(null) }
     var actions by remember { mutableStateOf(false) }
-    val pdf = remember(ready, settings) { LivePremiumImageV2.PreviewPdf() }
+    val pdf = ready.pdf
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {

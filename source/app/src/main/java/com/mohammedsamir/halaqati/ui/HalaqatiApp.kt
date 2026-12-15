@@ -126,7 +126,11 @@ fun HalaqatiApp(
                 latest != null && !com.mohammedsamir.halaqati.data.AccountAccessPolicy.allowsOperational(latest) ->
                     PendingApprovalScreen(latest, vm::refreshApproval, vm::logout)
                 else -> androidx.compose.runtime.key(state.profile.id) {
-                    MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink, deepLinkEventId, onDeepLinkConsumed)
+                    val reportCache = remember(state.profile.id, state.profile.role, latest?.role) { ReportReuseCache() }
+                    DisposableEffect(reportCache) { onDispose { reportCache.clear() } }
+                    CompositionLocalProvider(LocalReportReuseCache provides reportCache) {
+                        MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink, deepLinkEventId, onDeepLinkConsumed)
+                    }
                 }
             }
         }

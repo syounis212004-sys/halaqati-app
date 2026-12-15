@@ -25,60 +25,89 @@ internal sealed interface Generation {
     data object Editing : Generation
     data object Loading : Generation
     data object Failed : Generation
-    data class Ready(val draft: LiveReportDraft, val model: String) : Generation
+    data class Ready(val draft: LiveReportDraft, val model: String,
+                     val pdf: LivePremiumImageV2.PreviewPdf = LivePremiumImageV2.PreviewPdf()) : Generation
 }
 
-/** One in-memory result per mounted scope. No Activity, WebView or draft in saved state. */
+/** One bounded entry for the signed-in shell, never an authorization decision or disk cache. Main thread only. */
+internal class ReportReuseCache {
+    private var entry: Pair<StudioSettings, Generation.Ready>? = null
+    fun take(request: StudioGenerationRequest): Pair<StudioSettings, Generation.Ready>? =
+        entry?.takeIf { it.first.request == request }.also { entry = null }
+    fun discardIfDifferent(request: StudioGenerationRequest) {
+        if (entry?.first?.request != request) clear()
+    }
+    fun store(settings: StudioSettings, ready: Generation.Ready) {
+        // The existing model and evidence limits bound one entry; PDF bytes have a separate cap.
+        entry = settings to ready
+    }
+    fun clear() { entry = null }
+}
+internal val LocalReportReuseCache = compositionLocalOf<ReportReuseCache?> { null }
+
+/** No Activity, WebView or draft in saved state. Reuse requires a fresh authorized comparison. */
 internal class ReportGenerationViewModel : ViewModel() {
     private var active by mutableStateOf<StudioSettings?>(null)
     private var state by mutableStateOf<Generation>(Generation.Editing)
     private var job: Job? = null
-    // One draft retained only while editing this mounted request. Never shared across scopes.
-    private var editing: Pair<StudioSettings, Generation.Ready>? = null
+    private val localCache = ReportReuseCache()
+    private var cache = localCache
     private var orphan: Job? = null
     // A cancelled blocking network call can still be unwinding when the user retries.
     private val singleFlight = Mutex()
 
     fun stateFor(settings: StudioSettings) = if (settings == active) state else Generation.Editing
 
-    fun attach(settings: StudioSettings) {
+    fun attach(settings: StudioSettings, sharedCache: ReportReuseCache? = null) {
         orphan?.cancel()
-        if (editing?.first?.request != settings.request) editing = null
-        if (active != null && active != settings) reset()
+        val next = sharedCache ?: localCache
+        if (next !== cache) {
+            clearUi()
+            cache = next
+        }
+        if (active != null && active != settings) clearUi()
+        cache.discardIfDifferent(settings.request)
     }
 
     fun detach(rotating: Boolean) {
-        if (!rotating) reset()
+        if (!rotating) clearUi()
         else orphan = viewModelScope.launch {
             delay(15_000) // the same lazy item may no longer be visible after rotation
-            reset()
+            clearUi()
         }
     }
 
     fun fail(expected: Generation.Ready) {
-        if (state === expected) state = Generation.Failed
+        if (state === expected) {
+            cache.clear()
+            state = Generation.Failed
+        }
     }
 
     fun edit() {
-        val finished = state as? Generation.Ready ?: return
-        editing = checkNotNull(active) to finished
+        if (state !is Generation.Ready) return
         state = Generation.Editing
         active = null
     }
 
-    fun reset() {
-        editing = null
+    private fun clearUi() {
         job?.cancel()
         active = null
         state = Generation.Editing
+    }
+
+    fun reset() {
+        cache.clear()
+        clearUi()
     }
 
     fun generate(settings: StudioSettings, read: suspend () -> LiveReportDraft,
                  build: (LiveReportDraft) -> String, valid: () -> Boolean,
                  revalidate: ((LiveReportDraft) -> Boolean)? = null) {
         if (active == settings && (state == Generation.Loading || state is Generation.Ready)) return
-        val previous = editing?.takeIf { it.first.request == settings.request && revalidate != null }
-        reset()
+        val targetCache = cache
+        val previous = targetCache.take(settings.request)?.takeIf { revalidate != null }
+        clearUi()
         active = settings
         state = Generation.Loading
         job = viewModelScope.launch {
@@ -94,15 +123,16 @@ internal class ReportGenerationViewModel : ViewModel() {
                         }
                     }
                     check(valid() && draft.mutationEpoch == settings.request.epoch)
-                    val model = if (previous != null && previous.first.columns == settings.columns)
-                        previous.second.model
+                    val ready = if (previous != null && previous.first.columns == settings.columns)
+                        previous.second
                     else withContext(Dispatchers.Default) {
                         android.os.Trace.beginSection("ReportStudio.model")
-                        try { build(draft) } finally { android.os.Trace.endSection() }
+                        try { Generation.Ready(draft, build(draft)) } finally { android.os.Trace.endSection() }
                     }
                     ensureActive()
-                    check(valid())
-                    state = Generation.Ready(draft, model)
+                    check(valid() && cache === targetCache)
+                    targetCache.store(settings, ready)
+                    state = ready
                 }
             } catch (cancel: CancellationException) {
                 if (isActive) reset()

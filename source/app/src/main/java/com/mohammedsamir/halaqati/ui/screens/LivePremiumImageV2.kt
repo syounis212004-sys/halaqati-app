@@ -22,7 +22,7 @@ import java.io.File
 
 /** Rasterize a complete, watermarked page at 144 dpi, independent of preview zoom. */
 internal object LivePremiumImageV2 {
-    /** One entry owned by the preview, never the repository, Activity or persistent storage.
+    /** One entry owned by a verified generation, never an Activity or persistent storage.
      * Only reached after fresh authorization, data and exact model verification. */
     internal class PreviewPdf(private val maxBytes: Int = 6 * 1024 * 1024) {
         private data class Key(val model: String, val compact: Boolean, val economic: Boolean,
@@ -34,9 +34,11 @@ internal object LivePremiumImageV2 {
                            style: LivePremiumStyle, render: suspend () -> LivePremiumPdfDraftV2.Staged)
             : LivePremiumPdfDraftV2.Staged = mutex.withLock {
             val key = Key(model, compact, economic, landscape, style)
-            last?.takeIf { it.first == key }?.let { return@withLock it.second }
+            last?.takeIf { it.first == key }?.let {
+                return@withLock traceReportStage("pdfCacheHit") { it.second }
+            }
             last = null
-            val result = render()
+            val result = traceReportStage("pdfCacheMiss") { render() }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (result.bytes.size <= maxBytes) last = key to result
             result
@@ -91,20 +93,26 @@ internal object LivePremiumImageV2 {
         val job = coroutineContext
         fun verify() {
             job.ensureActive()
-            check(repo.currentUserId() == draft.accountId && reader.revalidate(draft))
+            android.os.Trace.beginSection("ReportStudio.exportVerify")
+            try { check(repo.currentUserId() == draft.accountId && reader.revalidate(draft)) }
+            finally { android.os.Trace.endSection() }
             job.ensureActive()
         }
         verify()
-        check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
+        traceReportStage("exportModelVerify") {
+            check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson)
+        }
         val staged = pdf.obtain(modelJson, compact, economic, landscape, style) {
             LivePremiumPdfDraftV2.stage(context, modelJson, compact, economic, landscape, style)
         }
         job.ensureActive()
         val bytes = if (imagePage == null) staged.bytes else render(context, staged, imagePage - 1)
         val mime = if (imagePage == null) "application/pdf" else "image/png"
-        val saved = LiveDiagnosticDownloadV2.publishWithUri(
-            context, draft, bytes, if (imagePage == null) "pdf" else "png", mime, ::verify
-        )
+        val saved = traceReportStage("publishFile") {
+            LiveDiagnosticDownloadV2.publishWithUri(
+                context, draft, bytes, if (imagePage == null) "pdf" else "png", mime, ::verify
+            )
+        }
         if (share) {
             verify()
             withContext(Dispatchers.Main.immediate) {
