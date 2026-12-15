@@ -50,7 +50,6 @@ internal object NativeReportPdfV2 {
             val (width, height) = if (landscape) shortLong.second to shortLong.first else shortLong
             val margin = when (style.margins) { "narrow" -> 23; "balanced" -> 26; "wide" -> 40; else -> error("NATIVE_MARGIN") }
             val available = width - 2 * margin
-            val bodyTop = margin + (if (style.showHeader) 115 else 85)
             val bodyBottom = height - margin - 26
             val pad = if (compact) 4 else 7
             val accent = if (economic) Color.BLACK else Color.parseColor(style.accent)
@@ -80,6 +79,20 @@ internal object NativeReportPdfV2 {
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
                 return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null) 7 else 0)), summary, chartRatio, counted)
             }
+            // Measure actual header content before pagination so longer Arabic names and
+            // report titles neither overlap nor force an artificial fixed-height rejection.
+            val title = layout(plan.title, titlePaint, available)
+            val scope = layout((if (style.showHeader) "حلقاتي · " else "") + plan.scope + "  |  " + plan.period, normal, available)
+            val watermark = layout(plan.watermark, subtitlePaint, available)
+            val brandText = if (style.showHeader || style.cover) plan.brands.map { it.name }.distinct().joinToString(" · ") else ""
+            val brandLayout = layout(brandText, normal, available - 100)
+            val titleY = margin
+            val scopeY = titleY + title.height + 4
+            val watermarkY = scopeY + scope.height + 4
+            val brandY = watermarkY + watermark.height + 4
+            val brandHeight = if (style.showHeader && (brandText.isNotBlank() || (style.organizationLogos && plan.brands.any { it.dataUri != null }))) maxOf(30, brandLayout.height) + 4 else 0
+            val bodyTop = brandY + brandHeight + 8
+            require(bodyBottom - bodyTop >= 100) { "NATIVE_HEADER_TOO_TALL" }
             val pages = mutableListOf<Page>()
             var measuredCells = 0L
             var expectedCells = 0L
@@ -93,7 +106,7 @@ internal object NativeReportPdfV2 {
                     job.ensureActive()
                     val heading = table.title + (if (table.layout == NativeReportPlanV2.Layout.CHART_DATA) " · بيانات الرسم" else "") + if (bands.size > 1) " — ${bandIndex + 1}/${bands.size}" else ""
                     val headingLayout = layout(heading, subtitlePaint, available)
-                    require(headingLayout.height <= 30) { "NATIVE_SECTION_TITLE_TOO_LONG" }
+                    require(headingLayout.height < bodyBottom - bodyTop - 40) { "NATIVE_SECTION_TITLE_TOO_LONG" }
                     val header = measure(band.indexes.map { table.columns[it].label }, band.widths, headerPaint, counted = false)
                     expectedCells += table.rows.size.toLong() * band.indexes.size
                     require(expectedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
@@ -142,14 +155,6 @@ internal object NativeReportPdfV2 {
                 sheets.last().add(fragment)
                 remaining -= h
             }
-            // Explicitly measure fixed page text; never clip long scope/title/watermark.
-            val title = layout(plan.title, titlePaint, available)
-            val scope = layout((if (style.showHeader) "حلقاتي · " else "") + plan.scope + "  |  " + plan.period, normal, available)
-            val watermark = layout(plan.watermark, subtitlePaint, available)
-            require(title.height <= 30 && scope.height <= 27 && watermark.height <= 20)
-            val brandText = if (style.showHeader || style.cover) plan.brands.map { it.name }.distinct().joinToString(" · ") else ""
-            val brandLayout = layout(brandText, normal, available - 100)
-            require(brandLayout.height <= 22) { "NATIVE_BRAND_TEXT_TOO_LONG" }
             val logos = mutableListOf<Bitmap>()
             fun drawText(canvas: Canvas, text: StaticLayout, x: Float, y: Float) {
                 canvas.save()
@@ -256,7 +261,7 @@ internal object NativeReportPdfV2 {
                             val coverTitle = layout(plan.title, paint(25f, accent, true), available - 32)
                             val coverScope = layout(plan.scope, paint(16f, accent), available - 32)
                             val coverPeriod = layout(plan.period, normal, available - 32)
-                            var top = margin + 145f
+                            var top = maxOf(margin + 145f, margin + 8f + brandLayout.height + 12f)
                             for (block in listOf(coverTitle, coverScope, coverPeriod, layout(plan.watermark, subtitlePaint, available - 32))) {
                                 require(top + block.height <= bodyBottom - 18) { "NATIVE_COVER_OVERFLOW" }
                                 drawText(canvas, block, margin + 16f, top)
@@ -272,11 +277,10 @@ internal object NativeReportPdfV2 {
                         try {
                             val canvas = page.canvas
                             canvas.drawColor(Color.WHITE)
-                            drawText(canvas, title, margin.toFloat(), margin.toFloat())
-                            drawText(canvas, scope, margin.toFloat(), margin + 31f)
-                            drawText(canvas, watermark, margin.toFloat(), margin + 58f)
-                            if (style.showHeader) branding(canvas, margin + 81f)
-                            if (style.pattern && !economic) ornament(canvas, margin + 8f, margin + 8f, 6f)
+                            drawText(canvas, title, margin.toFloat(), titleY.toFloat())
+                            drawText(canvas, scope, margin.toFloat(), scopeY.toFloat())
+                            drawText(canvas, watermark, margin.toFloat(), watermarkY.toFloat())
+                            if (style.showHeader) branding(canvas, brandY.toFloat())
                             var y = bodyTop
                             for (spec in fragments) {
                                 job.ensureActive()
