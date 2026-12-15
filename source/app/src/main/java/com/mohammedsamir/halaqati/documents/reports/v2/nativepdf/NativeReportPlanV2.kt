@@ -13,7 +13,7 @@ internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
     data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null)
     data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
-    enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART }
+    enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART, SIGNATURE }
     data class Brand(val name: String, val dataUri: String?)
     data class Plan(val title: String, val scope: String, val period: String, val watermark: String,
                     val contentHash: String, val family: String, val tables: List<Table>, val brands: List<Brand> = emptyList())
@@ -72,8 +72,8 @@ internal object NativeReportPlanV2 {
                         require(cells.keys == columns.map { it.id }.toSet())
                         Row(row.s("id"), columns.map { cell(cells.getValue(it.id)) }, summary)
                     }
-                    Table(id, actual.s("title"), columns, rows(actual.list("rows"), false) +
-                        rows(actual["summaryRows"] as? List<*> ?: emptyList<Any>(), true),
+                    Table(id, actual.s("title"), columns, rows(actual["summaryRows"] as? List<*> ?: emptyList<Any>(), true) +
+                        rows(actual.list("rows"), false),
                         if (section.s("kind") == "chart") Layout.CHART_DATA else layoutFor(family, id))
                 }
                 "notice" -> Table(id, "ملاحظات التقرير", listOf(Column("message", "البيان")),
@@ -81,15 +81,23 @@ internal object NativeReportPlanV2 {
                 "kpis" -> Table(id, "المؤشرات", listOf(Column("label", "المؤشر"), Column("value", "القيمة")),
                     section.list("items").map { raw ->
                         val item = raw.obj()
-                        // Deltas/severity require their own visual component rather than being silently dropped.
-                        require(item["delta"] == null && item["severity"] in setOf(null, "info"))
-                        Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])))
+                        val severity = (item["severity"] as? String)?.takeUnless { it == "info" }
+                        val label = item.s("label") + (severity?.let { " · " + severityLabel(it) } ?: "")
+                        val value = cell(item["cell"]) + (item["delta"]?.let { "\nالتغير: " + cell(it) } ?: "")
+                        Row(item.s("id"), listOf(label, value))
                     }, Layout.KPI)
                 "identity" -> Table(id, section.s("title"), listOf(Column("label", "البيان"), Column("value", "القيمة")),
                     section.list("fields").mapIndexed { i, raw ->
                         val field = raw.obj()
                         Row("$id-$i", listOf(field.s("label"), cell(field["cell"])))
                     }, Layout.IDENTITY)
+                "signature" -> {
+                    require(section["decorativeOnly"] == true && section["blankLines"] == true)
+                    Table(id, "خانات التوقيع", listOf(Column("label", "الصفة"), Column("signature", "التوقيع")),
+                        section.list("labels").mapIndexed { i, label ->
+                            Row("$id-$i", listOf(label as String, ""))
+                        }, Layout.SIGNATURE)
+                }
                 else -> error("NATIVE_UNSUPPORTED_SECTION:" + section.s("kind"))
             }
         }
@@ -157,6 +165,14 @@ internal object NativeReportPlanV2 {
             chart("chart-pages", "الصفحات المسجلة حسب النشاط", "emerald-overview", listOf(
                 "emerald-hifz", "emerald-sard", "emerald-tathbit"))
         )
+    }
+
+    private fun severityLabel(value: String): String = when (value) {
+        "warning" -> "تنبيه"
+        "error", "critical", "danger" -> "تحذير"
+        "success", "positive" -> "إيجابي"
+        "negative" -> "سلبي"
+        else -> value
     }
 
     private fun brands(model: Map<String, Any?>, family: String): List<Brand> {
