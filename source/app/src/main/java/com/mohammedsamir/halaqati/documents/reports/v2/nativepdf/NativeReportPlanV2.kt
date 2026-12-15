@@ -39,6 +39,26 @@ internal object NativeReportPlanV2 {
         }
         return value.also { require(it.length <= 4000) }
     }
+    internal fun tableCell(columnId: String, raw: Any?): String {
+        val original = cell(raw)
+        if (columnId != "rate" && columnId != "sard_rate") return original
+        val value = raw.obj()
+        return when (value.s("kind")) {
+            "integer" -> "$original%"
+            "decimal" -> {
+                val display = value.s("display")
+                val unit = (value["unit"] as? String)?.trim().orEmpty()
+                when {
+                    display.endsWith('%') || display.endsWith('٪') -> display
+                    unit.isEmpty() || unit == "%" -> "$display%"
+                    unit == "٪" -> "$display٪"
+                    else -> original
+                }
+            }
+            else -> original
+        }
+    }
+
     fun project(modelJson: String): Plan {
         val validated = DocumentModelP6BridgeV2.adaptLiveDiagnostic(modelJson)
         check(!validated.official && validated.table.provenance.requiresDraftWatermark)
@@ -70,7 +90,7 @@ internal object NativeReportPlanV2 {
                         val row = value.obj()
                         val cells = row["cells"].obj()
                         require(cells.keys == columns.map { it.id }.toSet())
-                        Row(row.s("id"), columns.map { cell(cells.getValue(it.id)) }, summary)
+                        Row(row.s("id"), columns.map { tableCell(it.id, cells.getValue(it.id)) }, summary)
                     }
                     Table(id, actual.s("title"), columns, rows(actual["summaryRows"] as? List<*> ?: emptyList<Any>(), true) +
                         rows(actual.list("rows"), false),

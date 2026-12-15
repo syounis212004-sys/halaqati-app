@@ -122,6 +122,17 @@ class NativeReportPlanV2Test {
             .flatMap { it.rows }.all { it.chartRatio == null || it.chartRatio in 0.0..1.0 })
     }
 
+    @Test fun percentageColumnsPreserveUnitsWithoutInventingMissingValues() {
+        fun numeric(kind: String, value: Number, display: String? = null, unit: String? = null) =
+            mapOf("kind" to kind, "value" to value, "display" to display, "unit" to unit)
+        assertEquals("100%", NativeReportPlanV2.tableCell("rate", numeric("integer", 100)))
+        assertEquals("61.5%", NativeReportPlanV2.tableCell("sard_rate", numeric("decimal", 61.5, "61.5")))
+        assertEquals("61.5%", NativeReportPlanV2.tableCell("rate", numeric("decimal", 61.5, "61.5", "%")))
+        assertEquals("10", NativeReportPlanV2.tableCell("pages", numeric("integer", 10)))
+        assertEquals("غير متاح (not_recorded)", NativeReportPlanV2.tableCell(
+            "rate", mapOf("kind" to "missing", "reason" to "not_recorded")))
+    }
+
     @Test fun textRichColumnsReceiveMoreWidthWithoutLosingSpace() {
         val columns = listOf(NativeReportPlanV2.Column("number", "رقم"),
             NativeReportPlanV2.Column("name", "الطالب"), NativeReportPlanV2.Column("detail", "التفاصيل"))
