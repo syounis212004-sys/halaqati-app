@@ -30,7 +30,7 @@ import kotlin.math.max
  * on every exit. Rejects unsupported decorative options instead of losing them.
  */
 internal object NativeReportPdfV2 {
-    data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long)
+    data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
     private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null)
     private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
@@ -39,6 +39,7 @@ internal object NativeReportPdfV2 {
             require(style == LivePremiumStyle.decode(style.encode())) { "NATIVE_STYLE_INVALID" }
             val job = coroutineContext
             job.ensureActive()
+            val started = android.os.SystemClock.elapsedRealtime()
             val plan = NativeReportPlanV2.project(modelJson)
             val shortLong = when (style.paper) {
                 "A4" -> 595 to 842
@@ -77,7 +78,7 @@ internal object NativeReportPdfV2 {
             fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null): Row {
                 require(values.size == widths.size)
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
-                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + if (chartRatio != null) 7 else 0), summary, chartRatio)
+                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null) 7 else 0)), summary, chartRatio)
             }
             val pages = mutableListOf<Page>()
             var renderedCells = 0L
@@ -226,6 +227,8 @@ internal object NativeReportPdfV2 {
                     "صفحة ${pageNumber} / ${totalPages}"
                 drawText(canvas, layout(label, subtitlePaint, available), margin.toFloat(), bodyBottom + 5f)
             }
+            val measureMs = android.os.SystemClock.elapsedRealtime() - started
+            val writeStart = android.os.SystemClock.elapsedRealtime()
             val file = File.createTempFile("native-draft-", ".pdf", context.cacheDir)
             try {
                 if (style.organizationLogos && (style.showHeader || style.cover)) {
@@ -290,6 +293,8 @@ internal object NativeReportPdfV2 {
                     }
                     file.outputStream().use { pdf.writeTo(it) }
                 } finally { pdf.close() }
+                val writeMs = android.os.SystemClock.elapsedRealtime() - writeStart
+                val verifyStart = android.os.SystemClock.elapsedRealtime()
                 job.ensureActive()
                 check(file.length() in 100L..(32L * 1024 * 1024))
                 val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -303,7 +308,7 @@ internal object NativeReportPdfV2 {
                 }
                 val bytes = file.readBytes()
                 check(bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
-                Staged(bytes, totalPages, renderedCells)
+                Staged(bytes, totalPages, renderedCells, measureMs, writeMs, android.os.SystemClock.elapsedRealtime() - verifyStart)
             } finally {
                 logos.forEach { it.recycle() }
                 file.delete()
