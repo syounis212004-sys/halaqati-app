@@ -31,7 +31,7 @@ import kotlin.math.max
  */
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null)
     private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
@@ -74,10 +74,10 @@ internal object NativeReportPdfV2 {
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setIncludePad(true).build()
             }
-            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false): Row {
+            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null): Row {
                 require(values.size == widths.size)
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
-                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad), summary)
+                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + if (chartRatio != null) 7 else 0), summary, chartRatio)
             }
             val pages = mutableListOf<Page>()
             var renderedCells = 0L
@@ -109,7 +109,7 @@ internal object NativeReportPdfV2 {
                         current.add(row)
                     } else for (row in table.rows) {
                         job.ensureActive()
-                        val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal, row.summary)
+                        val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal, row.summary, row.chartRatio)
                         require(measured.height <= capacity) { "NATIVE_ROW_TOO_TALL" }
                         if (used + measured.height > capacity) flush()
                         current.add(measured)
@@ -180,6 +180,15 @@ internal object NativeReportPdfV2 {
                         if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
                     }
                     drawText(canvas, cell, left + pad.toFloat(), y + pad.toFloat())
+                    if (kind == NativeReportPlanV2.Layout.CHART && i == 1 && !header) {
+                        row.chartRatio?.let { ratio ->
+                            require(ratio.isFinite() && ratio in 0.0..1.0)
+                            fill.color = accent
+                            val barRight = right - pad.toFloat()
+                            val barLeft = barRight - ((widths[i] - 2 * pad) * ratio).toFloat()
+                            canvas.drawRect(barLeft, (y + row.height - 8).toFloat(), barRight, (y + row.height - 3).toFloat(), fill)
+                        }
+                    }
                     right = left
                 }
             }
