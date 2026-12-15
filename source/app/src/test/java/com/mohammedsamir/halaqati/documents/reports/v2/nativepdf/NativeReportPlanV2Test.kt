@@ -27,7 +27,7 @@ class NativeReportPlanV2Test {
 
     @Test fun validatedMonthlyProjectionRetainsCustomizedRangesAndSelectedTables() {
         val columns = MonthlyColumnsV2(listOf(MonthlyColumnV2.SARD_END,
-            MonthlyColumnV2.HIFZ_START, MonthlyColumnV2.HIFZ_END), explicit = true)
+            MonthlyColumnV2.HIFZ_START, MonthlyColumnV2.HIFZ_END), explicit = true, showMonthlyTable = true)
         val json = model(ReportTypeV2.MONTHLY, "recitation", columns = columns)
         val native = NativeReportPlanV2.project(json)
         val expected = DocumentModelP6BridgeV2.adaptLiveDiagnostic(json, visibleOnly = true)
