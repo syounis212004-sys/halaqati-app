@@ -18,16 +18,17 @@ adb shell am instrument -w -r -e class "$suite.NativeReportFamilyParityTest" "$r
 grep -q 'OK (1 test)' "$out/families.txt" || family_status=1
 remote=files/native-report-synthetic-qa
 transfer_status=0
-listing="$(adb shell -T run-as "$pkg" ls -1 "$remote")" || transfer_status=1
+# adb must not consume stdin: the transfer loop reads its filename list there.
+listing="$(adb shell -n -T run-as "$pkg" ls -1 "$remote")" || transfer_status=1
 while IFS= read -r name; do
   [[ -n "$name" ]] || continue
   [[ "$name" =~ ^[a-z_]+-(native|web)\.pdf$ || "$name" =~ ^[a-z_]+-model\.json$ || "$name" == summary.csv || "$name" == failures.txt ]] || { transfer_status=1; continue; }
   copied=0
   for attempt in 1 2 3; do
-    meta="$(timeout 60s adb shell -T run-as "$pkg" sha256sum "$remote/$name")" || continue
+    meta="$(timeout 60s adb shell -n -T run-as "$pkg" sha256sum "$remote/$name")" || continue
     read -r expected _ <<< "$meta"
     [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || continue
-    if timeout 60s adb shell -T run-as "$pkg" cat "$remote/$name" > "$out/pdf/$name.part"; then
+    if timeout 60s adb shell -n -T run-as "$pkg" cat "$remote/$name" > "$out/pdf/$name.part"; then
       actual="$(sha256sum "$out/pdf/$name.part")"
       if [[ "${actual%% *}" == "$expected" ]]; then
         mv "$out/pdf/$name.part" "$out/pdf/$name"
