@@ -7,6 +7,7 @@ on:
       - 'source/app/src/**'
       - 'source/app/build.gradle.kts'
       - 'source/scripts/native-report-*.py'
+      - 'source/scripts/native-report-*.sh'
   workflow_dispatch:
 permissions:
   contents: read
