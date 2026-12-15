@@ -165,6 +165,20 @@ internal fun StudioReportSetup(
 
 @Composable
 private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSettings, close: () -> Unit, fail: () -> Unit) {
+    val observedProfile by AppGraph.repo.observedProfile.collectAsState()
+    val mutationEpoch by AppGraph.repo.localMutationEpoch.collectAsState()
+    // A mounted report is not permission to keep displaying it after a known
+    // account switch, freeze, role change, or mutation. Hide before launching
+    // any effect; fresh server checks remain mandatory on publication.
+    val visible = observedProfile?.let { profile ->
+        profile.id == ready.draft.accountId && profile.role == ready.draft.role &&
+            com.mohammedsamir.halaqati.data.AccountAccessPolicy.allowsOperational(profile)
+    } == true && mutationEpoch == ready.draft.mutationEpoch &&
+        AppGraph.repo.currentUserId() == ready.draft.accountId
+    if (!visible) {
+        LaunchedEffect(ready, settings) { fail() }
+        return
+    }
     var native by remember(ready, settings) { mutableStateOf(false) }
     var rendered by remember(ready, settings, native) { mutableStateOf<Boolean?>(null) }
     var actions by remember(ready, settings, native) { mutableStateOf(false) }
