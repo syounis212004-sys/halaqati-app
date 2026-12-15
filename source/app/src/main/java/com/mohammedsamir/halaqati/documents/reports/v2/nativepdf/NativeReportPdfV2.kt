@@ -55,8 +55,10 @@ internal object NativeReportPdfV2 {
                 textSize = size
                 this.color = color
             }
-            val normal = paint(style.fontSize.toFloat(), Color.rgb(30, 39, 36), style.bold)
-            val headerPaint = paint(style.fontSize.toFloat(), if (economic) Color.BLACK else Color.WHITE, true)
+            // Existing StyleConfig defines font size in CSS px (96 dpi); PDF uses points (72 dpi).
+            val bodySizePt = style.fontSize.toFloat() * 0.75f
+            val normal = paint(bodySizePt, Color.rgb(30, 39, 36), style.bold)
+            val headerPaint = paint(bodySizePt, if (economic) Color.BLACK else Color.WHITE, true)
             val titlePaint = paint(17f, accent, true)
             val subtitlePaint = paint(11f, accent)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -105,6 +107,7 @@ internal object NativeReportPdfV2 {
                         current.add(measured)
                         used += measured.height
                         renderedCells += band.indexes.size
+                        require(renderedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
                     }
                     flush()
                 }
@@ -112,7 +115,7 @@ internal object NativeReportPdfV2 {
             require(pages.isNotEmpty())
             // Explicitly measure fixed page text; never clip long scope/title/watermark.
             val title = layout(plan.title, titlePaint, available)
-            val scope = layout(plan.scope + "  |  " + plan.period, normal, available)
+            val scope = layout((if (style.showHeader) "حلقاتي · " else "") + plan.scope + "  |  " + plan.period, normal, available)
             val watermark = layout(plan.watermark, subtitlePaint, available)
             require(title.height <= 30 && scope.height <= 27 && watermark.height <= 20)
             fun drawText(canvas: Canvas, text: StaticLayout, x: Float, y: Float) {
