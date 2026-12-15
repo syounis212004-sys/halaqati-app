@@ -19,6 +19,8 @@ import com.mohammedsamir.halaqati.BuildConfig
 import com.mohammedsamir.halaqati.data.AppGraph
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -43,24 +45,30 @@ internal fun NativeReportDebugPreview(
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { failed = true; notify(false) }
     }
-    LaunchedEffect(staged, page) {
+    LaunchedEffect(staged) {
         val document = staged ?: return@LaunchedEffect
-        bitmap = null
+        var reader: LivePremiumImageV2.PreviewPageReader? = null
         try {
-            // Keep ownership until the bitmap is delivered to Compose. Recycle an unpublished
-            // page on cancellation or invalidation; displayed bitmaps remain GC-managed.
-            var decoded: Bitmap? = null
-            try {
-                withContext(Dispatchers.IO) { decoded = LivePremiumImageV2.renderBitmap(context, document, page) }
-                coroutineContext.ensureActive()
-                check(AppGraph.repo.currentUserId() == ready.draft.accountId)
-                check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
-                bitmap = checkNotNull(decoded)
-                decoded = null
-                notify(true)
-            } finally { decoded?.recycle() }
+            withContext(Dispatchers.IO) { reader = LivePremiumImageV2.PreviewPageReader.open(context, document) }
+            val open = checkNotNull(reader)
+            snapshotFlow { page }.collectLatest { index ->
+                bitmap = null
+                var decoded: Bitmap? = null
+                try {
+                    withContext(Dispatchers.IO) { decoded = open.bitmap(index) }
+                    coroutineContext.ensureActive()
+                    check(AppGraph.repo.currentUserId() == ready.draft.accountId)
+                    check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
+                    bitmap = checkNotNull(decoded)
+                    decoded = null
+                    notify(true)
+                } finally { decoded?.recycle() }
+            }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { failed = true; notify(false) }
+        finally {
+            withContext(NonCancellable + Dispatchers.IO) { reader?.close() }
+        }
     }
     Column(modifier.padding(8.dp)) {
         val document = staged
@@ -72,9 +80,9 @@ internal fun NativeReportDebugPreview(
         }
         if (!failed && document != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { notify(false); page-- }, enabled = page > 0) { Text("السابق") }
+                TextButton(onClick = { page-- }, enabled = page > 0) { Text("السابق") }
                 Text("${page + 1} / ${document.pageCount}")
-                TextButton(onClick = { notify(false); page++ }, enabled = page + 1 < document.pageCount) { Text("التالي") }
+                TextButton(onClick = { page++ }, enabled = page + 1 < document.pageCount) { Text("التالي") }
             }
             if (image != null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
