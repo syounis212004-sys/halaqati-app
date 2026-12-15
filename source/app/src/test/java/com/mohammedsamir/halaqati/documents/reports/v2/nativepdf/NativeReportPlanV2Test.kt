@@ -100,4 +100,33 @@ class NativeReportPlanV2Test {
         }
         assertTrue(runCatching { NativeReportPlanV2.bands(columns, 180, 90) }.isFailure)
     }
+    @Test fun scopedComprehensiveFixtureExercisesChartsAndBranding() {
+        val row = LiveReportRow("synthetic-child", "طالب تجريبي", "2026-12-01", "تسميع",
+            sourceKind = "recitation", quranRange = RecordedQuranRangeV2("new_hifz", 114, 1, 114, 6))
+        val attendance = row.copy(sourceKind = "attendance", quranRange = null, recordedAttendance = "present")
+        val scope = com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(
+            listOf(com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("synthetic-child", "طالب تجريبي", "general_hifz", "فئة أولى")),
+            listOf("2026-12-01"), listOf("synthetic-session"))
+        fun plan(config: MonthlyColumnsV2): NativeReportPlanV2.Plan {
+            val draft = LiveReportDraft("synthetic-account", "synthetic-circle", "2026-12-01", "2026-12-31",
+                ReportTypeV2.SUMMARY_ANALYTIC, 100L, listOf(row, attendance), "synthetic-token", UserRole.TEACHER, 1L,
+                emeraldScope = scope, emeraldBranding = com.mohammedsamir.halaqati.data.report.EmeraldBranding("حلقة تجريبية", null, "مركز تجريبي", null))
+            return NativeReportPlanV2.project(LivePremiumModelV2.build(draft, "شامل تجريبي", "حلقة تجريبية", config))
+        }
+        val native = plan(MonthlyColumnsV2())
+        assertEquals(2, native.brands.size)
+        assertTrue(native.tables.any { it.id == "emerald-general_hifz" })
+        assertTrue(native.tables.any { it.id == "chart-categories" })
+        assertTrue(native.tables.any { it.id == "chart-attendance" })
+        assertTrue(native.tables.filter { it.layout == NativeReportPlanV2.Layout.CHART }
+            .flatMap { it.rows }.all { it.chartRatio == null || it.chartRatio in 0.0..1.0 })
+    }
+
+    @Test fun textRichColumnsReceiveMoreWidthWithoutLosingSpace() {
+        val columns = listOf(NativeReportPlanV2.Column("number", "رقم"),
+            NativeReportPlanV2.Column("name", "الطالب"), NativeReportPlanV2.Column("detail", "التفاصيل"))
+        val band = NativeReportPlanV2.bands(columns, 540, 80).single()
+        assertEquals(540, band.widths.sum())
+        assertTrue(band.widths[1] > band.widths[0] && band.widths[2] > band.widths[0])
+    }
 }
