@@ -394,7 +394,15 @@ class ReportStudioLiveReader internal constructor(
         return source
     }
 
+    private fun checkCurrentBinding(account: String, binding: String, epoch: Long) {
+        // Local mismatch is a denial, never a substitute for fresh authorized server evidence.
+        check(port.mutationEpoch() == epoch && port.pending(account) == 0 && port.binding(account) == binding) {
+            "Report session or pending data changed"
+        }
+    }
+
     fun revalidate(draft: LiveReportDraft): Boolean = try {
+        checkCurrentBinding(draft.accountId, draft.binding, draft.mutationEpoch)
         val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
             draft.studentId, draft.track, draft.sessionType, audience = draft.audience)
         latest.binding == draft.binding && latest.role == draft.role &&
@@ -407,6 +415,7 @@ class ReportStudioLiveReader internal constructor(
 
     /** No durable permission epoch exists yet; re-read instead of treating a prior draft as authorization. */
     fun revalidate(draft: LiveAttendanceDraft): Boolean = try {
+        checkCurrentBinding(draft.accountId, draft.binding, draft.mutationEpoch)
         val latest = readAttendance(draft.accountId, draft.halaqaId, draft.from, draft.to)
         latest.binding == draft.binding && latest.role == draft.role &&
             latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows
