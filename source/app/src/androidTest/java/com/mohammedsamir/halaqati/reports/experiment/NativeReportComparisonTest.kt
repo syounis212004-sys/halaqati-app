@@ -69,4 +69,30 @@ class NativeReportComparisonTest {
             }
         }
     }
+    @Test fun nativeDefaultDecorationsPaperAndEconomicModes() = runBlocking {
+        val activity = compose.activity
+        val image = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val logo = try {
+            image.eraseColor(android.graphics.Color.GREEN)
+            val out = java.io.ByteArrayOutputStream()
+            check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out))
+            "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        } finally { image.recycle() }
+        val row = LiveReportRow("synthetic", "طالب تجريبي", "2026-12-15", "البقرة ١–١٠", sourceKind = "recitation")
+        val draft = LiveReportDraft("synthetic-account", "synthetic-circle", "2026-12-01", "2026-12-31",
+            ReportTypeV2.RECITATION_LOG, 100L, listOf(row), "synthetic-token", UserRole.TEACHER, 1L,
+            emeraldBranding = com.mohammedsamir.halaqati.data.report.EmeraldBranding("حلقة تجريبية", logo, "مركز تجريبي", null))
+        val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
+        val plan = NativeReportPlanV2.project(model)
+        assertEquals(2, plan.brands.size)
+        for (paper in listOf("A4", "A3", "Letter")) {
+            val style = LivePremiumStyle(paper = paper)
+            val normal = NativeReportPdfV2.stage(activity, model, style, false, false, false)
+            val plain = NativeReportPdfV2.stage(activity, model, style.copy(cover = false), false, false, false)
+            assertEquals(plain.pages + 1, normal.pages)
+            assertEquals(plain.renderedCells, normal.renderedCells)
+            val economic = NativeReportPdfV2.stage(activity, model, style.copy(cover = false), true, true, true)
+            assertTrue(economic.bytes.isNotEmpty())
+        }
+    }
 }
