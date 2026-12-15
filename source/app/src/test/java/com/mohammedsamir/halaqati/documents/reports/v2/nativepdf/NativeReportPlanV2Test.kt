@@ -49,6 +49,45 @@ class NativeReportPlanV2Test {
         assertTrue(runCatching { NativeReportPlanV2.project(json.replace("طالب تجريبي", "طالب آخر")) }.isFailure)
     }
 
+    @Test fun syntheticCoverageMatrixEnumeratesAllNineteenReportFamilies() {
+        val fixtures = mapOf(
+            ReportTypeV2.SUMMARY_COMPACT to "recitation",
+            ReportTypeV2.SUMMARY_ANALYTIC to "recitation",
+            ReportTypeV2.RECITATION_MATRIX to "recitation",
+            ReportTypeV2.RECITATION_LOG to "recitation",
+            ReportTypeV2.WEEKLY to "recitation",
+            ReportTypeV2.MONTHLY to "recitation",
+            ReportTypeV2.PLANS to "plans",
+            ReportTypeV2.INDIVIDUAL to "recitation",
+            ReportTypeV2.STUDENT_TREND to "recitation",
+            ReportTypeV2.ATTENDANCE to "attendance",
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL to "behavior",
+            ReportTypeV2.BEHAVIOR_GROUP to "behavior",
+            ReportTypeV2.POINTS to "points",
+            ReportTypeV2.LEADERS to "leaders",
+            ReportTypeV2.AWARDS to "awards",
+            ReportTypeV2.PROGRAM to "program",
+            ReportTypeV2.COURSE_COMPLETION to "course_completion",
+            ReportTypeV2.COMPETITION to "competition",
+            ReportTypeV2.GUARDIAN to "guardian"
+        )
+        assertEquals(19, fixtures.size)
+        val personal = setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND,
+            ReportTypeV2.BEHAVIOR_INDIVIDUAL, ReportTypeV2.GUARDIAN)
+        for ((family, source) in fixtures) {
+            val json = model(family, source,
+                if (family == ReportTypeV2.GUARDIAN) UserRole.GUARDIAN else UserRole.TEACHER,
+                if (family in personal) "synthetic-child" else null)
+            val plan = NativeReportPlanV2.project(json)
+            assertEquals(family.wireName, plan.family)
+            assertTrue(plan.tables.isNotEmpty())
+            assertTrue(plan.tables.any { it.id == "diagnostic" })
+            plan.tables.forEach { table ->
+                assertTrue(table.rows.all { it.cells.size == table.columns.size })
+            }
+        }
+    }
+
     @Test fun everyDataColumnAppearsExactlyOnceAndContextRepeatsAcrossBands() {
         val columns = (0..18).map { NativeReportPlanV2.Column("c$it", "عنوان $it", it < 2) }
         val bands = NativeReportPlanV2.bands(columns, 500, 90)
