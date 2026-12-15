@@ -47,12 +47,18 @@ internal fun NativeReportDebugPreview(
         val document = staged ?: return@LaunchedEffect
         bitmap = null
         try {
-            val decoded = withContext(Dispatchers.IO) { LivePremiumImageV2.renderBitmap(context, document, page) }
-            coroutineContext.ensureActive()
-            check(AppGraph.repo.currentUserId() == ready.draft.accountId)
-            check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
-            bitmap = decoded
-            notify(true)
+            // Keep ownership until the bitmap is delivered to Compose. Recycle an unpublished
+            // page on cancellation or invalidation; displayed bitmaps remain GC-managed.
+            var decoded: Bitmap? = null
+            try {
+                withContext(Dispatchers.IO) { decoded = LivePremiumImageV2.renderBitmap(context, document, page) }
+                coroutineContext.ensureActive()
+                check(AppGraph.repo.currentUserId() == ready.draft.accountId)
+                check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
+                bitmap = checkNotNull(decoded)
+                decoded = null
+                notify(true)
+            } finally { decoded?.recycle() }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { failed = true; notify(false) }
     }
