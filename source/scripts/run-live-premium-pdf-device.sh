@@ -48,7 +48,7 @@ mapfile -t test < <(find out/cutover/device-apks -name '*-androidTest.apk' -type
 adb install -r -t "${app[0]}"
 adb install -r -t "${test[0]}"
 adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.reportstudio.LivePremiumPdfDeviceTest com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentation.txt"
-python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 6
+python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 8
 adb logcat -d -s HalaqatiReportPerf:I '*:S' > "$out/performance.txt"
 grep -q 'rows=200 modelMs=' "$out/performance.txt"
 grep -q 'emeraldRows=' "$out/performance.txt"
