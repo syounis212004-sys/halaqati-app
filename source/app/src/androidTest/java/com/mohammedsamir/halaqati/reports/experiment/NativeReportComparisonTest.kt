@@ -29,6 +29,8 @@ class NativeReportComparisonTest {
 
     @Test fun compareNativeAndWebViewOnSameCanonicalModel() {
         val activity = compose.activity
+        val runId = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("nativeReportRunId") ?: "manual"
+        require(runId.matches(Regex("[A-Za-z0-9_-]{1,80}")))
         val style = LivePremiumStyle(cover = false, pattern = false, organizationLogos = false,
             includeDetails = true)
         runBlocking {
@@ -58,7 +60,7 @@ class NativeReportComparisonTest {
                         val elapsed = SystemClock.elapsedRealtime() - start
                         if (iteration > 0) nativeTimes.add(elapsed)
                         assertTrue(result.pages > 0 && result.renderedCells >= count.toLong() * table.columns.size)
-                        Log.i("NativeReportComparison", "engine=native rows=$count iteration=$iteration ms=$elapsed pages=${result.pages} bytes=${result.bytes.size} cells=${result.renderedCells} measureMs=${result.measureMs} writeMs=${result.writeMs} verifyMs=${result.verifyMs} nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()}")
+                        Log.i("NativeReportComparison", "run=$runId engine=native rows=$count iteration=$iteration ms=$elapsed pages=${result.pages} bytes=${result.bytes.size} cells=${result.renderedCells} measureMs=${result.measureMs} writeMs=${result.writeMs} verifyMs=${result.verifyMs} nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()}")
                     }
                     suspend fun web() {
                         val start = SystemClock.elapsedRealtime()
@@ -66,13 +68,13 @@ class NativeReportComparisonTest {
                         val elapsed = SystemClock.elapsedRealtime() - start
                         if (iteration > 0) webTimes.add(elapsed)
                         assertTrue(result.pageCount > 0 && result.bytes.isNotEmpty())
-                        Log.i("NativeReportComparison", "engine=web rows=$count iteration=$iteration ms=$elapsed pages=${result.pageCount} bytes=${result.bytes.size} nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()}")
+                        Log.i("NativeReportComparison", "run=$runId engine=web rows=$count iteration=$iteration ms=$elapsed pages=${result.pageCount} bytes=${result.bytes.size} nativeHeapBytes=${android.os.Debug.getNativeHeapAllocatedSize()}")
                     }
                     // Discard first warm-up; alternate order. Heap values are process snapshots, not peak RSS.
                     if (iteration % 2 == 0) { native(); web() } else { web(); native() }
                 }
                 fun percentile(values: List<Long>, q: Double): Long = values.sorted()[(kotlin.math.ceil(q * values.size).toInt() - 1).coerceIn(0, values.lastIndex)]
-                Log.i("NativeReportComparison", "summary rows=$count n=$repeats nativeP50=${percentile(nativeTimes,0.50)} webP50=${percentile(webTimes,0.50)} nativeP95=${percentile(nativeTimes,0.95)} webP95=${percentile(webTimes,0.95)} smoke=${repeats < 20}")
+                Log.i("NativeReportComparison", "run=$runId summary rows=$count n=$repeats nativeP50=${percentile(nativeTimes,0.50)} webP50=${percentile(webTimes,0.50)} nativeP95=${percentile(nativeTimes,0.95)} webP95=${percentile(webTimes,0.95)} smoke=${repeats < 20}")
             }
         }
     }
