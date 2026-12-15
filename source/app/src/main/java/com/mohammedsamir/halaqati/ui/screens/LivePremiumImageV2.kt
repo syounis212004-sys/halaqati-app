@@ -44,7 +44,7 @@ internal object LivePremiumImageV2 {
             result
         }
         suspend fun requireNative(model: String, compact: Boolean, economic: Boolean, landscape: Boolean, style: LivePremiumStyle): LivePremiumPdfDraftV2.Staged = mutex.withLock {
-            check(BuildConfig.DEBUG)
+            check(BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL)
             checkNotNull(last?.takeIf { it.first == Key(model, compact, economic, landscape, style, true) }?.second) { "NATIVE_PREVIEW_REQUIRED" }
         }
     }
@@ -91,10 +91,10 @@ internal object LivePremiumImageV2 {
         } finally { bitmap.recycle() }
     }
 
-    /** Explicit DEBUG-only preview. Uses the same validated draft and bounded preview cache. */
+    /** Explicit trial-only preview. Uses the same validated draft and bounded preview cache. */
     suspend fun prepareNative(context: Context, repo: HalaqatiRepository, ready: Generation.Ready,
                               settings: StudioSettings, pdf: PreviewPdf): LivePremiumPdfDraftV2.Staged = withContext(Dispatchers.IO) {
-        check(BuildConfig.DEBUG && settings.paged && ready.draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        check(BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && settings.paged && ready.draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
         val draft = ready.draft
         val reader = ReportStudioLiveReader(repo)
         val job = coroutineContext
@@ -121,7 +121,7 @@ internal object LivePremiumImageV2 {
         monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
         pdf: PreviewPdf = PreviewPdf(), native: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
-        if (native) check(BuildConfig.DEBUG && draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        if (native) check(BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
         }
