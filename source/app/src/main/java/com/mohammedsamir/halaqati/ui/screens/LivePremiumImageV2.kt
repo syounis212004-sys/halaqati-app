@@ -51,36 +51,65 @@ internal object LivePremiumImageV2 {
 
     class PageOutOfRange(val count: Int) : IllegalArgumentException()
 
-    /** Preview receives the bitmap directly: no PNG compression/decompression on page turns. */
-    fun renderBitmap(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int, forPrint: Boolean = false): Bitmap {
-        if (index !in 0 until staged.pageCount) throw PageOutOfRange(staged.pageCount)
-        val file = File.createTempFile("draft-page-", ".pdf", context.cacheDir)
-        try {
-            file.writeBytes(staged.bytes)
-            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = try { PdfRenderer(descriptor) } catch (e: Throwable) {
-                descriptor.close()
-                throw e
-            }
-            renderer.use {
-                check(it.pageCount == staged.pageCount)
-                it.openPage(index).use { page ->
-                    check(page.width in 1..1194 && page.height in 1..1194 && page.width * page.height <= 1_010_000)
-                    val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-                    try {
-                        bitmap.eraseColor(Color.WHITE)
-                        page.render(bitmap, null, null, if (forPrint) PdfRenderer.Page.RENDER_MODE_FOR_PRINT else PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        return bitmap
-                    } catch (failure: Throwable) {
-                        bitmap.recycle()
-                        throw failure
-                    }
+    /** One private staged file per mounted preview, not one rewrite per page.
+     * The caller serializes access and owns close(); PdfRenderer owns its descriptor. */
+    internal class PreviewPageReader private constructor(
+        private val file: File, private val renderer: PdfRenderer, private val count: Int,
+    ) : java.io.Closeable {
+        private var closed = false
+
+        @Synchronized
+        fun bitmap(index: Int, forPrint: Boolean = false): Bitmap {
+            check(!closed)
+            if (index !in 0 until count) throw PageOutOfRange(count)
+            renderer.openPage(index).use { page ->
+                check(page.width in 1..1194 && page.height in 1..1194 && page.width * page.height <= 1_010_000)
+                val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null,
+                        if (forPrint) PdfRenderer.Page.RENDER_MODE_FOR_PRINT else PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    return bitmap
+                } catch (failure: Throwable) {
+                    bitmap.recycle()
+                    throw failure
                 }
             }
-        } finally {
-            file.delete()
+        }
+
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            closed = true
+            try { renderer.close() } finally { file.delete() }
+        }
+
+        companion object {
+            fun open(context: Context, staged: LivePremiumPdfDraftV2.Staged): PreviewPageReader {
+                require(staged.bytes.isNotEmpty() && staged.bytes.size <= 32 * 1024 * 1024)
+                val file = File.createTempFile("draft-page-", ".pdf", context.cacheDir)
+                try {
+                    file.writeBytes(staged.bytes)
+                    val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    val renderer = try { PdfRenderer(descriptor) } catch (e: Throwable) {
+                        descriptor.close()
+                        throw e
+                    }
+                    try {
+                        check(renderer.pageCount == staged.pageCount && staged.pageCount in 1..300)
+                        return PreviewPageReader(file, renderer, staged.pageCount)
+                    } catch (e: Throwable) { renderer.close(); throw e }
+                } catch (e: Throwable) {
+                    file.delete()
+                    throw e
+                }
+            }
         }
     }
+
+    /** Single-page exports retain their existing guarded caller and PNG representation. */
+    fun renderBitmap(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int, forPrint: Boolean = false): Bitmap =
+        PreviewPageReader.open(context, staged).use { it.bitmap(index, forPrint) }
 
     fun render(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int): ByteArray {
         val bitmap = renderBitmap(context, staged, index, forPrint = true)
