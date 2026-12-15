@@ -31,4 +31,26 @@ class LivePremiumStyleTest {
         stage("large",style,9)
         assertEquals(5,prints)
     }
+    @Test fun differentPdfEnginesNeverShareTheSameCacheEntry() = kotlinx.coroutines.runBlocking {
+        val cache = LivePremiumImageV2.PreviewPdf(maxBytes = 64)
+        val style = LivePremiumStyle()
+        var nativeRenders = 0
+        val web = cache.obtain("model", false, false, true, style) {
+            LivePremiumPdfDraftV2.Staged(byteArrayOf(1), 1)
+        }
+        val native = cache.obtain("model", false, false, true, style, native = true) {
+            nativeRenders++
+            LivePremiumPdfDraftV2.Staged(byteArrayOf(2), 1)
+        }
+        assertNotSame(web, native)
+        assertSame(native, cache.obtain("model", false, false, true, style, native = true) {
+            error("Native PDF was regenerated")
+        })
+        assertEquals(1, nativeRenders)
+        val changedStyle = style.copy(cover = false)
+        val changed = cache.obtain("model", false, false, true, changedStyle, native = true) {
+            LivePremiumPdfDraftV2.Staged(byteArrayOf(3), 1)
+        }
+        assertNotSame(native, changed)
+    }
 }
