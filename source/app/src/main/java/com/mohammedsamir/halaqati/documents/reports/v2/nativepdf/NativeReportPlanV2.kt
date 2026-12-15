@@ -171,7 +171,7 @@ internal object NativeReportPlanV2 {
 
     private fun layoutFor(family: String, id: String): Layout = when {
         id.startsWith("student-calendar-") -> Layout.CALENDAR
-        family in setOf("attendance", "recitation_matrix") && id.startsWith("records") -> Layout.MATRIX
+        family in setOf("attendance", "recitation_matrix") && (id.startsWith("records") || id.startsWith("emerald-matrix-") || id.startsWith("emerald-attendance-")) -> Layout.MATRIX
         id.contains("badge") || family == "awards" -> Layout.AWARD
         family in setOf("leaders", "competition") -> Layout.RANKING
         family == "plans" || id.startsWith("emerald-plan") -> Layout.PLAN
@@ -189,8 +189,21 @@ internal object NativeReportPlanV2 {
             data.chunked(capacity - context.size).map { (context + it).sorted() }
         }
         return groups.map { indexes ->
-            val base = available / indexes.size
-            Band(indexes, indexes.indices.map { base + if (it < available % indexes.size) 1 else 0 })
+            // Preserve a readable minimum while giving text-rich fields more room than serials.
+            val weights = indexes.map { i ->
+                when (columns[i].id) {
+                    "number", "rank" -> 1
+                    "name", "detail", "plan", "badge", "message", "label" -> 4
+                    else -> 2
+                }
+            }
+            val extra = available - minimum * indexes.size
+            val total = weights.sum()
+            val widths = weights.map { minimum + extra * it / total }.toMutableList()
+            var rest = available - widths.sum()
+            var i = 0
+            while (rest > 0) { widths[i % widths.size]++; i++; rest-- }
+            Band(indexes, widths)
         }
     }
 }
