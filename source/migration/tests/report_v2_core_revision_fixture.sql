@@ -263,3 +263,72 @@ select 'BENCHMARK_SQL_V2' as marker,route,count(*) as trials,
  round(avg(bytes)) as response_bytes
  from benchmark group by route order by route;
 select 'PASS unified atomic proof: exact atomic JSON, filtered projection, denied actor, changed points, revocation, 30 trials per route';
+
+-- Repeat with the optimized actual function and the identical source fixture/runner.
+\ir ../proposals/report_v2_atomic_revision_v2_hash.sql
+set role authenticated;
+do $opt$
+declare h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30'; b jsonb; rev text;
+begin
+ b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+ if b->>'status' is distinct from 'snapshot'
+ or b#>'{snapshot,atomic}' is distinct from public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session')
+ then raise exception 'optimized snapshot parity'; end if;
+ rev:=b->>'revision';
+ perform set_config('fixture.opt_revision',rev,false);
+ if public.report_v2_atomic_revision(h,f,t,'all','all',rev)->>'status' is distinct from 'match'
+ then raise exception 'optimized proof mismatch'; end if;
+ perform set_config('fixture.actor',fixture_id(2)::text,false);
+ if public.report_v2_atomic_revision(h,f,t,'all','all',rev)->>'status' is distinct from 'denied'
+ then raise exception 'optimized proof foreign access'; end if;
+ perform set_config('fixture.actor',fixture_id(1)::text,false);
+end $opt$;
+reset role;
+update public.recitation_entries set points=13 where id=fixture_id(18);
+set role authenticated;
+do $$ begin
+ if public.report_v2_atomic_revision(fixture_id(11),'2026-11-01','2026-11-30','all','all',current_setting('fixture.opt_revision'))->>'status' is distinct from 'changed'
+ then raise exception 'optimized proof missed changed points'; end if;
+end $$;
+reset role;
+update public.recitation_entries set points=12.5 where id=fixture_id(18);
+truncate benchmark;
+set role authenticated;
+do $bench$
+declare h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30'; b jsonb; rev text; started timestamptz; i int; pass int;
+begin
+ b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+ if b->>'status' is distinct from 'snapshot' then raise exception 'benchmark missing snapshot'; end if;
+ rev:=b->>'revision';
+ -- warmups
+ for i in 1..3 loop
+  perform public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session');
+  perform public.report_v2_atomic_revision(h,f,t,'all','all',rev);
+ end loop;
+ for i in 1..30 loop
+  for pass in 0..1 loop
+   if (i+pass)%2=0 then
+    started:=clock_timestamp();
+    b:=public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session');
+    if b->>'status' is distinct from 'diagnostic' then raise exception 'bad baseline'; end if;
+    insert into benchmark values('old_full_atomic_only',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+   else
+    started:=clock_timestamp();
+    b:=public.report_v2_atomic_revision(h,f,t,'all','all',rev);
+    if b->>'status' is distinct from 'match' then raise exception 'bad proof'; end if;
+    insert into benchmark values('new_revision',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+   end if;
+  end loop;
+  started:=clock_timestamp();
+  b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+  if b->>'status' is distinct from 'snapshot' then raise exception 'bad snapshot'; end if;
+  insert into benchmark values('new_full_snapshot',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+ end loop;
+end $bench$;
+reset role;
+select 'BENCHMARK_SQL_V2_OPT' as marker,route,count(*) as trials,
+ round(percentile_disc(.5) within group(order by elapsed_ms)::numeric,3) as median_ms,
+ round(percentile_disc(.95) within group(order by elapsed_ms)::numeric,3) as p95_ms,
+ round(avg(bytes)) as response_bytes
+ from benchmark group by route order by route;
+select 'PASS optimized proof parity, change, isolation and repeat benchmark';

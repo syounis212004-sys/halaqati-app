@@ -5208,6 +5208,10 @@ class HalaqatiRepository(
         return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
     }
 
+    // Only a negative capability result is cached; never a data or permission proof.
+    private data class RevisionUnavailable(val owner:String,val binding:String,val until:Long)
+    @Volatile private var revisionUnavailable:RevisionUnavailable?=null
+
     /** Only the supported core family uses this RPC. Null means an explicitly unavailable capability. */
     private fun reportStudioCoreRevisionCall(owner:String,halaqa:String,from:String,to:String,track:String,kind:String,revision:String?):JSONObject? =
         api.withExpectedAccount(owner) {
@@ -5218,11 +5222,21 @@ class HalaqatiRepository(
                 check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
             }
             checkCurrent()
+            if(revision==null && revisionUnavailable?.let {
+                it.owner==owner && it.binding==binding && android.os.SystemClock.elapsedRealtime()<it.until
+            }==true) return@withExpectedAccount null
+            fun markUnavailable() {
+                if(revision==null) revisionUnavailable=RevisionUnavailable(owner,binding,android.os.SystemClock.elapsedRealtime()+60_000L)
+            }
             val raw=try { withAuthRetry { api.rpc("report_v2_atomic_revision",JSONObject()
                 .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to)
                 .put("p_track",track).put("p_kind",kind).put("p_revision",revision?:JSONObject.NULL)) } }
             catch(e:SupabaseException) {
-                if(e.status==404 && e.sqlState=="PGRST202" && revision==null) return@withExpectedAccount null
+                if(e.status==404 && e.sqlState=="PGRST202" && revision==null) {
+                    checkCurrent()
+                    markUnavailable()
+                    return@withExpectedAccount null
+                }
                 throw e
             }
             checkCurrent()
@@ -5230,8 +5244,10 @@ class HalaqatiRepository(
             check(obj.get("schemaVersion")==2)
             if(obj.getString("status")=="unsupported") {
                 check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status"))
+                markUnavailable()
                 return@withExpectedAccount null
             }
+            revisionUnavailable=null
             check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status","role","revision","snapshot"))
             check(obj.getString("revision").matches(Regex("[0-9a-f]{64}")))
             check(UserRole.from(obj.getString("role")) in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
@@ -5509,14 +5525,13 @@ class HalaqatiRepository(
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
-        snapshotRows:JSONArray?=null,
     ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
         val end = java.time.LocalDate.parse(to)
         require(start.toString() == from && end.toString() == to && !end.isBefore(start))
-        val rows = snapshotRows ?: reportStudioSelect(owner, "attendance_records",
+        val rows = reportStudioSelect(owner, "attendance_records",
             "select=id,student_id,session_id,status,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
                 "$scope${filters.query}&order=id.asc&limit=1000")
@@ -5547,9 +5562,7 @@ class HalaqatiRepository(
         type: ReportTypeV2,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
         includeTeacherNotes: Boolean = false,
-        snapshotRows:JSONArray?=null,
     ): List<LiveReportRow> {
-        require(snapshotRows == null || (type == ReportTypeV2.RECITATION_LOG && track == "all" && sessionType == "all" && studentId == null))
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
@@ -5625,7 +5638,7 @@ class HalaqatiRepository(
                 "student_daily_notes" to ("behavior,behavior_score"+(if(includeTeacherNotes)",teacher_comment" else ""))
             else -> error("Unsupported evidence family")
         }
-        val rows = snapshotRows ?: reportStudioSelect(owner, table,
+        val rows = reportStudioSelect(owner, table,
             "select=id,student_id,session_id,$fields,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
                 "$scope${filters.query}&order=id.asc&limit=1000")
