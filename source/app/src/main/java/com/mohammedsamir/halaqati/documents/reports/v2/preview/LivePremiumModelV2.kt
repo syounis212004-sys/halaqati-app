@@ -21,6 +21,22 @@ import java.time.temporal.IsoFields
  * receipt, official metric or proof of historical roster. No account token/ID enters the DOM. */
 internal object LivePremiumModelV2 {
     const val WATERMARK = "مسودة سجلات مباشرة — غير معتمدة رسميًا"
+
+    /** Created only by the canonical builder; not a permission receipt. Never serialized. */
+    internal class Verified private constructor(val model:String,private val draft:LiveReportDraft,
+        private val title:String,private val scope:String,private val columnsKey:String) {
+        fun matches(candidate:LiveReportDraft,title:String,scope:String,columns:MonthlyColumnsV2,model:String):Boolean =
+            draft===candidate && this.title==title && this.scope==scope &&
+                columnsKey==columns.encode() && this.model==model
+        companion object {
+            fun create(draft:LiveReportDraft,title:String,scope:String,columns:MonthlyColumnsV2):Verified {
+                val key=columns.encode()
+                val model=LivePremiumModelV2.build(draft,title,scope,columns)
+                check(key==columns.encode())
+                return Verified(model,draft,title,scope,key)
+            }
+        }
+    }
     private fun text(s: String): Map<String, Any?> {
         require(s.length <= 4000) { "TEXT_TOO_LONG" }
         return mapOf("kind" to "text", "value" to s)

@@ -75,6 +75,34 @@ class LivePremiumPdfDeviceTest {
         assertFalse(prepared.matches(LivePremiumImageV2.PreviewPdf(),model,false,false,false,style))
     }
 
+    @Test fun benchmarkPreparedPdfAgainstActualRepeatedPrint() = runBlocking {
+        val draft=LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",
+            ReportTypeV2.ATTENDANCE,123L,emptyList(),"fixture",UserRole.TEACHER,1L)
+        val model=LivePremiumModelV2.build(draft,"اختبار قياس","حلقة اختبار")
+        val style=com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle()
+        val fresh=mutableListOf<Double>();val reused=mutableListOf<Double>()
+        repeat(31) { i ->
+            val cache=LivePremiumImageV2.PreviewPdf()
+            var start=android.os.SystemClock.elapsedRealtimeNanos()
+            val prepared=cache.obtain(model,false,false,false,style) {
+                LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style)
+            }
+            val cold=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
+            start=android.os.SystemClock.elapsedRealtimeNanos()
+            val same=cache.obtain(model,false,false,false,style) { error("Unexpected repeat print") }
+            val warm=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
+            assertSame(prepared,same)
+            if(i>0) { fresh.add(cold);reused.add(warm) }
+        }
+        fun summary(values:List<Double>):String {
+            val sorted=values.sorted()
+            return "medianMs=${sorted[14]} p95Ms=${sorted[28]}"
+        }
+        val line="PDF_REUSE_BENCHMARK trials=30 fresh ${summary(fresh)} cached ${summary(reused)}"
+        android.util.Log.i("HalaqatiReportPerf",line)
+        println(line)
+    }
+
     @Test fun everyExportableFamilyPrintsThroughAndroid() {
         val folder = File(compose.activity.cacheDir, "premium-catalog").apply { mkdirs() }
         for (type in ReportTypeV2.entries) {

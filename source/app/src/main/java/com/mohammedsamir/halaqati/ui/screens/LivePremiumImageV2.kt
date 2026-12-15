@@ -108,6 +108,7 @@ internal object LivePremiumImageV2 {
         monthly: com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2 = com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2(),
         pdf: PreviewPdf = PreviewPdf(),
         prepared: PreviewPdf.Prepared? = null,
+        verifiedModel:LivePremiumModelV2.Verified?=null,
     ): String = withContext(Dispatchers.IO) {
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
@@ -127,7 +128,8 @@ internal object LivePremiumImageV2 {
         if (prepared == null || imagePage != null) verify()
         fun verifyModel() { check(LivePremiumModelV2.build(draft, title, scopeName,monthly) == modelJson) }
         traceReportStage("exportModelVerify") {
-            if(prepared!=null) prepared.verifyModel(draft,title,scopeName,monthly,::verifyModel)
+            if(verifiedModel!=null) check(verifiedModel.matches(draft,title,scopeName,monthly,modelJson))
+            else if(prepared!=null) prepared.verifyModel(draft,title,scopeName,monthly,::verifyModel)
             else verifyModel()
         }
         val staged = prepared?.staged ?: pdf.obtain(modelJson, compact, economic, landscape, style) {

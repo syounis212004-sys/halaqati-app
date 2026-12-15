@@ -59,6 +59,8 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         finally { android.os.Trace.endSection() }
     }, build = { result, columns ->
         LivePremiumModelV2.build(result, reportStudioCatalog.getValue(selected), scopeName, columns)
+    }, verifiedBuild = { result,columns ->
+        LivePremiumModelV2.Verified.create(result,reportStudioCatalog.getValue(selected),scopeName,columns)
     }) { ready, settings, close, fail ->
         StudioPreviewScreen(ready, settings, close, fail)
     }
@@ -71,6 +73,7 @@ internal fun StudioReportSetup(
     read: suspend () -> LiveReportDraft,
     build: (LiveReportDraft, MonthlyColumnsV2) -> String,
     revalidate: ((LiveReportDraft) -> Boolean)? = null,
+    verifiedBuild:((LiveReportDraft,MonthlyColumnsV2)->LivePremiumModelV2.Verified)?=null,
     preview: @Composable (Generation.Ready, StudioSettings, () -> Unit, () -> Unit) -> Unit,
 ) {
     val selected = request.type
@@ -151,7 +154,9 @@ internal fun StudioReportSetup(
             } else {
                 if (state == Generation.Failed) Text("تعذر تجهيز التقرير أو حفظه. راجع الصلاحيات والاتصال وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                 Button({
-                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate)
+                    val verifiedBuilder:((LiveReportDraft)->LivePremiumModelV2.Verified)? =
+                        verifiedBuild?.let { factory -> { draft -> factory(draft,settings.columns) } }
+                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate,verifiedBuilder)
                 }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
                     Text(if (state == Generation.Failed) "إعادة المحاولة" else "إنشاء التقرير")
                 }
@@ -216,7 +221,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
             LivePremiumImageV2.publish(
                 context, AppGraph.repo, ready.draft, reportStudioCatalog.getValue(ready.draft.type),
                 settings.request.name, ready.model, settings.compact, settings.economic, settings.landscape,
-                imagePage, share, settings.style, settings.columns, pdf, artifact,
+                imagePage, share, settings.style, settings.columns, pdf, artifact,ready.verifiedModel,
             )
         }
     }

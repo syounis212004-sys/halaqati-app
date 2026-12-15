@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
+import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
 import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -26,7 +27,8 @@ internal sealed interface Generation {
     data object Loading : Generation
     data object Failed : Generation
     data class Ready(val draft: LiveReportDraft, val model: String,
-                     val pdf: LivePremiumImageV2.PreviewPdf = LivePremiumImageV2.PreviewPdf()) : Generation
+                     val pdf: LivePremiumImageV2.PreviewPdf = LivePremiumImageV2.PreviewPdf(),
+                     val verifiedModel:LivePremiumModelV2.Verified?=null) : Generation
 }
 
 /** One bounded entry for the signed-in shell, never an authorization decision or disk cache. Main thread only. */
@@ -103,7 +105,8 @@ internal class ReportGenerationViewModel : ViewModel() {
 
     fun generate(settings: StudioSettings, read: suspend () -> LiveReportDraft,
                  build: (LiveReportDraft) -> String, valid: () -> Boolean,
-                 revalidate: ((LiveReportDraft) -> Boolean)? = null) {
+                 revalidate: ((LiveReportDraft) -> Boolean)? = null,
+                 verifiedBuild:((LiveReportDraft)->LivePremiumModelV2.Verified)?=null) {
         if (active == settings && (state == Generation.Loading || state is Generation.Ready)) return
         val targetCache = cache
         val previous = targetCache.take(settings.request)?.takeIf { revalidate != null }
@@ -127,7 +130,10 @@ internal class ReportGenerationViewModel : ViewModel() {
                         previous.second
                     else withContext(Dispatchers.Default) {
                         android.os.Trace.beginSection("ReportStudio.model")
-                        try { Generation.Ready(draft, build(draft)) } finally { android.os.Trace.endSection() }
+                        try {
+                            val verified=verifiedBuild?.invoke(draft)
+                            Generation.Ready(draft,verified?.model ?: build(draft),verifiedModel=verified)
+                        } finally { android.os.Trace.endSection() }
                     }
                     ensureActive()
                     check(valid() && cache === targetCache)
