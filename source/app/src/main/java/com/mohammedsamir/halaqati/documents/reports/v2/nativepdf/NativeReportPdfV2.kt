@@ -31,7 +31,7 @@ import kotlin.math.max
  */
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true)
     private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
@@ -75,13 +75,15 @@ internal object NativeReportPdfV2 {
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setIncludePad(true).build()
             }
-            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null): Row {
+            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true): Row {
                 require(values.size == widths.size)
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
-                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null) 7 else 0)), summary, chartRatio)
+                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null) 7 else 0)), summary, chartRatio, counted)
             }
             val pages = mutableListOf<Page>()
-            var renderedCells = 0L
+            var measuredCells = 0L
+            var expectedCells = 0L
+            var drawnCells = 0L
             for (table in plan.tables) {
                 val bands = NativeReportPlanV2.bands(table.columns, available, when (table.layout) {
                     NativeReportPlanV2.Layout.CALENDAR, NativeReportPlanV2.Layout.MATRIX -> 68
@@ -92,7 +94,9 @@ internal object NativeReportPdfV2 {
                     val heading = table.title + (if (table.layout == NativeReportPlanV2.Layout.CHART_DATA) " · بيانات الرسم" else "") + if (bands.size > 1) " — ${bandIndex + 1}/${bands.size}" else ""
                     val headingLayout = layout(heading, subtitlePaint, available)
                     require(headingLayout.height <= 30) { "NATIVE_SECTION_TITLE_TOO_LONG" }
-                    val header = measure(band.indexes.map { table.columns[it].label }, band.widths, headerPaint)
+                    val header = measure(band.indexes.map { table.columns[it].label }, band.widths, headerPaint, counted = false)
+                    expectedCells += table.rows.size.toLong() * band.indexes.size
+                    require(expectedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
                     val capacity = bodyBottom - bodyTop - header.height - headingLayout.height - 10
                     require(capacity > 0)
                     var used = 0
@@ -105,7 +109,7 @@ internal object NativeReportPdfV2 {
                     }
                     if (table.rows.isEmpty()) {
                         val message = List(band.indexes.size) { i -> if (i == 0) "لا توجد سجلات مرئية" else "" }
-                        val row = measure(message, band.widths, normal)
+                        val row = measure(message, band.widths, normal, counted = false)
                         require(row.height <= capacity)
                         current.add(row)
                     } else for (row in table.rows) {
@@ -115,13 +119,12 @@ internal object NativeReportPdfV2 {
                         if (used + measured.height > capacity) flush()
                         current.add(measured)
                         used += measured.height
-                        renderedCells += band.indexes.size
-                        require(renderedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
+                        measuredCells += band.indexes.size
                     }
                     flush()
                 }
             }
-            require(pages.isNotEmpty())
+            require(pages.isNotEmpty() && measuredCells == expectedCells) { "NATIVE_MEASURED_CELL_COVERAGE" }
             // Pack complete measured fragments in sequence. Each fragment repeats its own
             // header; no split inside a measured row, and no section is skipped.
             val sheets = mutableListOf<MutableList<Page>>()
@@ -181,6 +184,7 @@ internal object NativeReportPdfV2 {
                         if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
                     }
                     drawText(canvas, cell, left + pad.toFloat(), y + pad.toFloat())
+                    if (!header && row.counted) drawnCells++
                     if (kind == NativeReportPlanV2.Layout.CHART && i == 1 && !header) {
                         row.chartRatio?.let { ratio ->
                             require(ratio.isFinite() && ratio in 0.0..1.0)
@@ -291,6 +295,7 @@ internal object NativeReportPdfV2 {
                             footer(canvas, number)
                         } finally { pdf.finishPage(page) }
                     }
+                    check(drawnCells == expectedCells) { "NATIVE_DRAWN_CELL_COVERAGE" }
                     file.outputStream().use { pdf.writeTo(it) }
                 } finally { pdf.close() }
                 val writeMs = android.os.SystemClock.elapsedRealtime() - writeStart
@@ -308,7 +313,7 @@ internal object NativeReportPdfV2 {
                 }
                 val bytes = file.readBytes()
                 check(bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
-                Staged(bytes, totalPages, renderedCells, measureMs, writeMs, android.os.SystemClock.elapsedRealtime() - verifyStart)
+                Staged(bytes, totalPages, drawnCells, measureMs, writeMs, android.os.SystemClock.elapsedRealtime() - verifyStart)
             } finally {
                 logos.forEach { it.recycle() }
                 file.delete()
