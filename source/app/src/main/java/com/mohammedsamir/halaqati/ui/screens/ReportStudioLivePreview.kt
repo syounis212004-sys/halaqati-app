@@ -165,9 +165,10 @@ internal fun StudioReportSetup(
 
 @Composable
 private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSettings, close: () -> Unit, fail: () -> Unit) {
-    var rendered by remember(ready) { mutableStateOf<Boolean?>(null) }
-    var actions by remember { mutableStateOf(false) }
-    val pdf = remember(ready, settings) { LivePremiumImageV2.PreviewPdf() }
+    var native by remember(ready, settings) { mutableStateOf(false) }
+    var rendered by remember(ready, settings, native) { mutableStateOf<Boolean?>(null) }
+    var actions by remember(ready, settings, native) { mutableStateOf(false) }
+    val pdf = remember(ready, settings, native) { LivePremiumImageV2.PreviewPdf() }
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -178,12 +179,19 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                 }
                 Text("عدد السجلات: ${ready.draft.rows.size}", Modifier.padding(horizontal = 12.dp).testTag("StudioLiveAttendanceCount"))
                 if (ready.draft.type == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
+                if (com.mohammedsamir.halaqati.BuildConfig.DEBUG && settings.paged && ready.draft.type != ReportTypeV2.GUARDIAN) {
+                    TextButton(onClick = { native = !native }) {
+                        Text(if (native) "العودة لمحرك WebView" else "تجربة محرك PDF المباشر (DEBUG)")
+                    }
+                    if (native) Text("محرك تجريبي — لم يعتمد بصريًا بعد", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
+                }
                 when (rendered) {
                     null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     false -> Text("تعذر عرض التقرير. عُد إلى الإعدادات وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                     true -> Unit
                 }
-                LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
+                if (native) NativeReportDebugPreview(ready, settings, pdf, Modifier.fillMaxWidth().weight(1f)) { rendered = it }
+                else LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
                     Modifier.fillMaxWidth().weight(1f), paged = settings.paged, landscape = settings.landscape,
                     style = settings.style, onReady = { rendered = it })
                 Button({ actions = true }, enabled = rendered == true, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
@@ -196,7 +204,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    StudioExportActions(ready, settings, fail, pdf)
+                    StudioExportActions(ready, settings, fail, pdf, native)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
             }
@@ -205,7 +213,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit, pdf: LivePremiumImageV2.PreviewPdf) {
+private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit, pdf: LivePremiumImageV2.PreviewPdf, native: Boolean = false) {
     val (result, model) = ready
     val (request, monthly, style, compact, economic, paged, landscape) = settings
     val scopeName = request.name
@@ -224,7 +232,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
                 try {
                     val name = LivePremiumImageV2.publish(
                         context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf,
+                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf, native,
                     )
                     saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
                 } catch (e: LivePremiumImageV2.PageOutOfRange) {
