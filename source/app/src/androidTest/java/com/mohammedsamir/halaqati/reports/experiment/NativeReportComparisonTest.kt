@@ -104,4 +104,29 @@ class NativeReportComparisonTest {
             assertTrue(economic.bytes.isNotEmpty())
         }
     }
+    @Test fun previewReaderReusesUnlinkedFileAndClosesSafely() = runBlocking {
+        val activity = compose.activity
+        val row = LiveReportRow("synthetic", "طالب تجريبي", "2026-12-15", "سجل تجريبي", sourceKind = "recitation")
+        val draft = LiveReportDraft("synthetic-account", "synthetic-circle", "2026-12-01", "2026-12-31",
+            ReportTypeV2.RECITATION_LOG, 100L, listOf(row), "synthetic-token", UserRole.TEACHER, 1L)
+        val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
+        val native = NativeReportPdfV2.stage(activity, model, LivePremiumStyle(), false, false, false)
+        assertTrue(native.pages >= 2)
+        fun files() = activity.cacheDir.listFiles()?.filter { it.name.startsWith("draft-page-") }?.map { it.name }?.toSet().orEmpty()
+        val before = files()
+        val staged = LivePremiumPdfDraftV2.Staged(native.bytes, native.pages)
+        val reader = com.mohammedsamir.halaqati.ui.screens.LivePremiumImageV2.PreviewPageReader.open(activity, staged)
+        try {
+            assertEquals(before, files())
+            for (index in listOf(0, 1, 0)) {
+                val bitmap = reader.bitmap(index)
+                try { assertTrue(bitmap.width > 0 && bitmap.height > 0) }
+                finally { bitmap.recycle() }
+            }
+            assertTrue(runCatching { reader.bitmap(native.pages) }.isFailure)
+        } finally { reader.close() }
+        reader.close()
+        assertEquals(before, files())
+        assertTrue(runCatching { reader.bitmap(0) }.isFailure)
+    }
 }
