@@ -46,7 +46,7 @@ python3 source/scripts/native-report-pdf-text-audit.py "$out/pdf" --out "$out/te
 run_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 timing_status=0
 adb shell am instrument -w -r -e class "$suite.NativeReportComparisonTest" -e nativeReportRepeats 20 -e nativeReportRunId "$run_id" "$runner" | tee "$out/timing-tests.txt" || timing_status=$?
-grep -q 'OK (3 tests)' "$out/timing-tests.txt" || timing_status=1
+grep -q 'OK (4 tests)' "$out/timing-tests.txt" || timing_status=1
 adb logcat -d -s NativeReportComparison:I '*:S' > "$out/timing-log.txt"
 performance_status=0
 python3 source/scripts/native-report-performance-audit.py "$out/timing-log.txt" "$run_id" --out "$out/performance.json" || performance_status=$?

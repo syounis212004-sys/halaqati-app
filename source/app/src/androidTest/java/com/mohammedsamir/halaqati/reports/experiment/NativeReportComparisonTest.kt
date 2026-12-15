@@ -124,6 +124,56 @@ class NativeReportComparisonTest {
             assertEquals(android.graphics.Color.WHITE, sheetCorner(economic.bytes))
         }
     }
+    @Test fun categoryChipPaletteAppearsOnlyInColorPdf() = runBlocking {
+        val activity = compose.activity
+        val date = "2026-12-15"
+        val session = "synthetic-session"
+        val labels = listOf("سنابل", "رواد", "براعم", "فئة تجريبية")
+        val students = labels.mapIndexed { index, label ->
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent(
+                "synthetic-$index", "طالب تجريبي $index", "general_hifz", label)
+        }
+        val records = students.mapIndexed { index, student ->
+            LiveReportRow(student.id, student.name, date, "حاضر", sourceKind = "attendance",
+                recordId = "synthetic-record-$index", sessionId = session, recordedAttendance = "present")
+        }
+        val draft = LiveReportDraft("synthetic-account", "synthetic-circle", date, date,
+            ReportTypeV2.ATTENDANCE, 100L, records, "synthetic-token", UserRole.TEACHER, 1L,
+            emeraldScope = com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(
+                students, listOf(date), listOf(session)))
+        val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
+        val style = LivePremiumStyle(cover = false, pattern = false, organizationLogos = false)
+        val colors = setOf(0xffe5f0d4.toInt(), 0xffdceaf8.toInt(), 0xfff8e9d0.toInt(), 0xffdceee3.toInt())
+        fun presentChipColors(bytes: ByteArray): Set<Int> {
+            val file = java.io.File.createTempFile("chip-check-", ".pdf", activity.cacheDir)
+            try {
+                file.writeBytes(bytes)
+                val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = try { android.graphics.pdf.PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
+                val seen = mutableSetOf<Int>()
+                renderer.use { pdf ->
+                    for (index in 0 until pdf.pageCount) {
+                        pdf.openPage(index).use { page ->
+                            val bitmap = android.graphics.Bitmap.createBitmap(
+                                page.width, page.height, android.graphics.Bitmap.Config.ARGB_8888)
+                            try {
+                                page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val pixels = IntArray(bitmap.width * bitmap.height)
+                                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                                for (pixel in pixels) if (pixel in colors) seen.add(pixel)
+                            } finally { bitmap.recycle() }
+                        }
+                    }
+                }
+                return seen
+            } finally { file.delete() }
+        }
+        val colored = NativeReportPdfV2.stage(activity, model, style, false, false, true)
+        val economy = NativeReportPdfV2.stage(activity, model, style, false, true, true)
+        assertEquals(colored.renderedCells, economy.renderedCells)
+        assertEquals(colors, presentChipColors(colored.bytes))
+        assertTrue(presentChipColors(economy.bytes).isEmpty())
+    }
     @Test fun previewReaderReusesUnlinkedFileAndClosesSafely() = runBlocking {
         val activity = compose.activity
         val row = LiveReportRow("synthetic", "طالب تجريبي", "2026-12-15", "سجل تجريبي", sourceKind = "recitation")
