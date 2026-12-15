@@ -51,7 +51,8 @@ internal object LivePremiumImageV2 {
 
     class PageOutOfRange(val count: Int) : IllegalArgumentException()
 
-    fun render(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int): ByteArray {
+    /** Preview receives the bitmap directly: no PNG compression/decompression on page turns. */
+    fun renderBitmap(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int, forPrint: Boolean = false): Bitmap {
         if (index !in 0 until staged.pageCount) throw PageOutOfRange(staged.pageCount)
         val file = File.createTempFile("draft-page-", ".pdf", context.cacheDir)
         try {
@@ -68,18 +69,26 @@ internal object LivePremiumImageV2 {
                     val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
                     try {
                         bitmap.eraseColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                        val out = ByteArrayOutputStream()
-                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
-                        return out.toByteArray()
-                    } finally {
+                        page.render(bitmap, null, null, if (forPrint) PdfRenderer.Page.RENDER_MODE_FOR_PRINT else PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        return bitmap
+                    } catch (failure: Throwable) {
                         bitmap.recycle()
+                        throw failure
                     }
                 }
             }
         } finally {
             file.delete()
         }
+    }
+
+    fun render(context: Context, staged: LivePremiumPdfDraftV2.Staged, index: Int): ByteArray {
+        val bitmap = renderBitmap(context, staged, index, forPrint = true)
+        try {
+            val out = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            return out.toByteArray()
+        } finally { bitmap.recycle() }
     }
 
     /** Explicit DEBUG-only preview. Uses the same validated draft and bounded preview cache. */
