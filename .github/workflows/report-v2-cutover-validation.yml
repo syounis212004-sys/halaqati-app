@@ -358,5 +358,7 @@ jobs:
           set -euo pipefail
           docker exec "$PG_CONTAINER" mkdir -p /tmp/core/tests /tmp/core/proposals
           docker cp source/migration/proposals/report_v2_core_revision_v1.sql "$PG_CONTAINER:/tmp/core/proposals/"
+          docker cp source/migration/proposals/report_v2_atomic_session_candidate.sql "$PG_CONTAINER:/tmp/core/proposals/"
+          docker cp source/migration/proposals/report_v2_atomic_revision_v2.sql "$PG_CONTAINER:/tmp/core/proposals/"
           docker cp source/migration/tests/report_v2_core_revision_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
           docker exec "$PG_CONTAINER" psql -X -U postgres -d core_revision_fixture -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_core_revision_fixture.sql

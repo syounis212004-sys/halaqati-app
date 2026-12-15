@@ -151,3 +151,115 @@ do $$ begin
 end $$;
 reset role;
 select 'PASS core revision scope, role, disabled gate, matching proof, edit, deletion, branding, category, revocation, foreign isolation';
+
+-- V2 uses the real existing Atomic source, not a stub or alternate projection.
+alter table public.halaqas add column association_id uuid, add column halaqa_type text default 'regular';
+alter table public.recitation_entries add column selection_data jsonb;
+create table public.student_daily_notes(id uuid primary key,session_id uuid,student_id uuid,behavior text,behavior_score numeric);
+create table public.student_guardians(student_id uuid,guardian_id uuid);
+grant select on public.student_daily_notes,public.student_guardians to authenticated;
+alter table public.student_daily_notes enable row level security;
+create policy p on public.student_daily_notes for select to authenticated using(exists(select 1 from public.sessions s where s.id=session_id));
+alter table public.student_guardians enable row level security;
+create policy p on public.student_guardians for select to authenticated using(guardian_id=auth.uid());
+create function public.assoc_ok(uuid) returns boolean language sql stable as $$ select true $$;
+create function public.can_manage_halaqa(uuid) returns boolean language sql stable as $$ select public.fixture_access($1) $$;
+create function public."current_role"() returns text language sql stable as
+$$ select role from public.profiles where id=auth.uid() and active and not frozen and approval_status='approved' $$;
+\ir ../proposals/report_v2_atomic_session_candidate.sql
+\ir ../proposals/report_v2_atomic_revision_v2.sql
+insert into public.fixture_grants values(fixture_id(1),fixture_id(11));
+insert into public.attendance_records values(fixture_id(16),fixture_id(12),fixture_id(14),'present');
+set role authenticated;
+select set_config('fixture.actor',fixture_id(1)::text,false);
+select set_config('fixture.atomic','on',false);
+do $$ begin
+ if public.report_v2_atomic_revision(fixture_id(11),'2026-11-01','2026-11-30','all','all',null)->>'status' is distinct from 'unsupported'
+ then raise exception 'v2 enabled unexpectedly'; end if;
+end $$;
+reset role;
+create or replace function public.report_v2_atomic_revision_enabled() returns boolean language sql stable security invoker set search_path='' as $$ select true $$;
+set role authenticated;
+do $v2$
+declare h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30'; b jsonb; old jsonb; rev text; actor int;
+begin
+ b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+ old:=public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session');
+ if b->>'status' is distinct from 'snapshot' or b#>'{snapshot,atomic}' is distinct from old
+ or jsonb_array_length(b#>'{snapshot,roster}')<>1 or jsonb_array_length(b#>'{snapshot,sessions}')<>1
+ or b::text like '%Other student%' then raise exception 'V2 atomic parity failed: %',b->>'status'; end if;
+ rev:=b->>'revision'; perform set_config('fixture.v2_revision',rev,false);
+ b:=public.report_v2_atomic_revision(h,f,t,'all','all',rev);
+ if b->>'status' is distinct from 'match' or b->'snapshot' is distinct from 'null'::jsonb
+ then raise exception 'V2 proof failed'; end if;
+ b:=public.report_v2_atomic_revision(h,f,t,'general_hifz','lesson',null);
+ if b#>'{snapshot,atomic}' is distinct from public.report_v2_atomic_session_candidate(h,f,t,'general_hifz','lesson',null,'session')
+ then raise exception 'filtered atomic parity failed'; end if;
+ foreach actor in array array[2,3,4] loop
+  perform set_config('fixture.actor',fixture_id(actor)::text,false);
+  if public.report_v2_atomic_revision(h,f,t,'all','all',rev)->>'status' is distinct from 'denied'
+  then raise exception 'V2 leaked to actor %',actor; end if;
+ end loop;
+ perform set_config('fixture.actor',fixture_id(1)::text,false);
+end $v2$;
+reset role;
+update public.recitation_entries set points=12.5 where id=fixture_id(18);
+set role authenticated;
+do $$ begin
+ if public.report_v2_atomic_revision(fixture_id(11),'2026-11-01','2026-11-30','all','all',current_setting('fixture.v2_revision'))->>'status' is distinct from 'changed'
+ then raise exception 'V2 missed recitation update'; end if;
+end $$;
+reset role;
+delete from public.fixture_grants where actor=fixture_id(1);
+set role authenticated;
+do $$ begin
+ if public.report_v2_atomic_revision(fixture_id(11),'2026-11-01','2026-11-30','all','all',current_setting('fixture.v2_revision'))->>'status' is distinct from 'denied'
+ then raise exception 'V2 missed revoked scope'; end if;
+end $$;
+reset role;
+insert into public.fixture_grants values(fixture_id(1),fixture_id(11));
+-- 900 additional recitations, no production data. Interleaved independent trials, server-only.
+insert into public.recitation_entries(id,student_id,session_id,activity_type,pages_count,points)
+ select fixture_id(1000+i),fixture_id(12),fixture_id(14),'new_hifz',1,10 from generate_series(1,900) i;
+analyze public.recitation_entries;
+create temp table benchmark(route text, elapsed_ms double precision, bytes int);
+grant insert,select on benchmark to authenticated;
+set role authenticated;
+do $bench$
+declare h uuid:=fixture_id(11); f date:='2026-11-01'; t date:='2026-11-30'; b jsonb; rev text; started timestamptz; i int; pass int;
+begin
+ b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+ if b->>'status' is distinct from 'snapshot' then raise exception 'benchmark missing snapshot'; end if;
+ rev:=b->>'revision';
+ -- warmups
+ for i in 1..3 loop
+  perform public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session');
+  perform public.report_v2_atomic_revision(h,f,t,'all','all',rev);
+ end loop;
+ for i in 1..30 loop
+  for pass in 0..1 loop
+   if (i+pass)%2=0 then
+    started:=clock_timestamp();
+    b:=public.report_v2_atomic_session_candidate(h,f,t,'all','all',null,'session');
+    if b->>'status' is distinct from 'diagnostic' then raise exception 'bad baseline'; end if;
+    insert into benchmark values('old_full_atomic_only',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+   else
+    started:=clock_timestamp();
+    b:=public.report_v2_atomic_revision(h,f,t,'all','all',rev);
+    if b->>'status' is distinct from 'match' then raise exception 'bad proof'; end if;
+    insert into benchmark values('new_revision',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+   end if;
+  end loop;
+  started:=clock_timestamp();
+  b:=public.report_v2_atomic_revision(h,f,t,'all','all',null);
+  if b->>'status' is distinct from 'snapshot' then raise exception 'bad snapshot'; end if;
+  insert into benchmark values('new_full_snapshot',extract(epoch from clock_timestamp()-started)*1000,octet_length(b::text));
+ end loop;
+end $bench$;
+reset role;
+select 'BENCHMARK_SQL_V2' as marker,route,count(*) as trials,
+ round(percentile_disc(.5) within group(order by elapsed_ms)::numeric,3) as median_ms,
+ round(percentile_disc(.95) within group(order by elapsed_ms)::numeric,3) as p95_ms,
+ round(avg(bytes)) as response_bytes
+ from benchmark group by route order by route;
+select 'PASS unified atomic proof: exact atomic JSON, filtered projection, denied actor, changed points, revocation, 30 trials per route';
