@@ -28,7 +28,7 @@ internal fun NativeReportDebugPreview(
     ready: Generation.Ready, settings: StudioSettings, pdf: LivePremiumImageV2.PreviewPdf,
     modifier: Modifier, onReady: (Boolean) -> Unit,
 ) {
-    check(BuildConfig.DEBUG)
+    check(BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL)
     val context = LocalContext.current
     val notify by rememberUpdatedState(onReady)
     var staged by remember(ready, settings, pdf) { mutableStateOf<LivePremiumPdfDraftV2.Staged?>(null) }
