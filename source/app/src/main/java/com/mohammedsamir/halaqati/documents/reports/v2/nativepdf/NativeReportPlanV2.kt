@@ -12,9 +12,11 @@ import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
 internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
     data class Row(val id: String, val cells: List<String>, val summary: Boolean = false)
-    data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>)
+    data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
+    enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA }
+    data class Brand(val name: String, val dataUri: String?)
     data class Plan(val title: String, val scope: String, val period: String, val watermark: String,
-                    val contentHash: String, val family: String, val tables: List<Table>)
+                    val contentHash: String, val family: String, val tables: List<Table>, val brands: List<Brand> = emptyList())
     data class Band(val indexes: List<Int>, val widths: List<Int>)
 
     @Suppress("UNCHECKED_CAST")
@@ -29,7 +31,8 @@ internal object NativeReportPlanV2 {
         val value = when (c.s("kind")) {
             "text" -> c.s("value")
             "integer" -> (c["value"] as Number).toLong().toString()
-            "decimal", "date", "datetime", "range" -> c.s("display")
+            "decimal" -> c.s("display") + ((c["unit"] as? String)?.takeIf { it.isNotBlank() }?.let { " " + it } ?: "")
+            "date", "datetime", "range" -> c.s("display")
             "boolean" -> if (c["value"] == true) "نعم" else "لا"
             "missing" -> "غير متاح (" + c.s("reason") + ")"
             else -> error("NATIVE_UNSUPPORTED_CELL")
@@ -56,8 +59,9 @@ internal object NativeReportPlanV2 {
         val tables = chosen.map { section ->
             val id = section.s("id")
             when (section.s("kind")) {
-                "table" -> {
-                    val columns = section.list("columns").map { raw ->
+                "table", "chart" -> {
+                    val actual = if (section.s("kind") == "chart") section["fallbackTable"].obj() else section
+                    val columns = actual.list("columns").map { raw ->
                         val c = raw.obj()
                         Column(c.s("id"), c.s("label"), c["repeatOnHorizontalSplit"] == true || c["requiredContext"] == true)
                     }
@@ -68,23 +72,24 @@ internal object NativeReportPlanV2 {
                         require(cells.keys == columns.map { it.id }.toSet())
                         Row(row.s("id"), columns.map { cell(cells.getValue(it.id)) }, summary)
                     }
-                    Table(id, section.s("title"), columns, rows(section.list("rows"), false) +
-                        rows(section["summaryRows"] as? List<*> ?: emptyList<Any>(), true))
+                    Table(id, actual.s("title"), columns, rows(actual.list("rows"), false) +
+                        rows(actual["summaryRows"] as? List<*> ?: emptyList<Any>(), true),
+                        if (section.s("kind") == "chart") Layout.CHART_DATA else layoutFor(family, id))
                 }
                 "notice" -> Table(id, "ملاحظات التقرير", listOf(Column("message", "البيان")),
-                    listOf(Row(id, listOf(section.s("message")))))
+                    listOf(Row(id, listOf(section.s("message")))), Layout.NOTICE)
                 "kpis" -> Table(id, "المؤشرات", listOf(Column("label", "المؤشر"), Column("value", "القيمة")),
                     section.list("items").map { raw ->
                         val item = raw.obj()
                         // Deltas/severity require their own visual component rather than being silently dropped.
                         require(item["delta"] == null && item["severity"] in setOf(null, "info"))
                         Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])))
-                    })
+                    }, Layout.KPI)
                 "identity" -> Table(id, section.s("title"), listOf(Column("label", "البيان"), Column("value", "القيمة")),
                     section.list("fields").mapIndexed { i, raw ->
                         val field = raw.obj()
                         Row("$id-$i", listOf(field.s("label"), cell(field["cell"])))
-                    })
+                    }, Layout.IDENTITY)
                 else -> error("NATIVE_UNSUPPORTED_SECTION:" + section.s("kind"))
             }
         }
@@ -92,7 +97,26 @@ internal object NativeReportPlanV2 {
         require(tables.sumOf { it.rows.size.toLong() * it.columns.size } <= 150_000)
         return Plan(model.s("title"), provenance.s("scopeAlias"),
             period.s("from") + " — " + period.s("to"), provenance.s("watermarkText"),
-            model.s("contentHash"), family, tables)
+            model.s("contentHash"), family, tables, brands(model, family))
+    }
+
+    private fun brands(model: Map<String, Any?>, family: String): List<Brand> {
+        if (family == "guardian") return emptyList()
+        val branding = model["emeraldBranding"]?.obj() ?: return emptyList()
+        return listOf("halaqa", "center").mapNotNull { key ->
+            val name = branding[key + "Name"] as? String ?: return@mapNotNull null
+            require(name.length <= 300)
+            Brand(name, branding[key + "Logo"] as? String)
+        }
+    }
+
+    private fun layoutFor(family: String, id: String): Layout = when {
+        id.startsWith("student-calendar-") -> Layout.CALENDAR
+        family in setOf("attendance", "recitation_matrix") && id.startsWith("records") -> Layout.MATRIX
+        id.contains("badge") || family == "awards" -> Layout.AWARD
+        family in setOf("leaders", "competition") -> Layout.RANKING
+        family == "plans" || id.startsWith("emerald-plan") -> Layout.PLAN
+        else -> Layout.TABLE
     }
 
     /** Every data column occurs exactly once; required context repeats on each horizontal band. */
