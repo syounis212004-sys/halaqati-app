@@ -5208,6 +5208,60 @@ class HalaqatiRepository(
         return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
     }
 
+    /** Only the supported core family uses this RPC. Null means an explicitly unavailable capability. */
+    private fun reportStudioCoreRevisionCall(owner:String,halaqa:String,from:String,to:String,revision:String?):JSONObject? =
+        api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner)
+            val epoch=localMutationEpoch.value
+            fun checkCurrent() {
+                check(currentUserId()==owner && localMutationEpoch.value==epoch && reportStudioSessionBinding(owner)==binding)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
+            }
+            checkCurrent()
+            val raw=try { withAuthRetry { api.rpc("report_v2_core_revision",JSONObject()
+                .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to)
+                .put("p_revision",revision?:JSONObject.NULL)) } }
+            catch(e:SupabaseException) {
+                if(e.status==404 && e.sqlState=="PGRST202" && revision==null) return@withExpectedAccount null
+                throw e
+            }
+            checkCurrent()
+            val obj=JSONObject(raw)
+            check(obj.get("schemaVersion")==1)
+            if(obj.getString("status")=="unsupported") {
+                check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status"))
+                return@withExpectedAccount null
+            }
+            check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status","role","revision","snapshot"))
+            check(obj.getString("revision").matches(Regex("[0-9a-f]{64}")))
+            check(UserRole.from(obj.getString("role")) in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+            obj
+        }
+
+    internal fun reportStudioCoreSnapshot(owner:String,halaqa:String,from:String,to:String):com.mohammedsamir.halaqati.data.report.CoreReportSnapshot? {
+        val response=reportStudioCoreRevisionCall(owner,halaqa,from,to,null) ?: return null
+        check(response.getString("status")=="snapshot")
+        val snapshot=response.getJSONObject("snapshot")
+        check(snapshot.keys().asSequence().toSet()==setOf("circle","centers","roster","categories","sessions","attendance","recitations"))
+        val attendance=snapshot.getJSONArray("attendance")
+        val recitations=snapshot.getJSONArray("recitations")
+        check(attendance.length()+recitations.length()<=5000)
+        return com.mohammedsamir.halaqati.data.report.CoreReportSnapshot(
+            response.getString("revision"), UserRole.from(response.getString("role")),
+            reportStudioAttendance(owner,halaqa,from,to,snapshotRows=attendance),
+            reportStudioEvidence(owner,halaqa,from,to,ReportTypeV2.RECITATION_LOG,includeTeacherNotes=true,snapshotRows=recitations),
+            reportStudioEmeraldScope(owner,halaqa,from,to,"all","all",snapshot),
+            reportStudioEmeraldBranding(owner,halaqa,snapshot),
+        )
+    }
+
+    internal fun reportStudioCoreRevisionMatches(draft:com.mohammedsamir.halaqati.data.report.LiveReportDraft):Boolean {
+        val revision=checkNotNull(draft.coreRevision)
+        val response=reportStudioCoreRevisionCall(draft.accountId,draft.halaqaId,draft.from,draft.to,revision) ?: return false
+        return response.getString("status")=="match" && response.getString("revision")==revision &&
+            UserRole.from(response.getString("role"))==draft.role && response.isNull("snapshot")
+    }
+
     /** Staging-only RPC adapter. Do not use as an official snapshot or legacy fallback.
      * The candidate endpoint must be separately reviewed and deployed to staging first. */
     internal fun readReportV2SessionEvidenceCandidate(
@@ -5312,7 +5366,7 @@ class HalaqatiRepository(
 
     /** Accept only bounded raster data already visible through the report account's RLS scope.
      * Never resolve arbitrary paths, remote URLs, SVG or a different circle's logo. */
-    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
+    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String,snapshot:JSONObject?=null):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
         com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
         fun logo(raw:String?):String? {
             if(raw.isNullOrBlank()||raw.length>300_000)return null
@@ -5332,13 +5386,13 @@ class HalaqatiRepository(
             }catch(_:IllegalArgumentException){null}
         }
         fun name(row:JSONObject)=row.getString("name").also{require(it.isNotBlank()&&it.length<=300)}
-        val rows=reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&active=is.true&id=eq.$halaqa&limit=2")
+        val rows=snapshot?.getJSONArray("circle") ?: reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&active=is.true&id=eq.$halaqa&limit=2")
         check(rows.length()==1)
         val circle=rows.getJSONObject(0);check(circle.getString("id")==halaqa)
         val centerId=circle.optString("center_id").takeUnless{it.isBlank()||it=="null"}
         val center=if(centerId!=null){
             require(java.util.UUID.fromString(centerId).toString()==centerId)
-            val visible=reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
+            val visible=snapshot?.getJSONArray("centers") ?: reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
             check(visible.length()<=1)
             if(visible.length()==1)visible.getJSONObject(0).also{check(it.getString("id")==centerId)}else null
         }else null
@@ -5369,12 +5423,12 @@ class HalaqatiRepository(
     }
 
     /** Student/category metadata only. The caller authorizes the scope before and after this read. */
-    internal fun reportStudioEmeraldRoster(owner: String, halaqa: String, track: String):
+    internal fun reportStudioEmeraldRoster(owner: String, halaqa: String, track: String, snapshot:JSONObject?=null):
         List<com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent> {
         val filters = ReportSessionScope(track, "all")
         com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val trackFilter=if(track=="all") "" else "&"+StudentTrackRules.postgrestFilter("track_code",track)
-        val roster=reportStudioSelect(owner,"students",
+        val roster=snapshot?.getJSONArray("roster") ?: reportStudioSelect(owner,"students",
             "select=id,full_name,track_code,category_id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active$trackFilter&order=id.asc&limit=1000")
         val categoryIds=(0 until roster.length()).mapNotNull { i ->
             roster.getJSONObject(i).optString("category_id").takeUnless { it.isBlank()||it=="null" }
@@ -5382,8 +5436,11 @@ class HalaqatiRepository(
         val categories=mutableMapOf<String,String>()
         for(ids in categoryIds.chunked(100)) {
             require(ids.all { java.util.UUID.fromString(it).toString()==it })
-            val data=reportStudioSelect(owner,"student_categories",
+            val data=if(snapshot==null) reportStudioSelect(owner,"student_categories",
                 "select=id,name&id=in.(${ids.joinToString(",")})&order=id.asc&limit=1000")
+            else snapshot.getJSONArray("categories").let { all ->
+                JSONArray((0 until all.length()).map { all.getJSONObject(it) }.filter { it.getString("id") in ids })
+            }
             for(i in 0 until data.length()) {
                 val row=data.getJSONObject(i); val id=row.getString("id")
                 check(id in ids && categories.put(id,row.getString("name"))==null)
@@ -5401,16 +5458,16 @@ class HalaqatiRepository(
     }
 
     /** Current roster and held dates only; not a reconstructed historical roster. */
-    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String):
+    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String,snapshot:JSONObject?=null):
         com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
         ReportSessionScope(track,sessionType)
         com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
         val start=java.time.LocalDate.parse(from)
         val end=java.time.LocalDate.parse(to)
         require(!end.isBefore(start))
-        val students = reportStudioEmeraldRoster(owner, halaqa, track)
+        val students = reportStudioEmeraldRoster(owner, halaqa, track, snapshot)
         val kind=if(sessionType=="all") "" else "&session_type=eq.$sessionType"
-        val sessions=reportStudioSelect(owner,"sessions",
+        val sessions=snapshot?.getJSONArray("sessions") ?: reportStudioSelect(owner,"sessions",
             "select=id,session_date,halaqa_id,status,session_type&halaqa_id=eq.$halaqa&status=eq.closed&session_date=gte.$from&session_date=lte.$to$kind&order=id.asc&limit=1000")
         val dates=List(sessions.length()) { i ->
             val row=sessions.getJSONObject(i); val day=java.time.LocalDate.parse(row.getString("session_date"))
@@ -5454,13 +5511,14 @@ class HalaqatiRepository(
     internal fun reportStudioAttendance(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
+        snapshotRows:JSONArray?=null,
     ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
         val end = java.time.LocalDate.parse(to)
         require(start.toString() == from && end.toString() == to && !end.isBefore(start))
-        val rows = reportStudioSelect(owner, "attendance_records",
+        val rows = snapshotRows ?: reportStudioSelect(owner, "attendance_records",
             "select=id,student_id,session_id,status,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
                 "$scope${filters.query}&order=id.asc&limit=1000")
@@ -5491,7 +5549,9 @@ class HalaqatiRepository(
         type: ReportTypeV2,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
         includeTeacherNotes: Boolean = false,
+        snapshotRows:JSONArray?=null,
     ): List<LiveReportRow> {
+        require(snapshotRows == null || (type == ReportTypeV2.RECITATION_LOG && track == "all" && sessionType == "all" && studentId == null))
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
@@ -5567,7 +5627,7 @@ class HalaqatiRepository(
                 "student_daily_notes" to ("behavior,behavior_score"+(if(includeTeacherNotes)",teacher_comment" else ""))
             else -> error("Unsupported evidence family")
         }
-        val rows = reportStudioSelect(owner, table,
+        val rows = snapshotRows ?: reportStudioSelect(owner, table,
             "select=id,student_id,session_id,$fields,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
                 "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
                 "$scope${filters.query}&order=id.asc&limit=1000")

@@ -19,6 +19,18 @@ class ReportStudioLiveReaderTest {
             onAtomic()
             return atomicResult
         }
+        var core:CoreReportSnapshot?=null
+        var coreReads=0
+        var coreChecks=0
+        var revisionMatches=true
+        override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String):CoreReportSnapshot? {
+            coreReads++
+            return core
+        }
+        override fun coreRevisionMatches(draft:LiveReportDraft):Boolean {
+            coreChecks++
+            return revisionMatches
+        }
         var marker = "session-a"
         var epoch = 1L
         var pending = 0
@@ -92,6 +104,39 @@ class ReportStudioLiveReaderTest {
     }
     private fun read(reader: ReportStudioLiveReader) =
         reader.readAttendance(account, circle, "2026-12-01", "2026-12-11")
+    @Test fun coreSnapshotUsesSingleEvidenceAndRevisionOnlyWithLocalGuards() {
+        val row=validRow.copy(recordId="a",sessionId="s",sessionClosed=true)
+        val rec=LiveReportRow("student","اسم","2026-12-01","تسميع","r","s")
+        val scope=EmeraldScopeEvidence(listOf(EmeraldRosterStudent("student","اسم","general_hifz",null)),
+            listOf("2026-12-01"),listOf("s"))
+        val branding=EmeraldBranding("circle",null,null,null)
+        val port=Port().apply {
+            rows=listOf(row); reportRows=listOf(rec); rosterEvidence=scope; brandingEnabled=true; brand=branding
+        }
+        val reader=ReportStudioLiveReader(port)
+        fun monthly()=reader.readReport(account,circle,"2026-12-01","2026-12-31",ReportTypeV2.MONTHLY)
+        val legacy=monthly()
+        port.core=CoreReportSnapshot("a".repeat(64),UserRole.TEACHER,listOf(row),listOf(rec),scope,branding)
+        val reads=port.reads;val profileReads=port.profileReads
+        val draft=monthly()
+        assertEquals(legacy.rows,draft.rows)
+        assertEquals(legacy.emeraldScope,draft.emeraldScope)
+        assertEquals(legacy.emeraldBranding,draft.emeraldBranding)
+        assertEquals("a".repeat(64),draft.coreRevision)
+        assertTrue(reader.revalidate(draft))
+        assertEquals(reads,port.reads);assertEquals(profileReads,port.profileReads)
+        assertEquals(1,port.coreChecks)
+        port.revisionMatches=false
+        assertFalse(reader.revalidate(draft))
+        port.revisionMatches=true
+        port.pending=1
+        assertFalse(reader.revalidate(draft))
+        assertEquals(2,port.coreChecks)
+        port.pending=0;port.epoch++
+        assertFalse(reader.revalidate(draft))
+        assertEquals(2,port.coreChecks)
+    }
+
     @Test fun readFreshRowsAndRejectChangedDataAtRevalidation() {
         val port = Port()
         val reader = ReportStudioLiveReader(port, { 123L })

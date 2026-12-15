@@ -61,7 +61,12 @@ class LiveReportDraft internal constructor(
     internal val emeraldBadges:List<EmeraldBadge>? = null,
     internal val emeraldBranding:EmeraldBranding? = null,
     val audience: Set<String> = emptySet(),
+    internal val coreRevision: String? = null,
 )
+
+internal data class CoreReportSnapshot(val revision:String,val role:UserRole,
+    val attendance:List<LiveAttendanceRow>,val recitations:List<LiveReportRow>,
+    val scope:EmeraldScopeEvidence,val branding:EmeraldBranding)
 
 internal val studentEvidenceFamilies = setOf(
     ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.BEHAVIOR_INDIVIDUAL, ReportTypeV2.GUARDIAN,
@@ -91,6 +96,8 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
 }
 
 internal interface LiveAttendancePort {
+    fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String):CoreReportSnapshot? = null
+    fun coreRevisionMatches(draft:LiveReportDraft):Boolean = false
     val readsEmeraldBranding:Boolean get()=false
     fun emeraldBranding(accountId:String,halaqaId:String):EmeraldBranding? = null
     fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String):EmeraldScopeEvidence? = null
@@ -147,6 +154,19 @@ internal object ReportStudioReadCount {
             if (all.size == count) return all
         }
     }
+}
+
+private fun recordedAttendanceRow(it:LiveAttendanceRow):LiveReportRow {
+            val label = when (it.status) {
+                "present" -> "حاضر"
+                "absent" -> "غائب"
+                "late" -> "متأخر"
+                "excused" -> "بعذر"
+                else -> error("Invalid attendance status")
+            }
+            return LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
+                closedAttendance = if (it.sessionClosed) it.status else null, recordedAttendance=it.status)
 }
 
 /** Blocking I/O; Android caller runs on Dispatchers.IO. Neither cache nor export is permitted. */
@@ -245,6 +265,32 @@ class ReportStudioLiveReader internal constructor(
         val epoch = port.mutationEpoch()
         val guardianReport = type == ReportTypeV2.GUARDIAN
         if (guardianReport) require(track == "all" && sessionType == "all")
+        // The core snapshot and its revision are produced by one RLS-invoker SQL statement.
+        // Never attach a revision to the older multi-request evidence.
+        if(type in emeraldComprehensiveTypes && track=="all" && sessionType=="all" &&
+            studentId==null && selectedIds.isEmpty() &&
+            java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(from),LocalDate.parse(to))<=366) {
+            fun current()=port.pending(accountId)==0 && port.mutationEpoch()==epoch && port.binding(accountId)==binding
+            check(current())
+            val core=port.coreSnapshot(accountId,halaqaId,from,to)
+            if(core!=null) {
+                check(current() && core.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                check(core.revision.matches(Regex("[0-9a-f]{64}")))
+                val scope=EmeraldScopeEvidence(Collections.unmodifiableList(core.scope.students.toList()),
+                    Collections.unmodifiableList(core.scope.closedDates.toList()),
+                    Collections.unmodifiableList(core.scope.closedSessionIds.toList()),
+                    Collections.unmodifiableMap(core.scope.closedKinds.toMap()))
+                val students=scope.students.map { it.id }.toSet()
+                val sessions=scope.closedSessionIds.toSet()
+                check(students.size==scope.students.size && sessions.size==scope.closedSessionIds.size)
+                val rows=core.attendance.map(::recordedAttendanceRow)+core.recitations.map { it.copy(sourceKind="recitation") }
+                check(rows.size<=ReportStudioReadCount.MAX_REPORT_ROWS)
+                check(current())
+                return@measure LiveReportDraft(accountId,halaqaId,from,to,type,clock(),
+                    Collections.unmodifiableList(rows.filter { it.studentId in students && it.sessionId in sessions }),
+                    binding,core.role,epoch,emeraldScope=scope,emeraldBranding=core.branding,coreRevision=core.revision)
+            }
+        }
         val role = authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() = check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
         // Recheck immediately after each actual source attempt (even when disabled).
@@ -353,18 +399,7 @@ class ReportStudioLiveReader internal constructor(
     ): List<LiveReportRow> {
         fun attendance() = port.attendance(account, circle, from, to, track, sessionType, studentId)
         fun records(family: ReportTypeV2) = port.report(account, circle, from, to, family, track, sessionType, studentId)
-        fun attendanceRows() = attendance().map {
-            val label = when (it.status) {
-                "present" -> "حاضر"
-                "absent" -> "غائب"
-                "late" -> "متأخر"
-                "excused" -> "بعذر"
-                else -> error("Invalid attendance status")
-            }
-            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
-                detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
-                closedAttendance = if (it.sessionClosed) it.status else null, recordedAttendance=it.status)
-        }
+        fun attendanceRows() = attendance().map(::recordedAttendanceRow)
         // Each request is RLS-scoped. Multiple requests cannot establish an atomic snapshot.
         val source = when (type) {
             ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,
@@ -395,10 +430,16 @@ class ReportStudioLiveReader internal constructor(
     }
 
     fun revalidate(draft: LiveReportDraft): Boolean = try {
-        val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
-            draft.studentId, draft.track, draft.sessionType, audience = draft.audience)
-        latest.binding == draft.binding && latest.role == draft.role &&
-            latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope && latest.emeraldPlans == draft.emeraldPlans && latest.emeraldBadges == draft.emeraldBadges && latest.emeraldBranding == draft.emeraldBranding
+        if(draft.coreRevision!=null) {
+            fun current()=port.pending(draft.accountId)==0 && port.mutationEpoch()==draft.mutationEpoch &&
+                port.binding(draft.accountId)==draft.binding
+            current() && port.coreRevisionMatches(draft) && current()
+        } else {
+            val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
+                draft.studentId, draft.track, draft.sessionType, audience = draft.audience)
+            latest.binding == draft.binding && latest.role == draft.role &&
+                latest.mutationEpoch == draft.mutationEpoch && latest.rows == draft.rows && latest.attendanceSupport == draft.attendanceSupport && latest.atomicFingerprint == draft.atomicFingerprint && latest.atomicActivityMetrics == draft.atomicActivityMetrics && latest.emeraldScope == draft.emeraldScope && latest.emeraldPlans == draft.emeraldPlans && latest.emeraldBadges == draft.emeraldBadges && latest.emeraldBranding == draft.emeraldBranding
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -418,6 +459,8 @@ class ReportStudioLiveReader internal constructor(
 }
 
 private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : LiveAttendancePort {
+    override fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioCoreSnapshot(accountId,halaqaId,from,to)
+    override fun coreRevisionMatches(draft:LiveReportDraft)=repo.reportStudioCoreRevisionMatches(draft)
     override val readsEmeraldBranding=true
     override fun emeraldBranding(accountId:String,halaqaId:String)=repo.reportStudioEmeraldBranding(accountId,halaqaId)
     override fun emeraldScope(accountId:String,halaqaId:String,from:String,to:String,track:String,sessionType:String)=repo.reportStudioEmeraldScope(accountId,halaqaId,from,to,track,sessionType)
