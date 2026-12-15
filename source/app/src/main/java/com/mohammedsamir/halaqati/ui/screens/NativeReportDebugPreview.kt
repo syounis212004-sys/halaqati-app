@@ -2,6 +2,11 @@ package com.mohammedsamir.halaqati.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +38,8 @@ internal fun NativeReportDebugPreview(
     var failed by remember(ready, settings, pdf) { mutableStateOf(false) }
     var page by remember(ready, settings, pdf) { mutableIntStateOf(0) }
     var bitmap by remember(ready, settings, pdf) { mutableStateOf<Bitmap?>(null) }
+    var zoom by remember(page) { mutableFloatStateOf(1f) }
+    var offset by remember(page) { mutableStateOf(Offset.Zero) }
     LaunchedEffect(ready, settings, pdf) {
         try {
             staged = LivePremiumImageV2.prepareNative(context, AppGraph.repo, ready, settings, pdf)
@@ -43,11 +50,14 @@ internal fun NativeReportDebugPreview(
         val document = staged ?: return@LaunchedEffect
         bitmap = null
         try {
-            val bytes = withContext(Dispatchers.IO) { LivePremiumImageV2.render(context, document, page) }
+            val decoded = withContext(Dispatchers.IO) {
+                val bytes = LivePremiumImageV2.render(context, document, page)
+                checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+            }
             coroutineContext.ensureActive()
             check(AppGraph.repo.currentUserId() == ready.draft.accountId)
             check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
-            bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+            bitmap = decoded
             notify(true)
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { failed = true; notify(false) }
@@ -67,9 +77,24 @@ internal fun NativeReportDebugPreview(
                 TextButton(onClick = { notify(false); page++ }, enabled = page + 1 < document.pageCount) { Text("التالي") }
             }
             if (image != null) {
-                Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ zoom = (zoom / 1.25f).coerceAtLeast(1f); offset = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
+                    TextButton({ zoom = 1f; offset = Offset.Zero }) { Text("إعادة الضبط") }
+                    TextButton({ zoom = (zoom * 1.25f).coerceAtMost(4f) }, enabled = zoom < 4f) { Text("+") }
+                }
+                Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().pointerInput(page) {
+                    detectTransformGestures { _, pan, scale, _ ->
+                        zoom = (zoom * scale).coerceIn(1f, 4f)
+                        val maxX = size.width * (zoom - 1f) / 2f
+                        val maxY = size.height * (zoom - 1f) / 2f
+                        offset = Offset((offset.x + pan.x).coerceIn(-maxX, maxX),
+                            (offset.y + pan.y).coerceIn(-maxY, maxY))
+                    }
+                }) {
                     Image(image.asImageBitmap(), contentDescription = "صفحة التقرير التجريبي",
-                        modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
+                        }, contentScale = ContentScale.Fit)
                 }
             }
         }
