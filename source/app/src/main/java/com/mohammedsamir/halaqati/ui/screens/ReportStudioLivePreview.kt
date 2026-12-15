@@ -179,9 +179,9 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                 }
                 Text("عدد السجلات: ${ready.draft.rows.size}", Modifier.padding(horizontal = 12.dp).testTag("StudioLiveAttendanceCount"))
                 if (ready.draft.type == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
-                if (com.mohammedsamir.halaqati.BuildConfig.DEBUG && settings.paged && ready.draft.type != ReportTypeV2.GUARDIAN) {
+                if (com.mohammedsamir.halaqati.BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && settings.paged && ready.draft.type != ReportTypeV2.GUARDIAN) {
                     TextButton(onClick = { native = !native }) {
-                        Text(if (native) "العودة لمحرك WebView" else "تجربة محرك PDF المباشر (DEBUG)")
+                        Text(if (native) "العودة لمحرك WebView" else "تجربة محرك PDF المباشر")
                     }
                     if (native) Text("محرك تجريبي — لم يعتمد بصريًا بعد", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
                 }
