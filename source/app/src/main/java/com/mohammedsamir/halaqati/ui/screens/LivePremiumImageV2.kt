@@ -97,6 +97,9 @@ internal object LivePremiumImageV2 {
                     }
                     try {
                         check(renderer.pageCount == staged.pageCount && staged.pageCount in 1..300)
+                        // Android/Linux keeps the opened inode alive through the descriptor.
+                        // Unlink immediately so a process crash cannot leave a named PDF cache file.
+                        check(file.delete()) { "NATIVE_PREVIEW_TEMP_UNLINK" }
                         return PreviewPageReader(file, renderer, staged.pageCount)
                     } catch (e: Throwable) { renderer.close(); throw e }
                 } catch (e: Throwable) {
