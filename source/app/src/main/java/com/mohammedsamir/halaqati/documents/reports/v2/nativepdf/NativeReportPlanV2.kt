@@ -11,9 +11,9 @@ import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
  */
 internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
-    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false)
+    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null)
     data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
-    enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA }
+    enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART }
     data class Brand(val name: String, val dataUri: String?)
     data class Plan(val title: String, val scope: String, val period: String, val watermark: String,
                     val contentHash: String, val family: String, val tables: List<Table>, val brands: List<Brand> = emptyList())
@@ -93,11 +93,41 @@ internal object NativeReportPlanV2 {
                 else -> error("NATIVE_UNSUPPORTED_SECTION:" + section.s("kind"))
             }
         }
-        require(tables.size <= 256 && tables.sumOf { it.rows.size } <= 20_000)
-        require(tables.sumOf { it.rows.size.toLong() * it.columns.size } <= 150_000)
+        val withCharts = tables + derivedCharts(model, chosen)
+        require(withCharts.size <= 256 && withCharts.sumOf { it.rows.size } <= 20_000)
+        require(withCharts.sumOf { it.rows.size.toLong() * it.columns.size } <= 150_000)
         return Plan(model.s("title"), provenance.s("scopeAlias"),
             period.s("from") + " — " + period.s("to"), provenance.s("watermarkText"),
-            model.s("contentHash"), family, tables, brands(model, family))
+            model.s("contentHash"), family, withCharts, brands(model, family))
+    }
+
+    /** Additional visualizations only from explicitly visible, comparable recorded KPIs.
+     * Missing metrics are not converted to zero; chart preferences remain authoritative. */
+    private fun derivedCharts(model: Map<String, Any?>, chosen: List<Map<String, Any?>>): List<Table> {
+        if (model.s("reportType") == "guardian") return emptyList()
+        val hidden = ((model["presentation"]?.obj()?.get("hiddenCharts")) as? List<*>)?.toSet().orEmpty()
+        fun chart(key: String, title: String, source: String, ids: List<String>): Table? {
+            if (key in hidden) return null
+            val section = chosen.firstOrNull { it.s("id") == source && it.s("kind") == "kpis" } ?: return null
+            val items = section.list("items").map { it.obj() }.associateBy { it.s("id") }
+            val ordered = ids.map { items[it] ?: return null }
+            val values = ordered.map { item ->
+                val c = item["cell"].obj()
+                if (c.s("kind") !in setOf("integer", "decimal")) return null
+                c["value"].toString().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return null
+            }
+            val maximum = values.maxOrNull()?.coerceAtLeast(1.0) ?: return null
+            return Table(key, title, listOf(Column("label", "المؤشر"), Column("value", "القيمة المسجلة")),
+                ordered.mapIndexed { index, item ->
+                    Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])), chartRatio = values[index] / maximum)
+                }, Layout.CHART)
+        }
+        return listOfNotNull(
+            chart("chart-attendance", "توزيع الحضور المسجل", "emerald-final", listOf(
+                "emerald-final-present", "emerald-final-absent", "emerald-final-late", "emerald-final-excused")),
+            chart("chart-pages", "الصفحات المسجلة حسب النشاط", "emerald-overview", listOf(
+                "emerald-hifz", "emerald-sard", "emerald-tathbit"))
+        )
     }
 
     private fun brands(model: Map<String, Any?>, family: String): List<Brand> {
