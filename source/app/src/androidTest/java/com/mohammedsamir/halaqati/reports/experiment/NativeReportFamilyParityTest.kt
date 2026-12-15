@@ -5,6 +5,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.LiveReportRow
 import com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2
+import com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence
+import com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent
+import com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive
+import com.mohammedsamir.halaqati.data.report.EmeraldBadge
+import com.mohammedsamir.halaqati.data.report.EmeraldBranding
+import com.mohammedsamir.halaqati.data.report.emeraldScopedTypes
+import com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes
 import com.mohammedsamir.halaqati.documents.reports.v2.nativepdf.NativeReportPdfV2
 import com.mohammedsamir.halaqati.documents.reports.v2.nativepdf.NativeReportPlanV2
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
@@ -25,7 +32,9 @@ class NativeReportFamilyParityTest {
     @Test fun stageBothEnginesForAllFamiliesAndRetainReviewArtifacts() = runBlocking {
         val activity = compose.activity
         val dir = File(activity.filesDir, "native-report-synthetic-qa")
-        check(dir.isDirectory || dir.mkdirs())
+        // Never accept leftover PDFs from an earlier test execution.
+        if (dir.exists()) check(dir.deleteRecursively())
+        check(dir.mkdirs())
         val fixtureSources = mapOf(
             ReportTypeV2.SUMMARY_COMPACT to "recitation", ReportTypeV2.SUMMARY_ANALYTIC to "recitation",
             ReportTypeV2.RECITATION_MATRIX to "recitation", ReportTypeV2.RECITATION_LOG to "recitation",
@@ -40,31 +49,64 @@ class NativeReportFamilyParityTest {
         assertEquals(19, fixtureSources.size)
         val personal = setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND,
             ReportTypeV2.BEHAVIOR_INDIVIDUAL, ReportTypeV2.GUARDIAN)
-        val style = LivePremiumStyle(cover = false, pattern = false, organizationLogos = false)
+        val style = LivePremiumStyle(cover = true, pattern = true, organizationLogos = true)
         val lines = mutableListOf("family,native_pages,web_pages,native_cells,minimum_projected_cells,native_bytes,web_bytes")
         val failures = mutableListOf<String>()
         for ((type, source) in fixtureSources) {
             try {
-                val row = LiveReportRow("synthetic-child", "طالب تجريبي", "2026-12-01",
-                    "سجل تجريبي QA123", recordId = "record-1", sourceKind = source,
-                    quranRange = if (source == "recitation") RecordedQuranRangeV2("new_hifz",114,1,114,6) else null)
-                val draft = LiveReportDraft("synthetic-account", "synthetic-circle", "2026-12-01", "2026-12-07",
-                    type, 100L, listOf(row), "synthetic-token",
+                val child = EmeraldRosterStudent("synthetic-child", "طالب تجريبي أول", "general_hifz", "الفئة الأولى")
+                val second = EmeraldRosterStudent("synthetic-second", "طالب تجريبي ثان", "tathbit", "الفئة الثانية")
+                val students = if (type in personal) listOf(child) else listOf(child, second)
+                val dates = listOf("2026-12-01", "2026-12-08")
+                val sessions = listOf("synthetic-session-1", "synthetic-session-2")
+                val rows = students.flatMapIndexed { i, student ->
+                    dates.mapIndexed { j, date ->
+                        LiveReportRow(student.id, student.name, date, "سجل تجريبي QA${i + 1}${j + 1}",
+                            recordId = "record-$i-$j", sessionId = sessions[j], sourceKind = source,
+                            quranRange = if (source == "recitation") RecordedQuranRangeV2(
+                                if (i == 0) if (j == 0) "new_hifz" else "sard" else "tathbit",
+                                114, 1, 114, 6).copy(pages = "2") else null,
+                            recordedAttendance = if (source == "attendance") if (j == 0) "present" else "late" else null,
+                            behaviorState = if (source == "behavior") if (j == 0) "good" else "excellent" else null,
+                            teacherNote = if (source == "behavior") "ملاحظة تجريبية طويلة لا تحتوي أي بيانات حقيقية" else null)
+                    }
+                }
+                val evidence = if (type in emeraldComprehensiveTypes) rows + students.flatMapIndexed { i, student ->
+                    dates.mapIndexed { j, date -> LiveReportRow(student.id, student.name, date, "حاضر",
+                        recordId = "attendance-$i-$j", sessionId = sessions[j], sourceKind = "attendance",
+                        recordedAttendance = "present", closedAttendance = "present") }
+                } else rows
+                val draft = LiveReportDraft("synthetic-account", "synthetic-circle", "2026-12-01", "2026-12-14",
+                    type, 100L, evidence, "synthetic-token",
                     if (type == ReportTypeV2.GUARDIAN) UserRole.GUARDIAN else UserRole.TEACHER, 1L,
-                    studentId = if (type in personal) row.studentId else null)
+                    studentId = if (type in personal) child.id else null,
+                    emeraldScope = if (type in emeraldScopedTypes) EmeraldScopeEvidence(students, dates, sessions) else null,
+                    emeraldPlans = if (type == ReportTypeV2.PLANS) students.map {
+                        EmeraldPlanArchive(it.id, "2026-12-01", it.track, "خطة تجريبية", "10", "5", "8", "4")
+                    } else null,
+                    emeraldBadges = if (type == ReportTypeV2.AWARDS) students.map {
+                        EmeraldBadge(it.id, "synthetic-badge", "شارة تجريبية", "2026-12-01")
+                    } else null,
+                    emeraldBranding = if (type != ReportTypeV2.GUARDIAN)
+                        EmeraldBranding("حلقة تجريبية", null, "مركز تجريبي", null) else null)
                 val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
                 val plan = NativeReportPlanV2.project(model)
                 val native = NativeReportPdfV2.stage(activity, model, style, false, false, true)
                 val web = LivePremiumPdfDraftV2.stage(activity, model, false, false, true, style)
                 val minimum = plan.tables.sumOf { it.rows.size.toLong() * it.columns.size }
                 assertTrue(native.renderedCells >= minimum)
+                if (type in emeraldComprehensiveTypes) {
+                    assertTrue(plan.tables.any { it.id == "emerald-general_hifz" })
+                    assertTrue(plan.tables.any { it.id == "emerald-tathbit" })
+                }
+                if (type == ReportTypeV2.AWARDS) assertTrue(plan.tables.any { it.id == "emerald-badges" })
                 assertTrue(native.pages > 0 && web.pageCount > 0)
                 File(dir, "${type.wireName}-native.pdf").writeBytes(native.bytes)
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)
                 lines.add("${type.wireName},${native.pages},${web.pageCount},${native.renderedCells},$minimum,${native.bytes.size},${web.bytes.size}")
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (e: Exception) { failures.add("${type.wireName}: ${e.javaClass.simpleName}") }
+            catch (e: Exception) { failures.add("${type.wireName}: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(200)}") }
             catch (e: AssertionError) { failures.add("${type.wireName}: assertion") }
         }
         File(dir, "summary.csv").writeText(lines.joinToString("\n"))
