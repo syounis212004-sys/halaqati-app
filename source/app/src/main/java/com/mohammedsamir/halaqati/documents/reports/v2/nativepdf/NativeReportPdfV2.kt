@@ -7,6 +7,8 @@ import android.graphics.RectF
 import android.graphics.Path
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -62,10 +64,21 @@ internal object NativeReportPdfV2 {
             // Existing StyleConfig defines font size in CSS px (96 dpi); PDF uses points (72 dpi).
             val bodySizePt = style.fontSize.toFloat() * 0.75f
             val normal = paint(bodySizePt, Color.rgb(30, 39, 36), style.bold)
-            val headerPaint = paint(bodySizePt, if (economic) Color.BLACK else Color.WHITE, true)
+            val headerPaint = paint(bodySizePt, if (economic) Color.rgb(34, 34, 34) else Color.rgb(22, 76, 56), true)
             val titlePaint = paint(17f, accent, true)
             val subtitlePaint = paint(11f, accent)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+            // Vector sheet palette from Emerald; no per-page raster asset.
+            val sheetPaint = if (economic) null else Paint().apply {
+                shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+                    intArrayOf(0xffccebdd.toInt(), 0xfff4faf6.toInt(), 0xffdeefe5.toInt()),
+                    floatArrayOf(0f, .46f, 1f), Shader.TileMode.CLAMP)
+            }
+            fun drawSheet(canvas: Canvas) {
+                val background = sheetPaint
+                if (background == null) canvas.drawColor(Color.WHITE)
+                else canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+            }
             val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             data class LayoutKey(val text: String, val paint: TextPaint, val width: Int)
             // Render-local bounded cache: repeated labels, dates and short Arabic cells.
@@ -176,7 +189,7 @@ internal object NativeReportPdfV2 {
                 row.cells.forEachIndexed { i, cell ->
                     val left = right - widths[i]
                     fill.color = when {
-                        header && !economic -> accent
+                        header -> if (economic) Color.rgb(238, 238, 238) else Color.rgb(211, 234, 221)
                         economic -> Color.WHITE
                         row.summary -> Color.rgb(220, 238, 230)
                         kind == NativeReportPlanV2.Layout.NOTICE -> Color.rgb(246, 248, 247)
@@ -185,14 +198,14 @@ internal object NativeReportPdfV2 {
                         kind == NativeReportPlanV2.Layout.AWARD && index % 2 == 0 -> Color.rgb(247, 241, 224)
                         kind == NativeReportPlanV2.Layout.RANKING && i == 0 -> Color.rgb(228, 239, 233)
                         kind == NativeReportPlanV2.Layout.PLAN && i == 0 -> Color.rgb(233, 242, 249)
-                        style.table == "striped" && index % 2 == 0 -> Color.rgb(239, 246, 243)
+                        style.table == "striped" && index % 2 == 0 -> Color.rgb(234, 245, 237)
                         else -> Color.WHITE
                     }
                     fill.style = Paint.Style.FILL
                     if (!header && kind in setOf(NativeReportPlanV2.Layout.KPI, NativeReportPlanV2.Layout.IDENTITY, NativeReportPlanV2.Layout.AWARD)) {
                         canvas.drawRoundRect(RectF(left + 1f, y + 1f, right - 1f, y + row.height - 1f), 5f, 5f, fill)
                     } else canvas.drawRect(left.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
-                    fill.color = if (economic) Color.DKGRAY else Color.rgb(186, 206, 198)
+                    fill.color = if (economic) Color.DKGRAY else Color.rgb(207, 229, 215)
                     fill.strokeWidth = 0.6f
                     canvas.drawLine(left.toFloat(), (y + row.height).toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
                     if (style.table == "grid" || kind == NativeReportPlanV2.Layout.CALENDAR || kind == NativeReportPlanV2.Layout.MATRIX) {
@@ -268,7 +281,7 @@ internal object NativeReportPdfV2 {
                         val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
                         try {
                             val canvas = page.canvas
-                            canvas.drawColor(Color.WHITE)
+                            drawSheet(canvas)
                             fill.color = if (economic) Color.WHITE else Color.rgb(235, 245, 240)
                             canvas.drawRoundRect(RectF(margin.toFloat(), (margin + 42).toFloat(),
                                 (width - margin).toFloat(), (bodyBottom - 15).toFloat()), 18f, 18f, fill)
@@ -292,7 +305,7 @@ internal object NativeReportPdfV2 {
                         val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, number).create())
                         try {
                             val canvas = page.canvas
-                            canvas.drawColor(Color.WHITE)
+                            drawSheet(canvas)
                             drawText(canvas, title, margin.toFloat(), titleY.toFloat())
                             drawText(canvas, scope, margin.toFloat(), scopeY.toFloat())
                             drawText(canvas, watermark, margin.toFloat(), watermarkY.toFloat())

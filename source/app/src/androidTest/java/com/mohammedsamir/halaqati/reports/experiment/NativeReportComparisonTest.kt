@@ -94,6 +94,23 @@ class NativeReportComparisonTest {
         val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
         val plan = NativeReportPlanV2.project(model)
         assertEquals(2, plan.brands.size)
+        fun sheetCorner(bytes: ByteArray): Int {
+            val file = java.io.File.createTempFile("palette-check-", ".pdf", activity.cacheDir)
+            try {
+                file.writeBytes(bytes)
+                val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = try { android.graphics.pdf.PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
+                return renderer.use {
+                    it.openPage(0).use { page ->
+                        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+                        try {
+                            page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            bitmap.getPixel(2, 2)
+                        } finally { bitmap.recycle() }
+                    }
+                }
+            } finally { file.delete() }
+        }
         for (paper in listOf("A4", "A3", "Letter")) {
             val style = LivePremiumStyle(paper = paper)
             val normal = NativeReportPdfV2.stage(activity, model, style, false, false, false)
@@ -102,6 +119,9 @@ class NativeReportComparisonTest {
             assertEquals(plain.renderedCells, normal.renderedCells)
             val economic = NativeReportPdfV2.stage(activity, model, style.copy(cover = false), true, true, true)
             assertTrue(economic.bytes.isNotEmpty())
+            val emeraldCorner = sheetCorner(plain.bytes)
+            assertTrue(android.graphics.Color.green(emeraldCorner) > android.graphics.Color.red(emeraldCorner))
+            assertEquals(android.graphics.Color.WHITE, sheetCorner(economic.bytes))
         }
     }
     @Test fun previewReaderReusesUnlinkedFileAndClosesSafely() = runBlocking {
