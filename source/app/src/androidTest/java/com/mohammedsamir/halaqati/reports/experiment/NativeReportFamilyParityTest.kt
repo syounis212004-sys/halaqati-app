@@ -83,7 +83,7 @@ class NativeReportFamilyParityTest {
                     emeraldScope = if (type in emeraldScopedTypes) EmeraldScopeEvidence(students, dates, sessions) else null,
                     emeraldPlans = if (type == ReportTypeV2.PLANS) students.map {
                         EmeraldPlanArchive(it.id, "2026-12-01", it.track, "خطة تجريبية", "10", "5", "8", "4")
-                    } else null,
+                    } + EmeraldPlanArchive(child.id, "2026-12-01", "synthetic_unknown", "أرشيف تجريبي", null, null, null, null) else null,
                     emeraldBadges = if (type == ReportTypeV2.AWARDS) students.map {
                         EmeraldBadge(it.id, "synthetic-badge", "شارة تجريبية", "2026-12-01")
                     } else null,
@@ -91,6 +91,14 @@ class NativeReportFamilyParityTest {
                         EmeraldBranding("حلقة تجريبية", null, "مركز تجريبي", null) else null)
                 val model = LivePremiumModelV2.build(draft, "تقرير تجريبي", "حلقة تجريبية")
                 val plan = NativeReportPlanV2.project(model)
+                if (type == ReportTypeV2.PLANS) {
+                    val labels = plan.tables.filter { it.id.startsWith("emerald-plan-") }.flatMap { table ->
+                        val col = table.columns.indexOfFirst { it.id == "plan" }
+                        if (col < 0) emptyList() else table.rows.map { it.cells[col] }
+                    }
+                    assertEquals(setOf("خطة تجريبية · الحفظ والسرد", "خطة تجريبية · التثبيت",
+                        "أرشيف تجريبي · نوع خطة غير محدد"), labels.toSet())
+                }
                 val native = NativeReportPdfV2.stage(activity, model, style, false, false, true)
                 val web = LivePremiumPdfDraftV2.stage(activity, model, false, false, true, style)
                 val minimum = plan.tables.sumOf { it.rows.size.toLong() * it.columns.size }

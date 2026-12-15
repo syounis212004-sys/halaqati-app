@@ -464,6 +464,13 @@ internal object LivePremiumModelV2 {
             val t=target?.toBigDecimalOrNull()?.takeIf{it.signum()>0}?:return missing
             return dec(d.multiply(java.math.BigDecimal(100)).divide(t,2,java.math.RoundingMode.HALF_UP).toPlainString())
         }
+        fun archivePlanLabel(code: String): String = when (code.trim()) {
+            "general_hifz" -> "الحفظ والسرد"
+            "hifz" -> "الحفظ"
+            "sard" -> "السرد"
+            "tathbit" -> "التثبيت"
+            else -> "نوع خطة غير محدد"
+        }
         val byStudent=archives.groupBy{it.studentId}
         val out=mutableListOf<Map<String,Any?>>()
         val items=listOf("الطلاب النشطون" to students.size,"طلاب لهم أرشيف" to byStudent.size,"السجلات المؤرشفة" to archives.size,"طلاب دون أرشيف مرئي" to students.count{it.id !in byStudent})
@@ -479,7 +486,7 @@ internal object LivePremiumModelV2 {
                 val plans:List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive?> = byStudent[student.id]?.sortedWith(compareBy<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive>{it.month}.thenBy{it.title})?:listOf(null)
                 plans.mapIndexed{j,p->
                     val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"),
-                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title+" · "+it.planType)}?:missing),
+                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title+" · "+archivePlanLabel(it.planType))}?:missing),
                         "target" to dec(p?.target),"done" to dec(p?.done),"rate" to rate(p?.done,p?.target))
                     if(track=="general_hifz"){cells["sard_target"]=dec(p?.sardTarget);cells["sard_done"]=dec(p?.sardDone);cells["sard_rate"]=rate(p?.sardDone,p?.sardTarget)}
                     mapOf("id" to "$id-$index-$j","cells" to cells)
