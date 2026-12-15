@@ -86,14 +86,16 @@ def audit(directory):
                 rows.append({"family": family, "engine": engine, "status": "missing PDF"})
                 continue
             pages = extract(path).split("\f")
-            pages = [page for page in pages if page.strip()]
+            # Pop only the trailing separator, not blank physical pages.
+            if pages and not pages[-1].strip():
+                pages.pop()
             text = normalize("".join(pages))
             missing = [{"section": s, "row": r, "column": c}
                        for s, r, c, v in expected if not contains(text, v)]
             marker = model["provenance"]["watermarkText"]
             missing_marker = [i + 1 for i, page in enumerate(pages)
                               if not contains(normalize(page), marker)]
-            rows.append({"family": family, "engine": engine, "pages_with_text": len(pages),
+            rows.append({"family": family, "engine": engine, "pages": len(pages), "pages_with_text": sum(bool(p.strip()) for p in pages),
                          "nonmissing_cells_checked": len(expected),
                          "unmatched_cells": missing, "pages_without_full_marker": missing_marker,
                          "status": "review" if missing or missing_marker or not pages else "text-smoke-pass"})
