@@ -13,6 +13,9 @@ class ReportStudioLiveReaderTest {
     private val validRow = LiveAttendanceRow("student", "اسم", "2026-12-01", "present")
     private inner class Port : LiveAttendancePort {
         var atomicResult: com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? = null
+        var staffSession: AuthorizedSession? = null
+        override fun authorizedStaffSession(accountId: String, request: com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request) =
+            staffSession?.also { onAtomic() }
         var atomicFailure = false
         override fun atomic(accountId:String,request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
             check(!atomicFailure)
@@ -120,6 +123,18 @@ class ReportStudioLiveReaderTest {
         val reader=ReportStudioLiveReader(port)
         fun monthly()=reader.readReport(account,circle,"2026-12-01","2026-12-31",ReportTypeV2.MONTHLY)
         val legacy=monthly()
+        val beforeChecks = port.profileReads
+        port.staffSession = AuthorizedSession(UserRole.TEACHER, atomic)
+        port.atomicFailure = true // no second atomic RPC
+        assertEquals(legacy.rows, monthly().rows)
+        assertEquals(2, port.profileReads - beforeChecks) // before branding and final
+        port.onAtomic = { port.epoch++ }
+        assertThrows(IllegalStateException::class.java) { monthly() }
+        port.onAtomic = {}
+        port.staffSession = AuthorizedSession(UserRole.GUARDIAN, atomic)
+        assertThrows(IllegalStateException::class.java) { monthly() }
+        port.staffSession = null
+        port.atomicFailure = false
         port.core=CoreReportSnapshot("a".repeat(64),UserRole.TEACHER,atomic,scope,branding)
         val reads=port.reads;val profileReads=port.profileReads
         val draft=monthly()

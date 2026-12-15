@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.data
 
 // The database implementation lives in :offline-db; its API and package stay stable.
+import com.mohammedsamir.halaqati.data.report.ReportArabicV2
 import com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase
 
 import com.mohammedsamir.halaqati.plans.SmartPlanEligibility
@@ -5327,8 +5328,8 @@ class HalaqatiRepository(
 
     internal fun readAtomicSessionCandidate(owner:String,
         request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):
-        com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Evidence? {
-        if(!reportV2AtomicAvailable(owner))return null
+        com.mohammedsamir.halaqati.data.report.AuthorizedSession {
+        val enabled = reportV2AtomicAvailable(owner)
         return api.withExpectedAccount(owner) {
             val binding=reportStudioSessionBinding(owner)
             val epoch=localMutationEpoch.value
@@ -5346,12 +5347,13 @@ class HalaqatiRepository(
                 return profile.role
             }
             val before=verify()
+            if (!enabled) return@withExpectedAccount com.mohammedsamir.halaqati.data.report.AuthorizedSession(before, null)
             val raw=withAuthRetry {api.rpc("report_v2_atomic_session_candidate",JSONObject()
                 .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
                 .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL).put("p_family",request.family))}
             val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
             check(verify()==before)
-            result
+            com.mohammedsamir.halaqati.data.report.AuthorizedSession(before, result)
         }
     }
 
@@ -5624,7 +5626,7 @@ class HalaqatiRepository(
                     else -> error("Unsupported plan scope")
                 }
                 LiveReportRow(studentId, subject, planStart.toString(),
-                    "تعريف الخطة الحالي: ${row.getString("title")} · النوع: ${row.getString("plan_type")} · إلى: $planEnd · الهدف المسجل: ${row.getString("target_pages")} ص · الحالة: ${row.getString("status")} · ليس مقررًا يوميًا ولا إنجازًا", id)
+                    "تعريف الخطة الحالي: ${row.getString("title")} · النوع: ${ReportArabicV2.activity(row.getString("plan_type"))} · إلى: $planEnd · الهدف المسجل: ${ReportArabicV2.number(row.getString("target_pages"))} ص · الحالة: ${ReportArabicV2.planStatus(row.getString("status"))} · ليس مقررًا يوميًا ولا إنجازًا", id)
             }
         }
         val (table, fields) = when (type) {
@@ -5652,19 +5654,26 @@ class HalaqatiRepository(
             val id = row.getString("id")
             check(id.isNotBlank() && ids.add(id) && session.getString("halaqa_id") == halaqa &&
                 !date.isBefore(start) && !date.isAfter(end) && session.getString("status") != "cancelled")
-            fun recorded(field: String): String = if (!row.has(field) || row.isNull(field)) "غير مسجل" else row.get(field).toString()
+            fun value(key:String):String? = if(row.isNull(key))null else row.get(key).toString()
+            val range = if(type==ReportTypeV2.RECITATION_LOG) {
+                    fun endpoint(key:String):Int?=value(key)?.toIntOrNull()
+                    com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
+                        row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
+                        endpoint("end_surah"),endpoint("end_ayah"),value("pages_count"),value("mistakes"),value("prompts"),
+                        value("points"),value("safety_percentage"),value("evaluation"),value("scoring_version"))
+                } else null
             val detail = when (type) {
                 ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> {
                     val score = row.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
                         ?.opt("overall_score") as? Number
-                    "النشاط ${recorded("activity_type")} · التقييم ${score ?: "غير مسجل"} · النقاط ${recorded("points")} · لا يثبت إتمام الدورة"
+                    ReportArabicV2.program(row.getString("activity_type"),score?.toString(),value("points"))
                 }
                 ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
-                    "نقاط التسميع المسجلة: ${recorded("points")} · النشاط: ${recorded("activity_type")} · لا تشمل النقاط الإضافية غير المنسوبة للحلقة"
+                    ReportArabicV2.points(row.getString("activity_type"),value("points"))
                 ReportTypeV2.RECITATION_LOG ->
-                    "النشاط: ${recorded("activity_type")} · من سورة/آية ${recorded("start_surah")}/${recorded("start_ayah")} إلى ${recorded("end_surah")}/${recorded("end_ayah")} · نطاق صفحات: ${recorded("start_page")}–${recorded("end_page")} · صفحات: ${recorded("pages_count")} · أخطاء: ${recorded("mistakes")} · تلقين: ${recorded("prompts")} · الجودة: ${recorded("safety_percentage")}"
+                    ReportArabicV2.recitation(requireNotNull(range),value("start_page"),value("end_page"))
                 ReportTypeV2.BEHAVIOR_GROUP ->
-                    "السلوك المسجل: ${recorded("behavior")} · الدرجة المسجلة: ${recorded("behavior_score")}"
+                    ReportArabicV2.behavior(value("behavior"),value("behavior_score"))
                 else -> error("Unsupported evidence family")
             }
             LiveReportRow(
@@ -5673,14 +5682,7 @@ class HalaqatiRepository(
                 sessionDate = date.toString(),
                 detail = detail,
                 recordId = id, sessionId = row.getString("session_id"),
-                quranRange = if(type==ReportTypeV2.RECITATION_LOG) {
-                    fun value(key:String):String? = if(row.isNull(key))null else row.get(key).toString()
-                    fun endpoint(key:String):Int?=value(key)?.toIntOrNull()
-                    com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
-                        row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
-                        endpoint("end_surah"),endpoint("end_ayah"),value("pages_count"),value("mistakes"),value("prompts"),
-                        value("points"),value("safety_percentage"),value("evaluation"),value("scoring_version"))
-                } else null,
+                quranRange = range,
                 recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
                     runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
                 } else null,
@@ -5701,7 +5703,7 @@ class HalaqatiRepository(
         val attendance = reportStudioAttendance(owner, halaqa, from, to, track, sessionType, studentId)
         return records.map { it.copy(sourceKind = type.wireName) } + attendance.map {
             LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
-                detail = "الحضور المسجل ${it.status} · لا يثبت إتمام الدورة", recordId = "attendance:${it.recordId}",
+                detail = "الحضور المسجل ${ReportArabicV2.attendance(it.status)} · لا يثبت إتمام الدورة", recordId = "attendance:${it.recordId}",
                 sessionId = it.sessionId, sourceKind = type.wireName)
         }
     }
@@ -5731,7 +5733,7 @@ class HalaqatiRepository(
         val activities = reportStudioEvidence(owner, halaqa, from, to, ReportTypeV2.RECITATION_LOG, studentId = studentId)
         val rows = activities + attendance.map {
             LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
-                detail = "الحضور المسجل ${it.status}", recordId = "attendance:${it.recordId}", sessionId = it.sessionId)
+                detail = "الحضور المسجل ${ReportArabicV2.attendance(it.status)}", recordId = "attendance:${it.recordId}", sessionId = it.sessionId)
         }
         check(rows.all { it.studentId == studentId && it.studentName == name })
         check(reportStudioGuardianChoices(owner, halaqa)[studentId] == name && binding == reportStudioSessionBinding(owner))

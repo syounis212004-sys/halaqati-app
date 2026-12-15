@@ -83,7 +83,7 @@ internal val liveEvidenceFamilies = studentEvidenceFamilies + setOf(
 internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation: List<LiveReportRow>): List<LiveReportRow> {
     val events = attendance.map {
         check(it.sessionId.isNotBlank() && it.recordId.isNotBlank())
-        LiveReportRow(it.studentId, it.studentName, it.sessionDate, "الحضور المسجل: ${it.status}", it.recordId, it.sessionId, sourceKind = "attendance", recordedAttendance = it.status)
+        LiveReportRow(it.studentId, it.studentName, it.sessionDate, "الحضور المسجل: ${ReportArabicV2.attendance(it.status)}", it.recordId, it.sessionId, sourceKind = "attendance", recordedAttendance = it.status)
     } + recitation
     return events.groupBy {
         check(it.sessionId.isNotBlank() && it.recordId.isNotBlank())
@@ -95,7 +95,11 @@ internal fun buildRecordedMatrix(attendance: List<LiveAttendanceRow>, recitation
     }.sortedWith(compareBy<LiveReportRow> { it.studentName }.thenBy { it.studentId }.thenBy { it.sessionDate }.thenBy { it.sessionId })
 }
 
+/** Role checked around this exact RPC. Never retained for the next read. */
+internal data class AuthorizedSession(val role: UserRole, val evidence: AtomicSessionSourceV2.Evidence?)
+
 internal interface LiveAttendancePort {
+    fun authorizedStaffSession(accountId: String, request: AtomicSessionSourceV2.Request): AuthorizedSession? = null
     fun coreSnapshot(accountId:String,halaqaId:String,from:String,to:String,track:String,kind:String):CoreReportSnapshot? = null
     fun coreRevisionMatches(draft:LiveReportDraft):Boolean = false
     val readsEmeraldBranding:Boolean get()=false
@@ -157,13 +161,7 @@ internal object ReportStudioReadCount {
 }
 
 private fun recordedAttendanceRow(it:LiveAttendanceRow):LiveReportRow {
-            val label = when (it.status) {
-                "present" -> "حاضر"
-                "absent" -> "غائب"
-                "late" -> "متأخر"
-                "excused" -> "بعذر"
-                else -> error("Invalid attendance status")
-            }
+            val label = ReportArabicV2.attendance(it.status)
             return LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
                 detail = label, recordId = it.recordId, sessionId = it.sessionId, sourceKind = "attendance",
                 closedAttendance = if (it.sessionClosed) it.status else null, recordedAttendance=it.status)
@@ -280,13 +278,24 @@ class ReportStudioLiveReader internal constructor(
                 }
             }
         } else null
-        val role = core?.role ?: authorize(accountId, halaqaId, binding, epoch, guardianReport)
+        // The repository already checks profile and circle around its atomic RPC.
+        // Consume those checks once, bracketed by the original local session/queue guards.
+        val staff = if (core == null && type in atomicSessionFamilies && !guardianReport) {
+            check(current())
+            port.authorizedStaffSession(accountId, AtomicSessionSourceV2.Request(
+                halaqaId, from, to, track, sessionType, studentId, atomicFamily(type)
+            )).also {
+                check(current())
+                if (it != null) check(it.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER))
+            }
+        } else null
+        val role = core?.role ?: staff?.role ?: authorize(accountId, halaqaId, binding, epoch, guardianReport)
         fun recheck() {
             if(core!=null) check(current()) else check(role == authorize(accountId, halaqaId, binding, epoch, guardianReport))
         }
         // Recheck immediately after each actual source attempt (even when disabled).
         // An inapplicable branch performs no I/O and needs no extra remote profile/scope read.
-        val atomic=core?.atomic ?: if(type in atomicSessionFamilies)
+        val atomic=core?.atomic ?: if (staff != null) staff.evidence else if(type in atomicSessionFamilies)
             port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
         val special=if(type in atomicSpecialFamilies)
             port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
@@ -424,7 +433,9 @@ class ReportStudioLiveReader internal constructor(
         if(draft.coreRevision!=null) {
             fun current()=port.pending(draft.accountId)==0 && port.mutationEpoch()==draft.mutationEpoch &&
                 port.binding(draft.accountId)==draft.binding
-            current() && port.coreRevisionMatches(draft) && current()
+            ReportNetworkStats.measure(ReportNetworkStats.Stage.REVISION) {
+                current() && port.coreRevisionMatches(draft) && current()
+            }
         } else {
             val latest = readReport(draft.accountId, draft.halaqaId, draft.from, draft.to, draft.type,
                 draft.studentId, draft.track, draft.sessionType, audience = draft.audience)
@@ -458,7 +469,9 @@ private class RepositoryAttendancePort(private val repo: HalaqatiRepository) : L
     override fun emeraldPlans(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldPlans(accountId,halaqaId,from,to)
     override fun emeraldBadges(accountId:String,halaqaId:String,from:String,to:String)=repo.reportStudioEmeraldBadges(accountId,halaqaId,from,to)
     override fun atomicSpecial(accountId:String,request:AtomicSpecialRequestV2)=repo.readAtomicSpecialCandidate(accountId,request)
-    override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request)
+    override fun authorizedStaffSession(accountId: String, request: AtomicSessionSourceV2.Request) =
+        repo.readAtomicSessionCandidate(accountId, request)
+    override fun atomic(accountId:String,request:AtomicSessionSourceV2.Request)=repo.readAtomicSessionCandidate(accountId,request).evidence
     override fun studentRoster(accountId: String, halaqaId: String, track: String, activeOnly: Boolean) =
         repo.reportStudioStudentChoices(accountId, halaqaId, track, activeOnly)
     override fun guardianChoices(accountId: String, halaqaId: String) =

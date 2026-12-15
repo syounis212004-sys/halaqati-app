@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.preview
 
+import com.mohammedsamir.halaqati.data.report.ReportArabicV2
 import com.mohammedsamir.halaqati.data.report.ReportRowOrder
 import com.mohammedsamir.halaqati.data.report.MonthlyColumnV2
 import com.mohammedsamir.halaqati.data.report.MonthlyColumnsV2
@@ -48,17 +49,14 @@ internal object LivePremiumModelV2 {
     )
     internal val recitationFields=mapOf("activity" to "النشاط","start" to "بداية التسميع","end" to "نهاية التسميع",
         "pages" to "الصفحات","mistakes" to "الأخطاء","prompts" to "التلقين","evaluation" to "التقييم","points" to "النقاط")
-    private val activities=mapOf("new_hifz" to "حفظ جديد","review_near" to "مراجعة قريبة","review_far" to "مراجعة بعيدة",
-        "sard" to "سرد","tathbit" to "تثبيت","tilawah" to "تلاوة","test" to "اختبار")
-    private val evaluations=mapOf("excellent" to "ممتاز","very_good" to "جيد جدًا","good" to "جيد","repeat" to "إعادة","not_rated" to "غير مقيّم")
     private val numericFields=setOf("pages","mistakes","prompts","points")
 
     private fun recitationCell(id:String,row:LiveReportRow):Map<String,Any?> {
         val missing=mapOf("kind" to "missing","reason" to "غير مسجل")
         val q=row.quranRange ?: return missing
         return when(id) {
-            "activity" -> text(activities[q.activity] ?: q.activity)
-            "evaluation" -> q.evaluation?.let { text(evaluations[it] ?: it) } ?: missing
+            "activity" -> text(ReportArabicV2.activity(q.activity))
+            "evaluation" -> q.evaluation?.let { text(ReportArabicV2.evaluation(it)) } ?: missing
             "start","end" -> (if(id=="start") q.start else q.end)?.let {
                 text(com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.surah)+" "+it.ayah)
             } ?: missing
@@ -72,13 +70,16 @@ internal object LivePremiumModelV2 {
     }
 
     private fun table(id:String,title:String,rows:List<LiveReportRow>,nameLabel:String="الطالب",
-                      dateLabel:String="تاريخ الجلسة",recitationSelection:List<String>?=null):Map<String,Any?> {
+                      dateLabel:String="تاريخ الجلسة",recitationSelection:List<String>?=null, chronological:Boolean=true):Map<String,Any?> {
         // Derive optional cells from recorded fields only. Do not parse the human-readable detail.
+        // Sort records before the stable user-selected name/category ordering. Keep ranking tables intact.
+        val ordered = if (!chronological) rows else rows.sortedWith(compareBy<LiveReportRow> { it.sessionDate }
+            .thenBy { it.recordedAt })
         val extra=recitationSelection.orEmpty().filter { it in recitationFields }
         val columns=listOf(column("name",nameLabel,true),column("date",dateLabel,true),column("detail","التفاصيل"))+
             extra.map { column(it,recitationFields.getValue(it))+("kind" to if(it in numericFields) "decimal" else "text") }
         return mapOf("kind" to "table","id" to id,"title" to title,"columns" to columns,
-            "rows" to rows.mapIndexed { i,row ->
+            "rows" to ordered.mapIndexed { i,row ->
                 val cells=linkedMapOf("name" to text(row.studentName),"date" to text(row.sessionDate),"detail" to text(row.detail))
                 extra.forEach { cells[it]=recitationCell(it,row) }
                 mapOf("id" to "$id-$i","cells" to cells)
@@ -118,7 +119,7 @@ internal object LivePremiumModelV2 {
                 "review_far" -> "مراجعة بعيدة"
                 "tilawah" -> "تلاوة"
                 "test" -> "اختبار"
-                else -> activity
+                else -> ReportArabicV2.activity(activity)
             }
             val timesKnown = events.all { it.recordedAt != null }
             val sorted = if (timesKnown) events.sortedWith(compareBy<LiveReportRow> { it.recordedAt }.thenBy { it.recordId }) else events
@@ -285,9 +286,7 @@ internal object LivePremiumModelV2 {
     private fun activityMetrics(rows:List<com.mohammedsamir.halaqati.domain.report.v2.analytics.AtomicActivityMetricV2>):Map<String,Any?> {
         fun metric(m:com.mohammedsamir.halaqati.domain.report.v2.analytics.MetricValueV2?):Map<String,Any?> =
             if(m?.value==null)mapOf("kind" to "missing","reason" to "لا تتوفر عينة قابلة للحساب")
-            else mapOf("kind" to "decimal","value" to m.value,"display" to (m.displayValue?:m.value),"unit" to null)
-        val labels=mapOf("new_hifz" to "حفظ جديد","review_near" to "مراجعة قريبة","review_far" to "مراجعة بعيدة",
-            "sard" to "سرد","tathbit" to "تثبيت","tilawah" to "تلاوة","test" to "اختبار")
+            else mapOf("kind" to "decimal","value" to m.value,"display" to ReportArabicV2.number(m.displayValue?:m.value),"unit" to null)
         fun col(id:String,label:String,kind:String)=column(id,label)+( "kind" to kind )
         return mapOf("kind" to "table","id" to "closed-activity-metrics",
             "title" to "حجم العمل المسجل والجودة في اللقاءات المنتهية حسب النشاط وإصدار التقييم",
@@ -296,7 +295,7 @@ internal object LivePremiumModelV2 {
                 col("pageSamples","سجلات بصفحات","integer"),col("quality","الجودة الموزونة %","decimal"),
                 col("qualitySamples","سجلات مقيمة بوزن موجب","integer")),
             "rows" to rows.mapIndexed{i,r->mapOf("id" to "activity-metric-$i","cells" to mapOf(
-                "activity" to text((labels[r.activity]?:r.activity)+" / "+(r.scoringVersion?:"غير معروف")),
+                "activity" to text(ReportArabicV2.activity(r.activity)+" / "+ReportArabicV2.version(r.scoringVersion)),
                 "samples" to integer(r.observedCount),"pages" to metric(r.workload),
                 "pageSamples" to integer(r.pageSampleCount),"quality" to metric(r.quality),
                 "qualitySamples" to if(r.quality==null)mapOf("kind" to "missing","reason" to "مقياس غير مثبت")
@@ -327,7 +326,7 @@ internal object LivePremiumModelV2 {
                     val v=r.metrics[c]
                     if(v==null)mapOf("kind" to "missing","reason" to "غير مثبت")
                     else if(c.cellKind=="integer")integer(v.toInt())
-                    else mapOf("kind" to "decimal","value" to v,"display" to com.mohammedsamir.halaqati.domain.report.v2.analytics.ReportAnalyticsV2.formatDisplay(v),"unit" to null)
+                    else mapOf("kind" to "decimal","value" to v,"display" to ReportArabicV2.number(com.mohammedsamir.halaqati.domain.report.v2.analytics.ReportAnalyticsV2.formatDisplay(v)),"unit" to null)
                 }
             }}
             mapOf("id" to "monthly-range-$i","cells" to cells)
@@ -495,7 +494,7 @@ internal object LivePremiumModelV2 {
                 val plans:List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive?> = byStudent[student.id]?.sortedWith(compareBy<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive>{it.month}.thenBy{it.title})?:listOf(null)
                 plans.mapIndexed{j,p->
                     val cells=linkedMapOf<String,Any?>("number" to integer(index+1),"name" to text(student.name),"category" to text(student.category?:"غير محددة"),
-                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title+" · "+it.planType)}?:missing),
+                        "month" to (p?.let{text(it.month.take(7))}?:missing),"plan" to (p?.let{text(it.title+" · "+ReportArabicV2.activity(it.planType))}?:missing),
                         "target" to dec(p?.target),"done" to dec(p?.done),"rate" to rate(p?.done,p?.target))
                     if(track=="general_hifz"){cells["sard_target"]=dec(p?.sardTarget);cells["sard_done"]=dec(p?.sardDone);cells["sard_rate"]=rate(p?.sardDone,p?.sardTarget)}
                     mapOf("id" to "$id-$index-$j","cells" to cells)
@@ -509,7 +508,7 @@ internal object LivePremiumModelV2 {
 
     private fun emeraldEducationSections(draft:LiveReportDraft):List<Map<String,Any?>> {
         val scope=draft.emeraldScope?:return emptyList()
-        val states=linkedMapOf("normal" to "طبيعي","good" to "جيد","excellent" to "ممتاز","needs_attention" to "يحتاج متابعة","warning" to "تنبيه")
+        val states=ReportArabicV2.behaviors
         val roster=scope.students.sortedBy{it.name}
         val byStudent=draft.rows.groupBy{it.studentId}
         val items=states.map{(key,label)->Triple(key,label,draft.rows.count{it.behaviorState==key})}
@@ -691,7 +690,7 @@ internal object LivePremiumModelV2 {
                     sections.add(mapOf("kind" to "identity","id" to "emerald-student-profile","title" to "بطاقة الطالب","fields" to listOf(
                         mapOf("label" to "الطالب","cell" to text(student.name)),
                         mapOf("label" to "الفئة","cell" to text(student.category?:"غير محددة")),
-                        mapOf("label" to "المسار","cell" to text(when(student.track){"general_hifz"->"الحفظ والسرد";"tathbit"->"التثبيت";else->student.track})))))
+                        mapOf("label" to "المسار","cell" to text(ReportArabicV2.track(student.track))))))
                     val notes=grouped["recitation"].orEmpty().mapNotNull{r->r.teacherNote?.let{r.copy(detail=it)}}
                     sections.add(table("emerald-student-notes","ملاحظات المحفّظ المسجلة",notes))
                 }
@@ -715,7 +714,7 @@ internal object LivePremiumModelV2 {
             } else {
                 sections.add(table("records", "السجلات المتاحة", draft.rows,
                     nameLabel = if (draft.type == ReportTypeV2.PLANS) "النطاق / الطالب" else "الطالب",
-                    dateLabel = dateLabel,recitationSelection=if(draft.type==ReportTypeV2.RECITATION_LOG) monthly.tableColumns["records"] else null))
+                    dateLabel = dateLabel,chronological=draft.type!=ReportTypeV2.LEADERS,recitationSelection=if(draft.type==ReportTypeV2.RECITATION_LOG) monthly.tableColumns["records"] else null))
             }
         }
         draft.atomicActivityMetrics?.takeIf { it.isNotEmpty() }?.let { sections.add(activityMetrics(it)) }

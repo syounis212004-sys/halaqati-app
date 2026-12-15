@@ -118,7 +118,8 @@ async function render(root,model,style,request){
  await document.fonts.load(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي');await document.fonts.ready;
  need(document.fonts.check(style.fontWeight+' '+style.fontSize+'px HalaqatiCairo','حلقاتي'),'FONT_NOT_READY');
  root.replaceChildren();root.dataset.mode=request.paged?'paged':'continuous';root.style.overflowX='auto';
- const print=document.createElement('style');print.textContent='@page{size:'+w+'mm '+h+'mm;margin:0} @media print{html,body,#preview{padding:0!important;margin:0!important;overflow:visible!important}}';document.head.append(print);
+ // The opaque sheet covers the legacy @page paper.svg. Avoid rasterizing it once per printed page.
+ const print=document.createElement('style');print.textContent='@page{size:'+w+'mm '+h+'mm;margin:0;background-image:none} @media print{html,body,#preview{padding:0!important;margin:0!important;overflow:visible!important}}';document.head.append(print);
  const pages=[],period=model.provenance.period.from+' — '+model.provenance.period.to,scope=model.provenance.scopeAlias,title=family[model.reportType];
  const brand=()=>{const b=el('span','em-brand');b.append(icon(),document.createTextNode('حلقاتي'));return b};
  // Only raster data URIs in the native, hashed model; no arbitrary URLs or markup.

@@ -78,29 +78,59 @@ class LivePremiumPdfDeviceTest {
     @Test fun benchmarkPreparedPdfAgainstActualRepeatedPrint() = runBlocking {
         val draft=LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",
             ReportTypeV2.ATTENDANCE,123L,emptyList(),"fixture",UserRole.TEACHER,1L)
-        val model=LivePremiumModelV2.build(draft,"اختبار قياس","حلقة اختبار")
+        val samples = mutableMapOf<String,MutableList<Double>>()
         val style=com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle()
         val fresh=mutableListOf<Double>();val reused=mutableListOf<Double>()
         repeat(31) { i ->
+            fun sample(key:String, value:Double) {
+                if (i > 0) samples.getOrPut(key) { mutableListOf() }.add(value)
+            }
+            fun now() = android.os.SystemClock.elapsedRealtimeNanos()
+            var mark = now()
+            fun stage(key:String) {
+                val end = now()
+                sample(key, (end-mark)/1_000_000.0)
+                mark = end
+            }
+            val model=LivePremiumModelV2.build(draft,"اختبار قياس","حلقة اختبار")
+            stage("modelMs")
             val cache=LivePremiumImageV2.PreviewPdf()
             var start=android.os.SystemClock.elapsedRealtimeNanos()
             val prepared=cache.obtain(model,false,false,false,style) {
-                LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style)
+                mark = now()
+                LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style,::stage)
             }
             val cold=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
             start=android.os.SystemClock.elapsedRealtimeNanos()
             val same=cache.obtain(model,false,false,false,style) { error("Unexpected repeat print") }
             val warm=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
             assertSame(prepared,same)
+            mark = now()
+            val pages = com.mohammedsamir.halaqati.ui.screens.StagedPdfPages.open(compose.activity.cacheDir,prepared)
+            try {
+                val bitmap = pages.page(0)
+                stage("firstPageMs")
+                bitmap.recycle()
+            } finally { pages.close() }
+            sample("pdfBytes", prepared.bytes.size.toDouble())
+            val runtime = Runtime.getRuntime()
+            sample("usedHeapBytes", (runtime.totalMemory()-runtime.freeMemory()).toDouble())
             if(i>0) { fresh.add(cold);reused.add(warm) }
         }
         fun summary(values:List<Double>):String {
             val sorted=values.sorted()
-            return "medianMs=${sorted[14]} p95Ms=${sorted[28]}"
+            return "medianMs=${(sorted[14]+sorted[15])/2} p95Ms=${sorted[28]}"
         }
         val line="PDF_REUSE_BENCHMARK trials=30 fresh ${summary(fresh)} cached ${summary(reused)}"
         android.util.Log.i("HalaqatiReportPerf",line)
         println(line)
+        for ((key, values) in samples) {
+            assertEquals(30, values.size)
+            val sorted = values.sorted()
+            val metric = "PDF_STAGE trials=30 metric=$key median=${(sorted[14]+sorted[15])/2} p95=${sorted[28]}"
+            android.util.Log.i("HalaqatiReportPerf",metric)
+            println(metric)
+        }
     }
 
     @Test fun everyExportableFamilyPrintsThroughAndroid() {

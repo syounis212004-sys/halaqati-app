@@ -18,7 +18,7 @@ internal fun recordedLeaders(entries: List<Pair<LiveReportRow, java.math.BigDeci
     }.sortedWith(compareByDescending<Pair<LiveReportRow, java.math.BigDecimal>> { it.second }.thenBy { it.first.studentId })
     val ranks = recordedRanks(totals.map { it.second })
     return totals.mapIndexed { index, (row, total) ->
-        row.copy(detail = "ترتيب الحلقة حسب نقاط التسميع المسجلة فقط · المركز ${ranks[index]} · النقاط $total · التاريخ لآخر سجل",
+        row.copy(detail = "ترتيب الحلقة حسب نقاط التسميع المسجلة فقط · المركز ${ranks[index]} · النقاط ${total.stripTrailingZeros().toPlainString()} · التاريخ لآخر سجل",
             recordId = "leaders:${row.studentId}", sessionId = "", sourceKind = ReportTypeV2.LEADERS.wireName)
     }
 }
@@ -47,7 +47,7 @@ internal fun awardRows(
                 val rank = row.getInt("rank").also { check(it > 0) }
                 add(LiveReportRow(studentId = id, studentName = row.reportText("name"),
                     sessionDate = maxOf(start, month.atDay(1)).toString(),
-                    detail = "تكريم معتمد لشهر $month · المسار $track · المركز $rank",
+                    detail = "تكريم معتمد لشهر $month · المسار ${ReportArabicV2.track(track)} · المركز $rank",
                     recordId = key, sourceKind = ReportTypeV2.AWARDS.wireName))
                 check(size < ReportStudioReadCount.REQUEST_LIMIT)
             }
@@ -81,7 +81,7 @@ internal fun competitionRows(
             val points = row.get("points") as Number
             add(LiveReportRow(studentId = id, studentName = row.reportText("name_snapshot"),
                 sessionDate = minOf(to, end).toString(),
-                detail = "${contest.reportText("name")} ($from – $to) · المركز العام $rank · النقاط $points · طلاب الحلقة الأساسية الحاليون",
+                detail = "${contest.reportText("name")} ($from – $to) · المركز العام $rank · النقاط ${ReportArabicV2.number(points.toString())} · طلاب الحلقة الأساسية الحاليون",
                 recordId = "$contestId:$id", sourceKind = ReportTypeV2.COMPETITION.wireName))
             check(size < ReportStudioReadCount.REQUEST_LIMIT)
         }
