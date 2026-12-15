@@ -1,6 +1,10 @@
 package com.mohammedsamir.halaqati.documents.reports.v2.nativepdf
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.graphics.Path
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -12,6 +16,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.util.Base64
 import com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -27,11 +32,10 @@ import kotlin.math.max
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long)
     private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean)
-    private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>)
+    private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
         withContext(Dispatchers.IO) {
-            require(!style.cover && !style.pattern && !style.organizationLogos) { "NATIVE_DECORATION_NOT_IMPLEMENTED" }
             require(style == LivePremiumStyle.decode(style.encode())) { "NATIVE_STYLE_INVALID" }
             val job = coroutineContext
             job.ensureActive()
@@ -45,7 +49,7 @@ internal object NativeReportPdfV2 {
             val (width, height) = if (landscape) shortLong.second to shortLong.first else shortLong
             val margin = when (style.margins) { "narrow" -> 23; "balanced" -> 26; "wide" -> 40; else -> error("NATIVE_MARGIN") }
             val available = width - 2 * margin
-            val bodyTop = margin + 104
+            val bodyTop = margin + 142
             val bodyBottom = height - margin - 26
             val pad = if (compact) 4 else 7
             val accent = if (economic) Color.BLACK else Color.parseColor(style.accent)
@@ -62,6 +66,7 @@ internal object NativeReportPdfV2 {
             val titlePaint = paint(17f, accent, true)
             val subtitlePaint = paint(11f, accent)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+            val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             fun layout(text: String, p: TextPaint, w: Int): StaticLayout {
                 require(text.length <= 4000 && w > 0)
                 return StaticLayout.Builder.obtain(text, 0, text.length, p, w)
@@ -77,10 +82,13 @@ internal object NativeReportPdfV2 {
             val pages = mutableListOf<Page>()
             var renderedCells = 0L
             for (table in plan.tables) {
-                val bands = NativeReportPlanV2.bands(table.columns, available, if (compact) 68 else 84)
+                val bands = NativeReportPlanV2.bands(table.columns, available, when (table.layout) {
+                    NativeReportPlanV2.Layout.CALENDAR, NativeReportPlanV2.Layout.MATRIX -> 68
+                    else -> if (compact) 68 else 84
+                })
                 for ((bandIndex, band) in bands.withIndex()) {
                     job.ensureActive()
-                    val heading = table.title + if (bands.size > 1) " — ${bandIndex + 1}/${bands.size}" else ""
+                    val heading = table.title + (if (table.layout == NativeReportPlanV2.Layout.CHART_DATA) " · بيانات الرسم" else "") + if (bands.size > 1) " — ${bandIndex + 1}/${bands.size}" else ""
                     val headingLayout = layout(heading, subtitlePaint, available)
                     require(headingLayout.height <= 30) { "NATIVE_SECTION_TITLE_TOO_LONG" }
                     val header = measure(band.indexes.map { table.columns[it].label }, band.widths, headerPaint)
@@ -90,7 +98,7 @@ internal object NativeReportPdfV2 {
                     var current = mutableListOf<Row>()
                     fun flush() {
                         require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                        pages.add(Page(heading, band.widths, header, current.toList()))
+                        pages.add(Page(heading, band.widths, header, current.toList(), table.layout))
                         current = mutableListOf()
                         used = 0
                     }
@@ -118,13 +126,17 @@ internal object NativeReportPdfV2 {
             val scope = layout((if (style.showHeader) "حلقاتي · " else "") + plan.scope + "  |  " + plan.period, normal, available)
             val watermark = layout(plan.watermark, subtitlePaint, available)
             require(title.height <= 30 && scope.height <= 27 && watermark.height <= 20)
+            val brandText = if (style.showHeader || style.cover) plan.brands.map { it.name }.distinct().joinToString(" · ") else ""
+            val brandLayout = layout(brandText, normal, available - 100)
+            require(brandLayout.height <= 22) { "NATIVE_BRAND_TEXT_TOO_LONG" }
+            val logos = mutableListOf<Bitmap>()
             fun drawText(canvas: Canvas, text: StaticLayout, x: Float, y: Float) {
                 canvas.save()
                 canvas.translate(x, y)
                 text.draw(canvas)
                 canvas.restore()
             }
-            fun drawRow(canvas: Canvas, row: Row, widths: List<Int>, y: Int, header: Boolean, index: Int) {
+            fun drawRow(canvas: Canvas, row: Row, widths: List<Int>, y: Int, header: Boolean, index: Int, kind: NativeReportPlanV2.Layout) {
                 var right = width - margin
                 row.cells.forEachIndexed { i, cell ->
                     val left = right - widths[i]
@@ -132,6 +144,10 @@ internal object NativeReportPdfV2 {
                         header && !economic -> accent
                         economic -> Color.WHITE
                         row.summary -> Color.rgb(220, 238, 230)
+                        kind == NativeReportPlanV2.Layout.NOTICE -> Color.rgb(246, 248, 247)
+                        kind == NativeReportPlanV2.Layout.KPI && i == 1 -> Color.rgb(220, 238, 230)
+                        kind == NativeReportPlanV2.Layout.IDENTITY && i == 0 -> Color.rgb(230, 239, 235)
+                        kind == NativeReportPlanV2.Layout.AWARD && index % 2 == 0 -> Color.rgb(247, 241, 224)
                         style.table == "striped" && index % 2 == 0 -> Color.rgb(239, 246, 243)
                         else -> Color.WHITE
                     }
@@ -140,7 +156,7 @@ internal object NativeReportPdfV2 {
                     fill.color = if (economic) Color.DKGRAY else Color.rgb(186, 206, 198)
                     fill.strokeWidth = 0.6f
                     canvas.drawLine(left.toFloat(), (y + row.height).toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
-                    if (style.table == "grid") {
+                    if (style.table == "grid" || kind == NativeReportPlanV2.Layout.CALENDAR || kind == NativeReportPlanV2.Layout.MATRIX) {
                         canvas.drawLine(left.toFloat(), y.toFloat(), left.toFloat(), (y + row.height).toFloat(), fill)
                         if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
                     }
@@ -148,13 +164,76 @@ internal object NativeReportPdfV2 {
                     right = left
                 }
             }
+            fun ornament(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+                if (!style.pattern || economic) return
+                fill.color = Color.rgb(181, 215, 197)
+                fill.style = Paint.Style.STROKE
+                fill.strokeWidth = 0.7f
+                for (ratio in listOf(1f, 0.78f, 0.56f)) {
+                    val path = Path()
+                    repeat(16) { i ->
+                        val angle = i * Math.PI / 8 - Math.PI / 2
+                        val r = radius * ratio * if (i % 2 == 0) 1f else 0.76f
+                        val x = cx + (r * kotlin.math.cos(angle)).toFloat()
+                        val y = cy + (r * kotlin.math.sin(angle)).toFloat()
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    path.close()
+                    canvas.drawPath(path, fill)
+                }
+                fill.style = Paint.Style.FILL
+            }
+            fun branding(canvas: Canvas, y: Float) {
+                if (brandText.isNotBlank()) drawText(canvas, brandLayout, margin + 100f, y)
+                logos.forEachIndexed { i, logo ->
+                    val factor = minOf(42f / logo.width, 30f / logo.height)
+                    val left = margin + i * 48f
+                    canvas.drawBitmap(logo, null, RectF(left, y, left + logo.width * factor, y + logo.height * factor), imagePaint)
+                }
+            }
+            val totalPages = pages.size + if (style.cover) 1 else 0
+            require(totalPages in 1..300)
+            fun footer(canvas: Canvas, pageNumber: Int) {
+                val label = (if (style.showFooter) "حلقاتي · " else "") +
+                    "صفحة ${pageNumber} / ${totalPages}"
+                drawText(canvas, layout(label, subtitlePaint, available), margin.toFloat(), bodyBottom + 5f)
+            }
             val file = File.createTempFile("native-draft-", ".pdf", context.cacheDir)
             try {
+                if (style.organizationLogos && (style.showHeader || style.cover)) {
+                    plan.brands.forEach { brand ->
+                        job.ensureActive()
+                        brand.dataUri?.let { decodeLogo(it) }?.let { logos.add(it) }
+                    }
+                }
                 val pdf = PdfDocument()
                 try {
+                    if (style.cover) {
+                        val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
+                        try {
+                            val canvas = page.canvas
+                            canvas.drawColor(Color.WHITE)
+                            fill.color = if (economic) Color.WHITE else Color.rgb(235, 245, 240)
+                            canvas.drawRoundRect(RectF(margin.toFloat(), (margin + 42).toFloat(),
+                                (width - margin).toFloat(), (bodyBottom - 15).toFloat()), 18f, 18f, fill)
+                            branding(canvas, margin + 8f)
+                            ornament(canvas, margin + 68f, margin + 112f, 46f)
+                            val coverTitle = layout(plan.title, paint(25f, accent, true), available - 32)
+                            val coverScope = layout(plan.scope, paint(16f, accent), available - 32)
+                            val coverPeriod = layout(plan.period, normal, available - 32)
+                            var top = margin + 145f
+                            for (block in listOf(coverTitle, coverScope, coverPeriod, watermark)) {
+                                require(top + block.height <= bodyBottom - 18) { "NATIVE_COVER_OVERFLOW" }
+                                drawText(canvas, block, margin + 16f, top)
+                                top += block.height + 18f
+                            }
+                            footer(canvas, 1)
+                        } finally { pdf.finishPage(page) }
+                    }
                     pages.forEachIndexed { index, spec ->
                         job.ensureActive()
-                        val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, index + 1).create())
+                        val number = index + 1 + if (style.cover) 1 else 0
+                        val page = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, number).create())
                         try {
                             val canvas = page.canvas
                             canvas.drawColor(Color.WHITE)
@@ -162,17 +241,17 @@ internal object NativeReportPdfV2 {
                             drawText(canvas, scope, margin.toFloat(), margin + 31f)
                             drawText(canvas, watermark, margin.toFloat(), margin + 58f)
                             drawText(canvas, layout(spec.title, subtitlePaint, available), margin.toFloat(), margin + 79f)
+                            if (style.showHeader) branding(canvas, margin + 109f)
+                            if (style.pattern && !economic) ornament(canvas, margin + 8f, margin + 8f, 6f)
                             var y = bodyTop
-                            drawRow(canvas, spec.header, spec.widths, y, true, 0)
+                            drawRow(canvas, spec.header, spec.widths, y, true, 0, spec.kind)
                             y += spec.header.height
                             spec.rows.forEachIndexed { i, row ->
-                                drawRow(canvas, row, spec.widths, y, false, i)
+                                drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
                                 y += row.height
                             }
                             check(y <= bodyBottom)
-                            val footer = (if (style.showFooter) "حلقاتي · " else "") +
-                                "صفحة ${index + 1} / ${pages.size}"
-                            drawText(canvas, layout(footer, subtitlePaint, available), margin.toFloat(), bodyBottom + 5f)
+                            footer(canvas, number)
                         } finally { pdf.finishPage(page) }
                     }
                     file.outputStream().use { pdf.writeTo(it) }
@@ -182,7 +261,7 @@ internal object NativeReportPdfV2 {
                 val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                 val verifier = try { PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
                 verifier.use {
-                    check(it.pageCount == pages.size)
+                    check(it.pageCount == totalPages)
                     repeat(it.pageCount) { index ->
                         job.ensureActive()
                         it.openPage(index).use { page -> check(page.width == width && page.height == height) }
@@ -190,7 +269,23 @@ internal object NativeReportPdfV2 {
                 }
                 val bytes = file.readBytes()
                 check(bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
-                Staged(bytes, pages.size, renderedCells)
-            } finally { file.delete() }
+                Staged(bytes, totalPages, renderedCells)
+            } finally {
+                logos.forEach { it.recycle() }
+                file.delete()
+            }
         }
+
+    /** Same bounded inline image format as existing renderer; no network or arbitrary files. */
+    private fun decodeLogo(uri: String): Bitmap? {
+        if (uri.length > 300_000 || !Regex("^data:image/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$").matches(uri)) return null
+        val bytes = try { Base64.decode(uri.substringAfter(','), Base64.DEFAULT) } catch (_: IllegalArgumentException) { return null }
+        val png = bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))
+        val jpeg = bytes.size >= 3 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte()
+        if (uri.startsWith("data:image/png;") && !png || uri.startsWith("data:image/jpeg;") && !jpeg) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048 || bounds.outWidth.toLong() * bounds.outHeight > 2_000_000L) return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
 }
