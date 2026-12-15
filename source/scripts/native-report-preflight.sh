@@ -32,9 +32,13 @@ audit_status=0
 python3 scripts/native-report-qa-audit.py "$out/pdf" | tee "$out/geometry-audit.log" || audit_status=$?
 text_status=0
 python3 scripts/native-report-pdf-text-audit.py "$out/pdf" --out "$out/text-audit.json" || text_status=$?
+run_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+printf '%s\n' "$run_id" > "$out/run-id.txt"
 timing_status=0
-./gradlew :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$timing_test" -Pandroid.testInstrumentationRunnerArguments.nativeReportRepeats=20 2>&1 | tee "$out/timing.log" || timing_status=$?
+./gradlew :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$timing_test" -Pandroid.testInstrumentationRunnerArguments.nativeReportRepeats=20 "-Pandroid.testInstrumentationRunnerArguments.nativeReportRunId=$run_id" 2>&1 | tee "$out/timing.log" || timing_status=$?
 adb logcat -d -s NativeReportComparison:I '*:S' > "$out/device-timing.log"
-printf 'families=%s\ngeometry=%s\ntext=%s\ntiming=%s\nvisual_review=pending\n' "$family_status" "$audit_status" "$text_status" "$timing_status" > "$out/status.txt"
+performance_status=0
+python3 scripts/native-report-performance-audit.py "$out/device-timing.log" "$run_id" --out "$out/performance-audit.json" || performance_status=$?
+printf 'families=%s\ngeometry=%s\ntext=%s\ntiming=%s\nperformance=%s\nvisual_review=pending\n' "$family_status" "$audit_status" "$text_status" "$timing_status" "$performance_status" > "$out/status.txt"
 echo "Artifacts: $out. Manual visual comparison, target-device timing review and security acceptance remain required."
-(( family_status == 0 && audit_status == 0 && text_status == 0 && timing_status == 0 ))
+(( family_status == 0 && audit_status == 0 && text_status == 0 && timing_status == 0 && performance_status == 0 ))
