@@ -33,7 +33,7 @@ import kotlin.math.max
  */
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap())
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap())
     private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
@@ -96,10 +96,10 @@ internal object NativeReportPdfV2 {
                 if (key != null) layouts[key] = result
                 return result
             }
-            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true, rateMeters: Map<Int, Double> = emptyMap()): Row {
+            fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true, rateMeters: Map<Int, Double> = emptyMap(), categoryChips: Map<Int, Int> = emptyMap()): Row {
                 require(values.size == widths.size)
                 val cells = values.mapIndexed { i, text -> layout(text, p, widths[i] - 2 * pad) }
-                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null || rateMeters.isNotEmpty()) 7 else 0)), summary, chartRatio, counted, rateMeters)
+                return Row(cells, max(if (compact) 22 else 29, cells.maxOf { it.height } + 2 * pad + (if (chartRatio != null || rateMeters.isNotEmpty()) 7 else 0)), summary, chartRatio, counted, rateMeters, categoryChips)
             }
             // Measure actual header content before pagination so longer Arabic names and
             // report titles neither overlap nor force an artificial fixed-height rejection.
@@ -151,8 +151,10 @@ internal object NativeReportPdfV2 {
                         job.ensureActive()
                         val bandMeters = if (row.rateMeters.isEmpty()) emptyMap() else band.indexes
                             .mapIndexedNotNull { local, absolute -> row.rateMeters[absolute]?.let { local to it } }.toMap()
+                        val bandChips = if (row.categoryChips.isEmpty()) emptyMap() else band.indexes
+                            .mapIndexedNotNull { local, absolute -> row.categoryChips[absolute]?.let { local to it } }.toMap()
                         val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal,
-                            row.summary, row.chartRatio, rateMeters = bandMeters)
+                            row.summary, row.chartRatio, rateMeters = bandMeters, categoryChips = bandChips)
                         require(measured.height <= capacity) { "NATIVE_ROW_TOO_TALL" }
                         if (used + measured.height > capacity) flush()
                         current.add(measured)
@@ -214,6 +216,26 @@ internal object NativeReportPdfV2 {
                     if (style.table == "grid" || kind == NativeReportPlanV2.Layout.CALENDAR || kind == NativeReportPlanV2.Layout.MATRIX) {
                         canvas.drawLine(left.toFloat(), y.toFloat(), left.toFloat(), (y + row.height).toFloat(), fill)
                         if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                    }
+                    if (!header && !economic) row.categoryChips[i]?.let { category ->
+                        var inkLeft = cell.width.toFloat()
+                        var inkRight = 0f
+                        for (line in 0 until cell.lineCount) {
+                            inkLeft = minOf(inkLeft, cell.getLineLeft(line))
+                            inkRight = maxOf(inkRight, cell.getLineRight(line))
+                        }
+                        if (inkRight > inkLeft) {
+                            val origin = left + pad.toFloat()
+                            fill.color = when (category) {
+                                0 -> 0xffe5f0d4.toInt()
+                                1 -> 0xffdceaf8.toInt()
+                                2 -> 0xfff8e9d0.toInt()
+                                else -> 0xffdceee3.toInt()
+                            }
+                            canvas.drawRoundRect(maxOf(left + 1f, origin + inkLeft - 3f),
+                                y + pad - 1f, minOf(right - 1f, origin + inkRight + 3f),
+                                y + pad + cell.height + 1f, 5f, 5f, fill)
+                        }
                     }
                     drawText(canvas, cell, left + pad.toFloat(), y + pad.toFloat())
                     if (!header && row.counted) drawnCells++

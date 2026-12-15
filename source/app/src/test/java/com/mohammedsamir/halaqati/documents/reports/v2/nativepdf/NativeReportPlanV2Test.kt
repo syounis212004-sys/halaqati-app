@@ -133,6 +133,13 @@ class NativeReportPlanV2Test {
             "rate", mapOf("kind" to "missing", "reason" to "not_recorded")))
     }
 
+    @Test fun categoryPaletteMatchesEmeraldWebLabels() {
+        assertEquals(0, NativeReportPlanV2.categoryChip("فئة السنابل"))
+        assertEquals(1, NativeReportPlanV2.categoryChip("الرواد"))
+        assertEquals(2, NativeReportPlanV2.categoryChip("براعم القرآن"))
+        assertEquals(3, NativeReportPlanV2.categoryChip("غير محددة"))
+    }
+
     @Test fun textRichColumnsReceiveMoreWidthWithoutLosingSpace() {
         val columns = listOf(NativeReportPlanV2.Column("number", "رقم"),
             NativeReportPlanV2.Column("name", "الطالب"), NativeReportPlanV2.Column("detail", "التفاصيل"))
