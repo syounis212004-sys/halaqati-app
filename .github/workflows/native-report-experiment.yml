@@ -6,6 +6,7 @@ on:
       - '.github/workflows/native-report-experiment.yml'
       - 'source/app/src/**'
       - 'source/app/build.gradle.kts'
+      - 'source/settings.gradle.kts'
       - 'source/scripts/native-report-*.py'
       - 'source/scripts/native-report-*.sh'
   workflow_dispatch:

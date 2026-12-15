@@ -1,5 +1,15 @@
 pluginManagement {
-    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    repositories {
+        // The pinned KSP marker and implementation are published on Maven Central.
+        // Do not ask Google Maven for these coordinates before consulting Central.
+        google {
+            content {
+                excludeGroup("com.google.devtools.ksp")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
