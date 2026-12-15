@@ -1,7 +1,6 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
@@ -9,8 +8,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -50,10 +47,7 @@ internal fun NativeReportDebugPreview(
         val document = staged ?: return@LaunchedEffect
         bitmap = null
         try {
-            val decoded = withContext(Dispatchers.IO) {
-                val bytes = LivePremiumImageV2.render(context, document, page)
-                checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-            }
+            val decoded = withContext(Dispatchers.IO) { LivePremiumImageV2.renderBitmap(context, document, page) }
             coroutineContext.ensureActive()
             check(AppGraph.repo.currentUserId() == ready.draft.accountId)
             check(AppGraph.repo.localMutationEpoch.value == settings.request.epoch)
