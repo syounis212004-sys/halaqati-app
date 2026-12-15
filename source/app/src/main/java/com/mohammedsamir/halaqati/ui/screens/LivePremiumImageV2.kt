@@ -97,14 +97,18 @@ internal object LivePremiumImageV2 {
         check(BuildConfig.DEBUG && settings.paged && ready.draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
         val draft = ready.draft
         val reader = ReportStudioLiveReader(repo)
-        fun verify() { check(repo.currentUserId() == draft.accountId && reader.revalidate(draft)) }
+        val job = coroutineContext
+        fun verify() {
+            job.ensureActive()
+            check(repo.currentUserId() == draft.accountId && repo.localMutationEpoch.value == draft.mutationEpoch && reader.revalidate(draft))
+            job.ensureActive()
+        }
         verify()
         check(LivePremiumModelV2.build(draft, reportStudioCatalog.getValue(draft.type), settings.request.name, settings.columns) == ready.model)
         pdf.obtain(ready.model, settings.compact, settings.economic, settings.landscape, settings.style, native = true) {
             val result = NativeReportPdfV2.stage(context, ready.model, settings.style, settings.compact, settings.economic, settings.landscape)
             coroutineContext.ensureActive()
             check(result.bytes.size <= 6 * 1024 * 1024) { "NATIVE_PREVIEW_SIZE_LIMIT" }
-            verify()
             LivePremiumPdfDraftV2.Staged(result.bytes, result.pages)
         }.also { verify(); coroutineContext.ensureActive() }
     }
