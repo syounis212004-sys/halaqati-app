@@ -187,6 +187,45 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         catch (_: Exception) { rendered = false }
     }
 
+    val exportScope = rememberCoroutineScope()
+    var saving by remember(ready, settings) { mutableStateOf(false) }
+    var saveMessage by remember(ready, settings) { mutableStateOf("") }
+    fun runExport(operation: suspend () -> String) {
+        if (saving || rendered != true) return
+        saving = true
+        saveMessage = ""
+        exportScope.launch {
+            try {
+                val name = operation()
+                saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
+            } catch (e: LivePremiumImageV2.PageOutOfRange) {
+                saveMessage = "عدد صفحات التقرير ${e.count}، اختر رقمًا ضمن هذا النطاق."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fail()
+                saveMessage = "تعذر الحفظ أو تغيرت البيانات والصلاحيات."
+            } finally {
+                saving = false
+            }
+        }
+    }
+    fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
+        val artifact = prepared ?: return
+        runExport {
+            LivePremiumImageV2.publish(
+                context, AppGraph.repo, ready.draft, reportStudioCatalog.getValue(ready.draft.type),
+                settings.request.name, ready.model, settings.compact, settings.economic, settings.landscape,
+                imagePage, share, settings.style, settings.columns, pdf, artifact,
+            )
+        }
+    }
+    fun saveOffice(format: ExportFormatV2, raw: Boolean) = runExport {
+        LiveDiagnosticDownloadV2.saveOffice(context, AppGraph.repo, ready.draft,
+            reportStudioCatalog.getValue(ready.draft.type), settings.request.name, ready.model,
+            format, settings.columns, raw = raw)
+    }
+
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
@@ -209,8 +248,17 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                 } else LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
                     Modifier.fillMaxWidth().weight(1f), paged = settings.paged, landscape = settings.landscape,
                     style = settings.style, onReady = { rendered = it })
-                Button({ actions = true }, enabled = rendered == true, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text("الحفظ والمشاركة")
+                if (!actions) {
+                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (saveMessage.isNotBlank()) Text(saveMessage, Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pdfMode) Button({ saveMeasuredDraft(null, false) },
+                        enabled = rendered == true && prepared != null && !saving,
+                        modifier = Modifier.weight(1f).testTag("StudioDirectPdfSave")) { Text("حفظ PDF") }
+                    OutlinedButton({ actions = true }, enabled = rendered == true && !saving,
+                        modifier = Modifier.weight(1f)) { Text("الحفظ والمشاركة") }
                 }
             }
         }
@@ -219,7 +267,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    StudioExportActions(ready, settings, fail, pdf, prepared)
+                    StudioExportActions(ready, settings, saving, saveMessage, ::saveMeasuredDraft, ::saveOffice)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
             }
@@ -228,40 +276,17 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit,
-                                pdf: LivePremiumImageV2.PreviewPdf, prepared: LivePremiumImageV2.PreviewPdf.Prepared?) {
-    val (result, model) = ready
-    val (request, monthly, style, compact, economic, paged, landscape) = settings
-    val scopeName = request.name
-    val context = LocalContext.current
-    val exportScope = rememberCoroutineScope()
-    var saving by remember { mutableStateOf(false) }
-    var saveMessage by remember { mutableStateOf("") }
-    if(android.os.Build.VERSION.SDK_INT>=29) {
+private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, saving: Boolean,
+                                saveMessage: String, saveMeasuredDraft: (Int?, Boolean) -> Unit,
+                                saveOffice: (ExportFormatV2, Boolean) -> Unit) {
+    val compact = settings.compact
+    val economic = settings.economic
+    val paged = settings.paged
+    val landscape = settings.landscape
+    val model = ready.model
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
         var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
         val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
-        fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
-            if (saving) return
-            saving = true
-            saveMessage = ""
-            exportScope.launch {
-                try {
-                    val name = LivePremiumImageV2.publish(
-                        context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf, prepared,
-                    )
-                    saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
-                } catch (e: LivePremiumImageV2.PageOutOfRange) {
-                    saveMessage = "عدد صفحات التقرير ${e.count}، اختر رقمًا ضمن هذا النطاق."
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    onFailure()
-                } finally {
-                    saving = false
-                }
-            }
-        }
         if (paged) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
@@ -293,19 +318,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
-                OutlinedButton(enabled=!saving,onClick={
-                    if (saving) return@OutlinedButton
-                    saving=true;saveMessage=""
-                    exportScope.launch {
-                        try {
-                            val name=LiveDiagnosticDownloadV2.saveOffice(context,AppGraph.repo,result,
-                                reportStudioCatalog.getValue(result.type),scopeName,model,format,monthly,raw=raw)
-                            saveMessage="حُفظت المسودة في Downloads/Halaqati/ReportDrafts: "+name
-                        } catch(e:CancellationException){throw e}
-                        catch(_:Exception){onFailure();saveMessage="تعذر الحفظ أو تغيرت البيانات والصلاحيات."}
-                        finally{saving=false}
-                    }
-                }){Text("مسودة "+label)}
+                OutlinedButton(enabled = !saving, onClick = { saveOffice(format, raw) }) { Text("مسودة "+label) }
             }
         }
     } else Text("حفظ المسودة في التنزيلات يتطلب Android 10 أو أحدث.",style=MaterialTheme.typography.bodySmall)
