@@ -67,12 +67,21 @@ internal object NativeReportPdfV2 {
             val subtitlePaint = paint(11f, accent)
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
             val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            data class LayoutKey(val text: String, val paint: TextPaint, val width: Int)
+            // Render-local bounded cache: repeated labels, dates and short Arabic cells.
+            val layouts = object : LinkedHashMap<LayoutKey, StaticLayout>(512, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LayoutKey, StaticLayout>?): Boolean = size > 512
+            }
             fun layout(text: String, p: TextPaint, w: Int): StaticLayout {
                 require(text.length <= 4000 && w > 0)
-                return StaticLayout.Builder.obtain(text, 0, text.length, p, w)
+                val key = if (text.length <= 96) LayoutKey(text, p, w) else null
+                key?.let { layouts[it] }?.let { return it }
+                val result = StaticLayout.Builder.obtain(text, 0, text.length, p, w)
                     .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setIncludePad(true).build()
+                if (key != null) layouts[key] = result
+                return result
             }
             fun measure(values: List<String>, widths: List<Int>, p: TextPaint, summary: Boolean = false, chartRatio: Double? = null, counted: Boolean = true): Row {
                 require(values.size == widths.size)
@@ -180,7 +189,9 @@ internal object NativeReportPdfV2 {
                         else -> Color.WHITE
                     }
                     fill.style = Paint.Style.FILL
-                    canvas.drawRect(left.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                    if (!header && kind in setOf(NativeReportPlanV2.Layout.KPI, NativeReportPlanV2.Layout.IDENTITY, NativeReportPlanV2.Layout.AWARD)) {
+                        canvas.drawRoundRect(RectF(left + 1f, y + 1f, right - 1f, y + row.height - 1f), 5f, 5f, fill)
+                    } else canvas.drawRect(left.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
                     fill.color = if (economic) Color.DKGRAY else Color.rgb(186, 206, 198)
                     fill.strokeWidth = 0.6f
                     canvas.drawLine(left.toFloat(), (y + row.height).toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
@@ -190,6 +201,11 @@ internal object NativeReportPdfV2 {
                     }
                     drawText(canvas, cell, left + pad.toFloat(), y + pad.toFloat())
                     if (!header && row.counted) drawnCells++
+                    if (!header && kind == NativeReportPlanV2.Layout.SIGNATURE && i == 1) {
+                        fill.color = if (economic) Color.DKGRAY else accent
+                        canvas.drawLine(left + pad.toFloat(), (y + row.height - 6).toFloat(),
+                            right - pad.toFloat(), (y + row.height - 6).toFloat(), fill)
+                    }
                     if (kind == NativeReportPlanV2.Layout.CHART && i == 1 && !header) {
                         row.chartRatio?.let { ratio ->
                             require(ratio.isFinite() && ratio in 0.0..1.0)
