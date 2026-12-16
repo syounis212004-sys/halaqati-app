@@ -185,6 +185,55 @@ class NativeReportComparisonTest {
         assertEquals(colors, presentChipColors(colored.bytes))
         assertTrue(presentChipColors(economy.bytes).isEmpty())
     }
+    @Test fun nativePreviewAndPrivateDraftSaveReuseVerifiedBytes() = runBlocking {
+        val activity = compose.activity
+        val draft = LiveReportDraft("synthetic", "synthetic", "2026-12-01", "2026-12-31",
+            ReportTypeV2.ATTENDANCE, 123L, emptyList(), "fixture", UserRole.TEACHER, 1L)
+        val model = LivePremiumModelV2.build(draft, "اختبار حفظ محلي", "حلقة اختبار")
+        val style = LivePremiumStyle()
+        val cache = com.mohammedsamir.halaqati.ui.screens.LivePremiumImageV2.PreviewPdf()
+        var renders = 0
+        val preview = cache.prepare(model, false, false, false, style, native = true) {
+            renders++
+            val result = NativeReportPdfV2.stage(activity, model, style, false, false, false)
+            LivePremiumPdfDraftV2.Staged(result.bytes, result.pages)
+        }
+        val pages = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.mohammedsamir.halaqati.ui.screens.StagedPdfPages.open(activity.cacheDir, preview.staged)
+        }
+        try {
+            val bitmap = pages.page(0)
+            try { assertTrue(bitmap.width > 0 && bitmap.height > 0) } finally { bitmap.recycle() }
+        } finally { pages.close() }
+        val same = cache.prepare(model, false, false, false, style, native = true) { error("Native PDF generated twice") }
+        assertTrue(same === preview)
+        assertEquals(1, renders)
+        assertTrue(!same.matches(cache, model, false, false, false, style))
+        assertTrue(!same.matches(cache, model, false, false, false, style.copy(bold = true), native = true))
+
+        // Real app-local draft publication, synthetic authorized path only.
+        // No external recipient receives the file; local source makes no network claims.
+        val exporter = com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
+        var checks = 0
+        val saved = exporter.publishWithUri(activity, draft, preview.staged.bytes, "pdf", "application/pdf") { checks++ }
+        try {
+            assertEquals(2, checks)
+            val actual = activity.contentResolver.openInputStream(saved.uri)?.use { it.readBytes() }
+            assertTrue(actual != null && actual.contentEquals(preview.staged.bytes))
+            assertEquals("application/pdf", activity.contentResolver.getType(saved.uri))
+        } finally {
+            assertEquals(1, activity.contentResolver.delete(saved.uri, null, null))
+        }
+        val revoked = IllegalStateException("synthetic authorization revoked before export")
+        val result = runCatching {
+            exporter.publishWithUri(activity, draft, preview.staged.bytes, "pdf", "application/pdf") {
+                if (++checks == 4) throw revoked
+            }
+        }
+        assertEquals(4, checks)
+        assertTrue(result.exceptionOrNull() === revoked)
+    }
+
     @Test fun previewReaderReusesUnlinkedFileAndClosesSafely() = runBlocking {
         val activity = compose.activity
         val row = LiveReportRow("synthetic", "طالب تجريبي", "2026-12-15", "سجل تجريبي", sourceKind = "recitation")

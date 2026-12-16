@@ -396,13 +396,21 @@ internal object NativeReportPdfV2 {
                 val h = group.maxOf { fragmentHeight(it, paneWidth) }
                 require(h <= bodyBottom - bodyTop)
                 val flow = first.placement.flow
-                if (sheets.isEmpty() || h > remaining || flow != previousFlow) {
+                val nextDetail = ordered.getOrNull(index)
+                // If a short overview note spills, place it just before records on their
+                // next sheet rather than printing a nearly empty notes-only sheet.
+                val flowsWithDetails = flow == NativeReportPlanV2.Flow.OVERVIEW &&
+                    first.kind == NativeReportPlanV2.Layout.NOTICE && h > remaining &&
+                    nextDetail != null && nextDetail.placement.flow == NativeReportPlanV2.Flow.DETAIL &&
+                    h + fragmentHeight(nextDetail, available) <= bodyBottom - bodyTop
+                val sheetFlow = if (flowsWithDetails) NativeReportPlanV2.Flow.DETAIL else flow
+                if (sheets.isEmpty() || h > remaining || sheetFlow != previousFlow) {
                     sheets.add(mutableListOf())
                     remaining = bodyBottom - bodyTop
                 }
                 sheets.last().add(Strip(group, paneWidth, h))
                 remaining -= h
-                previousFlow = flow
+                previousFlow = sheetFlow
             }
             val logos = mutableListOf<Bitmap>()
             fun drawText(canvas: Canvas, text: StaticLayout, x: Float, y: Float) {
