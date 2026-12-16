@@ -145,12 +145,18 @@ class NativeReportFamilyParityTest {
                     assertTrue("student calendar must render the Emerald tile outline", hasRenderedColor(nativeFile, 0xffc2dece.toInt()))
                 }
                 if (type == ReportTypeV2.WEEKLY) {
+                    val series = plan.tables.single { it.id == "chart-weekly" }.rows.map { it.chartSeries }
+                    assertEquals(2, series.size)
+                    assertEquals(listOf(.5, 0.0, .5), series[0])
+                    assertEquals(listOf(0.0, .5, .5), series[1])
                     assertTrue("weekly KPIs must render the Emerald card outlines",
                         hasRenderedColor(nativeFile, 0xffb5d7c3.toInt()))
                     assertTrue("weekly page chart must render the Emerald blue series",
                         hasRenderedColor(nativeFile, 0xff507eab.toInt()))
                     assertTrue("weekly page chart must retain the distinct Emerald chart series",
                         hasRenderedColor(nativeFile, 0xff9270a5.toInt()))
+                    assertTrue("weekly progress plot must render the Emerald axis grid",
+                        hasRenderedColor(nativeFile, 0xffc9dfd1.toInt()))
                 }
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)

@@ -11,7 +11,7 @@ import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
  */
 internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
-    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val chartAmount: java.math.BigDecimal? = null)
+    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val chartAmount: java.math.BigDecimal? = null, val chartSeries: List<Double>? = null)
     data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
     enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART, SIGNATURE }
     data class Brand(val name: String, val dataUri: String?)
@@ -183,16 +183,19 @@ internal object NativeReportPlanV2 {
                     if (c.s("kind") !in setOf("integer", "decimal")) return@sample null
                     c["value"].toString().toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return@sample null
                 }
-                numbers.fold(java.math.BigDecimal.ZERO) { acc, v -> acc.add(v) }
+                numbers
             }
-            if (samples.all { it == null }) return null
-            val maximum = samples.filterNotNull().maxOrNull()!!.max(java.math.BigDecimal.ONE)
+            val totals = samples.map { parts -> parts?.fold(java.math.BigDecimal.ZERO) { sum, value -> sum.add(value) } }
+            val maximum = totals.filterNotNull().maxOrNull()?.max(java.math.BigDecimal.ONE) ?: return null
             return Table(key, title, listOf(Column("label", "الفترة / الفئة"), Column("value", "القيمة المسجلة")),
                 rows.mapIndexed { index, row ->
                     val cells = row["cells"].obj()
-                    val value = samples[index]
+                    val value = totals[index]
                     Row(row.s("id"), listOf(cell(cells[labelKey]), value?.stripTrailingZeros()?.toPlainString() ?: "غير متاح"),
-                        chartRatio = value?.divide(maximum, 8, java.math.RoundingMode.HALF_UP)?.toDouble())
+                        chartRatio = value?.divide(maximum, 8, java.math.RoundingMode.HALF_UP)?.toDouble(),
+                        chartSeries = if (key == "chart-weekly") samples[index]?.map {
+                            it.divide(maximum, 8, java.math.RoundingMode.HALF_UP).toDouble()
+                        } else null)
                 }, Layout.CHART)
         }
         return listOfNotNull(
