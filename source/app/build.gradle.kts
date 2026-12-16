@@ -26,8 +26,8 @@ android {
         minSdk = 23
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 29153
-        versionName = "2.91.51"
+        versionCode = 29154
+        versionName = "2.91.52"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "SUPABASE_URL", JsonOutput.toJson(conf("SUPABASE_URL", "https://xlxzwucqdtggkfwwqibk.supabase.co")))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", JsonOutput.toJson(conf("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_VZGYTedRpXfJdswijXoxig_F0Hva8ks")))
@@ -35,6 +35,7 @@ android {
         buildConfigField("boolean", "REPORT_V2_ATOMIC_SESSION_ENABLED", "false")
         // Ordinary release builds never expose the unapproved native PDF trial.
         buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_TRIAL", "false")
+        buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_CANDIDATE", "false")
     }
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
@@ -57,6 +58,8 @@ android {
     }
     buildTypes {
         release {
+            buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_CANDIDATE",
+                (providers.gradleProperty("halaqatiNativePdfSignedCandidate").orNull == "true").toString())
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

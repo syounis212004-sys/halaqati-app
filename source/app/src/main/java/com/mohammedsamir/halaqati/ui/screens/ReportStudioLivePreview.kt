@@ -256,11 +256,12 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                 }
                 Text("عدد السجلات: ${ready.draft.rows.size}", Modifier.padding(horizontal = 12.dp).testTag("StudioLiveAttendanceCount"))
                 if (ready.draft.type == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
-                if (com.mohammedsamir.halaqati.BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && pdfMode && ready.draft.type != ReportTypeV2.GUARDIAN) {
+                if (LivePremiumImageV2.canUseNative(ready.draft, pdfMode, settings.compact, settings.economic,
+                        settings.landscape, settings.style)) {
                     TextButton(onClick = { native = !native }, enabled = !saving) {
-                        Text(if (native) "العودة لمحرك WebView" else "تجربة محرك PDF المباشر")
+                        Text(if (native) "العودة للمعاينة المعتادة" else "معاينة PDF المباشرة")
                     }
-                    if (native) Text("محرك تجريبي — لم يعتمد بصريًا بعد", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
+                    if (native) Text("المعاينة المباشرة · نسخة اختبار خاصة", Modifier.padding(horizontal = 12.dp))
                 }
                 when (rendered) {
                     null -> LinearProgressIndicator(Modifier.fillMaxWidth())

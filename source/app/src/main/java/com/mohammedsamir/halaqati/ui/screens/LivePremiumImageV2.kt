@@ -14,6 +14,8 @@ import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
 import com.mohammedsamir.halaqati.documents.reports.v2.preview.LivePremiumModelV2
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.model.UserRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -24,6 +26,21 @@ import java.io.File
 
 /** Rasterize a complete, watermarked page at 144 dpi, independent of preview zoom. */
 internal object LivePremiumImageV2 {
+    internal fun canUseNative(
+        draft: LiveReportDraft, paged: Boolean, compact: Boolean, economic: Boolean,
+        landscape: Boolean, style: LivePremiumStyle, api: Int = android.os.Build.VERSION.SDK_INT,
+        trial: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL,
+        signedCandidate: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_CANDIDATE,
+    ): Boolean {
+        if (!paged || api < 29 || draft.type == ReportTypeV2.GUARDIAN || draft.role == UserRole.GUARDIAN) return false
+        if (trial) return true
+        // The private release has direct rendering only for the verified layout and
+        // four comprehensive report families. All other settings retain WebView.
+        return signedCandidate && api in 35..36 && landscape && !compact && !economic &&
+            draft.emeraldScope != null && style == LivePremiumStyle() &&
+            draft.type in setOf(ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC,
+                ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)
+    }
     /** One entry owned by a verified generation, never an Activity or persistent storage.
      * Only reached after fresh authorization, data and exact model verification. */
     internal class PreviewPdf(private val maxBytes: Int = 6 * 1024 * 1024) {
@@ -150,7 +167,8 @@ internal object LivePremiumImageV2 {
 
     suspend fun prepareNativeArtifact(context: Context, repo: HalaqatiRepository, ready: Generation.Ready,
                                       settings: StudioSettings, pdf: PreviewPdf): PreviewPdf.Prepared = withContext(Dispatchers.IO) {
-        check(BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && settings.paged && ready.draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        check(canUseNative(ready.draft, settings.paged, settings.compact, settings.economic,
+            settings.landscape, settings.style))
         val draft = ready.draft
         val reader = ReportStudioLiveReader(repo)
         val job = coroutineContext
@@ -180,8 +198,8 @@ internal object LivePremiumImageV2 {
         verifiedModel:LivePremiumModelV2.Verified?=null,
         native: Boolean = false,
     ): String = withContext(Dispatchers.IO) {
-        if (native) check(prepared != null && BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL &&
-            draft.type != com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN)
+        if (native) check(prepared != null && canUseNative(draft, paged = true, compact = compact,
+            economic = economic, landscape = landscape, style = style))
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
             require(!draft.studentId.isNullOrBlank() && draft.rows.all { it.studentId == draft.studentId })
         }

@@ -1,9 +1,45 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence
+import com.mohammedsamir.halaqati.data.report.LiveReportDraft
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
+import com.mohammedsamir.halaqati.model.UserRole
 import org.junit.Assert.*
 import org.junit.Test
 
 class LivePremiumStyleTest {
+    @Test fun signedNativePreviewStaysInsideValidatedReportScope() {
+        fun permitted(
+            family: ReportTypeV2 = ReportTypeV2.MONTHLY, role: UserRole = UserRole.TEACHER,
+            api: Int = 35, paged: Boolean = true, compact: Boolean = false,
+            landscape: Boolean = true, economic: Boolean = false,
+            style: LivePremiumStyle = LivePremiumStyle(), signed: Boolean = true,
+            scoped: Boolean = true, trial: Boolean = false,
+        ): Boolean {
+            val scope = if (scoped) EmeraldScopeEvidence(emptyList(), emptyList(), emptyList()) else null
+            val draft = LiveReportDraft("test-account", "test-circle", "2026-12-01", "2026-12-31",
+                family, 1L, emptyList(), "fixture", role, 1L, emeraldScope = scope)
+            return LivePremiumImageV2.canUseNative(draft, paged, compact, economic, landscape, style, api, trial, signed)
+        }
+        assertTrue(permitted())
+        assertTrue(permitted(api = 36, family = ReportTypeV2.WEEKLY))
+        assertTrue(permitted(family = ReportTypeV2.SUMMARY_ANALYTIC))
+        assertTrue(permitted(family = ReportTypeV2.SUMMARY_COMPACT))
+        assertFalse(permitted(signed = false))
+        assertFalse(permitted(api = 34))
+        assertFalse(permitted(api = 37))
+        assertFalse(permitted(role = UserRole.GUARDIAN))
+        assertFalse(permitted(family = ReportTypeV2.GUARDIAN, trial = true))
+        assertFalse(permitted(family = ReportTypeV2.ATTENDANCE))
+        assertFalse(permitted(scoped = false))
+        assertFalse(permitted(paged = false))
+        assertFalse(permitted(compact = true))
+        assertFalse(permitted(economic = true))
+        assertFalse(permitted(landscape = false))
+        assertFalse(permitted(style = LivePremiumStyle(includeDetails = true)))
+        assertFalse(permitted(style = LivePremiumStyle(bold = true)))
+    }
+
     @Test fun restoreAndPassThroughOnlySupportedPrintOptions() {
         val style = LivePremiumStyle(paper = "Letter", showHeader = false, showFooter = false, bold = true)
         assertEquals(style, LivePremiumStyle.decode(style.encode()))
