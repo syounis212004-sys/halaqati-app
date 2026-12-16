@@ -28,6 +28,7 @@ jobs:
           python3 source/scripts/test-native-report-pdf-text-audit.py
           python3 -m py_compile source/scripts/native-report-*.py
           bash -n source/scripts/native-report-preflight.sh
+          bash source/scripts/native-report-test-transfer.sh
   compile:
     if: github.ref == 'refs/heads/experiment/native-report-pdf-29152'
     runs-on: ubuntu-24.04

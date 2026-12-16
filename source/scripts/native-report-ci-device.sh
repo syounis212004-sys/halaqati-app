@@ -19,13 +19,28 @@ grep -q 'OK (1 test)' "$out/families.txt" || family_status=1
 remote=files/native-report-synthetic-qa
 transfer_status=0
 # adb must not consume stdin: the transfer loop reads its filename list there.
-listing="$(adb shell -n -T run-as "$pkg" ls -1 "$remote")" || transfer_status=1
+# ADB can briefly report offline immediately after instrumentation. Wait
+# for the transport to reconnect rather than burning all retries in milliseconds.
+recover_device() { timeout 15s adb wait-for-device </dev/null; }
+listing=
+listed=0
+for attempt in 1 2 3; do
+  if listing="$(timeout 15s adb shell -n -T run-as "$pkg" ls -1 "$remote")"; then
+    listed=1
+    break
+  fi
+  if (( attempt == 3 )) || ! recover_device; then break; fi
+done
+if (( listed == 0 )) || [[ -z "$listing" ]]; then transfer_status=1; listing=; fi
 while IFS= read -r name; do
   [[ -n "$name" ]] || continue
   [[ "$name" =~ ^[a-z_]+-(native|web)\.pdf$ || "$name" =~ ^[a-z_]+-model\.json$ || "$name" == summary.csv || "$name" == failures.txt ]] || { transfer_status=1; continue; }
   copied=0
   for attempt in 1 2 3; do
-    meta="$(timeout 60s adb shell -n -T run-as "$pkg" sha256sum "$remote/$name")" || continue
+    if ! meta="$(timeout 60s adb shell -n -T run-as "$pkg" sha256sum "$remote/$name")"; then
+      if (( attempt < 3 )) && ! recover_device; then transfer_status=1; break 2; fi
+      continue
+    fi
     read -r expected _ <<< "$meta"
     [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || continue
     if timeout 60s adb shell -n -T run-as "$pkg" cat "$remote/$name" > "$out/pdf/$name.part"; then
@@ -35,6 +50,9 @@ while IFS= read -r name; do
         copied=1
         break
       fi
+    else
+      rm -f "$out/pdf/$name.part"
+      if (( attempt < 3 )) && ! recover_device; then transfer_status=1; break 2; fi
     fi
   done
   if (( copied == 0 )); then transfer_status=1; rm -f "$out/pdf/$name.part"; fi
