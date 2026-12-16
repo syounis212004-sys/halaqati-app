@@ -95,7 +95,55 @@ def mupdf_pages(path):
         return [page.get_text("text", sort=False) for page in document]
 
 
-def audit(directory, *, include_mupdf=False):
+def protect_rtl_actualtext(stream, clusters, forbidden):
+    """Keep source-proven Arabic clusters atomic through Poppler's bidi pass."""
+    forbidden = set(forbidden)
+
+    def protect(match):
+        try:
+            value = bytes.fromhex(match[1].decode("ascii")).decode("utf-16-be")[1:]
+        except (UnicodeDecodeError, ValueError):
+            return match[0]
+        if len(value) < 2 or any(unicodedata.bidirectional(c) not in {"AL", "R"} for c in value):
+            return match[0]
+        if value not in clusters:
+            reserved = forbidden | set(clusters.values())
+            sentinel = next((chr(cp) for cp in range(0x750, 0x780) if chr(cp) not in reserved), None)
+            if sentinel is None:
+                raise ValueError("Synthetic ActualText probe exhausted reserved RTL letters")
+            clusters[value] = sentinel
+        hex_value = clusters[value].encode("utf-16-be").hex().upper().encode("ascii")
+        return match[0][:match.start(1) - match.start()] + b"FEFF" + hex_value + b">"
+
+    return re.sub(rb"/ActualText\s*<([Ff][Ee][Ff][Ff](?:[A-Fa-f0-9]{4})+)>", protect, stream)
+
+
+def web_actualtext_variants(path, forbidden, page_count):
+    # Diagnostic only: operate on a disposable copy and leave the default audit,
+    # original APK, artifacts, and release threshold unchanged.
+    from tempfile import TemporaryDirectory
+    import pymupdf
+
+    clusters = {}
+    with pymupdf.open(path) as pdf, TemporaryDirectory() as tmp:
+        for xref in {xref for page in pdf for xref in page.get_contents()}:
+            source = pdf.xref_stream(xref)
+            patched = protect_rtl_actualtext(source, clusters, forbidden)
+            if patched != source:
+                pdf.update_stream(xref, patched)
+        staged = Path(tmp) / "diagnostic.pdf"
+        pdf.save(staged)
+        undo = {ord(marker): text for text, marker in clusters.items()}
+        pages = []
+        for ordering in ((), ("-raw",)):
+            extracted = pdf_pages(extract(staged, *ordering))
+            if len(extracted) != page_count:
+                raise ValueError("ActualText diagnostic changed extracted page count: " + str(path))
+            pages.extend(normalize(page.translate(undo)) for page in extracted)
+    return pages
+
+
+def audit(directory, *, include_mupdf=False, include_web_actualtext=False):
     rows = []
     for family in sorted(FAMILIES):
         model_path = directory / (family + "-model.json")
@@ -135,7 +183,15 @@ def audit(directory, *, include_mupdf=False):
                          for s, r, c, v in expected
                          if alternative is not None and (s, r, c) in unresolved
                          and any(contains(page, v) for page in alternative)]
+            web_recovered = None
+            if include_web_actualtext and engine == "web":
+                forbidden = "".join(pages + raw_pages) + "".join(v for _, _, _, v in expected)
+                marked = web_actualtext_variants(path, forbidden, len(pages))
+                web_recovered = [{"section": s, "row": r, "column": c}
+                                 for s, r, c, v in expected if (s, r, c) in unresolved
+                                 and any(contains(page, v) for page in marked)]
             rows.append({"family": family, "engine": engine, "pages": len(pages),
+                         **({"web_actualtext_recovered_cells": web_recovered} if web_recovered is not None else {}),
                          **({"mupdf_recovered_cells": recovered} if include_mupdf else {}), "pages_with_text": sum(bool(p.strip()) for p in pages),
                          "nonmissing_cells_checked": len(expected),
                          "unmatched_cells": missing, "pages_without_full_marker": missing_marker,
@@ -149,8 +205,11 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--mupdf-diagnostics", action="store_true",
                         help="for synthetic artifacts only; requires locally installed PyMuPDF")
+    parser.add_argument("--web-actualtext-diagnostics", action="store_true",
+                        help="for synthetic WebView artifacts only; requires locally installed PyMuPDF")
     args = parser.parse_args()
-    result = audit(args.directory, include_mupdf=args.mupdf_diagnostics)
+    result = audit(args.directory, include_mupdf=args.mupdf_diagnostics,
+                   include_web_actualtext=args.web_actualtext_diagnostics)
     payload = {"scope": "synthetic extraction smoke test only; visual review and exact cell mapping are still required",
                "results": result}
     args.out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

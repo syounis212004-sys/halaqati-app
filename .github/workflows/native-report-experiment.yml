@@ -25,6 +25,7 @@ jobs:
           persist-credentials: false
       - run: |
           python3 source/scripts/test-native-report-performance-audit.py
+          python3 source/scripts/test-native-report-pdf-text-audit.py
           python3 -m py_compile source/scripts/native-report-*.py
           bash -n source/scripts/native-report-preflight.sh
   compile:
