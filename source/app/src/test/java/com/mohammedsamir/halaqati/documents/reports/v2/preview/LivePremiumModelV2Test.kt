@@ -25,6 +25,20 @@ class LivePremiumModelV2Test {
         return LivePremiumModelV2.build(draft, "سجل", "حلقة")
     }
 
+    @Test fun canonicalModelProofBindsExactDraftAndSettings() {
+        fun draft()=LiveReportDraft("a","b","2025-12-01","2026-01-31",ReportTypeV2.MONTHLY,
+            100L,listOf(attendance,recitation),"fixture",UserRole.TEACHER,1L)
+        val d=draft();val columns=MonthlyColumnsV2()
+        val proof=LivePremiumModelV2.Verified.create(d,"شهري","حلقة",columns)
+        assertEquals(LivePremiumModelV2.build(d,"شهري","حلقة",columns),proof.model)
+        assertTrue(proof.matches(d,"شهري","حلقة",columns,proof.model))
+        assertFalse(proof.matches(draft(),"شهري","حلقة",columns,proof.model))
+        assertFalse(proof.matches(d,"شهري","غيرها",columns,proof.model))
+        assertFalse(proof.matches(d,"عنوان آخر","حلقة",columns,proof.model))
+        assertFalse(proof.matches(d,"شهري","حلقة",columns.copy(reverseSurahs=false),proof.model))
+        assertFalse(proof.matches(d,"شهري","حلقة",columns,proof.model+" "))
+    }
+
     @Test fun periodsFollowIsoWeeksAndCalendarMonthsWithoutLosingRecords() {
         val rows = listOf(recitation, attendance)
         val weekly = render(ReportTypeV2.WEEKLY, rows)

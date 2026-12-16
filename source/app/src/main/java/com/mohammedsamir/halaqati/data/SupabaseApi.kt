@@ -18,7 +18,7 @@ class SupabaseException(message: String, val status: Int = 0, val sqlState: Stri
  * account or response content is retained. Bytes are decoded UTF-8 payloads.
  */
 internal object ReportNetworkStats {
-    enum class Stage { PICKER, READ }
+    enum class Stage { PICKER, READ, REVISION }
     data class Sample(val stage: Stage, val attempts: Int, val bytes: Long, val networkNanos: Long, val completed: Boolean)
     private class Counter(var attempts: Int = 0, var bytes: Long = 0L, var nanos: Long = 0L)
     private val current = ThreadLocal<Counter>()

@@ -86,7 +86,9 @@ internal object LivePremiumPdfDraftV2 {
         }
     }
 
-    internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle()):Staged=withContext(Dispatchers.IO){
+    internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle(),
+        onStage: ((String) -> Unit)? = null
+    ):Staged=withContext(Dispatchers.IO){
         val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(modelJson)
         check(!plan.official&&plan.table.provenance.requiresDraftWatermark)
         val paper = when(style.paper) {
@@ -98,6 +100,7 @@ internal object LivePremiumPdfDraftV2 {
         val media = if (landscape) paper.asLandscape() else paper.asPortrait()
         val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
         try{
+            onStage?.invoke("bridgeAndSetupMs")
             val expected=withContext(Dispatchers.Main.immediate){
                 val owner=activity(context)
                 check(!owner.isFinishing&&!owner.isDestroyed)
@@ -118,13 +121,16 @@ internal object LivePremiumPdfDraftV2 {
                     view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
                     view.layout(0,0,w,h)
                     val n=traceReportStage("printLayout") { measuredCount(view,plan.table.provenance.contentHash) }
+                    onStage?.invoke("webViewAndLayoutMs")
                     traceReportStage("pdfWrite") { print(view,file,media,n) }
+                    onStage?.invoke("pdfWriteMs")
                     n
                 }finally{
                     host.removeView(view);root.removeView(host);view.stopLoading();view.destroy()
                 }
             }
             coroutineContext.ensureActive()
+            onStage?.invoke("webViewDisposeMs")
             check(file.length() in 100L..(32L*1024*1024))
             val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer=try{PdfRenderer(fd)}catch(t:Throwable){fd.close();throw t}
@@ -139,8 +145,10 @@ internal object LivePremiumPdfDraftV2 {
                     }
                 }
             }
+            onStage?.invoke("verifyPagesMs")
             val bytes=file.readBytes()
             check(bytes.copyOfRange(0,5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
+            onStage?.invoke("readBytesMs")
             Staged(bytes,expected)
         }finally{file.delete()}
     }

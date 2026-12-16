@@ -185,6 +185,19 @@ class NativeReportComparisonTest {
         fun files() = activity.cacheDir.listFiles()?.filter { it.name.startsWith("draft-page-") }?.map { it.name }?.toSet().orEmpty()
         val before = files()
         val staged = LivePremiumPdfDraftV2.Staged(native.bytes, native.pages)
+        val style = LivePremiumStyle()
+        val cache = com.mohammedsamir.halaqati.ui.screens.LivePremiumImageV2.PreviewPdf()
+        val web = cache.prepare(model, false, false, false, style) {
+            LivePremiumPdfDraftV2.Staged(byteArrayOf(42), 1)
+        }
+        val direct = cache.prepare(model, false, false, false, style, native = true) { staged }
+        val same = cache.prepare(model, false, false, false, style, native = true) {
+            error("Visible direct PDF must not be re-rendered")
+        }
+        assertTrue(direct === same && direct.staged === staged)
+        assertTrue(direct.matches(cache, model, false, false, false, style, native = true))
+        assertTrue(!web.matches(cache, model, false, false, false, style, native = true))
+        assertTrue(!direct.matches(cache, model, false, false, false, style))
         val reader = com.mohammedsamir.halaqati.ui.screens.LivePremiumImageV2.PreviewPageReader.open(activity, staged)
         try {
             assertEquals(before, files())

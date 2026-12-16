@@ -52,13 +52,15 @@ internal fun ReportStudioLivePreview(accountId: String, scopeId: String, scopeNa
         } finally { android.os.Trace.endSection() }
         currentCoroutineContext().ensureActive()
         android.os.Trace.beginSection("ReportStudio.revalidate")
-        try { result.also { check(reader.revalidate(it)) } } finally { android.os.Trace.endSection() }
+        try { result.also { if(it.coreRevision==null) check(reader.revalidate(it)) } } finally { android.os.Trace.endSection() }
     }, revalidate = { draft ->
         android.os.Trace.beginSection("ReportStudio.revalidateEdit")
         try { ReportStudioLiveReader(AppGraph.repo).revalidate(draft) }
         finally { android.os.Trace.endSection() }
     }, build = { result, columns ->
         LivePremiumModelV2.build(result, reportStudioCatalog.getValue(selected), scopeName, columns)
+    }, verifiedBuild = { result,columns ->
+        LivePremiumModelV2.Verified.create(result,reportStudioCatalog.getValue(selected),scopeName,columns)
     }) { ready, settings, close, fail ->
         StudioPreviewScreen(ready, settings, close, fail)
     }
@@ -71,6 +73,7 @@ internal fun StudioReportSetup(
     read: suspend () -> LiveReportDraft,
     build: (LiveReportDraft, MonthlyColumnsV2) -> String,
     revalidate: ((LiveReportDraft) -> Boolean)? = null,
+    verifiedBuild:((LiveReportDraft,MonthlyColumnsV2)->LivePremiumModelV2.Verified)?=null,
     preview: @Composable (Generation.Ready, StudioSettings, () -> Unit, () -> Unit) -> Unit,
 ) {
     val selected = request.type
@@ -78,6 +81,7 @@ internal fun StudioReportSetup(
     val controller = androidx.lifecycle.viewmodel.compose.viewModel<ReportGenerationViewModel>(
         key = "studio-${request.account}-${request.scope}"
     )
+    val reuseCache = LocalReportReuseCache.current
     val context = LocalContext.current
     val activity = remember(context) {
         generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
@@ -101,11 +105,11 @@ internal fun StudioReportSetup(
         val defaultLandscape = selected !in setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND, ReportTypeV2.GUARDIAN, ReportTypeV2.BEHAVIOR_INDIVIDUAL)
         var landscape by remember { mutableStateOf(prefs.getBoolean("$keyName.landscape", defaultLandscape)) }
         val settings = StudioSettings(request, monthly, style, compact, economic, paged, landscape)
-        DisposableEffect(controller, request) {
-            controller.attach(settings)
+        DisposableEffect(controller, request, reuseCache) {
+            controller.attach(settings, reuseCache)
             onDispose { controller.detach(activity?.isChangingConfigurations == true) }
         }
-        LaunchedEffect(controller, settings) { controller.attach(settings) }
+        LaunchedEffect(controller, settings, reuseCache) { controller.attach(settings, reuseCache) }
         val state = controller.stateFor(settings)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
@@ -150,7 +154,9 @@ internal fun StudioReportSetup(
             } else {
                 if (state == Generation.Failed) Text("تعذر تجهيز التقرير أو حفظه. راجع الصلاحيات والاتصال وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                 Button({
-                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate)
+                    val verifiedBuilder:((LiveReportDraft)->LivePremiumModelV2.Verified)? =
+                        verifiedBuild?.let { factory -> { draft -> factory(draft,settings.columns) } }
+                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate,verifiedBuilder)
                 }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
                     Text(if (state == Generation.Failed) "إعادة المحاولة" else "إنشاء التقرير")
                 }
@@ -182,7 +188,64 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
     var native by remember(ready, settings) { mutableStateOf(false) }
     var rendered by remember(ready, settings, native) { mutableStateOf<Boolean?>(null) }
     var actions by remember(ready, settings, native) { mutableStateOf(false) }
-    val pdf = remember(ready, settings, native) { LivePremiumImageV2.PreviewPdf() }
+    val pdf = ready.pdf
+    val context = LocalContext.current
+    val pdfMode = settings.paged && android.os.Build.VERSION.SDK_INT >= 29
+    var prepared by remember(ready, settings, native) { mutableStateOf<LivePremiumImageV2.PreviewPdf.Prepared?>(null) }
+    if (pdfMode) LaunchedEffect(ready, settings, native) {
+        try {
+            val artifact = if (native) LivePremiumImageV2.prepareNativeArtifact(context, AppGraph.repo, ready, settings, pdf)
+            else pdf.prepare(ready.model, settings.compact, settings.economic, settings.landscape, settings.style) {
+                LivePremiumPdfDraftV2.stage(context, ready.model, settings.compact, settings.economic,
+                    settings.landscape, settings.style)
+            }
+            currentCoroutineContext().ensureActive()
+            check(AppGraph.repo.currentUserId() == ready.draft.accountId &&
+                AppGraph.repo.localMutationEpoch.value == ready.draft.mutationEpoch)
+            prepared = artifact
+            rendered = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { rendered = false }
+    }
+
+    val exportScope = rememberCoroutineScope()
+    var saving by remember(ready, settings, native) { mutableStateOf(false) }
+    var saveMessage by remember(ready, settings, native) { mutableStateOf("") }
+    fun runExport(operation: suspend () -> String) {
+        if (saving || rendered != true) return
+        saving = true
+        saveMessage = ""
+        exportScope.launch {
+            try {
+                val name = operation()
+                saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
+            } catch (e: LivePremiumImageV2.PageOutOfRange) {
+                saveMessage = "عدد صفحات التقرير ${e.count}، اختر رقمًا ضمن هذا النطاق."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fail()
+                saveMessage = "تعذر الحفظ أو تغيرت البيانات والصلاحيات."
+            } finally {
+                saving = false
+            }
+        }
+    }
+    fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
+        val artifact = prepared ?: return
+        runExport {
+            LivePremiumImageV2.publish(
+                context, AppGraph.repo, ready.draft, reportStudioCatalog.getValue(ready.draft.type),
+                settings.request.name, ready.model, settings.compact, settings.economic, settings.landscape,
+                imagePage, share, settings.style, settings.columns, pdf, artifact, ready.verifiedModel, native = native,
+            )
+        }
+    }
+    fun saveOffice(format: ExportFormatV2, raw: Boolean) = runExport {
+        LiveDiagnosticDownloadV2.saveOffice(context, AppGraph.repo, ready.draft,
+            reportStudioCatalog.getValue(ready.draft.type), settings.request.name, ready.model,
+            format, settings.columns, raw = raw)
+    }
 
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -193,8 +256,8 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                 }
                 Text("عدد السجلات: ${ready.draft.rows.size}", Modifier.padding(horizontal = 12.dp).testTag("StudioLiveAttendanceCount"))
                 if (ready.draft.type == ReportTypeV2.GUARDIAN) Text("معاينة خاصة بالطالب المحدد")
-                if (com.mohammedsamir.halaqati.BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && settings.paged && ready.draft.type != ReportTypeV2.GUARDIAN) {
-                    TextButton(onClick = { native = !native }) {
+                if (com.mohammedsamir.halaqati.BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL && pdfMode && ready.draft.type != ReportTypeV2.GUARDIAN) {
+                    TextButton(onClick = { native = !native }, enabled = !saving) {
                         Text(if (native) "العودة لمحرك WebView" else "تجربة محرك PDF المباشر")
                     }
                     if (native) Text("محرك تجريبي — لم يعتمد بصريًا بعد", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error)
@@ -204,12 +267,25 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                     false -> Text("تعذر عرض التقرير. عُد إلى الإعدادات وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
                     true -> Unit
                 }
-                if (native) NativeReportDebugPreview(ready, settings, pdf, Modifier.fillMaxWidth().weight(1f)) { rendered = it }
-                else LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
+                if (pdfMode) {
+                    val artifact = prepared
+                    if (artifact != null && rendered == true) StagedPdfPreview(artifact.staged,
+                        Modifier.fillMaxWidth().weight(1f), onFailure = { rendered = false })
+                    else Spacer(Modifier.weight(1f))
+                } else LivePremiumDocumentPreview(ready.model, settings.compact, settings.economic,
                     Modifier.fillMaxWidth().weight(1f), paged = settings.paged, landscape = settings.landscape,
                     style = settings.style, onReady = { rendered = it })
-                Button({ actions = true }, enabled = rendered == true, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Text("الحفظ والمشاركة")
+                if (!actions) {
+                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (saveMessage.isNotBlank()) Text(saveMessage, Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pdfMode) Button({ saveMeasuredDraft(null, false) },
+                        enabled = rendered == true && prepared != null && !saving,
+                        modifier = Modifier.weight(1f).testTag("StudioDirectPdfSave")) { Text("حفظ PDF") }
+                    OutlinedButton({ actions = true }, enabled = rendered == true && !saving,
+                        modifier = Modifier.weight(1f)) { Text("الحفظ والمشاركة") }
                 }
             }
         }
@@ -218,7 +294,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    StudioExportActions(ready, settings, fail, pdf, native)
+                    StudioExportActions(ready, settings, saving, saveMessage, ::saveMeasuredDraft, ::saveOffice)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
             }
@@ -227,39 +303,17 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, onFailure: () -> Unit, pdf: LivePremiumImageV2.PreviewPdf, native: Boolean = false) {
-    val (result, model) = ready
-    val (request, monthly, style, compact, economic, paged, landscape) = settings
-    val scopeName = request.name
-    val context = LocalContext.current
-    val exportScope = rememberCoroutineScope()
-    var saving by remember { mutableStateOf(false) }
-    var saveMessage by remember { mutableStateOf("") }
-    if(android.os.Build.VERSION.SDK_INT>=29) {
+private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, saving: Boolean,
+                                saveMessage: String, saveMeasuredDraft: (Int?, Boolean) -> Unit,
+                                saveOffice: (ExportFormatV2, Boolean) -> Unit) {
+    val compact = settings.compact
+    val economic = settings.economic
+    val paged = settings.paged
+    val landscape = settings.landscape
+    val model = ready.model
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
         var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
         val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
-        fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
-            if (saving) return
-            saving = true
-            saveMessage = ""
-            exportScope.launch {
-                try {
-                    val name = LivePremiumImageV2.publish(
-                        context, AppGraph.repo, result, reportStudioCatalog.getValue(result.type),
-                        scopeName, model, compact, economic, landscape, imagePage, share, style, monthly, pdf, native,
-                    )
-                    saveMessage = "حُفظت المسودة في Downloads/Halaqati/ReportDrafts: $name"
-                } catch (e: LivePremiumImageV2.PageOutOfRange) {
-                    saveMessage = "عدد صفحات التقرير ${e.count}، اختر رقمًا ضمن هذا النطاق."
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    onFailure()
-                } finally {
-                    saving = false
-                }
-            }
-        }
         if (paged) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
@@ -291,19 +345,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
-                OutlinedButton(enabled=!saving,onClick={
-                    if (saving) return@OutlinedButton
-                    saving=true;saveMessage=""
-                    exportScope.launch {
-                        try {
-                            val name=LiveDiagnosticDownloadV2.saveOffice(context,AppGraph.repo,result,
-                                reportStudioCatalog.getValue(result.type),scopeName,model,format,monthly,raw=raw)
-                            saveMessage="حُفظت المسودة في Downloads/Halaqati/ReportDrafts: "+name
-                        } catch(e:CancellationException){throw e}
-                        catch(_:Exception){onFailure();saveMessage="تعذر الحفظ أو تغيرت البيانات والصلاحيات."}
-                        finally{saving=false}
-                    }
-                }){Text("مسودة "+label)}
+                OutlinedButton(enabled = !saving, onClick = { saveOffice(format, raw) }) { Text("مسودة "+label) }
             }
         }
     } else Text("حفظ المسودة في التنزيلات يتطلب Android 10 أو أحدث.",style=MaterialTheme.typography.bodySmall)

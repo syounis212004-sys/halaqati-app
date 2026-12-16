@@ -21,44 +21,43 @@ internal fun AtomicSessionSourceV2.Evidence.attendanceRows()=attendance.map{
     LiveAttendanceRow(it.student,it.name,it.session.date,it.status,it.id,it.session.id,it.session.closed)
 }
 internal fun AtomicSessionSourceV2.Evidence.recitationRows()=recitations.map{r->
-    fun value(key:String)=r.fields[key]?:"غير مسجل"
-    LiveReportRow(r.student,r.name,r.session.date,
-        "النشاط: ${r.activity} · من سورة/آية ${value("startSurah")}/${value("startAyah")} إلى ${value("endSurah")}/${value("endAyah")} · نطاق صفحات: ${value("startPage")}–${value("endPage")} · صفحات: ${value("pages")} · أخطاء: ${value("mistakes")} · تلقين: ${value("prompts")} · الجودة: ${value("quality")}",
-        r.id,r.session.id,"recitation",quranRange=RecordedQuranRangeV2(r.activity,
+    val q=RecordedQuranRangeV2(r.activity,
             r.fields["startSurah"]?.toIntOrNull(),r.fields["startAyah"]?.toIntOrNull(),
             r.fields["endSurah"]?.toIntOrNull(),r.fields["endAyah"]?.toIntOrNull(),r.fields["pages"],r.fields["mistakes"],
-            r.fields["prompts"],r.fields["points"],r.fields["quality"],r.evaluation,r.scoringVersion))
+            r.fields["prompts"],r.fields["points"],r.fields["quality"],r.evaluation,r.scoringVersion)
+    LiveReportRow(r.student,r.name,r.session.date,
+        ReportArabicV2.recitation(q,r.fields["startPage"],r.fields["endPage"]),r.id,r.session.id,"recitation",quranRange=q)
 }
 internal fun AtomicSessionSourceV2.Evidence.project(type:ReportTypeV2,guardian:Boolean=false):List<LiveReportRow>{
     require(type in atomicSessionFamilies)
     val a=attendanceRows()
-    val r=recitationRows()
-    val ar=a.map{v->
-        val label=when(v.status){"present"->"حاضر";"absent"->"غائب";"late"->"متأخر";"excused"->"بعذر";else->error("INVALID_ATTENDANCE")}
+    fun recitation()=recitationRows()
+    fun attendanceRecords()=a.map{v->
+        val label=ReportArabicV2.attendance(v.status)
         LiveReportRow(v.studentId,v.studentName,v.sessionDate,label,v.recordId,v.sessionId,"attendance",v.status.takeIf{v.sessionClosed},recordedAttendance=v.status)
     }
-    val br=behavior.map{v->LiveReportRow(v.student,v.name,v.session.date,
-        "السلوك المسجل: "+(v.behavior?:"غير مسجل")+" · الدرجة المسجلة: "+(v.score?:"غير مسجل"),v.id,v.session.id,
+    fun behaviorRecords()=behavior.map{v->LiveReportRow(v.student,v.name,v.session.date,
+        ReportArabicV2.behavior(v.behavior,v.score),v.id,v.session.id,
         if(type==ReportTypeV2.BEHAVIOR_GROUP) "record" else "behavior",behaviorState=v.behavior,behaviorScore=v.score)}
-    val points=recitations.map{v->LiveReportRow(v.student,v.name,v.session.date,
-        "نقاط التسميع المسجلة: "+(v.fields["points"]?:"غير مسجل")+" · النشاط: "+v.activity+" · لا تشمل النقاط الإضافية غير المنسوبة للحلقة",
+    fun pointRecords()=recitations.map{v->LiveReportRow(v.student,v.name,v.session.date,
+        ReportArabicV2.points(v.activity,v.fields["points"]),
         v.id,v.session.id,if(type==ReportTypeV2.INDIVIDUAL)"points" else "record")}
     val rows=when(type){
-        ReportTypeV2.RECITATION_MATRIX->buildRecordedMatrix(a,r)
-        ReportTypeV2.RECITATION_LOG->r
-        ReportTypeV2.ATTENDANCE->ar
-        ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL->br
-        ReportTypeV2.INDIVIDUAL->ar+r+br+points
-        ReportTypeV2.GUARDIAN->if(guardian)(ar+r).map{it.copy(sourceKind="guardian",closedAttendance=null)} else ar+r+br
-        ReportTypeV2.POINTS->points
-        ReportTypeV2.LEADERS->recordedLeaders(points.mapIndexed{i,v->v to requireNotNull(recitations[i].fields["points"]).toBigDecimal()})
+        ReportTypeV2.RECITATION_MATRIX->buildRecordedMatrix(a,recitation())
+        ReportTypeV2.RECITATION_LOG->recitation()
+        ReportTypeV2.ATTENDANCE->attendanceRecords()
+        ReportTypeV2.BEHAVIOR_GROUP,ReportTypeV2.BEHAVIOR_INDIVIDUAL->behaviorRecords()
+        ReportTypeV2.INDIVIDUAL->attendanceRecords()+recitation()+behaviorRecords()+pointRecords()
+        ReportTypeV2.GUARDIAN->if(guardian)(attendanceRecords()+recitation()).map{it.copy(sourceKind="guardian",closedAttendance=null)} else attendanceRecords()+recitation()+behaviorRecords()
+        ReportTypeV2.POINTS->pointRecords()
+        ReportTypeV2.LEADERS->recordedLeaders(pointRecords().mapIndexed{i,v->v to requireNotNull(recitations[i].fields["points"]).toBigDecimal()})
         ReportTypeV2.PROGRAM,ReportTypeV2.COURSE_COMPLETION->recitations.map{v->
             LiveReportRow(v.student,v.name,v.session.date,
-                "النشاط "+v.activity+" · التقييم "+(v.fields["programScore"]?:"غير مسجل")+" · النقاط "+(v.fields["points"]?:"غير مسجل")+" · لا يثبت إتمام الدورة",
+                ReportArabicV2.program(v.activity,v.fields["programScore"],v.fields["points"]),
                 v.id,v.session.id,type.wireName)
-        }+a.map{v->LiveReportRow(v.studentId,v.studentName,v.sessionDate,"الحضور المسجل "+v.status+" · لا يثبت إتمام الدورة",
+        }+a.map{v->LiveReportRow(v.studentId,v.studentName,v.sessionDate,"الحضور المسجل "+ReportArabicV2.attendance(v.status)+" · لا يثبت إتمام الدورة",
             "attendance:"+v.recordId,v.sessionId,type.wireName)}
-        else->ar+r
+        else->attendanceRecords()+recitation()
     }
     check(rows.size<=ReportStudioReadCount.MAX_REPORT_ROWS)
     return rows

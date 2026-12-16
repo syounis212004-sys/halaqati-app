@@ -55,11 +55,11 @@ async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,pr
   };
  });
  const started=performance.now();
- const external=[],errors=[];
+ const external=[],errors=[],assets=[];
  p.on("pageerror",e=>errors.push(e.message));
  await p.route("**/*",async route=>{
   const u=new URL(route.request().url());if(u.origin!=="https://report-live.invalid"){external.push(u.origin);return route.abort();}
-  const file=u.pathname.slice(1);
+  const file=u.pathname.slice(1);assets.push(file);
   if(file==="system-v2/request.js")return route.fulfill({contentType:"text/javascript",body:"window.HALAQATI_LIVE_REQUEST="+JSON.stringify(request)+";"});
   const ext=path.extname(file).slice(1),local=file==="cairo.ttf"?font:path.join(root,file);
   if(!mime[ext]||!fs.existsSync(local))return route.fulfill({status:404,body:""});
@@ -120,6 +120,7 @@ async function probe(type,n,paged,landscape,width,printPdf=true,emerald=false,pr
   if(paged&&printPdf){
    const pdf=path.join(out,(emerald?"emerald-":"")+type+"-"+n+"-"+(landscape?"landscape":"portrait")+".pdf");
    await p.pdf({path:pdf,preferCSSPageSize:true,printBackground:true});
+   if(emerald)assert.ok(!assets.includes("system-v2/paper.svg"),"Opaque Emerald sheets must not print the hidden legacy paper texture");
    const info=execFileSync("pdfinfo",[pdf],{encoding:"utf8"}),fonts=execFileSync("pdffonts",[pdf],{encoding:"utf8"});
    assert.equal(Number(info.match(/^Pages:\s+(\d+)/m)?.[1]),evidence.pages);
    const cairo=fonts.split("\n").filter(l=>/Cairo/i.test(l));

@@ -48,6 +48,130 @@ class LivePremiumPdfDeviceTest {
         println("PREMIUM_ANDROID_PDF_PAGES="+result.pageCount)
     }
 
+    @Test fun pagedPreviewAndExportReuseExactVerifiedPdf() = runBlocking {
+        val draft = LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",
+            ReportTypeV2.ATTENDANCE,123L,emptyList(),"fixture",UserRole.TEACHER,1L)
+        val model = LivePremiumModelV2.build(draft,"اختبار","حلقة اختبار")
+        val cache = LivePremiumImageV2.PreviewPdf()
+        val style = com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle()
+        var renders = 0
+        val prepared = cache.prepare(model,false,false,false,style) {
+            renders++
+            LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style)
+        }
+        val pages = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.mohammedsamir.halaqati.ui.screens.StagedPdfPages.open(compose.activity.cacheDir,prepared.staged)
+        }
+        try {
+            val bitmap = pages.page(0)
+            assertTrue(bitmap.width > 0 && bitmap.height > 0)
+            bitmap.recycle()
+        } finally { pages.close() }
+        val reused = cache.obtain(model,false,false,false,style) { error("Unexpected second render") }
+        assertSame(prepared.staged,reused)
+        assertEquals(1,renders)
+        assertTrue(prepared.matches(cache,model,false,false,false,style))
+        assertFalse(prepared.matches(cache,model,false,false,true,style))
+        assertFalse(prepared.matches(LivePremiumImageV2.PreviewPdf(),model,false,false,false,style))
+    }
+
+    @Test fun benchmarkPreparedPdfAgainstActualRepeatedPrint() = runBlocking {
+        // Keep the previous empty-attendance control and add a scoped analytical workload.
+        val control=LiveReportDraft("synthetic","synthetic","2026-12-01","2026-12-31",
+            ReportTypeV2.ATTENDANCE,123L,emptyList(),"fixture",UserRole.TEACHER,1L)
+        benchmarkDraft(control, false)
+        val students=(1..20).map { n ->
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s$n","طالب اختبار $n","general_hifz","الرواد")
+        }
+        val dates=(1..10).map { "2026-12-"+it.toString().padStart(2,'0') }
+        val scope=com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,dates.map { "session-$it" })
+        val rows=students.flatMap { student -> dates.map { day ->
+            LiveReportRow(student.id,student.name,day,"حاضر","a-${student.id}-$day","session-$day",
+                "attendance",closedAttendance="present",recordedAttendance="present")
+        } }
+        benchmarkDraft(LiveReportDraft("synthetic","synthetic",control.from,control.to,
+            ReportTypeV2.SUMMARY_ANALYTIC,123L,rows,"fixture",UserRole.TEACHER,1L,
+            emeraldScope=scope,emeraldBranding=fixtureBranding()), true)
+    }
+
+    private suspend fun benchmarkDraft(draft:LiveReportDraft, analytical:Boolean) {
+        val samples = mutableMapOf<String,MutableList<Double>>()
+        val style=com.mohammedsamir.halaqati.ui.screens.LivePremiumStyle()
+        val fresh=mutableListOf<Double>();val reused=mutableListOf<Double>()
+        repeat(31) { i ->
+            fun sample(key:String, value:Double) {
+                if (i > 0) samples.getOrPut(key) { mutableListOf() }.add(value)
+            }
+            fun now() = android.os.SystemClock.elapsedRealtimeNanos()
+            var mark = now()
+            fun stage(key:String) {
+                val end = now()
+                sample(key, (end-mark)/1_000_000.0)
+                mark = end
+            }
+            val generationStart = mark
+            val model=LivePremiumModelV2.build(draft,"اختبار قياس","حلقة اختبار")
+            stage("modelMs")
+            val cache=LivePremiumImageV2.PreviewPdf()
+            var start=android.os.SystemClock.elapsedRealtimeNanos()
+            val prepared=cache.obtain(model,false,false,false,style) {
+                mark = now()
+                LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,style,::stage)
+            }
+            val cold=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
+            start=android.os.SystemClock.elapsedRealtimeNanos()
+            val same=cache.obtain(model,false,false,false,style) { error("Unexpected repeat print") }
+            val warm=(android.os.SystemClock.elapsedRealtimeNanos()-start)/1_000_000.0
+            assertSame(prepared,same)
+            mark = now()
+            val pages = com.mohammedsamir.halaqati.ui.screens.StagedPdfPages.open(compose.activity.cacheDir,prepared)
+            try {
+                val bitmap = pages.page(0)
+                stage("firstPageMs")
+                bitmap.recycle()
+            } finally { pages.close() }
+            sample("modelToPreviewMs",(now()-generationStart)/1_000_000.0)
+            if (analytical) {
+                // Real MediaStore pending/write/readback/publish. Synthetic data only.
+                // No server calls, so this isolates storage from authorization latency.
+                var checks = 0
+                val saveStart=now()
+                val saved=com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2.publishWithUri(
+                    compose.activity,draft,prepared.bytes,"pdf","application/pdf") { checks++ }
+                try {
+                    sample("storageOnlyMs",(now()-saveStart)/1_000_000.0)
+                    assertEquals(2,checks)
+                } finally {
+                    assertEquals(1,compose.activity.contentResolver.delete(saved.uri,null,null))
+                }
+                val edited=style.copy(bold=true)
+                val editStart=now()
+                cache.obtain(model,false,false,false,edited) {
+                    LivePremiumPdfDraftV2.stage(compose.activity,model,false,false,false,edited)
+                }
+                sample("stylePrintMs",(now()-editStart)/1_000_000.0)
+            }
+            sample("pdfBytes", prepared.bytes.size.toDouble())
+            val runtime = Runtime.getRuntime()
+            sample("usedHeapBytes", (runtime.totalMemory()-runtime.freeMemory()).toDouble())
+            if(i>0) { fresh.add(cold);reused.add(warm) }
+        }
+        fun summary(values:List<Double>):String {
+            val sorted=values.sorted()
+            return "medianMs=${(sorted[14]+sorted[15])/2} p95Ms=${sorted[28]}"
+        }
+        val line="PDF_REUSE_BENCHMARK trials=30 fresh ${summary(fresh)} cached ${summary(reused)} family=${draft.type.wireName}"
+        android.util.Log.i("HalaqatiReportPerf",line)
+        println(line)
+        for ((key, values) in samples) {
+            assertEquals(30, values.size)
+            val sorted = values.sorted()
+            val metric = "PDF_STAGE trials=30 metric=$key median=${(sorted[14]+sorted[15])/2} p95=${sorted[28]} family=${draft.type.wireName}"
+            android.util.Log.i("HalaqatiReportPerf",metric)
+            println(metric)
+        }
+    }
+
     @Test fun everyExportableFamilyPrintsThroughAndroid() {
         val folder = File(compose.activity.cacheDir, "premium-catalog").apply { mkdirs() }
         for (type in ReportTypeV2.entries) {

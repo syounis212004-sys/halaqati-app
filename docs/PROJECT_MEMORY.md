@@ -48,8 +48,7 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Contribution Home shortcut remains deferred in discovery decisions.
 - Historical security-review findings require current-code verification; do not
   report them as present production vulnerabilities without reproducing them.
-- Graphify 0.9.121 has partial AST results for 21 existing files and cannot infer
-  all SQL/runtime relationships. Check `graphify-out/coverage.json`, then source.
+- Graphify 0.9.121 has partial AST results for 21 existing files and cannot infer all SQL/runtime relationships. Check `graphify-out/coverage.json`, then source.
 - All supported documentation has structural sections/links; seven selected
   architecture/decision documents have semantic enrichment. No full-text LLM
   rescan is needed for ordinary future tasks.
@@ -97,3 +96,4 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - v2.91.39 daily delta fixture: archive verified, private commit-safe journal, shared daily access/projection, encrypted account/day/contest cursor with visibility reset. Run 47517407798 green 3/3; Android row.id contract fixed. No client integration, staging/production migration or APK. See PROGRESS.md/SKILLS_EVIDENCE.md; retain Room purge/outbox, UI, certificates, load/RLS gates.
 - v2.91.39/29140 candidate: Android Room/Outbox, wizard, management, overview/provisional rank, recorder tasks, rejected draft/abandonment, precise deep links and RC24 secondary-scope candidate. SQL 47529408529 green 3/3, Android 47528744718 device green; final native 47529097053 and full debug 47529549735 pending at checkpoint. Web online candidate build 47527188421. No production migration, staging RLS, scheduler/FCM, Web offline/PDF, independent/E2E or signing verified. See PROGRESS.md; no rollout.
 - Stability integration 2.91.41 R3: exact word/page metadata, per-student offline evidence, safe recovery preview and date/circle-bound historical reads; guarded unified SQL and HTTP JWT fixtures. Release regression/signing pending; Supabase preview branching unavailable, legacy unknown history not invented. See completion ledger; no deployment.
+- 2.91.51 reports. Verified staff role reused only within one read. ReportArabicV2 and installed special RPC localize structured fields. Emerald omits hidden print artwork. Teacher canary enabled for one hash bucket. V2 proofs still cost 2.66 s median. Scoped counters remain isolated and Room lacks a complete freshness proof. See docs/report-studio-r2/ATOMIC-29151-VERIFY.md.
