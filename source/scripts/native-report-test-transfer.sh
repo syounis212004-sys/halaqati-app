@@ -14,7 +14,13 @@ case "$*" in
   install*|logcat*) exit 0 ;;
   *getprop*) echo 35; exit 0 ;;
   *NativeReportFamilyParityTest*) echo 'OK (1 test)'; exit 0 ;;
-  *NativeReportComparisonTest*) echo 'OK (4 tests)'; exit 0 ;;
+  *NativeReportComparisonTest*)
+    if [[ "${MISSING_STORAGE:-}" != yes ]]; then
+      printf '%s\n' 'INSTRUMENTATION_STATUS: test=nativePreviewAndPrivateDraftSaveReuseVerifiedBytes' \
+        'INSTRUMENTATION_STATUS_CODE: 0'
+    fi
+    echo 'OK (5 tests)'
+    exit 0 ;;
 esac
 [[ "$*" == shell\ -n\ -T\ run-as* ]] || exit 15
 op="$6"
@@ -52,3 +58,12 @@ fi
 grep -qx 'transfer=1' out/native-results/status.txt
 test ! -e out/native-results/pdf/attendance-native.pdf
 test ! -e out/native-results/pdf/attendance-native.pdf.part
+
+# A green count alone cannot substitute for the named storage regression.
+rm -rf out/native-results
+if MISSING_STORAGE=yes bash "$driver" > missing-storage.log 2>&1; then
+    printf 'Missing storage regression was accepted\n' >&2
+    exit 1
+fi
+grep -qx 'transfer=0' out/native-results/status.txt
+grep -qx 'timing=1' out/native-results/status.txt
