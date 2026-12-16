@@ -153,8 +153,11 @@ internal object NativeReportPdfV2 {
                             .mapIndexedNotNull { local, absolute -> row.rateMeters[absolute]?.let { local to it } }.toMap()
                         val bandChips = if (row.categoryChips.isEmpty()) emptyMap() else band.indexes
                             .mapIndexedNotNull { local, absolute -> row.categoryChips[absolute]?.let { local to it } }.toMap()
-                        val measured = measure(band.indexes.map { row.cells[it] }, band.widths, normal,
+                        val rowLayout = measure(band.indexes.map { row.cells[it] }, band.widths, normal,
                             row.summary, row.chartRatio, rateMeters = bandMeters, categoryChips = bandChips)
+                        // Match the Emerald calendar's 19 mm day tiles, without clipping wrapped content.
+                        val measured = if (table.layout == NativeReportPlanV2.Layout.CALENDAR && rowLayout.height < 54)
+                            rowLayout.copy(height = 54) else rowLayout
                         require(measured.height <= capacity) { "NATIVE_ROW_TOO_TALL" }
                         if (used + measured.height > capacity) flush()
                         current.add(measured)
@@ -207,15 +210,29 @@ internal object NativeReportPdfV2 {
                         else -> Color.WHITE
                     }
                     fill.style = Paint.Style.FILL
-                    if (!header && kind in setOf(NativeReportPlanV2.Layout.KPI, NativeReportPlanV2.Layout.IDENTITY, NativeReportPlanV2.Layout.AWARD)) {
-                        canvas.drawRoundRect(RectF(left + 1f, y + 1f, right - 1f, y + row.height - 1f), 5f, 5f, fill)
-                    } else canvas.drawRect(left.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
-                    fill.color = if (economic) Color.DKGRAY else Color.rgb(207, 229, 215)
-                    fill.strokeWidth = 0.6f
-                    canvas.drawLine(left.toFloat(), (y + row.height).toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
-                    if (style.table == "grid" || kind == NativeReportPlanV2.Layout.CALENDAR || kind == NativeReportPlanV2.Layout.MATRIX) {
-                        canvas.drawLine(left.toFloat(), y.toFloat(), left.toFloat(), (y + row.height).toFloat(), fill)
-                        if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                    if (!header && kind == NativeReportPlanV2.Layout.CALENDAR && row.counted) {
+                        // Off-month blank slots have neither a tile nor a border. Count them
+                        // normally below so projection and pagination checks remain unchanged.
+                        if (cell.text.isNotEmpty()) {
+                            val tile = RectF(left + 2f, y + 2f, right - 2f, y + row.height - 2f)
+                            canvas.drawRoundRect(tile, 7f, 7f, fill)
+                            fill.color = if (economic) Color.DKGRAY else 0xffc2dece.toInt()
+                            fill.strokeWidth = 1.2f
+                            fill.style = Paint.Style.STROKE
+                            canvas.drawRoundRect(tile, 7f, 7f, fill)
+                            fill.style = Paint.Style.FILL
+                        }
+                    } else {
+                        if (!header && kind in setOf(NativeReportPlanV2.Layout.KPI, NativeReportPlanV2.Layout.IDENTITY, NativeReportPlanV2.Layout.AWARD)) {
+                            canvas.drawRoundRect(RectF(left + 1f, y + 1f, right - 1f, y + row.height - 1f), 5f, 5f, fill)
+                        } else canvas.drawRect(left.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                        fill.color = if (economic) Color.DKGRAY else Color.rgb(207, 229, 215)
+                        fill.strokeWidth = 0.6f
+                        canvas.drawLine(left.toFloat(), (y + row.height).toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                        if (style.table == "grid" || kind == NativeReportPlanV2.Layout.CALENDAR || kind == NativeReportPlanV2.Layout.MATRIX) {
+                            canvas.drawLine(left.toFloat(), y.toFloat(), left.toFloat(), (y + row.height).toFloat(), fill)
+                            if (i == 0) canvas.drawLine(right.toFloat(), y.toFloat(), right.toFloat(), (y + row.height).toFloat(), fill)
+                        }
                     }
                     if (!header && !economic) row.categoryChips[i]?.let { category ->
                         var inkLeft = cell.width.toFloat()

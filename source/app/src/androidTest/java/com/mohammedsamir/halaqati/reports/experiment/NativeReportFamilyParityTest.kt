@@ -29,6 +29,28 @@ import java.io.File
 class NativeReportFamilyParityTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private fun hasCalendarOutline(file: File): Boolean {
+        val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try { android.graphics.pdf.PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
+        renderer.use { pdf ->
+            for (index in 0 until pdf.pageCount) {
+                pdf.openPage(index).use { page ->
+                    val bitmap = android.graphics.Bitmap.createBitmap(
+                        page.width * 2, page.height * 2, android.graphics.Bitmap.Config.ARGB_8888)
+                    try {
+                        page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        val row = IntArray(bitmap.width)
+                        for (y in 0 until bitmap.height) {
+                            bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                            if (row.any { it == 0xffc2dece.toInt() }) return true
+                        }
+                    } finally { bitmap.recycle() }
+                }
+            }
+        }
+        return false
+    }
+
     @Test fun stageBothEnginesForAllFamiliesAndRetainReviewArtifacts() = runBlocking {
         val activity = compose.activity
         val dir = File(activity.filesDir, "native-report-synthetic-qa")
@@ -117,7 +139,11 @@ class NativeReportFamilyParityTest {
                 }
                 if (type == ReportTypeV2.AWARDS) assertTrue(plan.tables.any { it.id == "emerald-badges" })
                 assertTrue(native.pages > 0 && web.pageCount > 0)
-                File(dir, "${type.wireName}-native.pdf").writeBytes(native.bytes)
+                val nativeFile = File(dir, "${type.wireName}-native.pdf")
+                nativeFile.writeBytes(native.bytes)
+                if (type == ReportTypeV2.INDIVIDUAL) {
+                    assertTrue("student calendar must render the Emerald tile outline", hasCalendarOutline(nativeFile))
+                }
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)
                 lines.add("${type.wireName},${native.pages},${web.pageCount},${native.renderedCells},$minimum,${native.bytes.size},${web.bytes.size}")
