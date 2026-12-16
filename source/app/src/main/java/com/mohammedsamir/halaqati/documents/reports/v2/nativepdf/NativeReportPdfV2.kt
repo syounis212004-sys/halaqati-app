@@ -680,20 +680,77 @@ internal object NativeReportPdfV2 {
                         try {
                             val canvas = page.canvas
                             drawSheet(canvas)
-                            fill.color = if (economic) Color.WHITE else Color.rgb(235, 245, 240)
-                            canvas.drawRoundRect(RectF(margin.toFloat(), (margin + 42).toFloat(),
-                                (width - margin).toFloat(), (bodyBottom - 15).toFloat()), 18f, 18f, fill)
-                            branding(canvas, margin + 8f)
-                            ornament(canvas, margin + 68f, margin + 112f, 46f)
-                            val coverTitle = layout(plan.title, paint(25f, accent, true), available - 32)
-                            val coverScope = layout(plan.scope, paint(16f, accent), available - 32)
-                            val coverPeriod = layout(plan.period, normal, available - 32)
-                            var top = maxOf(margin + 145f, margin + 8f + brandLayout.height + 12f)
-                            for (block in listOf(coverTitle, coverScope, coverPeriod, layout(plan.watermark, subtitlePaint, available - 32))) {
-                                require(top + block.height <= bodyBottom - 18) { "NATIVE_COVER_OVERFLOW" }
-                                drawText(canvas, block, margin + 16f, top)
-                                top += block.height + 18f
+                            val inset = 16f
+                            val frameTop = margin + if (style.showHeader) 48f else 4f
+                            val frameBottom = bodyBottom - watermark.height - 5f
+                            val frame = RectF(margin.toFloat(), frameTop, (width - margin).toFloat(), frameBottom)
+                            val border = if (economic) Color.GRAY else 0xffabd0ba.toInt()
+                            val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.WHITE
+                                if (!economic) shader = LinearGradient(frame.left, frame.top, frame.right, frame.bottom,
+                                    intArrayOf(0xffd8f0e3.toInt(), 0xfff5fbf7.toInt(), 0xffc3e5d0.toInt()),
+                                    floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
                             }
+                            canvas.drawRoundRect(frame, 11f, 11f, framePaint)
+                            fill.color = border
+                            fill.style = Paint.Style.STROKE
+                            fill.strokeWidth = .75f
+                            canvas.drawRoundRect(frame, 11f, 11f, fill)
+                            fill.style = Paint.Style.FILL
+                            if (style.showHeader) {
+                                drawText(canvas, layout("EMERALD LIQUID GLASS / V4.3", subtitlePaint, available),
+                                    frame.left, margin + 5f)
+                            }
+                            val headerY = frameTop + inset
+                            ornament(canvas, frame.left + 75f, headerY + 83f, 54f)
+                            branding(canvas, headerY)
+                            val contentWidth = available - 2 * inset.toInt()
+                            val labelPaint = paint(7.5f, if (economic) Color.DKGRAY else 0xff426e56.toInt())
+                            val valuePaint = paint(9.75f, if (economic) Color.BLACK else 0xff1e2724.toInt(), true)
+                            val meta = listOf("النطاق" to plan.scope, "الفترة" to plan.period,
+                                "حالة التقرير" to "مسودة · غير معتمدة", "الإصدار" to "Emerald V4.3")
+                            val gap = 9
+                            val columnWidth = (contentWidth - 2 * gap - gap) / 2
+                            val metadata = meta.map { (label, value) ->
+                                layout(label, labelPaint, columnWidth) to layout(value, valuePaint, columnWidth)
+                            }
+                            val rowHeights = metadata.chunked(2).map { row ->
+                                row.maxOf { (label, value) -> label.height + value.height + 3 }
+                            }
+                            val metaBottom = frameBottom - inset
+                            val metaTop = metaBottom - rowHeights.sum() - 3 * gap
+                            val x = frame.left + inset
+                            val metaRight = frame.right - inset
+                            fill.color = if (economic) Color.WHITE else 0xfff7fcf8.toInt()
+                            canvas.drawRoundRect(x, metaTop, metaRight, metaBottom, 8f, 8f, fill)
+                            fill.color = border
+                            fill.style = Paint.Style.STROKE
+                            canvas.drawRoundRect(x, metaTop, metaRight, metaBottom, 8f, 8f, fill)
+                            fill.style = Paint.Style.FILL
+                            var rowY = metaTop + gap
+                            metadata.chunked(2).forEachIndexed { rowIndex, row ->
+                                row.forEachIndexed { column, (label, value) ->
+                                    val colX = if (column == 0) metaRight - gap - columnWidth else x + gap
+                                    drawText(canvas, label, colX, rowY)
+                                    drawText(canvas, value, colX, rowY + label.height + 3f)
+                                }
+                                rowY += rowHeights[rowIndex] + gap
+                            }
+                            val blocks = listOf(layout("حلقاتي · التقارير التعليمية", subtitlePaint, contentWidth),
+                                layout(plan.title, paint(28.5f, accent, true), contentWidth),
+                                layout(plan.scope, paint(12f, accent), contentWidth))
+                            val textHeight = blocks.sumOf { it.height } + 3 * 4
+                            val minStart = headerY + maxOf(30, brandLayout.height) + 14f
+                            val maxStart = metaTop - textHeight - 10f
+                            require(maxStart >= minStart) { "NATIVE_COVER_OVERFLOW" }
+                            var top = ((minStart + maxStart) / 2).coerceIn(minStart, maxStart)
+                            fill.color = border
+                            canvas.drawLine(x, top - 6f, metaRight, top - 6f, fill)
+                            blocks.forEach { block ->
+                                drawText(canvas, block, x, top)
+                                top += block.height + 4f
+                            }
+                            drawText(canvas, watermark, frame.left, frameBottom + 3f)
                             footer(canvas, 1)
                         } finally { pdf.finishPage(page) }
                     }

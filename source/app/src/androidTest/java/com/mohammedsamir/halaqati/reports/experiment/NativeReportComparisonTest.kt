@@ -122,6 +122,17 @@ class NativeReportComparisonTest {
             val emeraldCorner = sheetCorner(plain.bytes)
             assertTrue(android.graphics.Color.green(emeraldCorner) > android.graphics.Color.red(emeraldCorner))
             assertEquals(android.graphics.Color.WHITE, sheetCorner(economic.bytes))
+            // Cover remains a separate page even on the shortest landscape sheet.
+            // A disabled pattern/header may not disable the metadata or draft status.
+            val economicCover = NativeReportPdfV2.stage(activity, model,
+                style.copy(pattern = false, showHeader = false, showFooter = false, margins = "wide"),
+                compact = true, economic = true, landscape = true)
+            val economicWidePlain = NativeReportPdfV2.stage(activity, model,
+                style.copy(cover = false, pattern = false, showHeader = false, showFooter = false, margins = "wide"),
+                compact = true, economic = true, landscape = true)
+            assertEquals(economicWidePlain.pages + 1, economicCover.pages)
+            assertEquals(economicWidePlain.renderedCells, economicCover.renderedCells)
+            assertEquals(android.graphics.Color.WHITE, sheetCorner(economicCover.bytes))
         }
     }
     @Test fun categoryChipPaletteAppearsOnlyInColorPdf() = runBlocking {
