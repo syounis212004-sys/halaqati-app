@@ -238,10 +238,24 @@ internal object NativeReportPlanV2 {
         else -> Layout.TABLE
     }
 
+    /**
+     * The four comprehensive Emerald families share two student tables. Their current
+     * print layout shows up to 12 columns in landscape or 7 in portrait. Use a smaller
+     * landscape minimum only here; long cells still wrap and use measured row heights.
+     */
+    internal fun reportBands(family: String, table: Table, available: Int, compact: Boolean, landscape: Boolean): List<Band> {
+        if (family in setOf("summary_compact", "summary_analytic", "weekly", "monthly") &&
+            table.id in setOf("emerald-general_hifz", "emerald-tathbit") && table.layout == Layout.TABLE) {
+            return bands(table.columns, available, if (landscape) 52 else 68, if (landscape) 12 else 7)
+        }
+        val minimum = if (table.layout == Layout.CALENDAR || table.layout == Layout.MATRIX || compact) 68 else 84
+        return bands(table.columns, available, minimum)
+    }
+
     /** Every data column occurs exactly once; required context repeats on each horizontal band. */
-    fun bands(columns: List<Column>, available: Int, minimum: Int): List<Band> {
-        require(columns.isNotEmpty() && available >= minimum && minimum > 0)
-        val capacity = available / minimum
+    fun bands(columns: List<Column>, available: Int, minimum: Int, maxColumns: Int = Int.MAX_VALUE): List<Band> {
+        require(columns.isNotEmpty() && available >= minimum && minimum > 0 && maxColumns > 0)
+        val capacity = minOf(available / minimum, maxColumns)
         val context = columns.indices.filter { columns[it].repeat }
         val data = columns.indices.filterNot { it in context }
         val groups = if (columns.size <= capacity) listOf(columns.indices.toList()) else {

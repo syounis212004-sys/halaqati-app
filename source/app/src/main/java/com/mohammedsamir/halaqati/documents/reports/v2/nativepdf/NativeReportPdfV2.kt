@@ -265,10 +265,7 @@ internal object NativeReportPdfV2 {
                     pages.add(Page(table.title, widths, null, pack, table.layout))
                     continue
                 }
-                val bands = NativeReportPlanV2.bands(table.columns, available, when (table.layout) {
-                    NativeReportPlanV2.Layout.CALENDAR, NativeReportPlanV2.Layout.MATRIX -> 68
-                    else -> if (compact) 68 else 84
-                })
+                val bands = NativeReportPlanV2.reportBands(plan.family, table, available, compact, landscape)
                 for ((bandIndex, band) in bands.withIndex()) {
                     job.ensureActive()
                     val heading = table.title + (if (table.layout == NativeReportPlanV2.Layout.CHART_DATA) " · بيانات الرسم" else "") + if (bands.size > 1) " — ${bandIndex + 1}/${bands.size}" else ""
@@ -659,9 +656,15 @@ internal object NativeReportPdfV2 {
             val totalPages = sheets.size + if (style.cover) 1 else 0
             require(totalPages in 1..300)
             fun footer(canvas: Canvas, pageNumber: Int) {
-                val label = (if (style.showFooter) "حلقاتي · " else "") +
-                    "صفحة ${pageNumber} / ${totalPages}"
-                drawText(canvas, layout(label, subtitlePaint, available), margin.toFloat(), bodyBottom + 5f)
+                fill.color = if (economic) Color.GRAY else 0xffabd0ba.toInt()
+                canvas.drawLine(margin.toFloat(), bodyBottom + 2f, (width - margin).toFloat(), bodyBottom + 2f, fill)
+                // Draw the numeric counter alone, LTR, so RTL cannot reverse n / total.
+                val counter = pageNumber.toString().padStart(2, '0') + " / " + totalPages.toString().padStart(2, '0')
+                canvas.drawText(counter, margin.toFloat(), bodyBottom + 6f - subtitlePaint.fontMetrics.ascent,
+                    subtitlePaint)
+                if (style.showFooter) {
+                    drawText(canvas, layout("حلقاتي", subtitlePaint, available), margin.toFloat(), bodyBottom + 5f)
+                }
             }
             val measureMs = android.os.SystemClock.elapsedRealtime() - started
             val writeStart = android.os.SystemClock.elapsedRealtime()
@@ -732,7 +735,9 @@ internal object NativeReportPdfV2 {
                                 row.forEachIndexed { column, (label, value) ->
                                     val colX = if (column == 0) metaRight - gap - columnWidth else x + gap
                                     drawText(canvas, label, colX, rowY)
-                                    drawText(canvas, value, colX, rowY + label.height + 3f)
+                                    // Headings and single-line values use the same RTL edge, even for Latin text.
+                                    val valueX = if (value.lineCount == 1) colX + columnWidth - value.getLineRight(0) else colX
+                                    drawText(canvas, value, valueX, rowY + label.height + 3f)
                                 }
                                 rowY += rowHeights[rowIndex] + gap
                             }

@@ -147,4 +147,21 @@ class NativeReportPlanV2Test {
         assertEquals(540, band.widths.sum())
         assertTrue(band.widths[1] > band.widths[0] && band.widths[2] > band.widths[0])
     }
+
+    @Test fun comprehensiveStudentTablesFollowEmeraldColumnLimitsWithoutLosingData() {
+        val keys = listOf("number", "name", "category") + (4..12).map { "column-$it" }
+        val columns = keys.mapIndexed { i, id -> NativeReportPlanV2.Column(id, id, repeat = i < 3) }
+        val table = NativeReportPlanV2.Table("emerald-general_hifz", "طلاب الحفظ والسرد", columns, emptyList())
+        for (family in listOf("summary_compact", "summary_analytic", "weekly", "monthly")) {
+            val landscape = NativeReportPlanV2.reportBands(family, table, 712, compact = false, landscape = true).single()
+            assertEquals(columns.indices.toList(), landscape.indexes)
+            assertEquals(712, landscape.widths.sum())
+            assertTrue(landscape.widths.all { it >= 52 })
+            assertTrue(landscape.widths[1] > landscape.widths[0])
+            val portrait = NativeReportPlanV2.reportBands(family, table, 515, compact = false, landscape = false)
+            assertEquals((3..11).toList(), portrait.flatMap { it.indexes.filter { index -> index >= 3 } })
+            assertTrue(portrait.all { it.indexes.take(3) == listOf(0, 1, 2) && it.indexes.size <= 7 && it.widths.sum() == 515 })
+        }
+        assertTrue(NativeReportPlanV2.reportBands("attendance", table, 712, compact = false, landscape = true).size > 1)
+    }
 }
