@@ -20,7 +20,11 @@ while :; do
     export HALAQATI_CI_KSP_REPO1=1
   elif grep -Fq "Could not download nativeruntime-dist-compat-1.0.16.jar" "$attempt_log" &&
        grep -Fq "Received status code 429 from server" "$attempt_log"; then
-    export HALAQATI_CI_ROBOLECTRIC_REPO1=1
+    if [[ "${HALAQATI_CI_ROBOLECTRIC_REPO:-}" == mirror ]]; then
+      export HALAQATI_CI_ROBOLECTRIC_REPO=repo1
+    else
+      export HALAQATI_CI_ROBOLECTRIC_REPO=mirror
+    fi
   else
     exit "$rc"
   fi

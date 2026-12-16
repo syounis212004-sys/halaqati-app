@@ -24,16 +24,20 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    val ciAlternateRobolectric = providers.environmentVariable("HALAQATI_CI_ROBOLECTRIC_REPO1").orNull == "1"
+    val ciRobolectricRepository = when (providers.environmentVariable("HALAQATI_CI_ROBOLECTRIC_REPO").orNull) {
+        "mirror" -> "https://maven-central.storage-download.googleapis.com/maven2"
+        "repo1" -> "https://repo1.maven.org/maven2"
+        else -> null
+    }
     repositories {
         google()
         mavenCentral()
-        if (ciAlternateRobolectric) {
+        if (ciRobolectricRepository != null) {
             exclusiveContent {
                 forRepository {
                     maven {
                         name = "RobolectricRuntimeMavenCentralAlternate"
-                        url = uri("https://repo1.maven.org/maven2")
+                        url = uri(ciRobolectricRepository)
                     }
                 }
                 filter { includeVersion("org.robolectric", "nativeruntime-dist-compat", "1.0.16") }
