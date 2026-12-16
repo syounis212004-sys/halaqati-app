@@ -1,11 +1,15 @@
 pluginManagement {
-    val ciAlternateKsp = providers.environmentVariable("HALAQATI_CI_KSP_REPO1").orNull == "1"
+    val ciKspRepository = when (providers.environmentVariable("HALAQATI_CI_KSP_REPO").orNull) {
+        "mirror" -> "https://maven-central.storage-download.googleapis.com/maven2"
+        "repo1" -> "https://repo1.maven.org/maven2"
+        else -> null
+    }
     repositories {
         // Scoped fallback only for isolated CI retry, with the identical Maven Central artifacts.
-        if (ciAlternateKsp) {
+        if (ciKspRepository != null) {
             maven {
                 name = "KspMavenCentralAlternate"
-                url = uri("https://repo1.maven.org/maven2")
+                url = uri(ciKspRepository)
                 content { includeGroup("com.google.devtools.ksp") }
             }
         }
@@ -17,7 +21,7 @@ pluginManagement {
             }
         }
         mavenCentral {
-            if (ciAlternateKsp) content { excludeGroup("com.google.devtools.ksp") }
+            if (ciKspRepository != null) content { excludeGroup("com.google.devtools.ksp") }
         }
         gradlePluginPortal()
     }

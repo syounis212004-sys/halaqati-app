@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      HALAQATI_CI_KSP_REPO: mirror
       SUPABASE_URL: https://example.invalid
       SUPABASE_PUBLISHABLE_KEY: offline-fixture
     steps:

@@ -17,7 +17,11 @@ while :; do
     exit "$rc"
   fi
   if grep -Fq "could not resolve plugin artifact 'com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.2.21-2.0.5'" "$attempt_log"; then
-    export HALAQATI_CI_KSP_REPO1=1
+    case "${HALAQATI_CI_KSP_REPO:-}" in
+      mirror) export HALAQATI_CI_KSP_REPO=repo1 ;;
+      repo1) unset HALAQATI_CI_KSP_REPO ;;
+      *) export HALAQATI_CI_KSP_REPO=mirror ;;
+    esac
   elif grep -Fq "Could not download nativeruntime-dist-compat-1.0.16.jar" "$attempt_log" &&
        grep -Fq "Received status code 429 from server" "$attempt_log"; then
     if [[ "${HALAQATI_CI_ROBOLECTRIC_REPO:-}" == mirror ]]; then
