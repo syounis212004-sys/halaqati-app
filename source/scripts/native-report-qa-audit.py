@@ -56,7 +56,27 @@ def main(directory):
                 failures.append(f"{family}/{engine}: no extractable Arabic text")
             # Save the extracted text for an independent RTL and cell-by-cell review.
             (root / f"{family}-{engine}.txt").write_text(text, encoding="utf-8")
-        if int(row["native_cells"]) < int(row["minimum_projected_cells"]):
+        # Credits are restricted to the two known exact duplicates for these
+        # fixtures. Never inflate the separate count of physically drawn cells.
+        summary_families = {"summary_compact", "summary_analytic", "weekly", "monthly"}
+        visible = set(model.get("presentation", {}).get("visible", []))
+        source_by_id = {section["id"]: section for section in model["sections"]}
+        credits = 0
+        for name, section_id, columns in (
+            ("category", "emerald-categories", ["category", "count"]),
+            ("week", "emerald-weekly", ["week", "hifz", "sard", "tathbit"]),
+        ):
+            claim = int(row.get(f"native_shared_{name}_cells", "0"))
+            section = source_by_id.get(section_id, {})
+            expected_shared = 0
+            if (family in summary_families and section_id in visible and not section.get("summaryRows")
+                    and [column["id"] for column in section.get("columns", [])] == columns):
+                expected_shared = 2 * len(section.get("rows", []))
+            if claim not in {0, expected_shared}:
+                failures.append(f"{family}: unexpected {name} shared cells")
+                continue
+            credits += claim
+        if int(row["native_cells"]) + credits < int(row["minimum_projected_cells"]):
             failures.append(f"{family}: projected cell count")
     for failure in failures:
         print("FAIL", failure)

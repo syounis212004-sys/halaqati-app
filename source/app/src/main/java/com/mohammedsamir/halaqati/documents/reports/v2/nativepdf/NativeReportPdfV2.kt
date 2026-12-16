@@ -32,7 +32,8 @@ import kotlin.math.max
  * on every exit. Rejects unsupported decorative options instead of losing them.
  */
 internal object NativeReportPdfV2 {
-    data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
+    data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0,
+                      val sharedCategoryCells: Long = 0, val sharedWeekCells: Long = 0)
     private data class KpiTile(val label: StaticLayout, val value: StaticLayout, val highlighted: Boolean)
     private data class RingSlice(val label: StaticLayout, val value: StaticLayout, val share: Double, val color: Int)
     private data class Ring(val total: StaticLayout, val inside: Boolean, val slices: List<RingSlice>)
@@ -133,6 +134,8 @@ internal object NativeReportPdfV2 {
             var measuredCells = 0L
             var expectedCells = 0L
             var drawnCells = 0L
+            var sharedCategoryCells = 0L
+            var sharedWeekCells = 0L
             val ringWidth = 128
             val ringLegendWidth = minOf(173, available - ringWidth - 26)
             val categoryLabelWidth = minOf(180, available / 3)
@@ -183,7 +186,10 @@ internal object NativeReportPdfV2 {
             }
             for (table in plan.tables) {
                 if (summaryFlow && table.layout == NativeReportPlanV2.Layout.NOTICE) continue
-                if (completeCategoryChart != null && NativeReportPlanV2.categoryChartCarriesAllCells(table, completeCategoryChart)) continue
+                if (completeCategoryChart != null && NativeReportPlanV2.categoryChartCarriesAllCells(table, completeCategoryChart)) {
+                    sharedCategoryCells = table.rows.size.toLong() * table.columns.size
+                    continue
+                }
                 val placement = NativeReportPlanV2.placement(summaryFlow, table)
                 if (table.id == "chart-categories" && table.layout == NativeReportPlanV2.Layout.CHART) {
                     val room = bodyBottom - bodyTop - layout(table.title, subtitlePaint, available).height - 10
@@ -245,7 +251,10 @@ internal object NativeReportPdfV2 {
                     }
                     // Canonical full ranges remain in the source table. Skip only the derived
                     // duplicate when every total is printed as a chart label.
-                    if (plotsShowAllTotals) continue
+                    if (plotsShowAllTotals) {
+                        sharedWeekCells = table.rows.size.toLong() * table.columns.size
+                        continue
+                    }
                 }
                 if ((table.id == "chart-attendance" || table.id == "chart-pages") && table.layout == NativeReportPlanV2.Layout.CHART) {
                     val amounts = table.rows.map { checkNotNull(it.chartAmount) }
@@ -893,7 +902,12 @@ internal object NativeReportPdfV2 {
                 }
                 val bytes = file.readBytes()
                 check(bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
-                Staged(bytes, totalPages, drawnCells, measureMs, writeMs, android.os.SystemClock.elapsedRealtime() - verifyStart)
+                val minimumProjectedCells = plan.tables.sumOf { it.rows.size.toLong() * it.columns.size }
+                check(drawnCells + sharedCategoryCells + sharedWeekCells >= minimumProjectedCells) {
+                    "NATIVE_PROJECTED_CELL_COVERAGE"
+                }
+                Staged(bytes, totalPages, drawnCells, measureMs, writeMs, android.os.SystemClock.elapsedRealtime() - verifyStart,
+                    sharedCategoryCells = sharedCategoryCells, sharedWeekCells = sharedWeekCells)
             } finally {
                 logos.forEach { it.recycle() }
                 file.delete()

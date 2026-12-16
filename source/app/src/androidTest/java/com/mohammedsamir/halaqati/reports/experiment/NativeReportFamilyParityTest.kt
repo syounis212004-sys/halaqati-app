@@ -72,7 +72,7 @@ class NativeReportFamilyParityTest {
         val personal = setOf(ReportTypeV2.INDIVIDUAL, ReportTypeV2.STUDENT_TREND,
             ReportTypeV2.BEHAVIOR_INDIVIDUAL, ReportTypeV2.GUARDIAN)
         val style = LivePremiumStyle(cover = true, pattern = true, organizationLogos = true)
-        val lines = mutableListOf("family,native_pages,web_pages,native_cells,minimum_projected_cells,native_bytes,web_bytes")
+        val lines = mutableListOf("family,native_pages,web_pages,native_cells,native_shared_category_cells,native_shared_week_cells,minimum_projected_cells,native_bytes,web_bytes")
         val failures = mutableListOf<String>()
         for ((type, source) in fixtureSources) {
             try {
@@ -132,7 +132,13 @@ class NativeReportFamilyParityTest {
                 val native = NativeReportPdfV2.stage(activity, model, style, false, false, true)
                 val web = LivePremiumPdfDraftV2.stage(activity, model, false, false, true, style)
                 val minimum = plan.tables.sumOf { it.rows.size.toLong() * it.columns.size }
-                assertTrue(native.renderedCells >= minimum)
+                // An equivalent cell is explicitly credited only if the fixture shows the
+                // equal canonical value a second way; geometry/Arabic cell extraction still run.
+                val expectedSharedCells = if (type in emeraldComprehensiveTypes) 4L else 0L
+                assertEquals("category cell credits: ${type.wireName}", expectedSharedCells, native.sharedCategoryCells)
+                assertEquals("weekly cell credits: ${type.wireName}", expectedSharedCells, native.sharedWeekCells)
+                assertTrue("projected cell coverage: ${type.wireName}",
+                    native.renderedCells + native.sharedCategoryCells + native.sharedWeekCells >= minimum)
                 if (type in emeraldComprehensiveTypes) {
                     assertTrue(plan.tables.any { it.id == "emerald-general_hifz" })
                     assertTrue(plan.tables.any { it.id == "emerald-tathbit" })
@@ -162,10 +168,10 @@ class NativeReportFamilyParityTest {
                 }
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)
-                lines.add("${type.wireName},${native.pages},${web.pageCount},${native.renderedCells},$minimum,${native.bytes.size},${web.bytes.size}")
+                lines.add("${type.wireName},${native.pages},${web.pageCount},${native.renderedCells},${native.sharedCategoryCells},${native.sharedWeekCells},$minimum,${native.bytes.size},${web.bytes.size}")
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (e: Exception) { failures.add("${type.wireName}: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(200)}") }
-            catch (e: AssertionError) { failures.add("${type.wireName}: assertion") }
+            catch (e: AssertionError) { failures.add("${type.wireName}: ${e.message.orEmpty().take(200).ifBlank { "assertion" }}") }
         }
         File(dir, "summary.csv").writeText(lines.joinToString("\n"))
         File(dir, "failures.txt").writeText(failures.joinToString("\n"))
