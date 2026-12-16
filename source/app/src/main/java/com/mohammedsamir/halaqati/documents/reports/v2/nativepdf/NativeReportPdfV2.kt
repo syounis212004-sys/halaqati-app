@@ -40,7 +40,9 @@ internal object NativeReportPdfV2 {
     private data class WeekPlot(val points: List<WeekMark>, val legend: List<StaticLayout>, val trend: Boolean)
     private data class CategoryBar(val label: StaticLayout, val value: StaticLayout, val ratio: Double?, val color: Int)
     private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList(), val ring: Ring? = null, val week: WeekPlot? = null, val category: CategoryBar? = null)
-    private data class Page(val title: String, val widths: List<Int>, val header: Row?, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
+    private data class Page(val title: String, val widths: List<Int>, val header: Row?, val rows: List<Row>,
+                            val kind: NativeReportPlanV2.Layout, val placement: NativeReportPlanV2.Placement)
+    private data class Strip(val fragments: List<Page>, val paneWidth: Int, val height: Int)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
         withContext(Dispatchers.IO) {
@@ -139,7 +141,14 @@ internal object NativeReportPdfV2 {
                 intArrayOf(0xff353535.toInt(), 0xff646464.toInt(), 0xff8d8d8d.toInt(), 0xffaaaaaa.toInt(), 0xffbcbcbc.toInt())
             else intArrayOf(0xff11825d.toInt(), 0xff507eab.toInt(), 0xff9270a5.toInt(), 0xffbd414a.toInt(), 0xffd4ad64.toInt())
             val ringValueWidth = 54
+            val summaryFlow = NativeReportPlanV2.hasSummaryFlow(plan)
+            val pairedWidth = (available - 10) / 2
+            val pairedCharts = summaryFlow && landscape && pairedWidth >= ringWidth + ringLegendWidth + 26 &&
+                plan.tables.any { it.id == "chart-attendance" } && plan.tables.any { it.id == "chart-pages" } &&
+                plan.tables.any { table -> table.id == "chart-weekly" && table.rows.size in 1..6 &&
+                    table.rows.all { it.cells[0].length <= 25 && it.cells[1].length <= 10 } }
             for (table in plan.tables) {
+                val placement = NativeReportPlanV2.placement(summaryFlow, table)
                 if (table.id == "chart-categories" && table.layout == NativeReportPlanV2.Layout.CHART) {
                     val room = bodyBottom - bodyTop - layout(table.title, subtitlePaint, available).height - 10
                     var lines = mutableListOf<Row>()
@@ -153,7 +162,7 @@ internal object NativeReportPdfV2 {
                         require(lineHeight <= room) { "NATIVE_CATEGORY_TOO_TALL" }
                         if (used + lineHeight > room) {
                             require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                            pages.add(Page(table.title, emptyList(), null, lines, table.layout))
+                            pages.add(Page(table.title, emptyList(), null, lines, table.layout, placement))
                             lines = mutableListOf()
                             used = 0
                         }
@@ -165,7 +174,7 @@ internal object NativeReportPdfV2 {
                         require(expectedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
                     }
                     require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                    pages.add(Page(table.title, emptyList(), null, lines, table.layout))
+                    pages.add(Page(table.title, emptyList(), null, lines, table.layout, placement))
                     continue
                 }
                 if (table.id == "chart-weekly" && table.layout == NativeReportPlanV2.Layout.CHART) {
@@ -174,7 +183,7 @@ internal object NativeReportPdfV2 {
                     val weekLegend = listOf("حفظ", "سرد", "تثبيت").map { layout(it, kpiLabelPaint, 48) }
                     for (chunk in table.rows.chunked(columns)) {
                         job.ensureActive()
-                        val tickWidth = (available - 40) / chunk.size - 6
+                        val tickWidth = ((if (pairedCharts) pairedWidth else available) - 40) / chunk.size - 6
                         val points = chunk.map { r ->
                             val label = period.matchEntire(r.cells[0])?.let { "${it.groupValues[1]}–${it.groupValues[2]}" } ?: r.cells[0]
                             WeekMark(layout(label, kpiLabelPaint, tickWidth), layout(r.cells[1], kpiLabelPaint, tickWidth),
@@ -188,7 +197,8 @@ internal object NativeReportPdfV2 {
                             }
                             pages.add(Page(heading, emptyList(), null,
                                 listOf(Row(emptyList(), minHeight, summary = false, counted = false,
-                                    week = WeekPlot(points, weekLegend, trend))), table.layout))
+                                    week = WeekPlot(points, weekLegend, trend))), table.layout,
+                                NativeReportPlanV2.placement(summaryFlow, table, trend)))
                         }
                     }
                     // Keep the full date ranges and totals in the existing accessible table.
@@ -223,7 +233,7 @@ internal object NativeReportPdfV2 {
                     require(expectedCells <= 150_000 && pages.size < 300)
                     val circle = Ring(measuredTotal, inside, slices)
                     pages.add(Page(table.title, emptyList(), null,
-                        listOf(Row(emptyList(), blockHeight, summary = false, ring = circle)), table.layout))
+                        listOf(Row(emptyList(), blockHeight, summary = false, ring = circle)), table.layout, placement))
                     continue
                 }
                 if (table.layout == NativeReportPlanV2.Layout.KPI && table.rows.isNotEmpty()) {
@@ -253,7 +263,7 @@ internal object NativeReportPdfV2 {
                         require(rowHeight <= capacity) { "NATIVE_KPI_ROW_TOO_TALL" }
                         if (packedHeight + rowHeight > capacity) {
                             require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                            pages.add(Page(table.title, widths, null, pack, table.layout))
+                            pages.add(Page(table.title, widths, null, pack, table.layout, placement))
                             pack = mutableListOf()
                             packedHeight = 0
                         }
@@ -262,7 +272,7 @@ internal object NativeReportPdfV2 {
                         measuredCells += cards.size.toLong() * 2
                     }
                     require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                    pages.add(Page(table.title, widths, null, pack, table.layout))
+                    pages.add(Page(table.title, widths, null, pack, table.layout, placement))
                     continue
                 }
                 val bands = NativeReportPlanV2.reportBands(plan.family, table, available, compact, landscape)
@@ -280,7 +290,7 @@ internal object NativeReportPdfV2 {
                     var current = mutableListOf<Row>()
                     fun flush() {
                         require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
-                        pages.add(Page(heading, band.widths, header, current.toList(), table.layout))
+                        pages.add(Page(heading, band.widths, header, current.toList(), table.layout, placement))
                         current = mutableListOf()
                         used = 0
                     }
@@ -312,20 +322,34 @@ internal object NativeReportPdfV2 {
             require(pages.isNotEmpty() && measuredCells == expectedCells) { "NATIVE_MEASURED_CELL_COVERAGE" }
             // Pack complete measured fragments in sequence. Each fragment repeats its own
             // header; no split inside a measured row, and no section is skipped.
-            val sheets = mutableListOf<MutableList<Page>>()
+            val sheets = mutableListOf<MutableList<Strip>>()
             var remaining = 0
-            fun fragmentHeight(fragment: Page): Int =
-                layout(fragment.title, subtitlePaint, available).height + 10 +
+            fun fragmentHeight(fragment: Page, width: Int): Int =
+                layout(fragment.title, subtitlePaint, width).height + 10 +
                     (fragment.header?.height ?: 0) + fragment.rows.sumOf { it.height }
-            for (fragment in pages) {
-                val h = fragmentHeight(fragment)
+            val ordered = pages.sortedWith(compareBy<Page> { it.placement.flow.ordinal }.thenBy { it.placement.order })
+            var previousFlow: NativeReportPlanV2.Flow? = null
+            var index = 0
+            while (index < ordered.size) {
+                val first = ordered[index++]
+                val following = ordered.getOrNull(index)
+                val group = if (pairedCharts && first.rows.singleOrNull()?.ring?.inside == true &&
+                    following != null && following.placement.flow == first.placement.flow &&
+                    following.rows.singleOrNull()?.week != null) {
+                    index++
+                    listOf(first, following)
+                } else listOf(first)
+                val paneWidth = if (group.size == 2) pairedWidth else available
+                val h = group.maxOf { fragmentHeight(it, paneWidth) }
                 require(h <= bodyBottom - bodyTop)
-                if (sheets.isEmpty() || h > remaining) {
+                val flow = first.placement.flow
+                if (sheets.isEmpty() || h > remaining || flow != previousFlow) {
                     sheets.add(mutableListOf())
                     remaining = bodyBottom - bodyTop
                 }
-                sheets.last().add(fragment)
+                sheets.last().add(Strip(group, paneWidth, h))
                 remaining -= h
+                previousFlow = flow
             }
             val logos = mutableListOf<Bitmap>()
             fun drawText(canvas: Canvas, text: StaticLayout, x: Float, y: Float) {
@@ -334,14 +358,13 @@ internal object NativeReportPdfV2 {
                 text.draw(canvas)
                 canvas.restore()
             }
-            fun drawWeek(canvas: Canvas, plot: WeekPlot, y: Int, rowHeight: Int) {
-                val right = width - margin.toFloat()
+            fun drawWeek(canvas: Canvas, plot: WeekPlot, y: Int, rowHeight: Int, left: Float, right: Float) {
                 val top = y.toFloat()
                 val bottom = top + rowHeight - 4f
                 fill.style = Paint.Style.FILL
                 fill.color = if (economic) Color.WHITE else 0xfff4faf6.toInt()
-                canvas.drawRoundRect(margin.toFloat(), top, right, bottom, 9f, 9f, fill)
-                val x0 = margin + 20f
+                canvas.drawRoundRect(left, top, right, bottom, 9f, 9f, fill)
+                val x0 = left + 20f
                 val x1 = right - 20f
                 val plotStart = top + 24f
                 val plotEnd = top + 117f
@@ -430,18 +453,17 @@ internal object NativeReportPdfV2 {
                 drawnCells += 2
             }
 
-            fun drawRing(canvas: Canvas, ring: Ring, y: Int, rowHeight: Int) {
-                val right = width - margin.toFloat()
+            fun drawRing(canvas: Canvas, ring: Ring, y: Int, rowHeight: Int, left: Float, right: Float) {
                 val top = y.toFloat()
                 val bottom = (y + rowHeight - 4).toFloat()
                 fill.style = Paint.Style.FILL
                 fill.color = if (economic) Color.WHITE else 0xfff4faf6.toInt()
-                canvas.drawRoundRect(margin.toFloat(), top, right, bottom, 9f, 9f, fill)
+                canvas.drawRoundRect(left, top, right, bottom, 9f, 9f, fill)
                 fill.style = Paint.Style.STROKE
                 fill.color = if (economic) Color.GRAY else 0xffb5d7c3.toInt()
                 fill.strokeWidth = .8f
-                canvas.drawRoundRect(margin.toFloat(), top, right, bottom, 9f, 9f, fill)
-                val groupLeft = margin + (available - ringWidth - ringLegendWidth) / 2f
+                canvas.drawRoundRect(left, top, right, bottom, 9f, 9f, fill)
+                val groupLeft = left + (right - left - ringWidth - ringLegendWidth) / 2f
                 val cx = groupLeft + ringLegendWidth + ringWidth / 2f
                 val graphicBottom = bottom - (if (ring.inside) 0 else ring.total.height + 10)
                 val cy = (top + graphicBottom) / 2f
@@ -463,7 +485,7 @@ internal object NativeReportPdfV2 {
                 if (ring.inside) {
                     val lineMiddle = (ring.total.getLineLeft(0) + ring.total.getLineRight(0)) / 2f
                     drawText(canvas, ring.total, cx - lineMiddle, cy - ring.total.height / 2f)
-                } else drawText(canvas, ring.total, margin + 12f, graphicBottom + 4f)
+                } else drawText(canvas, ring.total, left + 12f, graphicBottom + 4f)
                 val legendLeft = groupLeft
                 val legendRight = legendLeft + ringLegendWidth
                 val entriesHeight = ring.slices.sumOf { maxOf(it.label.height, it.value.height) + 6 }
@@ -773,24 +795,30 @@ internal object NativeReportPdfV2 {
                             // Keep the optional ornament outside the measured text region.
                             ornament(canvas, margin / 2f, titleY + 9f, 6f)
                             var y = bodyTop
-                            for (spec in fragments) {
+                            for (strip in fragments) {
                                 job.ensureActive()
-                                val label = layout(spec.title, subtitlePaint, available)
-                                drawText(canvas, label, margin.toFloat(), y.toFloat())
-                                y += label.height + 4
-                                spec.header?.let { header ->
-                                    drawRow(canvas, header, spec.widths, y, true, 0, spec.kind)
-                                    y += header.height
+                                strip.fragments.forEachIndexed { column, spec ->
+                                    val right = width - margin - column * (strip.paneWidth + 10)
+                                    val left = right - strip.paneWidth
+                                    var cursor = y
+                                    val label = layout(spec.title, subtitlePaint, strip.paneWidth)
+                                    drawText(canvas, label, left.toFloat(), cursor.toFloat())
+                                    cursor += label.height + 4
+                                    spec.header?.let { header ->
+                                        drawRow(canvas, header, spec.widths, cursor, true, 0, spec.kind)
+                                        cursor += header.height
+                                    }
+                                    spec.rows.forEachIndexed { i, row ->
+                                        if (row.category != null) drawCategory(canvas, row.category, cursor, row.height)
+                                        else if (row.week != null) drawWeek(canvas, row.week, cursor, row.height, left.toFloat(), right.toFloat())
+                                        else if (row.ring != null) drawRing(canvas, row.ring, cursor, row.height, left.toFloat(), right.toFloat())
+                                        else if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, cursor)
+                                        else drawRow(canvas, row, spec.widths, cursor, false, i, spec.kind)
+                                        cursor += row.height
+                                    }
+                                    check(cursor + 6 <= y + strip.height)
                                 }
-                                spec.rows.forEachIndexed { i, row ->
-                                    if (row.category != null) drawCategory(canvas, row.category, y, row.height)
-                                    else if (row.week != null) drawWeek(canvas, row.week, y, row.height)
-                                    else if (row.ring != null) drawRing(canvas, row.ring, y, row.height)
-                                    else if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, y)
-                                    else drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
-                                    y += row.height
-                                }
-                                y += 6
+                                y += strip.height
                             }
                             check(y <= bodyBottom)
                             footer(canvas, number)

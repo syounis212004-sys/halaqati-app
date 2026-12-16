@@ -164,4 +164,15 @@ class NativeReportPlanV2Test {
         }
         assertTrue(NativeReportPlanV2.reportBands("attendance", table, 712, compact = false, landscape = true).size > 1)
     }
+
+    @Test fun compactEmeraldFlowsKeepOverviewDetailsAndClosingDistinct() {
+        val render = NativeReportPlanV2
+        val plot = NativeReportPlanV2.Table("chart-weekly", "", emptyList(), emptyList(), NativeReportPlanV2.Layout.CHART)
+        val notice = NativeReportPlanV2.Table("diagnostic", "", emptyList(), emptyList(), NativeReportPlanV2.Layout.NOTICE)
+        val phases = listOf(false, null, true).map { render.placement(true, plot, it).flow }
+        assertEquals(listOf(NativeReportPlanV2.Flow.OVERVIEW, NativeReportPlanV2.Flow.DETAIL,
+            NativeReportPlanV2.Flow.FINAL), phases)
+        assertEquals(NativeReportPlanV2.Flow.OVERVIEW, render.placement(true, notice).flow)
+        assertEquals(NativeReportPlanV2.Flow.ORIGINAL, render.placement(false, plot, true).flow)
+    }
 }

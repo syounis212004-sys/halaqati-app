@@ -238,6 +238,28 @@ internal object NativeReportPlanV2 {
         else -> Layout.TABLE
     }
 
+    internal enum class Flow { ORIGINAL, OVERVIEW, DETAIL, FINAL }
+    internal data class Placement(val flow: Flow, val order: Int)
+    internal fun hasSummaryFlow(plan: Plan): Boolean =
+        plan.family in setOf("summary_compact", "summary_analytic", "weekly", "monthly") &&
+            plan.tables.any { it.id == "emerald-overview" || it.id == "emerald-basis" }
+
+    /** Visual sequence only; never changes what canonical content is visible. */
+    internal fun placement(summary: Boolean, table: Table, weekTrend: Boolean? = null): Placement {
+        if (!summary) return Placement(Flow.ORIGINAL, 0)
+        return when {
+            table.id == "emerald-overview" -> Placement(Flow.OVERVIEW, 0)
+            table.id == "chart-attendance" -> Placement(Flow.OVERVIEW, 1)
+            table.id == "chart-weekly" && weekTrend == false -> Placement(Flow.OVERVIEW, 2)
+            table.layout == Layout.NOTICE -> Placement(Flow.OVERVIEW, 3)
+            table.id == "emerald-final" -> Placement(Flow.FINAL, 0)
+            table.id == "chart-pages" -> Placement(Flow.FINAL, 1)
+            table.id == "chart-weekly" && weekTrend == true -> Placement(Flow.FINAL, 2)
+            table.id == "chart-categories" -> Placement(Flow.FINAL, 3)
+            else -> Placement(Flow.DETAIL, 0)
+        }
+    }
+
     /**
      * The four comprehensive Emerald families share two student tables. Their current
      * print layout shows up to 12 columns in landscape or 7 in portrait. Use a smaller
