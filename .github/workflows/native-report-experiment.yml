@@ -29,6 +29,7 @@ jobs:
           python3 -m py_compile source/scripts/native-report-*.py
           bash -n source/scripts/native-report-preflight.sh
           bash source/scripts/native-report-test-transfer.sh
+          bash source/scripts/native-report-test-gradle-retry.sh
           python3 source/scripts/native-report-test-fixture-evidence.py
   compile:
     if: (github.ref == 'refs/heads/experiment/native-report-pdf-29152' || github.ref == 'refs/heads/integration/native-report-on-29151')
@@ -59,9 +60,8 @@ jobs:
       - name: Compile and test experiment only
         working-directory: source
         run: |
-          set -o pipefail
-          gradle --no-daemon --max-workers=1 --console=plain :app:testDebugUnitTest --tests '*NativeReportPlanV2Test' --tests '*LivePremiumStyleTest' --tests '*ReportStudioLiveReaderTest' 2>&1 | tee native-jvm.log
-          gradle --no-daemon --max-workers=1 --console=plain :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee native-compile.log
+          bash scripts/native-report-gradle-retry.sh native-jvm gradle --no-daemon --max-workers=1 --console=plain :app:testDebugUnitTest --tests '*NativeReportPlanV2Test' --tests '*LivePremiumStyleTest' --tests '*ReportStudioLiveReaderTest'
+          bash scripts/native-report-gradle-retry.sh native-compile gradle --no-daemon --max-workers=1 --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
