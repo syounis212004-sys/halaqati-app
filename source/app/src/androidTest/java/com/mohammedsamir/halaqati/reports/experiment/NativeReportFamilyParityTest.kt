@@ -29,7 +29,7 @@ import java.io.File
 class NativeReportFamilyParityTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun hasCalendarOutline(file: File): Boolean {
+    private fun hasRenderedColor(file: File, target: Int): Boolean {
         val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer = try { android.graphics.pdf.PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
         renderer.use { pdf ->
@@ -42,7 +42,7 @@ class NativeReportFamilyParityTest {
                         val row = IntArray(bitmap.width)
                         for (y in 0 until bitmap.height) {
                             bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
-                            if (row.any { it == 0xffc2dece.toInt() }) return true
+                            if (row.any { it == target }) return true
                         }
                     } finally { bitmap.recycle() }
                 }
@@ -142,7 +142,11 @@ class NativeReportFamilyParityTest {
                 val nativeFile = File(dir, "${type.wireName}-native.pdf")
                 nativeFile.writeBytes(native.bytes)
                 if (type == ReportTypeV2.INDIVIDUAL) {
-                    assertTrue("student calendar must render the Emerald tile outline", hasCalendarOutline(nativeFile))
+                    assertTrue("student calendar must render the Emerald tile outline", hasRenderedColor(nativeFile, 0xffc2dece.toInt()))
+                }
+                if (type == ReportTypeV2.WEEKLY) {
+                    assertTrue("weekly KPIs must render the Emerald card outlines",
+                        hasRenderedColor(nativeFile, 0xffb5d7c3.toInt()))
                 }
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)

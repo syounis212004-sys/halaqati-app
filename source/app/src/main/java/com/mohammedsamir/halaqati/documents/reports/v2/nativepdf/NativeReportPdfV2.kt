@@ -33,8 +33,9 @@ import kotlin.math.max
  */
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap())
-    private data class Page(val title: String, val widths: List<Int>, val header: Row, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
+    private data class KpiTile(val label: StaticLayout, val value: StaticLayout, val highlighted: Boolean)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList())
+    private data class Page(val title: String, val widths: List<Int>, val header: Row?, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
         withContext(Dispatchers.IO) {
@@ -67,6 +68,12 @@ internal object NativeReportPdfV2 {
             val headerPaint = paint(bodySizePt, if (economic) Color.rgb(34, 34, 34) else Color.rgb(22, 76, 56), true)
             val titlePaint = paint(17f, accent, true)
             val subtitlePaint = paint(11f, accent)
+            val kpiLabelPaint = paint(maxOf(7.5f, bodySizePt * .86f),
+                if (economic) Color.DKGRAY else 0xff386650.toInt(), true)
+            val kpiValuePaint = paint(maxOf(17.25f, bodySizePt * 1.5f), accent, true)
+            val kpiGap = 6
+            val kpiPad = 8
+            val kpiIcon = 15
             val fill = Paint(Paint.ANTI_ALIAS_FLAG)
             // Vector sheet palette from Emerald; no per-page raster asset.
             val sheetPaint = if (economic) null else Paint().apply {
@@ -120,6 +127,45 @@ internal object NativeReportPdfV2 {
             var expectedCells = 0L
             var drawnCells = 0L
             for (table in plan.tables) {
+                if (table.layout == NativeReportPlanV2.Layout.KPI && table.rows.isNotEmpty()) {
+                    val span = if (landscape) 4 else 2
+                    val widthPerTile = (available - (span - 1) * kpiGap) / span
+                    val widths = List(span) { widthPerTile }
+                    val capacity = bodyBottom - bodyTop - layout(table.title, subtitlePaint, available).height - 10
+                    val expectedKpiCells = table.rows.size.toLong() * 2
+                    expectedCells += expectedKpiCells
+                    require(expectedCells <= 150_000) { "NATIVE_CELL_LIMIT" }
+                    var pack = mutableListOf<Row>()
+                    var packedHeight = 0
+                    for ((index, group) in table.rows.chunked(span).withIndex()) {
+                        job.ensureActive()
+                        val cards = group.mapIndexed { column, row ->
+                            require(row.cells.size == 2)
+                            KpiTile(
+                                layout(row.cells[0], kpiLabelPaint, widthPerTile - 2 * kpiPad - kpiIcon - 4),
+                                layout(row.cells[1], kpiValuePaint, widthPerTile - 2 * kpiPad),
+                                highlighted = index == 0 && column == 0,
+                            )
+                        }
+                        val tileHeight = maxOf(54, cards.maxOf {
+                            2 * kpiPad + maxOf(it.label.height, kpiIcon) + 3 + it.value.height
+                        })
+                        val rowHeight = tileHeight + kpiGap
+                        require(rowHeight <= capacity) { "NATIVE_KPI_ROW_TOO_TALL" }
+                        if (packedHeight + rowHeight > capacity) {
+                            require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
+                            pages.add(Page(table.title, widths, null, pack, table.layout))
+                            pack = mutableListOf()
+                            packedHeight = 0
+                        }
+                        pack.add(Row(emptyList(), rowHeight, summary = false, kpis = cards))
+                        packedHeight += rowHeight
+                        measuredCells += cards.size.toLong() * 2
+                    }
+                    require(pages.size < 300) { "NATIVE_PAGE_LIMIT" }
+                    pages.add(Page(table.title, widths, null, pack, table.layout))
+                    continue
+                }
                 val bands = NativeReportPlanV2.bands(table.columns, available, when (table.layout) {
                     NativeReportPlanV2.Layout.CALENDAR, NativeReportPlanV2.Layout.MATRIX -> 68
                     else -> if (compact) 68 else 84
@@ -174,7 +220,7 @@ internal object NativeReportPdfV2 {
             var remaining = 0
             fun fragmentHeight(fragment: Page): Int =
                 layout(fragment.title, subtitlePaint, available).height + 10 +
-                    fragment.header.height + fragment.rows.sumOf { it.height }
+                    (fragment.header?.height ?: 0) + fragment.rows.sumOf { it.height }
             for (fragment in pages) {
                 val h = fragmentHeight(fragment)
                 require(h <= bodyBottom - bodyTop)
@@ -192,6 +238,56 @@ internal object NativeReportPdfV2 {
                 text.draw(canvas)
                 canvas.restore()
             }
+            fun drawKpis(canvas: Canvas, row: Row, widths: List<Int>, y: Int) {
+                var right = (width - margin).toFloat()
+                val top = y.toFloat()
+                val bottom = (y + row.height - kpiGap).toFloat()
+                for ((column, kpi) in row.kpis.withIndex()) {
+                    val left = right - widths[column]
+                    fill.style = Paint.Style.FILL
+                    fill.color = Color.WHITE
+                    if (!economic) {
+                        val colors = if (kpi.highlighted)
+                            intArrayOf(0xfff1fcf5.toInt(), 0xffb8e4cd.toInt(), 0xffa2d7bb.toInt())
+                        else intArrayOf(0xfffbfefa.toInt(), 0xffe4f4e9.toInt(), 0xffcbe9d8.toInt())
+                        fill.shader = LinearGradient(left, top, right, bottom, colors, null, Shader.TileMode.CLAMP)
+                    }
+                    canvas.drawRoundRect(left, top, right, bottom, 10f, 10f, fill)
+                    fill.shader = null
+                    fill.style = Paint.Style.STROKE
+                    fill.color = if (economic) Color.GRAY else 0xffb5d7c3.toInt()
+                    fill.strokeWidth = 1.2f
+                    canvas.drawRoundRect(left, top, right, bottom, 10f, 10f, fill)
+
+                    val iconX = left + kpiPad.toFloat()
+                    val iconY = top + kpiPad.toFloat()
+                    if (!economic) {
+                        fill.style = Paint.Style.FILL
+                        fill.color = 0xffe2f4e8.toInt()
+                        canvas.drawRoundRect(iconX, iconY, iconX + kpiIcon, iconY + kpiIcon, 4f, 4f, fill)
+                    }
+                    fill.style = Paint.Style.STROKE
+                    fill.color = if (economic) Color.DKGRAY else 0xff247357.toInt()
+                    fill.strokeWidth = .8f
+                    val book = android.graphics.Path().apply {
+                        moveTo(iconX + 7.5f, iconY + 5f)
+                        quadTo(iconX + 5f, iconY + 3.6f, iconX + 2.6f, iconY + 4.4f)
+                        lineTo(iconX + 2.6f, iconY + 11.2f)
+                        quadTo(iconX + 5.5f, iconY + 10.6f, iconX + 7.5f, iconY + 12f)
+                        quadTo(iconX + 9.5f, iconY + 10.6f, iconX + 12.4f, iconY + 11.2f)
+                        lineTo(iconX + 12.4f, iconY + 4.4f)
+                        quadTo(iconX + 10f, iconY + 3.6f, iconX + 7.5f, iconY + 5f)
+                        lineTo(iconX + 7.5f, iconY + 12f)
+                    }
+                    canvas.drawPath(book, fill)
+                    fill.style = Paint.Style.FILL
+                    drawText(canvas, kpi.label, iconX + kpiIcon + 4f, iconY)
+                    drawText(canvas, kpi.value, iconX, bottom - kpiPad - kpi.value.height)
+                    drawnCells += 2
+                    right = left - kpiGap
+                }
+            }
+
             fun drawRow(canvas: Canvas, row: Row, widths: List<Int>, y: Int, header: Boolean, index: Int, kind: NativeReportPlanV2.Layout) {
                 var right = width - margin
                 row.cells.forEachIndexed { i, cell ->
@@ -377,10 +473,13 @@ internal object NativeReportPdfV2 {
                                 val label = layout(spec.title, subtitlePaint, available)
                                 drawText(canvas, label, margin.toFloat(), y.toFloat())
                                 y += label.height + 4
-                                drawRow(canvas, spec.header, spec.widths, y, true, 0, spec.kind)
-                                y += spec.header.height
+                                spec.header?.let { header ->
+                                    drawRow(canvas, header, spec.widths, y, true, 0, spec.kind)
+                                    y += header.height
+                                }
                                 spec.rows.forEachIndexed { i, row ->
-                                    drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
+                                    if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, y)
+                                    else drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
                                     y += row.height
                                 }
                                 y += 6
