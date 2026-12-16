@@ -24,7 +24,22 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    val ciAlternateRobolectric = providers.environmentVariable("HALAQATI_CI_ROBOLECTRIC_REPO1").orNull == "1"
+    repositories {
+        google()
+        mavenCentral()
+        if (ciAlternateRobolectric) {
+            exclusiveContent {
+                forRepository {
+                    maven {
+                        name = "RobolectricRuntimeMavenCentralAlternate"
+                        url = uri("https://repo1.maven.org/maven2")
+                    }
+                }
+                filter { includeVersion("org.robolectric", "nativeruntime-dist-compat", "1.0.16") }
+            }
+        }
+    }
 }
 rootProject.name = "HalaqatiNative"
 include(":app", ":offline-db")

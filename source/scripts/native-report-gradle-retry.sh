@@ -18,8 +18,10 @@ while :; do
   fi
   if grep -Fq "could not resolve plugin artifact 'com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.2.21-2.0.5'" "$attempt_log"; then
     export HALAQATI_CI_KSP_REPO1=1
-  elif ! { grep -Fq "Could not download nativeruntime-dist-compat-1.0.16.jar" "$attempt_log" &&
-           grep -Fq "Received status code 429 from server" "$attempt_log"; }; then
+  elif grep -Fq "Could not download nativeruntime-dist-compat-1.0.16.jar" "$attempt_log" &&
+       grep -Fq "Received status code 429 from server" "$attempt_log"; then
+    export HALAQATI_CI_ROBOLECTRIC_REPO1=1
+  else
     exit "$rc"
   fi
   printf 'Retrying known dependency download failure (attempt %s/3)\n' "$((attempt+1))" >&2

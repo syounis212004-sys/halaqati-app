@@ -12,8 +12,8 @@ set -eu
 n=$(cat count 2>/dev/null || echo 0)
 echo $((n+1)) > count
 if ((n >= 1)) && [[ "$1" != permanent ]]; then
-  if [[ "$1" == ksp ]]; then [[ "${HALAQATI_CI_KSP_REPO1:-0}" == 1 ]]; fi
-  if [[ "$1" == rate ]]; then [[ "${HALAQATI_CI_KSP_REPO1:-0}" == 0 ]]; fi
+  if [[ "$1" == ksp ]]; then [[ "${HALAQATI_CI_KSP_REPO1:-0}" == 1 && "${HALAQATI_CI_ROBOLECTRIC_REPO1:-0}" == 0 ]]; fi
+  if [[ "$1" == rate ]]; then [[ "${HALAQATI_CI_KSP_REPO1:-0}" == 0 && "${HALAQATI_CI_ROBOLECTRIC_REPO1:-0}" == 1 ]]; fi
   exit 0
 fi
 case "$1" in
