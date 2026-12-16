@@ -11,7 +11,7 @@ import com.mohammedsamir.halaqati.domain.report.v2.MinimalJsonParser
  */
 internal object NativeReportPlanV2 {
     data class Column(val id: String, val label: String, val repeat: Boolean = false)
-    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap())
+    data class Row(val id: String, val cells: List<String>, val summary: Boolean = false, val chartRatio: Double? = null, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val chartAmount: java.math.BigDecimal? = null)
     data class Table(val id: String, val title: String, val columns: List<Column>, val rows: List<Row>, val layout: Layout = Layout.TABLE)
     enum class Layout { TABLE, NOTICE, KPI, IDENTITY, CALENDAR, MATRIX, RANKING, PLAN, AWARD, CHART_DATA, CHART, SIGNATURE }
     data class Brand(val name: String, val dataUri: String?)
@@ -160,12 +160,15 @@ internal object NativeReportPlanV2 {
             val values = ordered.map { item ->
                 val c = item["cell"].obj()
                 if (c.s("kind") !in setOf("integer", "decimal")) return null
-                c["value"].toString().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return null
+                c["value"].toString().toBigDecimalOrNull()
+                    ?.takeIf { it.signum() >= 0 && it.toDouble().isFinite() } ?: return null
             }
-            val maximum = values.maxOrNull()?.coerceAtLeast(1.0) ?: return null
+            val maximum = values.maxOrNull()?.max(java.math.BigDecimal.ONE) ?: return null
             return Table(key, title, listOf(Column("label", "المؤشر"), Column("value", "القيمة المسجلة")),
                 ordered.mapIndexed { index, item ->
-                    Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])), chartRatio = values[index] / maximum)
+                    Row(item.s("id"), listOf(item.s("label"), cell(item["cell"])),
+                        chartRatio = values[index].divide(maximum, 12, java.math.RoundingMode.HALF_UP).toDouble(),
+                        chartAmount = values[index])
                 }, Layout.CHART)
         }
         fun tableChart(key: String, title: String, source: String, labelKey: String, valueKeys: List<String>): Table? {

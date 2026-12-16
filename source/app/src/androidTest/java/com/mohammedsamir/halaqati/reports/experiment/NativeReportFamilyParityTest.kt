@@ -147,6 +147,10 @@ class NativeReportFamilyParityTest {
                 if (type == ReportTypeV2.WEEKLY) {
                     assertTrue("weekly KPIs must render the Emerald card outlines",
                         hasRenderedColor(nativeFile, 0xffb5d7c3.toInt()))
+                    assertTrue("weekly page chart must render the Emerald blue series",
+                        hasRenderedColor(nativeFile, 0xff507eab.toInt()))
+                    assertTrue("weekly page chart must retain the distinct Emerald chart series",
+                        hasRenderedColor(nativeFile, 0xff9270a5.toInt()))
                 }
                 File(dir, "${type.wireName}-web.pdf").writeBytes(web.bytes)
                 File(dir, "${type.wireName}-model.json").writeText(model)

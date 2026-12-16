@@ -34,7 +34,9 @@ import kotlin.math.max
 internal object NativeReportPdfV2 {
     data class Staged(val bytes: ByteArray, val pages: Int, val renderedCells: Long, val measureMs: Long = 0, val writeMs: Long = 0, val verifyMs: Long = 0)
     private data class KpiTile(val label: StaticLayout, val value: StaticLayout, val highlighted: Boolean)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList())
+    private data class RingSlice(val label: StaticLayout, val value: StaticLayout, val share: Double, val color: Int)
+    private data class Ring(val total: StaticLayout, val inside: Boolean, val slices: List<RingSlice>)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList(), val ring: Ring? = null)
     private data class Page(val title: String, val widths: List<Int>, val header: Row?, val rows: List<Row>, val kind: NativeReportPlanV2.Layout)
     suspend fun stage(context: Context, modelJson: String, style: LivePremiumStyle,
                       compact: Boolean, economic: Boolean, landscape: Boolean): Staged =
@@ -126,7 +128,43 @@ internal object NativeReportPdfV2 {
             var measuredCells = 0L
             var expectedCells = 0L
             var drawnCells = 0L
+            val ringWidth = 128
+            val ringLegendWidth = available - ringWidth - 26
+            val ringValueWidth = 54
             for (table in plan.tables) {
+                if ((table.id == "chart-attendance" || table.id == "chart-pages") && table.layout == NativeReportPlanV2.Layout.CHART) {
+                    val amounts = table.rows.map { checkNotNull(it.chartAmount) }
+                    val total = amounts.fold(java.math.BigDecimal.ZERO) { sum, v -> sum.add(v) }
+                    val colors = when {
+                        economic -> intArrayOf(0xff272727.toInt(), 0xff545454.toInt(), 0xff797979.toInt(), 0xffaaaaaa.toInt())
+                        table.id == "chart-attendance" -> intArrayOf(0xff11825d.toInt(), 0xffb94049.toInt(), 0xffd4ad64.toInt(), 0xff9aaea1.toInt())
+                        else -> intArrayOf(0xff11825d.toInt(), 0xff507eab.toInt(), 0xff9270a5.toInt())
+                    }
+                    val slices = table.rows.mapIndexed { index, row ->
+                        RingSlice(
+                            layout(row.cells[0], normal, ringLegendWidth - ringValueWidth - 18),
+                            layout(row.cells[1], headerPaint, ringValueWidth),
+                            if (total.signum() == 0) 0.0
+                            else amounts[index].divide(total, 12, java.math.RoundingMode.HALF_UP).toDouble(),
+                            colors[index],
+                        )
+                    }
+                    val formattedTotal = total.setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+                    val centeredTotal = layout(formattedTotal, kpiLabelPaint, 72)
+                    val inside = centeredTotal.lineCount == 1
+                    val measuredTotal = if (inside) centeredTotal else layout("المجموع: $formattedTotal", headerPaint, available - 24)
+                    val blockHeight = maxOf(126, slices.sumOf { maxOf(it.label.height, it.value.height) + 6 } + 24) +
+                        (if (inside) 0 else measuredTotal.height + 10)
+                    val capacity = bodyBottom - bodyTop - layout(table.title, subtitlePaint, available).height - 10
+                    require(blockHeight <= capacity) { "NATIVE_RING_TOO_TALL" }
+                    expectedCells += slices.size.toLong() * 2
+                    measuredCells += slices.size.toLong() * 2
+                    require(expectedCells <= 150_000 && pages.size < 300)
+                    val circle = Ring(measuredTotal, inside, slices)
+                    pages.add(Page(table.title, emptyList(), null,
+                        listOf(Row(emptyList(), blockHeight, summary = false, ring = circle)), table.layout))
+                    continue
+                }
                 if (table.layout == NativeReportPlanV2.Layout.KPI && table.rows.isNotEmpty()) {
                     val span = if (landscape) 4 else 2
                     val widthPerTile = (available - (span - 1) * kpiGap) / span
@@ -238,6 +276,53 @@ internal object NativeReportPdfV2 {
                 text.draw(canvas)
                 canvas.restore()
             }
+            fun drawRing(canvas: Canvas, ring: Ring, y: Int, rowHeight: Int) {
+                val right = width - margin.toFloat()
+                val top = y.toFloat()
+                val bottom = (y + rowHeight - 4).toFloat()
+                fill.style = Paint.Style.FILL
+                fill.color = if (economic) Color.WHITE else 0xfff4faf6.toInt()
+                canvas.drawRoundRect(margin.toFloat(), top, right, bottom, 9f, 9f, fill)
+                fill.style = Paint.Style.STROKE
+                fill.color = if (economic) Color.GRAY else 0xffb5d7c3.toInt()
+                fill.strokeWidth = .8f
+                canvas.drawRoundRect(margin.toFloat(), top, right, bottom, 9f, 9f, fill)
+                val cx = right - ringWidth / 2f - 8f
+                val graphicBottom = bottom - (if (ring.inside) 0 else ring.total.height + 10)
+                val cy = (top + graphicBottom) / 2f
+                val r = 42f
+                val oval = RectF(cx - r, cy - r, cx + r, cy + r)
+                fill.color = if (economic) Color.LTGRAY else 0xffd5e5db.toInt()
+                fill.strokeWidth = 16f
+                canvas.drawOval(oval, fill)
+                var start = -90f
+                for (slice in ring.slices) {
+                    val sweep = (slice.share * 360.0).toFloat().coerceIn(0f, (270f - start).coerceAtLeast(0f))
+                    if (sweep > 0f) {
+                        fill.color = slice.color
+                        canvas.drawArc(oval, start, sweep, false, fill)
+                        start += sweep
+                    }
+                }
+                fill.style = Paint.Style.FILL
+                if (ring.inside) {
+                    val lineMiddle = (ring.total.getLineLeft(0) + ring.total.getLineRight(0)) / 2f
+                    drawText(canvas, ring.total, cx - lineMiddle, cy - ring.total.height / 2f)
+                } else drawText(canvas, ring.total, margin + 12f, graphicBottom + 4f)
+                val legendLeft = margin + 12f
+                val legendRight = legendLeft + ringLegendWidth
+                val entriesHeight = ring.slices.sumOf { maxOf(it.label.height, it.value.height) + 6 }
+                var entryY = (top + graphicBottom - entriesHeight) / 2f
+                for (slice in ring.slices) {
+                    fill.color = slice.color
+                    canvas.drawRoundRect(legendRight - 9f, entryY + 3f, legendRight, entryY + 12f, 2f, 2f, fill)
+                    drawText(canvas, slice.label, legendLeft + ringValueWidth.toFloat(), entryY)
+                    drawText(canvas, slice.value, legendLeft, entryY)
+                    entryY += maxOf(slice.label.height, slice.value.height) + 6
+                    drawnCells += 2
+                }
+            }
+
             fun drawKpis(canvas: Canvas, row: Row, widths: List<Int>, y: Int) {
                 var right = (width - margin).toFloat()
                 val top = y.toFloat()
@@ -478,7 +563,8 @@ internal object NativeReportPdfV2 {
                                     y += header.height
                                 }
                                 spec.rows.forEachIndexed { i, row ->
-                                    if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, y)
+                                    if (row.ring != null) drawRing(canvas, row.ring, y, row.height)
+                                    else if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, y)
                                     else drawRow(canvas, row, spec.widths, y, false, i, spec.kind)
                                     y += row.height
                                 }
