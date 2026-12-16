@@ -244,6 +244,16 @@ internal object NativeReportPlanV2 {
         plan.family in setOf("summary_compact", "summary_analytic", "weekly", "monthly") &&
             plan.tables.any { it.id == "emerald-overview" || it.id == "emerald-basis" }
 
+    /** Keep the canonical table unless each visible value also appears in the chart legend. */
+    internal fun categoryChartCarriesAllCells(source: Table, chart: Table): Boolean =
+        source.id == "emerald-categories" && source.layout == Layout.TABLE &&
+            source.columns.map { it.id } == listOf("category", "count") &&
+            chart.id == "chart-categories" && chart.layout == Layout.CHART &&
+            source.rows.isNotEmpty() && source.rows.size == chart.rows.size &&
+            source.rows.zip(chart.rows).all { (raw, drawn) ->
+                raw.id == drawn.id && !raw.summary && raw.cells.size == 2 && raw.cells == drawn.cells
+            }
+
     /** Visual sequence only; never changes what canonical content is visible. */
     internal fun placement(summary: Boolean, table: Table, weekTrend: Boolean? = null): Placement {
         if (!summary) return Placement(Flow.ORIGINAL, 0)

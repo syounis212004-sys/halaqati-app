@@ -175,4 +175,16 @@ class NativeReportPlanV2Test {
         assertEquals(NativeReportPlanV2.Flow.OVERVIEW, render.placement(true, notice).flow)
         assertEquals(NativeReportPlanV2.Flow.ORIGINAL, render.placement(false, plot, true).flow)
     }
+
+    @Test fun categoryTableCanBeReplacedOnlyByAnExactLegend() {
+        val api = NativeReportPlanV2
+        val cols = listOf(NativeReportPlanV2.Column("category", "الفئة"), NativeReportPlanV2.Column("count", "العدد"))
+        val row = NativeReportPlanV2.Row("cat-one", listOf("سنابل", "3"))
+        val raw = NativeReportPlanV2.Table("emerald-categories", "الفئات", cols, listOf(row))
+        val chart = raw.copy(id = "chart-categories", layout = NativeReportPlanV2.Layout.CHART)
+        assertTrue(api.categoryChartCarriesAllCells(raw, chart))
+        assertFalse(api.categoryChartCarriesAllCells(raw, chart.copy(rows = listOf(row.copy(cells = listOf("سنابل", "4"))))))
+        assertFalse(api.categoryChartCarriesAllCells(raw.copy(rows = listOf(row.copy(summary = true))), chart))
+        assertFalse(api.categoryChartCarriesAllCells(raw.copy(columns = cols + cols.last()), chart))
+    }
 }

@@ -39,7 +39,7 @@ internal object NativeReportPdfV2 {
     private data class WeekMark(val label: StaticLayout, val value: StaticLayout, val ratio: Double?, val series: List<Double>?)
     private data class WeekPlot(val points: List<WeekMark>, val legend: List<StaticLayout>, val trend: Boolean)
     private data class CategoryBar(val label: StaticLayout, val value: StaticLayout, val ratio: Double?, val color: Int)
-    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList(), val ring: Ring? = null, val week: WeekPlot? = null, val category: CategoryBar? = null)
+    private data class Row(val cells: List<StaticLayout>, val height: Int, val summary: Boolean, val chartRatio: Double? = null, val counted: Boolean = true, val rateMeters: Map<Int, Double> = emptyMap(), val categoryChips: Map<Int, Int> = emptyMap(), val kpis: List<KpiTile> = emptyList(), val ring: Ring? = null, val week: WeekPlot? = null, val category: CategoryBar? = null, val notice: StaticLayout? = null)
     private data class Page(val title: String, val widths: List<Int>, val header: Row?, val rows: List<Row>,
                             val kind: NativeReportPlanV2.Layout, val placement: NativeReportPlanV2.Placement)
     private data class Strip(val fragments: List<Page>, val paneWidth: Int, val height: Int)
@@ -147,7 +147,43 @@ internal object NativeReportPdfV2 {
                 plan.tables.any { it.id == "chart-attendance" } && plan.tables.any { it.id == "chart-pages" } &&
                 plan.tables.any { table -> table.id == "chart-weekly" && table.rows.size in 1..6 &&
                     table.rows.all { it.cells[0].length <= 25 && it.cells[1].length <= 10 } }
+            val completeCategoryChart = if (summaryFlow) plan.tables.firstOrNull { it.id == "chart-categories" } else null
+            val notices = if (summaryFlow) plan.tables.filter { it.layout == NativeReportPlanV2.Layout.NOTICE } else emptyList()
+            if (notices.isNotEmpty()) {
+                val noticeTitle = "ملاحظات التقرير"
+                val usable = bodyBottom - bodyTop - layout(noticeTitle, subtitlePaint, available).height - 10
+                val rows = notices.flatMap { table ->
+                    table.rows.map { row ->
+                        job.ensureActive()
+                        val body = layout(row.cells.single(), normal, available - 16)
+                        val h = body.height + 5
+                        require(h <= usable) { "NATIVE_NOTICE_TOO_TALL" }
+                        expectedCells++
+                        measuredCells++
+                        Row(emptyList(), h, summary = false, notice = body)
+                    }
+                }
+                require(expectedCells <= 150_000)
+                var stack = mutableListOf<Row>()
+                var occupied = 0
+                fun appendNotices() {
+                    if (stack.isEmpty()) return
+                    require(pages.size < 300)
+                    pages.add(Page(noticeTitle, emptyList(), null, stack.toList(), NativeReportPlanV2.Layout.NOTICE,
+                        NativeReportPlanV2.Placement(NativeReportPlanV2.Flow.OVERVIEW, 3)))
+                    stack = mutableListOf()
+                    occupied = 0
+                }
+                for (row in rows) {
+                    if (occupied + row.height > usable) appendNotices()
+                    stack.add(row)
+                    occupied += row.height
+                }
+                appendNotices()
+            }
             for (table in plan.tables) {
+                if (summaryFlow && table.layout == NativeReportPlanV2.Layout.NOTICE) continue
+                if (completeCategoryChart != null && NativeReportPlanV2.categoryChartCarriesAllCells(table, completeCategoryChart)) continue
                 val placement = NativeReportPlanV2.placement(summaryFlow, table)
                 if (table.id == "chart-categories" && table.layout == NativeReportPlanV2.Layout.CHART) {
                     val room = bodyBottom - bodyTop - layout(table.title, subtitlePaint, available).height - 10
@@ -181,6 +217,11 @@ internal object NativeReportPdfV2 {
                     val columns = if (landscape) 12 else 8
                     val period = Regex("""\d{4}-\d{2}-(\d{2})\s+—\s+\d{4}-\d{2}-(\d{2})""")
                     val weekLegend = listOf("حفظ", "سرد", "تثبيت").map { layout(it, kpiLabelPaint, 48) }
+                    val fullRangeTable = plan.tables.firstOrNull { it.id == "emerald-weekly" }
+                    var plotsShowAllTotals = summaryFlow && fullRangeTable != null &&
+                        fullRangeTable.columns.firstOrNull()?.id == "week" &&
+                        fullRangeTable.rows.filterNot { it.summary }.map { it.id to it.cells.firstOrNull() } ==
+                            table.rows.map { it.id to it.cells.firstOrNull() }
                     for (chunk in table.rows.chunked(columns)) {
                         job.ensureActive()
                         val tickWidth = ((if (pairedCharts) pairedWidth else available) - 40) / chunk.size - 6
@@ -189,6 +230,7 @@ internal object NativeReportPdfV2 {
                             WeekMark(layout(label, kpiLabelPaint, tickWidth), layout(r.cells[1], kpiLabelPaint, tickWidth),
                                 r.chartRatio, r.chartSeries)
                         }
+                        plotsShowAllTotals = plotsShowAllTotals && points.all { it.ratio != null && it.value.lineCount == 1 }
                         val minHeight = 143 + points.maxOf { it.label.height } + weekLegend.maxOf { it.height }
                         for (trend in listOf(false, true)) {
                             val heading = if (trend) "اتجاه الإنجاز الأسبوعي" else "الإنجاز المسجل حسب الأسبوع"
@@ -201,7 +243,9 @@ internal object NativeReportPdfV2 {
                                 NativeReportPlanV2.placement(summaryFlow, table, trend)))
                         }
                     }
-                    // Keep the full date ranges and totals in the existing accessible table.
+                    // Canonical full ranges remain in the source table. Skip only the derived
+                    // duplicate when every total is printed as a chart label.
+                    if (plotsShowAllTotals) continue
                 }
                 if ((table.id == "chart-attendance" || table.id == "chart-pages") && table.layout == NativeReportPlanV2.Layout.CHART) {
                     val amounts = table.rows.map { checkNotNull(it.chartAmount) }
@@ -809,7 +853,14 @@ internal object NativeReportPdfV2 {
                                         cursor += header.height
                                     }
                                     spec.rows.forEachIndexed { i, row ->
-                                        if (row.category != null) drawCategory(canvas, row.category, cursor, row.height)
+                                        if (row.notice != null) {
+                                            fill.style = Paint.Style.FILL
+                                            fill.color = if (economic) Color.WHITE else 0xfff4faf6.toInt()
+                                            canvas.drawRoundRect(left.toFloat(), cursor.toFloat(), right.toFloat(),
+                                                (cursor + row.height - 1).toFloat(), 3f, 3f, fill)
+                                            drawText(canvas, row.notice, left + 8f, cursor + 2f)
+                                            drawnCells++
+                                        } else if (row.category != null) drawCategory(canvas, row.category, cursor, row.height)
                                         else if (row.week != null) drawWeek(canvas, row.week, cursor, row.height, left.toFloat(), right.toFloat())
                                         else if (row.ring != null) drawRing(canvas, row.ring, cursor, row.height, left.toFloat(), right.toFloat())
                                         else if (row.kpis.isNotEmpty()) drawKpis(canvas, row, spec.widths, cursor)
