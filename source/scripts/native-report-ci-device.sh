@@ -59,8 +59,20 @@ while IFS= read -r name; do
 done <<< "$listing"
 geometry_status=0
 text_status=0
+text_smoke_status=0
 python3 source/scripts/native-report-qa-audit.py "$out/pdf" | tee "$out/geometry.txt" || geometry_status=$?
-python3 source/scripts/native-report-pdf-text-audit.py "$out/pdf" --out "$out/text-audit.json" || text_status=$?
+# Keep the unadjusted Poppler smoke result in the artifact. The synthetic
+# gate requires direct evidence for known extraction/RTL differences;
+# missing glyphs, a wrong cell, or missing watermark still fail.
+rm -f "$out/text-audit.json" "$out/text-evidence.json"
+python3 source/scripts/native-report-pdf-text-audit.py "$out/pdf" --out "$out/text-audit.json" \
+  --mupdf-diagnostics --web-actualtext-diagnostics || text_smoke_status=$?
+if (( text_smoke_status > 1 )); then
+  text_status=$text_smoke_status
+else
+  python3 source/scripts/native-report-fixture-evidence.py "$out/pdf" \
+    --raw "$out/text-audit.json" --out "$out/text-evidence.json" || text_status=$?
+fi
 run_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 timing_status=0
 adb shell am instrument -w -r -e class "$suite.NativeReportComparisonTest" -e nativeReportRepeats 20 -e nativeReportRunId "$run_id" "$runner" | tee "$out/timing-tests.txt" || timing_status=$?
@@ -68,6 +80,6 @@ grep -q 'OK (4 tests)' "$out/timing-tests.txt" || timing_status=1
 adb logcat -d -s NativeReportComparison:I '*:S' > "$out/timing-log.txt"
 performance_status=0
 python3 source/scripts/native-report-performance-audit.py "$out/timing-log.txt" "$run_id" --out "$out/performance.json" || performance_status=$?
-printf 'family=%s\ntransfer=%s\ngeometry=%s\ntext=%s\ntiming=%s\nperformance=%s\nvisual_review=pending\n' "$family_status" "$transfer_status" "$geometry_status" "$text_status" "$timing_status" "$performance_status" > "$out/status.txt"
+printf 'family=%s\ntransfer=%s\ngeometry=%s\ntext=%s\ntext_smoke=%s\ntiming=%s\nperformance=%s\nvisual_review=pending\n' "$family_status" "$transfer_status" "$geometry_status" "$text_status" "$text_smoke_status" "$timing_status" "$performance_status" > "$out/status.txt"
 # Emulator timings are diagnostics only; target hardware and human review remain mandatory.
 (( family_status == 0 && transfer_status == 0 && geometry_status == 0 && text_status == 0 && timing_status == 0 && performance_status == 0 ))
