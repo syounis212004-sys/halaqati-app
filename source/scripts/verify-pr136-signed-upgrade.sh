@@ -45,9 +45,9 @@ adb install -r "$candidate"
 uid_after=$(adb shell stat -c %u "/data/user/0/$package" | tr -d '\r')
 [[ "$uid_before" == "$uid_after" ]]
 [[ "$(adb shell cat "$marker_path" | tr -d '\r')" == halaqati-pr136-fixture ]]
-adb shell dumpsys package "$package" | grep -E "versionCode=$code( |$)|versionName=$version( |$)" | tee /dev/stderr |
+adb shell dumpsys package "$package" | grep -E "versionCode=$code( |$)|versionName=$version( |$)" |
     awk -v n="$code" -v v="$version" '
-        {for (i=1; i<=NF; i++) {if ($i == "versionCode=" n) code=1; if ($i == "versionName=" v) version=1}}
+        {print; for (i=1; i<=NF; i++) {if ($i == "versionCode=" n) code=1; if ($i == "versionName=" v) version=1}}
         END {exit !(code && version)}
     '
 echo 'Verified signature match, signed APK app-data retention and candidate version during an offline in-place install.'
