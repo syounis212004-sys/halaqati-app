@@ -645,6 +645,9 @@ private fun StudentDetailSheet(
         ?: com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(
             recitations.filter { it.optString("activity_type") == "new_hifz" }.map(::hifzSpanEntryOf),
         )
+    val tathbit = monthRow?.optDouble("tathbit_pages", 0.0)
+        ?: recitations.filter { it.optString("activity_type") in com.mohammedsamir.halaqati.data.TrackActivityPolicy.LEGACY_TATHBIT_READ }
+            .sumOf { it.optDouble("pages_count", 0.0) }
     val review = monthRow?.optDouble("review_pages", 0.0)
         ?: recitations.filter { it.optString("activity_type") in setOf("review_near", "review_far") }.sumOf { it.optDouble("pages_count", 0.0) }
     val sard = monthRow?.optDouble("sard_pages", 0.0)
@@ -708,9 +711,15 @@ private fun StudentDetailSheet(
                 ) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudentMiniMetric("حفظ الشهر", metric("${plainNumber(hifz)} ص"), Modifier.weight(1f))
-                            StudentMiniMetric("مراجعة", metric("${plainNumber(review)} ص"), Modifier.weight(1f))
-                            StudentMiniMetric("سرد", metric("${plainNumber(sard)} ص"), Modifier.weight(1f))
+                            StudentTrackMetricRules.detail(
+                                track = track,
+                                hifzPages = metric("${plainNumber(hifz)} ص"),
+                                tathbitPages = metric("${plainNumber(tathbit)} ص"),
+                                reviewPages = metric("${plainNumber(review)} ص"),
+                                sardPages = metric("${plainNumber(sard)} ص"),
+                            ).forEach { item ->
+                                StudentMiniMetric(item.label, item.value, Modifier.weight(1f))
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1779,7 +1788,7 @@ private fun GoldenStudentCard(
 ) {
     // RC27.47: guardians are linked by national id + birth date, so an active student without them is flagged.
     val missingGuardianData = student.status == "active" && (student.nationalId.isNullOrBlank() || student.dateOfBirth.isNullOrBlank())
-    val isTathbit = student.track == "tathbit"
+    val isTathbit = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
     Card(
         onClick = onToggle,
         modifier = Modifier.fillMaxWidth().calmContentSize(),
@@ -1880,9 +1889,15 @@ private fun GoldenStudentCard(
                         val review = stats.optDouble("review_pages", 0.0)
                         val absence = stats.optInt("absent", 0)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StudentStatTile(if (isTathbit) "تثبيت" else "حفظ", "${plainNumber(if (isTathbit) tathbit else hifz)} ص", Modifier.weight(1f))
-                            StudentStatTile("مراجعة", "${plainNumber(review)} ص", Modifier.weight(1f))
-                            StudentStatTile("غياب", "$absence", Modifier.weight(1f))
+                            StudentTrackMetricRules.card(
+                                track = student.track,
+                                hifzPages = "${plainNumber(hifz)} ص",
+                                tathbitPages = "${plainNumber(tathbit)} ص",
+                                reviewPages = "${plainNumber(review)} ص",
+                                absences = "$absence",
+                            ).forEach { item ->
+                                StudentStatTile(item.label, item.value, Modifier.weight(1f))
+                            }
                         }
                     }
                     // RC53: the supervisor only follows students; recitation and editing belong to the teacher.
