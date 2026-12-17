@@ -56,6 +56,7 @@ fun StudentProfileScreen(
     val scope = rememberCoroutineScope()
     var student by remember(studentId) { mutableStateOf<Student?>(null) }
     var snapshots by remember(studentId) { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
+    var upcomingPlan by remember(studentId) { mutableStateOf<PlanRow?>(null) }
     var phases by remember(studentId) { mutableStateOf<List<SmartPlanPhaseRow>>(emptyList()) }
     var phaseStates by remember(studentId) { mutableStateOf<List<SmartPlanPhaseStateRow>>(emptyList()) }
     var recitations by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -98,6 +99,7 @@ fun StudentProfileScreen(
                         }
                 }.maxByOrNull { scopePriority[it.scopeType] ?: 0 }
                 currentPlan?.let { runCatching { AppGraph.repo.reconcilePlanPhaseLifecycle(it.id, today) } }
+                val nextPlan = StudentProfilePlanTiming.nextUpcoming(allPlans, st, today)
                 val studentSnapshots = AppGraph.repo.planSnapshots(today, forceRefresh = force).filter { it.student.id == studentId }
                 val studentPhases = currentPlan?.let { AppGraph.repo.planPhases(it.id, forceRefresh = force) }.orEmpty()
                 val studentPhaseStates = AppGraph.repo.planPhaseStates(studentId, forceRefresh = force)
@@ -149,6 +151,7 @@ fun StudentProfileScreen(
                 ProfilePayload(
                     st,
                     studentSnapshots,
+                    nextPlan,
                     studentPhases,
                     studentPhaseStates,
                     (0 until recitationArray.length()).mapNotNull { recitationArray.optJSONObject(it) },
@@ -160,6 +163,7 @@ fun StudentProfileScreen(
             }
             student = result.student
             snapshots = result.snapshots
+            upcomingPlan = result.upcomingPlan
             phases = result.phases
             phaseStates = result.phaseStates
             recitations = result.recitations
@@ -226,9 +230,12 @@ fun StudentProfileScreen(
     )
 
     Scaffold(
+        // Parent app Scaffold already applies system insets to this nested screen.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
                         Text(student?.fullName ?: earlyStudent?.fullName ?: "ملف الطالب", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -270,7 +277,7 @@ fun StudentProfileScreen(
                 ) {
                     error?.let { item { StateNotice(it, "warning") } }
                     student?.let { st ->
-                        item { StudentHero(st, insight, primarySnapshot) }
+                        item { StudentHero(st, insight, primarySnapshot, upcomingPlan.takeIf { primarySnapshot == null }) }
                         item {
                             ScrollableTabRow(
                                 selectedTabIndex = profileTab,
@@ -286,14 +293,14 @@ fun StudentProfileScreen(
                         }
                         when (profileTab) {
                             0 -> {
-                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId)) }
+                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId), upcomingPlan.takeIf { primarySnapshot == null }) }
                                 item { QualityAttendanceCard(insight) }
                                 item { FollowUpCard(insight) }
                                 item { LastMeaningfulActivityCard(recitations, attendance) }
                             }
                             1 -> {
                                 item { MonthlyPhaseSummaryCard(phases, phaseStates, snapshots, recitations) }
-                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId)) }
+                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId), upcomingPlan.takeIf { primarySnapshot == null }) }
                                 item { WeeklyTimeline(phases, phaseStates, recitations, attendance, weekSessions) }
                                 item { FourWeekProgress(primarySnapshot, recitations) }
                                 item {
@@ -368,7 +375,7 @@ fun StudentProfileScreen(
 }
 
 @Composable
-private fun StudentHero(student: Student, insight: StudentInsightEngine.State, snapshot: PlanSnapshot?) {
+private fun StudentHero(student: Student, insight: StudentInsightEngine.State, snapshot: PlanSnapshot?, upcomingPlan: PlanRow?) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -383,9 +390,10 @@ private fun StudentHero(student: Student, insight: StudentInsightEngine.State, s
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusBadge(Icons.Default.Star, insight.performanceLevel.label)
+                StatusBadge(Icons.Default.Star, if (snapshot == null && upcomingPlan != null) "لم تبدأ الخطة" else insight.performanceLevel.label)
                 val delay = snapshot?.progress?.behindBy ?: 0.0
                 val planLabel = when {
+                    snapshot == null && upcomingPlan != null -> "تبدأ ${upcomingPlan.startDate}"
                     snapshot == null -> if (AppGraph.repo.isSmartPlanEligible(student.halaqaId)) "لا توجد خطة" else "برنامج بلا خطة ذكية"
                     snapshot.coreState.completedEarly -> "أتم الخطة"
                     snapshot.progress.aheadBy > 0.01 -> "متقدم +${n(snapshot.progress.aheadBy)} ص"
@@ -418,12 +426,28 @@ private fun StatusBadge(icon: ImageVector, text: String) {
 }
 
 @Composable
-private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true) {
+private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true, upcomingPlan: PlanRow? = null) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (snapshot == null) {
-                Text(if (eligible) "لا توجد خطة فعالة لهذا الطالب" else "هذا الطالب في برنامج غير حلقي، ولا تُطبَّق عليه الخطط الذكية", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (upcomingPlan != null) {
+                    Text(
+                        "خطة مجدولة: ${upcomingPlan.title} · تبدأ ${upcomingPlan.startDate} وتنتهي ${upcomingPlan.endDate}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MiniMetric("الهدف", "${n(upcomingPlan.target)} ص", Modifier.weight(1f))
+                        MiniMetric("المطلوب", "0 ص", Modifier.weight(1f))
+                        MiniMetric("المنجز", "0 ص", Modifier.weight(1f))
+                        MiniMetric("المتبقي", "${n(upcomingPlan.target)} ص", Modifier.weight(1f))
+                    }
+                    Text("لم يبدأ موعد الخطة بعد؛ لا يُحتسب أي تأخر قبل تاريخ البداية.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(if (eligible) "لا توجد خطة فعالة لهذا الطالب" else "هذا الطالب في برنامج غير حلقي، ولا تُطبَّق عليه الخطط الذكية", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 return@Column
             }
             val values = listOf(
@@ -829,6 +853,7 @@ private fun RecitationCompactRow(row: JSONObject) {
 private data class ProfilePayload(
     val student: Student,
     val snapshots: List<PlanSnapshot>,
+    val upcomingPlan: PlanRow?,
     val phases: List<SmartPlanPhaseRow>,
     val phaseStates: List<SmartPlanPhaseStateRow>,
     val recitations: List<JSONObject>,
