@@ -429,7 +429,7 @@ private fun StatusBadge(icon: ImageVector, text: String) {
 private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true, upcomingPlan: PlanRow? = null) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(if (snapshot == null && upcomingPlan != null) "الخطة المجدولة" else "الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (snapshot == null) {
                 if (upcomingPlan != null) {
                     Text(
