@@ -1,3 +1,4 @@
+# Private release candidate: run the validated PR 136 gates and signed upgrade check.
 name: Halaqati 2.91.54 — Full regression and signed candidate (no publish)
 on:
   push:
