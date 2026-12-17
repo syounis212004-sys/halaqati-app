@@ -1,7 +1,7 @@
 name: Report V2 cutover — independent validation (NO signing)
 on:
   push:
-    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts]
+    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts, feat/report-studio-simple-flow]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Check the report setup and export action hierarchy
+        if: github.ref_name == 'feat/report-studio-simple-flow'
+        run: python3 source/scripts/test-report-studio-simple-flow.py
       - name: All 19 contracts and synthetic document projections
         run: |
           set -euo pipefail

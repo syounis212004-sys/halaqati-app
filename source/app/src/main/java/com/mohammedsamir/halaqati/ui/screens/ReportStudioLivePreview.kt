@@ -114,40 +114,6 @@ internal fun StudioReportSetup(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
             Text("هذه السجلات مسودة للمراجعة، ولا تُحفظ في الأرشيف الرسمي.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(compact, { compact = !compact; prefs.edit().putBoolean("$keyName.compact", compact).apply() }, { Text("كثافة عالية") })
-                FilterChip(economic, { economic = !economic; prefs.edit().putBoolean("$keyName.economic", economic).apply() }, { Text("اقتصادي") })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(paged, { paged = !paged; prefs.edit().putBoolean("$keyName.paged", paged).apply() }, { Text("صفحات ${style.paper}") })
-                if (paged) FilterChip(landscape, { landscape = !landscape; prefs.edit().putBoolean("$keyName.landscape", landscape).apply() }, { Text("أفقي") })
-            }
-            var customize by remember { mutableStateOf(false) }
-            OutlinedButton({ customize = true }) { Text("تخصيص التصميم") }
-            if (customize) PremiumStyleDialog(style, { customize = false }) {
-                design = it
-                prefs.edit().putString("$keyName.style", it.encode()).apply()
-                customize = false
-            }
-            var columnsOpen by remember { mutableStateOf(false) }
-            if (selected in monthlyRangeFamilies) {
-                OutlinedButton({ columnsOpen = true }) { Text("تخصيص أعمدة الحفظ والسرد والتثبيت") }
-                if (columnsOpen) MonthlyColumnsDialog(monthly, { columnsOpen = false }) {
-                    updateColumns(it)
-                    columnsOpen = false
-                }
-            }
-            ReportContentEditor(selected, monthly, ::updateColumns)
-            TextButton({
-                design = LivePremiumStyle()
-                compact = false
-                economic = false
-                paged = true
-                landscape = defaultLandscape
-                updateColumns(MonthlyColumnsV2(templates = monthly.templates))
-                prefs.edit().remove("$keyName.style").remove("$keyName.compact").remove("$keyName.economic")
-                    .remove("$keyName.paged").remove("$keyName.landscape").apply()
-            }) { Text("استعادة الإعدادات الافتراضية مع الاحتفاظ بالقوالب") }
             if (state == Generation.Loading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 OutlinedButton(controller::reset) { Text("إلغاء التجهيز") }
@@ -158,8 +124,52 @@ internal fun StudioReportSetup(
                         verifiedBuild?.let { factory -> { draft -> factory(draft,settings.columns) } }
                     controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate,verifiedBuilder)
                 }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
-                    Text(if (state == Generation.Failed) "إعادة المحاولة" else "إنشاء التقرير")
+                    Text(if (state == Generation.Failed) "إعادة المحاولة" else "معاينة التقرير")
                 }
+            }
+            var advancedExpanded by remember { mutableStateOf(false) }
+            OutlinedButton(
+                onClick = { advancedExpanded = !advancedExpanded },
+                enabled = state != Generation.Loading,
+                modifier = Modifier.fillMaxWidth().testTag("StudioAdvancedOptions"),
+            ) {
+                Text(if (advancedExpanded) "إخفاء التخصيص" else "تخصيص التقرير")
+            }
+            if (advancedExpanded && state != Generation.Loading) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(compact, { compact = !compact; prefs.edit().putBoolean("$keyName.compact", compact).apply() }, { Text("كثافة عالية") })
+                    FilterChip(economic, { economic = !economic; prefs.edit().putBoolean("$keyName.economic", economic).apply() }, { Text("اقتصادي") })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(paged, { paged = !paged; prefs.edit().putBoolean("$keyName.paged", paged).apply() }, { Text("صفحات ${style.paper}") })
+                    if (paged) FilterChip(landscape, { landscape = !landscape; prefs.edit().putBoolean("$keyName.landscape", landscape).apply() }, { Text("أفقي") })
+                }
+                var customize by remember { mutableStateOf(false) }
+                OutlinedButton({ customize = true }) { Text("تخصيص التصميم") }
+                if (customize) PremiumStyleDialog(style, { customize = false }) {
+                    design = it
+                    prefs.edit().putString("$keyName.style", it.encode()).apply()
+                    customize = false
+                }
+                var columnsOpen by remember { mutableStateOf(false) }
+                if (selected in monthlyRangeFamilies) {
+                    OutlinedButton({ columnsOpen = true }) { Text("تخصيص أعمدة الحفظ والسرد والتثبيت") }
+                    if (columnsOpen) MonthlyColumnsDialog(monthly, { columnsOpen = false }) {
+                        updateColumns(it)
+                        columnsOpen = false
+                    }
+                }
+                ReportContentEditor(selected, monthly, ::updateColumns)
+                TextButton({
+                    design = LivePremiumStyle()
+                    compact = false
+                    economic = false
+                    paged = true
+                    landscape = defaultLandscape
+                    updateColumns(MonthlyColumnsV2(templates = monthly.templates))
+                    prefs.edit().remove("$keyName.style").remove("$keyName.compact").remove("$keyName.economic")
+                        .remove("$keyName.paged").remove("$keyName.landscape").apply()
+                }) { Text("استعادة الإعدادات الافتراضية مع الاحتفاظ بالقوالب") }
             }
         }
         if (state is Generation.Ready) {
@@ -286,7 +296,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                         enabled = rendered == true && prepared != null && !saving,
                         modifier = Modifier.weight(1f).testTag("StudioDirectPdfSave")) { Text("حفظ PDF") }
                     OutlinedButton({ actions = true }, enabled = rendered == true && !saving,
-                        modifier = Modifier.weight(1f)) { Text("الحفظ والمشاركة") }
+                        modifier = Modifier.weight(1f)) { Text("خيارات التصدير") }
                 }
             }
         }
@@ -294,7 +304,8 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
     if (actions && rendered == true) {
         Dialog(onDismissRequest = { actions = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("خيارات التصدير", fontWeight = FontWeight.Bold)
                     StudioExportActions(ready, settings, saving, saveMessage, ::saveMeasuredDraft, ::saveOffice)
                     TextButton({ actions = false }) { Text("العودة إلى المعاينة") }
                 }
@@ -316,12 +327,8 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
         var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
         val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
         if (paged) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
-                    onClick = { saveMeasuredDraft(null, false) }) { Text("حفظ PDF") }
-                OutlinedButton(enabled = !saving, modifier = Modifier.weight(1f),
-                    onClick = { saveMeasuredDraft(null, true) }) { Text("حفظ ومشاركة PDF") }
-            }
+            OutlinedButton(enabled = !saving, modifier = Modifier.fillMaxWidth(),
+                onClick = { saveMeasuredDraft(null, true) }) { Text("حفظ ومشاركة PDF") }
             OutlinedTextField(
                 value = pageText,
                 onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) pageText = it },
@@ -334,7 +341,7 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
-                    onClick = { page?.let { saveMeasuredDraft(it, false) } }) { Text("حفظ PNG") }
+                    onClick = { page?.let { saveMeasuredDraft(it, false) } }) { Text("حفظ الصورة") }
                 OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
                     onClick = { page?.let { saveMeasuredDraft(it, true) } }) { Text("حفظ ومشاركة الصورة") }
             }
