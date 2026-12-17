@@ -105,6 +105,9 @@ data class PlanSnapshot(
     val coreState: SmartPlanCoreStateEngine.State,
     val recordedPhasePages: Map<String, Double> = emptyMap(),
     val evidenceState: PlanEvidenceState = PlanEvidenceState.Complete,
+    // Display-only canonical phase inputs, rebound even when a calculated snapshot is read from disk.
+    val displayPhases: List<SmartPlanPhaseRow> = emptyList(),
+    val displayPhaseStates: List<SmartPlanPhaseStateRow> = emptyList(),
 )
 
 data class PhaseTransitionRequest(
@@ -2951,7 +2954,8 @@ class HalaqatiRepository(
                         diskMemoKeys.add(diskKey)
                         val existing = previousMemo[memoId]
                         if (existing != null && existing.key == memoKey) {
-                            val qualified = existing.snapshot.copy(evidenceState = evidenceState)
+                            val qualified = existing.snapshot.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                             add(qualified)
                             nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
@@ -2963,7 +2967,8 @@ class HalaqatiRepository(
                             PlanSnapshotCodec.read(cache.get(owner, diskKey), inputHash, today, student, enginePlan.id, candidatePhaseRows, studentPhaseStates)
                         }.getOrNull() else null
                         if (disk != null) {
-                            val qualified = disk.copy(evidenceState = evidenceState)
+                            val qualified = disk.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                             add(qualified)
                             nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
@@ -3118,7 +3123,8 @@ class HalaqatiRepository(
                                 phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         )
-                        val qualified = snapshot.copy(evidenceState = evidenceState)
+                        val qualified = snapshot.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                         add(qualified)
                         nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                         if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }

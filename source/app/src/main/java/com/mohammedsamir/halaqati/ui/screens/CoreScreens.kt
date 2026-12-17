@@ -5964,7 +5964,7 @@ private fun planHealthColors(health: String): Pair<Color, Color> = com.mohammeds
     },
 )
 
-private fun planCurrentPhaseLabel(snapshot: PlanSnapshot, today: LocalDate = LocalDate.now()): String {
+private fun planCurrentPhaseLabel(snapshot: PlanSnapshot): String {
     if (snapshot.student.track == "tathbit" || snapshot.plan.type == "tathbit") return "التثبيت الآن"
     snapshot.phase?.let { phase ->
         return when (phase.phaseType) {
@@ -5972,10 +5972,6 @@ private fun planCurrentPhaseLabel(snapshot: PlanSnapshot, today: LocalDate = Loc
             "hifz" -> "الحفظ الآن"
             else -> "${phase.title} الآن"
         }
-    }
-    val month = runCatching { YearMonth.from(today) }.getOrNull()
-    if (month != null && today.dayOfMonth <= minOf(22, month.lengthOfMonth())) {
-        return if (snapshot.progress.remaining <= .001) "الحفظ مكتمل · السرد يبدأ 23" else "الحفظ الآن"
     }
     return "بانتظار المرحلة الحالية"
 }
@@ -6038,9 +6034,10 @@ private fun SmartPlanAccordionCard(
         requiredByToday = progress.plannedByToday,
         paused = snapshot.plan.status == "paused",
     )
-    val monthEndDay = runCatching { LocalDate.parse(snapshot.plan.endDate).dayOfMonth }.getOrDefault(YearMonth.now().lengthOfMonth())
     val currentPhase = planCurrentPhaseLabel(snapshot)
-    val hifzMonthlyTarget = snapshot.plan.settings.monthlyHifzTargetPages.takeIf { it > .001 } ?: snapshot.plan.target
+    val displayPhases = snapshot.displayPhases.filter {
+        it.status != "archived" && it.phaseType in setOf("hifz", "sard")
+    }.sortedBy { it.phaseOrder }
     val activeTarget = if (sardPhase) (phaseProgress?.targetPages ?: snapshot.plan.target) else snapshot.plan.target
     val monthlyProgress = if (activeTarget <= .001) 0f else (progress.completed / activeTarget).toFloat().coerceIn(0f, 1f)
     val assignment = progress.assignment
@@ -6102,9 +6099,23 @@ private fun SmartPlanAccordionCard(
                 if (snapshot.student.track == "tathbit" || snapshot.plan.type == "tathbit") {
                     MonthlyPhaseMiniCard("التثبيت", "${snapshot.plan.startDate} – ${snapshot.plan.endDate}", "الهدف ${plainNumber(snapshot.plan.target)} ص", true, Modifier.fillMaxWidth())
                 } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MonthlyPhaseMiniCard("الحفظ", "1–22", "${plainNumber(hifzMonthlyTarget)} ص", snapshot.phase?.phaseType == "hifz" || (snapshot.phase == null && LocalDate.now().dayOfMonth <= 22), Modifier.weight(1f))
-                        MonthlyPhaseMiniCard("السرد", "23–$monthEndDay", "25 ص", snapshot.phase?.phaseType == "sard", Modifier.weight(1f))
+                    if (displayPhases.isEmpty()) {
+                        Text("تواريخ المراحل غير متاحة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        displayPhases.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                pair.forEach { phase ->
+                                    val state = snapshot.displayPhaseStates.firstOrNull { it.phaseId == phase.id && it.studentId == snapshot.student.id }
+                                    val dates = PlanPhaseCardDisplay.dateLabel(phase.startDate, phase.endDate, state?.startDateOverride, state?.endDateOverride)
+                                    val target = PlanPhaseCardDisplay.targetPages(phase.targetPages, state?.targetPagesOverride, phase.goalMode, phase.targetUnits, state?.carryShortfallPages)
+                                    MonthlyPhaseMiniCard(
+                                        if (phase.phaseType == "hifz") "الحفظ" else "السرد",
+                                        dates, target?.let { "${plainNumber(it)} ص" } ?: "هدف غير محدد بالصفحات",
+                                        snapshot.phase?.id == phase.id, Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6124,11 +6135,11 @@ private fun SmartPlanAccordionCard(
                     } ?: PlanInfoBlock("آخر تسميع", "لا يوجد تسميع مرتبط بالخطة بعد", Icons.Default.History)
 
                     if (health.code == SmartPlanHealthRules.RED || health.code == SmartPlanHealthRules.YELLOW) {
-                        val remainingDays = (22 - LocalDate.now().dayOfMonth).coerceAtLeast(1)
-                        val recovery = progress.behindBy / remainingDays
+                        val recovery = progress.recoveryShare
                         StateNotice(
                             if (health.code == SmartPlanHealthRules.RED)
-                                "يحتاج متابعة: متأخر أكثر من 25% عن المطلوب حتى اليوم. للعودة للمسار يحتاج تقريبًا ${plainNumber(recovery)} ص إضافية في كل يوم حفظ متبقٍ."
+                                "يحتاج متابعة: متأخر أكثر من 25% عن المطلوب حتى اليوم." +
+                                    if (recovery > .001) " الاستدراك المقترح اليوم: ${plainNumber(recovery)} ص إضافية." else ""
                             else "يحتاج انتباه: يوجد تأخر عن المسار المتوقع حتى اليوم.",
                             kind = if (health.code == SmartPlanHealthRules.RED) "error" else "warning",
                             modifier = Modifier.fillMaxWidth(),
