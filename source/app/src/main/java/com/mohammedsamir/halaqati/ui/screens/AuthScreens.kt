@@ -56,6 +56,8 @@ fun AuthScreen(
     onGoogleIdToken: (String, String) -> Unit,
     onGoogleOAuthUrl: () -> String,
     onResetPassword: (String, (String) -> Unit) -> Unit,
+    initialRegister: Boolean = false,
+    onExplore: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -63,7 +65,7 @@ fun AuthScreen(
     var password by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var register by remember { mutableStateOf(false) }
+    var register by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialRegister) }
     var requestedRole by remember { mutableStateOf("guardian") }
     var resetDialog by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
@@ -143,6 +145,9 @@ fun AuthScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    onExplore?.let { explore ->
+                        TextButton(onClick = explore, modifier = Modifier.heightIn(min = 48.dp)) { Text("العودة إلى الجولة التعريفية") }
+                    }
                     error?.let { StateNotice(it, kind = "error") }
                     info?.let {
                         StateNotice(

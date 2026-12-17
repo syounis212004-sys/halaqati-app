@@ -1,0 +1,6 @@
+# P0 — CI correction and diagnostic Android build
+2026-12-06; parent 4fa099271c5dc8928926a7b9f5bf206fb97eb891.
+Run 47678671868: baseline-probes and kotlin-baseline success; android-baseline-regression failed at :app:compileDebugUnitTestKotlin, before running new tests. Exact error: unresolved reference 'sun'/'Unsafe' at lines 24 and 45–46 of the new test. Android compile bootclasspath excludes this JDK class.
+Correction: resolve JVM-only allocator via Class.forName/reflection inside test fixture, remove compile-time dependency. Production SecureSessionStore and all Android main sources unchanged. This must still be validated at runtime; if the fixture fails, report it rather than treating test bypass as success.
+Added :app:assembleDebug only after Android unit test success, with isolated staging.invalid/fixture settings, debug signing, artifact clearly NOT FOR PRODUCTION and SHA256. This baseline is NOT a repaired APK, not an update for user devices, and not release approval. No publish workflow, no release, no live DB writes.
+Remaining gates: actual Room repository observations, scoped staging RLS/legacy PostgREST integration, web behavior parity, update signing/manifest verification and independent sign-off. P1–P7 remain blocked per approved R2; the latest request to finish all and build does not explicitly waive those gates.

@@ -38,6 +38,10 @@ class ConnectivitySyncCoordinator(
     val syncEpoch: StateFlow<Long> = _syncEpoch.asStateFlow()
 
     private val syncing = AtomicBoolean(false)
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
     private val foregroundReady = AtomicBoolean(false)
     private val lastAttemptAt = AtomicLong(0L)
     private var delayedJob: Job? = null
@@ -66,17 +70,26 @@ class ConnectivitySyncCoordinator(
             return
         }
         if (!syncing.compareAndSet(false, true)) return
+        _running.value = true
+        _error.value = null
         lastAttemptAt.set(System.currentTimeMillis())
         delayedJob?.cancel()
         delayedJob = scope.launch(Dispatchers.IO) {
             // Give Android a very short moment after Wi-Fi/mobile data validation so DNS/routes settle.
-            delay(180)
             try {
-                runCatching { syncAction() }
-                    .onSuccess { retryAttempt.set(0); retryJob?.cancel(); _syncEpoch.value = _syncEpoch.value + 1L }
-                    .onFailure { scheduleRetry() }
+                delay(180)
+                syncAction()
+                retryAttempt.set(0)
+                retryJob?.cancel()
+                _syncEpoch.value = _syncEpoch.value + 1L
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _error.value = "تعذر إكمال المزامنة الآن؛ ستتم إعادة المحاولة تلقائيًا"
+                scheduleRetry()
             } finally {
                 _online.value = validated()
+                _running.value = false
                 syncing.set(false)
             }
         }

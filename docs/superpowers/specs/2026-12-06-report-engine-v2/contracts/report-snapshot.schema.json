@@ -1,0 +1,1858 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Halaqati ReportSnapshot v2 r2 review contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "contractRevision",
+    "reportType",
+    "engineVersion",
+    "metricVersion",
+    "mushafVersion",
+    "permissionEpoch",
+    "requestKey",
+    "scopeDigest",
+    "createdAt",
+    "period",
+    "rosterMode",
+    "sortSpec",
+    "sources",
+    "state",
+    "pendingLocalEdits",
+    "warnings",
+    "rows",
+    "metrics",
+    "payload",
+    "contentHash",
+    "consistency"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "contractRevision": {
+      "const": 2
+    },
+    "reportType": {
+      "enum": [
+        "summary_compact",
+        "summary_analytic",
+        "recitation_matrix",
+        "recitation_log",
+        "weekly",
+        "monthly",
+        "plans",
+        "individual",
+        "guardian",
+        "student_trend",
+        "attendance",
+        "behavior_individual",
+        "behavior_group",
+        "points",
+        "leaders",
+        "awards",
+        "program",
+        "course_completion",
+        "competition"
+      ]
+    },
+    "engineVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "metricVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mushafVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "permissionEpoch": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requestKey": {
+      "$ref": "#/$defs/hash"
+    },
+    "scopeDigest": {
+      "$ref": "#/$defs/hash"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "period": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "timezone"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "rosterMode": {
+      "enum": [
+        "historical",
+        "current_active"
+      ]
+    },
+    "sortSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metricId",
+        "direction",
+        "tiePolicy"
+      ],
+      "properties": {
+        "metricId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "tiePolicy": {
+          "enum": [
+            "competition",
+            "none"
+          ]
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "state": {
+      "enum": [
+        "fresh",
+        "cached",
+        "partial",
+        "failed"
+      ]
+    },
+    "pendingLocalEdits": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/metric"
+      }
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session"
+          }
+        },
+        "matrixCells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cell"
+          }
+        },
+        "recitationLog": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recitation"
+          }
+        },
+        "planPhases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/phase"
+          }
+        },
+        "behaviorEvaluations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/behavior"
+          }
+        },
+        "charts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/chart"
+          }
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/interval"
+          }
+        },
+        "pointEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pointEvent"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/outcome"
+          }
+        },
+        "forecasts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/forecast"
+          }
+        },
+        "assessments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assessment"
+          }
+        }
+      }
+    },
+    "contentHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "consistency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "method"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "verified",
+            "unverified",
+            "conflict"
+          ]
+        },
+        "method": {
+          "enum": [
+            "single_statement",
+            "scoped_dependency_revision",
+            "none"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "unit",
+        "value"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "not_applicable",
+            "estimated"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9]))$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "denominator": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "evaluatedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reasonCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "known",
+                  "estimated"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "^(?:0|-?(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9]))$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "denominator"
+            ],
+            "properties": {
+              "state": {
+                "enum": [
+                  "known",
+                  "estimated"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "denominator": {
+                "type": "string",
+                "pattern": "^(?:[1-9][0-9]*(?:\\.[0-9]*[1-9])?|0\\.[0-9]*[1-9])$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "required",
+        "state",
+        "complete",
+        "knownEmpty",
+        "truncated",
+        "rowCount",
+        "coverageDigest",
+        "reasonCode"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "fresh",
+            "cached",
+            "partial",
+            "failed"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "knownEmpty": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "rowCount": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coverageDigest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasonCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "savedAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "complete": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "fresh",
+                  "cached"
+                ]
+              },
+              "truncated": {
+                "const": false
+              },
+              "rowCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "coverageDigest": {
+                "$ref": "#/$defs/hash"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "knownEmpty": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "complete": {
+                "const": true
+              },
+              "rowCount": {
+                "const": 0
+              },
+              "truncated": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "complete": {
+                "const": true
+              },
+              "rowCount": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "knownEmpty": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "truncated": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "complete": {
+                "const": false
+              },
+              "knownEmpty": {
+                "const": false
+              },
+              "state": {
+                "const": "partial"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "partial",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "complete": {
+                "const": false
+              },
+              "knownEmpty": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "blocking"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rowKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "label"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "student",
+            "circle",
+            "center",
+            "association",
+            "program",
+            "competition",
+            "aggregate"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "membershipState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "historyKnown": {
+          "type": "boolean"
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "identity",
+        "metrics"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sessionKey",
+        "date",
+        "type",
+        "held"
+      ],
+      "properties": {
+        "sessionKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopeKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "surah",
+        "ayah"
+      ],
+      "properties": {
+        "surah": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 114
+        },
+        "ayah": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 286
+        }
+      }
+    },
+    "recitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entryKey",
+        "rowKey",
+        "sessionKey",
+        "activity",
+        "pages"
+      ],
+      "properties": {
+        "entryKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sessionKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "activity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/location"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pages": {
+          "$ref": "#/$defs/metric"
+        },
+        "quality": {
+          "$ref": "#/$defs/metric"
+        },
+        "mistakes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "prompts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "points": {
+          "$ref": "#/$defs/metric"
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "sessionKey",
+        "expected",
+        "attendance",
+        "entryKeys",
+        "flags"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sessionKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "expected": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ]
+        },
+        "attendance": {
+          "enum": [
+            "present",
+            "late",
+            "absent",
+            "excused",
+            "unrecorded",
+            "not_expected",
+            "unknown"
+          ]
+        },
+        "entryKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "uniqueItems": true
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "present_without_recitation",
+              "inconsistent",
+              "membership_unknown"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "phaseKey",
+        "activity",
+        "from",
+        "to",
+        "frozenState",
+        "metrics"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "phaseKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "activity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "frozenState": {
+          "enum": [
+            "none",
+            "valid",
+            "suspect",
+            "not_applicable"
+          ]
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "evaluationKey",
+        "date",
+        "criterion",
+        "score"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "evaluationKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "criterion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "chart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chartKey",
+        "kind",
+        "unit",
+        "series"
+      ],
+      "properties": {
+        "chartKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kind": {
+          "enum": [
+            "bar",
+            "line",
+            "distribution"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "seriesKey",
+              "points"
+            ],
+            "properties": {
+              "seriesKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "points": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "label",
+                    "metric"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "metric": {
+                      "$ref": "#/$defs/metric"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "metrics"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        },
+        "rowKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
+    },
+    "pointEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "eventKey",
+        "kind",
+        "points",
+        "attribution"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "eventKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kind": {
+          "enum": [
+            "recitation",
+            "bonus"
+          ]
+        },
+        "points": {
+          "$ref": "#/$defs/metric"
+        },
+        "attribution": {
+          "enum": [
+            "scoped",
+            "unattributed"
+          ]
+        }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "resultKey",
+        "status",
+        "metrics"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "resultKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        },
+        "reasonCodes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "forecast": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rowKey",
+        "activity",
+        "state",
+        "sampleCount",
+        "remainingScheduledSessions",
+        "value"
+      ],
+      "properties": {
+        "rowKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "activity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "estimated",
+            "not_applicable"
+          ]
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "remainingScheduledSessions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "value": {
+          "$ref": "#/$defs/metric"
+        },
+        "reasonCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assessmentKey",
+        "rowKey",
+        "kind",
+        "rubricVersion",
+        "metrics"
+      ],
+      "properties": {
+        "assessmentKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rowKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rubricVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sources": {
+            "items": {
+              "if": {
+                "properties": {
+                  "required": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "complete": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "summary_compact"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "summary_analytic"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "intervals",
+              "charts"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "recitation_matrix"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "matrixCells",
+              "recitationLog"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "recitation_log"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "recitationLog"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "weekly"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "intervals",
+              "planPhases"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "monthly"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "intervals",
+              "planPhases"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "plans"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "planPhases",
+              "forecasts"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "individual"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "recitationLog",
+              "planPhases",
+              "behaviorEvaluations",
+              "pointEvents"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "guardian"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "recitationLog",
+              "planPhases",
+              "behaviorEvaluations"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "student_trend"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "intervals"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "attendance"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "matrixCells"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "behavior_individual"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "behaviorEvaluations"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "behavior_group"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "behaviorEvaluations"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "points"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "pointEvents"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "leaders"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "outcomes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "awards"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "outcomes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "program"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "sessions",
+              "recitationLog",
+              "outcomes",
+              "assessments"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "course_completion"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "outcomes",
+              "sessions",
+              "assessments"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "reportType": {
+            "const": "competition"
+          },
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "outcomes"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "fresh",
+              "cached"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "consistency": {
+            "properties": {
+              "state": {
+                "const": "verified"
+              },
+              "method": {
+                "enum": [
+                  "single_statement",
+                  "scoped_dependency_revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

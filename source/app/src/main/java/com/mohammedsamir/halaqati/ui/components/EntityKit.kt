@@ -1,5 +1,7 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,14 +35,14 @@ import com.mohammedsamir.halaqati.ui.theme.Entity
  * card. The pairs are dark enough that white text keeps >= 4.5:1 in both themes.
  */
 fun Entity.gradient(): GradientPair = when (this) {
-    Entity.HALAQA -> GradientPair(Color(0xFF084F39), Color(0xFF0B6E4F))
-    Entity.TEACHER -> GradientPair(Color(0xFF0B5B66), Color(0xFF0B7A87))
-    Entity.SUPERVISOR -> GradientPair(Color(0xFF4B3290), Color(0xFF6A4DB8))
-    Entity.DONOR -> GradientPair(Color(0xFF8A2548), Color(0xFFB03A66))
-    Entity.CATEGORY -> GradientPair(Color(0xFF7A5200), Color(0xFF8A5F00))
-    Entity.ASSOCIATION -> GradientPair(Color(0xFF8A3A10), Color(0xFFB5501C))
-    Entity.ANNOUNCEMENT -> GradientPair(Color(0xFF14407F), Color(0xFF2763C0))
-    Entity.STUDENT -> GradientPair(Color(0xFF0B5F85), Color(0xFF1478A8))
+    Entity.HALAQA -> GradientPair(Color(0xFF084F39), Color(0xFF0A6C4E))
+    Entity.TEACHER -> GradientPair(Color(0xFF0B5B66), Color(0xFF096874))
+    Entity.SUPERVISOR -> GradientPair(Color(0xFF4B3290), Color(0xFF674BB4))
+    Entity.DONOR -> GradientPair(Color(0xFF8A2548), Color(0xFFA5365F))
+    Entity.CATEGORY -> GradientPair(Color(0xFF7A5200), Color(0xFF7E5700))
+    Entity.ASSOCIATION -> GradientPair(Color(0xFF8A3A10), Color(0xFF9D4518))
+    Entity.ANNOUNCEMENT -> GradientPair(Color(0xFF14407F), Color(0xFF245DB4))
+    Entity.STUDENT -> GradientPair(Color(0xFF0B5F85), Color(0xFF10658E))
 }
 
 /** Gradient + girih pattern drawn on the FULL box first, then the padding (padding before background would inset the fill). */
@@ -103,7 +105,14 @@ fun EntityHeader(
     EntityFill(entity, modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    title,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             trailing?.invoke()

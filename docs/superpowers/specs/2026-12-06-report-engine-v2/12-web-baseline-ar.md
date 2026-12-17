@@ -1,0 +1,13 @@
+# Web baseline inspection r2
+Repo syounis212004-sys/halaqati-web @ 36e5317bc38bfc23cfec7af09da018b9ee74a519. Read fetched file contents and inspected relevant functions; not executed. package.json version 2.91.29-web.1, Vite 8, Capacitor 8, Playwright 1.64.1 declared. Web release baseline differs from Android. No edits in separate repo.
+| File | Lines / blob | Observed |
+|---|---|---|
+| web-src/package.json | 102 / a76cc039541493c2f00f182ac552a23952c7a228 | npm test=node --test scripts/*.test.mjs; check:reports-module, check:arabic-pdf, check:v2404, check:parity, build fetch vendor+vite+postbuild; XLSX not direct dependency, inspect vendor |
+| web-src/src/features/native/reports.js | 562 / aaaeab1df1352ec211aa4c81015ce724f0ef38bf | existing NR studio, fit, wrappers for PDF/image, filters, export bar and program studio; reuse controls/bridge where safe |
+| web-src/src/features/reports/lazy.js | 27 / bfb3138e5e099d71f80ae189121afde2d961c67e | lazy xlsx vendor, direct-save with compatibility fallback |
+| web-src/src/features/reports/runtime.js | 1064 / 652eb7d23f5c8d4680c5154e519e098f8e381330 | fetchPaged L17, source queries L33/42, cache prefix and successful cache L71–89, auth/load L93–184, preview print CSS L252+; retain good guards, verify scope/period key and consistency |
+| web-src/src/features/reports/vector-pdf-runtime.js | 479 / b0468d6f3cedb40ef39664f8da5673e203a9bd8c | compatibility raster fallback L5, native detection L37, fonts/cache/inlining L63–93; characterize direct save vs fallback, no silent raster as vector |
+| web-src/src/styles/native-reports.css | 166 / 46d1b9c4b4ea033cf43ccd148fc8c8c425531563 | existing studio styling; preserve responsive and RTL behavior |
+| web-src/scripts/reports-v2404.test.mjs | 36 / 0028c12b98a13186bea07f4b3f019127a6caa1f4 | existing auth, cap pagination, stale filters, offline full cache, empty period, withdrawn/cancelled, partial cache tests L22–35 |
+| web-src/scripts/reports-photo-xss.test.mjs | 26 / 61c01453e2f7f726563ffe5d53fbe632b31d8285 | photo sanitization tests |
+P0 before code inspect full legacy/app.js report functions (reportKey/reportStatsRows/currentProfessionalReportHtml), source runtime imports/auth/caching, vendor fetch script, vector save fallback and native plugin boundaries; map exact integrations. Run npm ci (lockfile check), npm run check:reports-module, npm run check:arabic-pdf, npm run check:v2404, npm test, npm run check:parity, npm run build in isolated fixture environment, no deploy. Baseline tests include withdrawn exclusion; preserve characterization and add historical/current selectable tests (new behavior intentional). No claims existing tests have passed in this review.

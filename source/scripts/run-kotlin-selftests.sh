@@ -13,7 +13,7 @@ timeout 300s kotlinc \
   "$ROOT/scripts/kotlin-selftest/SyncPresentationRulesSelfTest.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/SafetyScoring.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/ImportRules.kt" \
-  "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/StudentTrackRules.kt" \
+  "$ROOT/offline-db/src/main/java/com/mohammedsamir/halaqati/data/StudentTrackRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/DeepLinkRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/AuthCallbackRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/SmartPlanAlertRules.kt" \
@@ -26,6 +26,7 @@ timeout 300s kotlinc \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/data/RuntimeStabilityRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranMetadata.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/QuranRangeEngine.kt" \
+  "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafEngine.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/quran/RecitationParityRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanTagRules.kt" \
   "$ROOT/app/src/main/java/com/mohammedsamir/halaqati/plans/SmartPlanHealthRules.kt" \
@@ -59,6 +60,7 @@ timeout 300s kotlinc \
   "$ROOT/scripts/kotlin-selftest/SmartPlanEngineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanCoreStateSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanActivityRulesSelfTest.kt" \
+  "$ROOT/scripts/kotlin-selftest/StabilityP0BaselineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/SmartPlanPhaseEngineSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/ImportRulesSelfTest.kt" \
   "$ROOT/scripts/kotlin-selftest/StudentTrackRulesSelfTest.kt" \
@@ -102,6 +104,7 @@ run_test SmartPlanHealthRulesSelfTestKt
 run_test SmartPlanEngineSelfTestKt
 run_test SmartPlanCoreStateSelfTestKt
 run_test SmartPlanActivityRulesSelfTestKt
+run_test StabilityP0BaselineSelfTestKt
 run_test SmartPlanPhaseEngineSelfTestKt
 run_test ImportRulesSelfTestKt
 run_test StudentTrackRulesSelfTestKt

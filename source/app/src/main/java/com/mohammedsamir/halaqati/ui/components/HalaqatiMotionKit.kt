@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import com.mohammedsamir.halaqati.ui.theme.motionIsForeground
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -53,15 +54,18 @@ fun Modifier.halaqatiEnter(): Modifier {
     val animate = remember { !reduced && HalaqatiEnterClock.recentlyOpened() }
     val progress = remember { Animatable(if (animate) 0f else 1f) }
     val startDelay = remember { if (animate) HalaqatiEnterClock.nextDelayMillis() else 0L }
-    LaunchedEffect(Unit) {
-        if (animate) {
+    LaunchedEffect(reduced) {
+        if (reduced) {
+            progress.snapTo(1f)
+        } else if (animate && progress.value < 1f) {
             delay(startDelay)
             progress.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
         }
     }
     return this.graphicsLayer {
-        alpha = progress.value
-        translationY = (1f - progress.value) * 8.dp.toPx()
+        val value = if (reduced) 1f else progress.value
+        alpha = value
+        translationY = (1f - value) * 8.dp.toPx()
     }
 }
 
@@ -79,14 +83,14 @@ fun Modifier.halaqatiPressable(enabled: Boolean = true, onClick: () -> Unit): Mo
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed = source.collectIsPressedAsState()
     val scale = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed.value && !reduced) 0.97f else 1f,
+        targetValue = if (enabled && pressed.value && !reduced) 0.97f else 1f,
         animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "press-scale",
     )
     return this
         .graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
+            scaleX = if (reduced || !enabled) 1f else scale.value
+            scaleY = if (reduced || !enabled) 1f else scale.value
         }
         .clickable(interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
 }
@@ -97,12 +101,13 @@ fun Modifier.halaqatiRing(trigger: Int): Modifier {
     val reduced = LocalReducedMotion.current
     val angle = remember { Animatable(0f) }
     LaunchedEffect(trigger, reduced) {
-        if (trigger > 0 && !reduced) {
+        if (reduced || trigger <= 0) angle.snapTo(0f)
+        else {
             for (target in floatArrayOf(14f, -11f, 7f, -4f, 0f)) angle.animateTo(target, tween(110, easing = FastOutSlowInEasing))
         }
     }
     return this.graphicsLayer {
-        rotationZ = angle.value
+        rotationZ = if (reduced) 0f else angle.value
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.1f)
     }
 }
@@ -111,6 +116,8 @@ fun Modifier.halaqatiRing(trigger: Int): Modifier {
 @Composable
 fun Modifier.halaqatiSpin(active: Boolean): Modifier {
     val reduced = LocalReducedMotion.current
+    val foreground = motionIsForeground()
+    if (!active || reduced || !foreground) return this
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "spin")
     val angle = transition.animateFloat(
         initialValue = 0f,
@@ -120,5 +127,5 @@ fun Modifier.halaqatiSpin(active: Boolean): Modifier {
         ),
         label = "spin-angle",
     )
-    return this.graphicsLayer { rotationZ = if (active && !reduced) angle.value else 0f }
+    return this.graphicsLayer { rotationZ = angle.value }
 }

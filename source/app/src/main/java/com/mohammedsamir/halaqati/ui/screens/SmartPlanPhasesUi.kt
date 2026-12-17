@@ -13,6 +13,7 @@ import com.mohammedsamir.halaqati.ui.components.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import com.mohammedsamir.halaqati.ui.components.AnimatedLinearProgress
@@ -106,7 +107,7 @@ fun PlanPhaseTimelineInline(snapshot: PlanSnapshot) {
                             Text("${phase.startDate} ← ${phase.endDate}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (index < ordered.lastIndex) Icon(Icons.Default.ArrowBack, contentDescription = null, modifier = Modifier.align(Alignment.CenterVertically))
+                    if (index < ordered.lastIndex) Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
             snapshot.phaseProgress?.let { progress ->
@@ -204,7 +205,7 @@ fun SmartPlanPhasesManagerSheet(
             loading = false
         }
     }
-    LaunchedEffect(plan.id) { reload() }
+    LaunchedEffect(plan.id) { reload(force = true) }
     LaunchedEffect(transitionOne?.student?.id) { carryPreviousShortfallOne = false }
     // RC53: "تعديل المرحلة" on the plan card opens the editor of the current phase straight away.
     var showAdvanced by remember(plan.id) { mutableStateOf(false) }
@@ -246,9 +247,10 @@ fun SmartPlanPhasesManagerSheet(
     }
     fun hifzCompletedFor(snap: PlanSnapshot): Double {
         val st = hifzStateFor(snap.student.id)
-        st?.frozenCompletedPages?.let { return it }
+        val evidence = hifz?.let { snap.recordedPhasePages[it.id] } ?: 0.0
+        com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(st?.frozenCompletedPages, evidence)?.let { return it }
         if (snap.phase?.id == hifz?.id) return snap.phaseProgress?.completedPages ?: snap.progress.completed
-        return snap.progress.completed
+        return if (snap.phase?.phaseType == "sard") evidence else snap.progress.completed
     }
 
     val transitionCandidates = if (hifz == null) emptyList() else planStudents.filter { snap ->
@@ -1551,8 +1553,8 @@ fun TathbitMonthlyPlanSheet(
         .filter { com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(it.student.track) }
         .distinctBy { it.student.id }
         .sortedBy { it.student.fullName }
-    val month = runCatching { YearMonth.from(LocalDate.parse(plan.startDate)) }.getOrNull()
-    val today = LocalDate.now()
+    val today = LocalDate.now(com.mohammedsamir.halaqati.ui.components.GazaTime.zone)
+    val upcoming = runCatching { LocalDate.parse(plan.startDate) > today }.getOrDefault(false)
     val ended = runCatching { LocalDate.parse(plan.endDate) < today }.getOrDefault(false)
     val rangeLabel = when {
         plan.rangeStartSurah != null && plan.rangeEndSurah != null ->
@@ -1570,9 +1572,9 @@ fun TathbitMonthlyPlanSheet(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("خطة التثبيت الشهرية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    Text("خطة التثبيت", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "المسار دائم (تثبيت) والخطة شهرية. عند نهاية الشهر تُجمَّد نتيجتها للتقارير وتبدأ خطة الشهر التالي تلقائيًا.",
+                        if (upcoming) "خطة مجدولة؛ لا يُحسب المطلوب أو التأخر قبل البداية." else "يُحسب التقدم وفق مدة الخطة وأيام التسميع المحددة لها.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1581,18 +1583,17 @@ fun TathbitMonthlyPlanSheet(
             item {
                 ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("الشهر: ${month?.toString() ?: plan.startDate}", fontWeight = FontWeight.Bold)
-                        Text("المدة: ${plan.startDate} ← ${plan.endDate}${if (ended) " · مكتملة ومجمّدة" else ""}", style = MaterialTheme.typography.bodyMedium)
+                        Text("المدة: ${plan.startDate} ← ${plan.endDate}${if (ended) " · انتهت المدة" else ""}", style = MaterialTheme.typography.bodyMedium)
                         Text("نطاق التثبيت: $rangeLabel", style = MaterialTheme.typography.bodyMedium)
                         Text("الهدف: ${phaseNumber(plan.target)} صفحة", style = MaterialTheme.typography.bodyMedium)
                         Text("أيام التسميع: $days", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-            if (students.isEmpty()) item {
-                Text("لا يوجد طالب في مسار التثبيت مرتبط بهذه الخطة.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (students.isEmpty() && !upcoming) item {
+                Text("لا يوجد تقدم متاح للعرض لهذه الخطة.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(students, key = { it.student.id }) { snap ->
+            items(if (upcoming) emptyList() else students, key = { it.student.id }) { snap ->
                 val progress = snap.progress
                 val pct = progress.percentage.coerceIn(0.0, 100.0)
                 ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {

@@ -1,11 +1,7 @@
 package com.mohammedsamir.halaqati.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,18 +32,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import com.mohammedsamir.halaqati.ui.theme.motionMillis
 import com.mohammedsamir.halaqati.ui.theme.statusColors
 
 /**
  * RC27.20: one shape for every dashboard "insight" list card (attention, absence streak, halaqa comparison...).
- * An icon badge that breathes (static under reduced motion), an animated count pill, a chevron that turns when the card
+ * A static icon badge, a directly readable count pill, a chevron that turns when the card
  * opens, and a body that grows smoothly. Text always sits in its own column: nothing is drawn over a line of text.
  */
 @Composable
@@ -63,14 +57,6 @@ fun InsightCardShell(
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val (bg, fg) = if (kind == "neutral") MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant else statusColors(kind)
-    val reduced = LocalReducedMotion.current
-    val breathe by rememberInfiniteTransition(label = "insightBreathe").animateFloat(
-        initialValue = 1f,
-        targetValue = 1.1f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "insightBreatheScale",
-    )
-    val scale = if (reduced) 1f else breathe
     val turn by animateFloatAsState(if (expanded == true) 180f else 0f, tween(motionMillis(260)), label = "insightChevron")
     Surface(
         modifier = modifier
@@ -86,7 +72,6 @@ fun InsightCardShell(
                 Box(
                     Modifier
                         .size(42.dp)
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
                         .clip(CircleShape)
                         .background(fg.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,

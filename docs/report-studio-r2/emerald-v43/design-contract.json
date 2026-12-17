@@ -1,0 +1,243 @@
+{
+  "version": "4.3",
+  "status": "approved visual specification; integration pending",
+  "direction": "rtl",
+  "font": "Cairo",
+  "brand": {
+    "name": "حلقاتي",
+    "centerLogo": "authorized local asset",
+    "halaqaLogo": "authorized local asset",
+    "labels": "actual center and halaqa names",
+    "footer": "app brand and page number"
+  },
+  "paper": {
+    "default": "A4",
+    "orientations": [
+      "portrait",
+      "landscape"
+    ],
+    "cover": true,
+    "coverOptional": true,
+    "repeatHeader": true,
+    "repeatIdentity": true,
+    "finalSummary": true
+  },
+  "privacy": {
+    "activeStudentsOnly": true,
+    "sort": "Arabic alphabetical then stable ID",
+    "multiHalaqa": true,
+    "guardian": "child-only authorized projection",
+    "noRealFixtures": true,
+    "missingIsNotZero": true
+  },
+  "colors": {
+    "emerald": "#07573e",
+    "hifz": "#12845d",
+    "sard": "#507eab",
+    "tathbit": "#9270a5",
+    "absence": "#ab2d37",
+    "late": "#8b5a0c",
+    "excused": "#826123",
+    "missing": "#687a70",
+    "normal": "#75b49a",
+    "good": "#358d73",
+    "excellent": "#0b6e4a",
+    "attention": "#d7a34e",
+    "warning": "#b7464c"
+  },
+  "render": {
+    "vectorText": true,
+    "vectorCharts": true,
+    "localFonts": true,
+    "noBlur": true,
+    "noMasks": true,
+    "opaqueGradients": true,
+    "singleContour": true,
+    "avoidOverlappingFrames": true,
+    "rtlMeters": true,
+    "measuredPagination": true
+  },
+  "track": {
+    "general_hifz": [
+      "new_hifz",
+      "sard"
+    ],
+    "tathbit": [
+      "tathbit"
+    ],
+    "groupSeparate": true,
+    "includeActiveWithoutRecitation": true,
+    "trackTransition": "use effective track for requested interval; label and split transitions, never relabel actual activity"
+  },
+  "calendar": {
+    "allCalendarDays": true,
+    "sessionTypes": true,
+    "attendanceAndRecitationTogether": true,
+    "notesSeparate": true,
+    "fullTileColor": true,
+    "absencePriority": true,
+    "mixedActivity": "neutral teal with separately labeled activity ranges",
+    "noSession": "gray",
+    "missingAttendance": "distinct from absence"
+  },
+  "matrix": {
+    "dates": "actual sessions",
+    "dateWindow": 7,
+    "identity": [
+      "number",
+      "student_name",
+      "category"
+    ],
+    "shortWeekday": true,
+    "merge": "first chronological start and last chronological end per type per student per day; does not imply continuity",
+    "multipleTypes": "one line each",
+    "splitTracks": true,
+    "keepIdentityOnEveryWindow": true,
+    "fullRecords": "retain details available for export and drill-down"
+  },
+  "families": [
+    {
+      "id": "comprehensive",
+      "name": "التقرير الشامل",
+      "legacy": [
+        "summary_compact",
+        "summary_analytic",
+        "weekly",
+        "monthly"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "analytics",
+        "general_hifz_table",
+        "tathbit_table",
+        "no_recitation",
+        "summary"
+      ],
+      "defaultColumns": [
+        "number",
+        "student_name",
+        "category",
+        "present",
+        "absent",
+        "hifz_start",
+        "hifz_end",
+        "hifz_pages",
+        "sard_start",
+        "sard_end",
+        "sard_pages"
+      ],
+      "tathbitColumns": [
+        "number",
+        "student_name",
+        "category",
+        "present",
+        "absent",
+        "tathbit_start",
+        "tathbit_end",
+        "tathbit_pages"
+      ]
+    },
+    {
+      "id": "recitation",
+      "name": "تقرير التسميع",
+      "legacy": [
+        "recitation_matrix",
+        "recitation_log"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "matrix",
+        "no_recitation",
+        "summary"
+      ]
+    },
+    {
+      "id": "student",
+      "name": "تقرير الطالب",
+      "legacy": [
+        "individual",
+        "guardian",
+        "student_trend"
+      ],
+      "sections": [
+        "cover",
+        "profile",
+        "track_metrics",
+        "calendar",
+        "notes",
+        "summary"
+      ]
+    },
+    {
+      "id": "plans",
+      "name": "تقرير الخطط",
+      "legacy": [
+        "plans"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "general_hifz_plan",
+        "tathbit_plan",
+        "missing_archive",
+        "summary"
+      ]
+    },
+    {
+      "id": "attendance",
+      "name": "تقرير الحضور",
+      "legacy": [
+        "attendance"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "attendance_summary",
+        "attendance_matrix",
+        "category_analysis",
+        "summary"
+      ]
+    },
+    {
+      "id": "education",
+      "name": "التقرير التربوي",
+      "legacy": [
+        "behavior_individual",
+        "behavior_group"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "behavior_table",
+        "assessment",
+        "notes",
+        "summary"
+      ]
+    },
+    {
+      "id": "achievements",
+      "name": "الإنجازات والبرامج",
+      "legacy": [
+        "points",
+        "leaders",
+        "awards",
+        "program",
+        "course_completion",
+        "competition"
+      ],
+      "sections": [
+        "cover",
+        "metrics",
+        "badges",
+        "award_eligibility",
+        "points",
+        "programs",
+        "competitions",
+        "certificates",
+        "summary"
+      ]
+    }
+  ]
+}

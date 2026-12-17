@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,9 +36,19 @@ class AppViewModel : ViewModel() {
 
     private val _sync = MutableStateFlow(SyncState())
     val sync = _sync.asStateFlow()
+    private var syncReadJob: Job? = null
 
     init {
         bootstrap()
+        viewModelScope.launch {
+            AppGraph.connectivity.running.collectLatest { running ->
+                _sync.update { it.copy(syncing = running) }
+                if (!running) refreshSync()
+            }
+        }
+        viewModelScope.launch {
+            AppGraph.connectivity.error.collectLatest { error -> _sync.update { it.copy(error = error) } }
+        }
         viewModelScope.launch {
             AppGraph.connectivity.online.collectLatest {
                 refreshSync()
@@ -53,6 +65,20 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             repo.localMutationEpoch.collectLatest { epoch ->
                 if (epoch > 0L) refreshSync()
+            }
+        }
+        // A worker may discover a freeze while the authenticated shell is open.
+        // Publish the same account's verified state without waiting for a screen reload.
+        viewModelScope.launch {
+            repo.observedProfile.collectLatest { p ->
+                val current = _auth.value
+                val owner = when (current) {
+                    is AuthState.Ready -> current.profile.id
+                    is AuthState.Frozen -> current.profile.id
+                    is AuthState.Pending -> current.profile.id
+                    else -> null
+                }
+                if (p != null && p.id == owner && repo.isCurrentSession(p.id)) _auth.value = authStateFor(p)
             }
         }
         // RC62: a locally edited profile (new account name) must show in the header and greeting immediately.
@@ -74,11 +100,17 @@ class AppViewModel : ViewModel() {
         }
     }
 
-    private fun authStateFor(profile: Profile): AuthState =
-        if (profile.approvalStatus == "approved" && profile.active && profile.frozen && profile.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) AuthState.Frozen(profile)
+    private fun authStateFor(observed: Profile): AuthState {
+        val profile = repo.observedProfile.value?.takeIf { it.id == observed.id } ?: observed
+        if (!repo.isCurrentSession(profile.id)) return AuthState.Loading
+        return if (com.mohammedsamir.halaqati.data.AccountAccessPolicy.frozen(profile)) AuthState.Frozen(profile)
+        else if (profile.approvalStatus == "approved" && profile.active &&
+            !com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.hasOperationalHome(profile.role))
+            AuthState.Error("لا توجد واجهة تشغيلية معتمدة لهذا الدور. راجع مسؤول النظام.")
         else if (profile.approvalStatus == "approved" && profile.active) AuthState.Ready(profile)
         else if (profile.approvalStatus == "pending" && !profile.onboarded) AuthState.NeedsSetup(profile)
         else AuthState.Pending(profile)
+    }
 
     fun bootstrap() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -272,6 +304,8 @@ class AppViewModel : ViewModel() {
     }
 
     fun logout() {
+        com.mohammedsamir.halaqati.data.WorkModeHolder.bindOwner(null)
+        com.mohammedsamir.halaqati.ui.navigation.AddActionBus.bindOwner(null)
         _auth.value = AuthState.Loading
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repo.unregisterPushDevice() }
@@ -287,45 +321,22 @@ class AppViewModel : ViewModel() {
     }
 
     fun sync() {
-        AppGraph.connectivity.requestImmediateSync()
-        viewModelScope.launch(Dispatchers.IO) {
-            _sync.value = _sync.value.copy(syncing = true, error = null)
-            var success = false
-            try {
-                repo.syncNow()
-                success = true
-            } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-                val raw = e.message.orEmpty()
-                val friendly = if (!repo.online() || raw.contains("resolve host", ignoreCase = true) || raw.contains("hostname", ignoreCase = true)) {
-                    "وضع دون اتصال — تغييراتك محفوظة محليًا وستتم مزامنتها تلقائيًا عند عودة الإنترنت"
-                } else {
-                    "تعذر إكمال المزامنة الآن؛ ستتم إعادة المحاولة تلقائيًا"
-                }
-                _sync.value = _sync.value.copy(error = friendly)
-            }
-            refreshSync(lastSync = if (success) repo.lastSyncInstant() else null)
-        }
+        if (_auth.value is AuthState.Ready) AppGraph.connectivity.requestImmediateSync()
+        refreshSync()
     }
 
     fun refreshSync(lastSync: String? = null) {
-        // pendingQueueSize(), blockedQueueSize() and lastSyncInstant() use synchronous Room DAOs.
-        // Calling them from a StateFlow collector on Main crashes Room after an account is stored.
-        // Keep the public API fire-and-forget, but do all account/database reads on IO.
-        val previousLastSync = _sync.value.lastSync
-        val previousError = _sync.value.error
-        viewModelScope.launch(Dispatchers.IO) {
-            val state = SyncState(
-                online = repo.online(),
-                pending = repo.pendingQueueSize(),
-                blocked = repo.blockedQueueSize(),
-                stalePendingMinutes = repo.oldestPendingMinutes(),
-                syncing = false,
-                lastSync = lastSync ?: repo.lastSyncInstant() ?: previousLastSync,
-                error = previousError,
-            )
-            _sync.value = state
+        viewModelScope.launch {
+            syncReadJob?.cancel()
+            syncReadJob = viewModelScope.launch {
+                val state = withContext(Dispatchers.IO) {
+                    SyncState(online = repo.online(), pending = repo.pendingQueueSize(),
+                        blocked = repo.blockedQueueSize(), stalePendingMinutes = repo.oldestPendingMinutes(),
+                        lastSync = lastSync ?: repo.lastSyncInstant())
+                }
+                _sync.update { current -> state.copy(syncing = current.syncing, error = current.error) }
+            }
         }
     }
+
 }

@@ -41,15 +41,15 @@ import java.util.UUID
 /* ============================== data ============================== */
 
 /** The hierarchy, top to bottom: system owner > association > association admin > halaqa supervisors > centers/mosques (+ halaqat) > teachers > students. */
-private data class OrgPerson(val id: String, val name: String, val photo: String?, val role: String, val associationId: String?, val owner: Boolean)
-private data class OrgHalaqa(val id: String, val name: String, val associationId: String?, val centerId: String?, val teachers: List<OrgPerson>, val supervisors: List<OrgPerson>, val students: Int, val logo: String? = null)
-private data class OrgCenter(val id: String, val name: String, val kind: String, val manager: OrgPerson?, val halaqat: List<OrgHalaqa>, val logo: String? = null)
+internal data class OrgPerson(val id: String, val name: String, val photo: String?, val role: String, val associationId: String?, val owner: Boolean)
+internal data class OrgHalaqa(val id: String, val name: String, val associationId: String?, val centerId: String?, val teachers: List<OrgPerson>, val supervisors: List<OrgPerson>, val students: Int, val logo: String? = null)
+internal data class OrgCenter(val id: String, val name: String, val kind: String, val manager: OrgPerson?, val halaqat: List<OrgHalaqa>, val logo: String? = null)
 private data class OrgAssociation(
     val id: String, val name: String,
     val admins: List<OrgPerson>, val supervisors: List<OrgPerson>, val teachers: List<OrgPerson>,
     val centers: List<OrgCenter>, val unassigned: List<OrgHalaqa>, val students: Int, val logo: String? = null,
 ) { val halaqatCount get() = centers.sumOf { it.halaqat.size } + unassigned.size }
-private data class OrgRoot(val isOwner: Boolean, val associations: List<OrgAssociation>, val people: List<OrgPerson>, val halaqat: List<OrgHalaqa>, val centersMissing: Boolean)
+private data class OrgRoot(val isOwner: Boolean, val associations: List<OrgAssociation>, val people: List<OrgPerson>, val halaqat: List<OrgHalaqa>, val centersMissing: Boolean, val uniqueStudents: Int, val independentCenters: List<OrgCenter>)
 
 private const val NEED_LOGO_SQL = "لحفظ الشعارات شغّل ملف RC69_logos.sql في Supabase مرة واحدة."
 private const val NEED_SQL = "لتفعيل المراكز والمساجد شغّل ملف RC67_org.sql في Supabase مرة واحدة."
@@ -62,10 +62,9 @@ private fun loadOrg(myId: String): OrgRoot {
     val fresh = repo.online()
     val owner = runCatching { repo.table("profiles", "select=id,is_platform_owner&id=eq.$myId&limit=1", forceRefresh = fresh).sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
     PlatformOwnerState.isOwner = owner
-    val assocResult = runCatching { repo.table("associations", "select=*&order=created_at.asc&limit=100", forceRefresh = fresh).sRows() }
-    val assocRows = assocResult.getOrDefault(emptyList())
-    val centersResult = runCatching { repo.table("centers", "select=*&order=name.asc&limit=300", forceRefresh = fresh).sRows() }
-    val halaqaRows = repo.table("halaqas", "select=*&order=name.asc&limit=400", forceRefresh = fresh).sRows().filter { it.optBoolean("active", true) }
+    val assocRows = repo.table("associations", OrgSummaryRules.ASSOCIATIONS, forceRefresh = fresh, requireKnownResult = true).sRows().filter(OrgSummaryRules::currentAssociation)
+    val centersResult = runCatching { repo.table("centers", OrgSummaryRules.CENTERS, forceRefresh = fresh, requireKnownResult = true).sRows() }
+    val halaqaRows = repo.table("halaqas", OrgSummaryRules.HALAQAT, forceRefresh = fresh, requireKnownResult = true).sRows().filter(OrgSummaryRules::active)
     val tLinks = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=2000", forceRefresh = fresh).sRows()
     val sLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&limit=2000", forceRefresh = fresh).sRows()
     val profileRows = repo.table("profiles", "select=id,full_name,role,association_id,avatar_path,is_platform_owner,active&order=full_name.asc&limit=800", forceRefresh = fresh).sRows()
@@ -74,7 +73,13 @@ private fun loadOrg(myId: String): OrgRoot {
     }
     val byId = people.associateBy { it.id }
     val students = repo.table("students", "select=id,halaqa_id,status&limit=4000", forceRefresh = false).sRows().filter { it.optString("status") == "active" }
-    val perHalaqa = students.groupingBy { it.optString("halaqa_id") }.eachCount()
+    val activeStudentIds = students.map { it.optString("id") }.toSet()
+    val membershipRows = repo.studentHalaqaMemberships(forceRefresh = fresh).sRows()
+    val studentIdsByHalaqa = (students.map { it.optString("halaqa_id") to it.optString("id") } +
+        membershipRows.filter { it.optString("status") == "active" && it.optString("student_id") in activeStudentIds }
+            .map { it.optString("halaqa_id") to it.optString("student_id") })
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+    val perHalaqa = studentIdsByHalaqa.mapValues { it.value.size }
     val halaqat = halaqaRows.map { h ->
         val id = h.optString("id")
         OrgHalaqa(
@@ -85,7 +90,7 @@ private fun loadOrg(myId: String): OrgRoot {
         )
     }
     val centerRows = centersResult.getOrDefault(emptyList()).filter { it.optBoolean("active", true) }
-    val assocList = if (assocRows.isNotEmpty()) assocRows.map { Triple(it.optString("id"), it.supStr("name").ifBlank { "جمعية" }, it.supStr("logo_path").ifBlank { null }) } else if (assocResult.isFailure) listOf(Triple("", runCatching { repo.mySubscription()?.optString("name") }.getOrNull().orEmpty().ifBlank { "الجمعية" }, null as String?)) else emptyList()
+    val assocList = assocRows.map { Triple(it.optString("id"), it.supStr("name").ifBlank { "جمعية" }, it.supStr("logo_path").ifBlank { null }) }
     val associations = assocList.map { (aid, aname, alogo) ->
         val mine = halaqat.filter { (it.associationId ?: "") == aid || (aid.isEmpty()) }
         val centers = centerRows.filter { (it.supStr("association_id")) == aid || aid.isEmpty() }.map { c ->
@@ -96,10 +101,15 @@ private fun loadOrg(myId: String): OrgRoot {
         val staff = people.filter { !it.owner && (it.associationId ?: "") == aid }
         OrgAssociation(
             aid, aname, staff.filter { it.role == "admin" }, staff.filter { it.role == "supervisor" }, staff.filter { it.role == "teacher" },
-            centers, mine.filter { it.centerId == null || it.centerId !in known }, mine.sumOf { it.students }, alogo,
+            centers, mine.filter { it.centerId == null || it.centerId !in known }, mine.flatMap { studentIdsByHalaqa[it.id].orEmpty() }.toSet().size, alogo,
         )
     }
-    return OrgRoot(owner, associations, people, halaqat, centersResult.isFailure)
+    val independentCenters = centerRows.filter { it.supStr("association_id").isBlank() }.map { c ->
+        val cid = c.optString("id")
+        OrgCenter(cid, c.supStr("name").ifBlank { "مركز" }, c.supStr("kind").ifBlank { "center" }, byId[c.supStr("manager_id")],
+            halaqat.filter { it.associationId == null && it.centerId == cid }, c.supStr("logo_path").ifBlank { null })
+    }
+    return OrgRoot(owner, associations, people, halaqat, centersResult.isFailure, students.map { it.optString("id") }.distinct().size, independentCenters)
 }
 
 /* ============================== screen ============================== */
@@ -121,6 +131,8 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
     var detaching by remember { mutableStateOf<OrgHalaqa?>(null) }
     var addingAssociation by remember { mutableStateOf(false) }
     var editingAssociation by remember { mutableStateOf<OrgAssociation?>(null) }
+    var retiringAssociation by remember(profile.id) { mutableStateOf<OrgAssociation?>(null) }
+    var retiringBusy by remember(profile.id) { mutableStateOf(false) }
     var logoFor by remember { mutableStateOf<OrgHalaqa?>(null) }
     var picker by remember { mutableStateOf<String?>(null) }
     var attaching by remember { mutableStateOf<OrgHalaqa?>(null) }
@@ -172,7 +184,25 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
                     }
                 }
                 if (r.associations.isEmpty()) item { EmptyState("لا توجد جمعيات بعد. أضف أول جمعية ثم عيّن مسؤولها.") }
-                items(r.associations, key = { "a-" + it.id }) { a -> AssociationCard(a, Modifier.animateItem()) { openId = a.id } }
+                items(r.associations, key = { "a-" + it.id }) { a ->
+                    AssociationCard(a, Modifier.animateItem(), onEdit = { editingAssociation = a },
+                        onDelete = if (isOwner && a.id.isNotBlank()) ({ retiringAssociation = a }) else null) { openId = a.id }
+                }
+                if (r.independentCenters.isNotEmpty()) {
+                    item { Text("مراكز ومساجد مستقلة (${r.independentCenters.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold) }
+                    items(r.independentCenters, key = { "ic-" + it.id }) { c ->
+                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OrgLogo(c.logo, Icons.Default.AccountBalance, kindPair(c.kind), tile = 48.dp, glyph = 24.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("${c.halaqat.size} حلقات · ${kindAr(c.kind)}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = { editingCenter = c }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Edit, "تعديل المركز المستقل") }
+                            }
+                        }
+                    }
+                }
                 val loose = r.halaqat.filter { it.associationId == null }
                 if (loose.isNotEmpty()) {
                     item {
@@ -184,12 +214,14 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
                     }
                     item { Text("لا تتبع أي جمعية: يراها مسؤول النظام ومن أُسندت إليهم مباشرة. اربط الحلقة بجمعية متى شئت دون فقد أي بيانات.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     items(loose, key = { "lh-" + it.id }) { h ->
-                        ElevatedCard(Modifier.fillMaxWidth().animateItem()) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(h.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text("${h.students} طالب · ${h.teachers.size} محفّظ · ${h.supervisors.size} مشرف", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
+                        ElevatedCard(Modifier.fillMaxWidth().animateItem(), shape = RoundedCornerShape(24.dp)) {
+                            Row(Modifier.fillMaxWidth().nourHeroFill(MaterialTheme.colorScheme.primary).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OrgLogo(h.logo, Icons.Default.MenuBook, HalaqatiGradients.Gold, tile = 48.dp, glyph = 24.dp)
+                                Text(h.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                IconButton(onClick = { logoFor = h }) { Icon(Icons.Default.Edit, "تعديل الشعار", tint = Color.White) }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("${h.students} طالب · ${h.teachers.size} محفّظ · ${h.supervisors.size} مشرف", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 FilledTonalButton(onClick = { attaching = h }, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Default.Link, null); Spacer(Modifier.width(6.dp)); Text("ربط بجمعية") }
                             }
                         }
@@ -277,14 +309,14 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
             act("حُفظ شعار الحلقة") { AppGraph.repo.patchConfirmed("halaqas", "id=eq.${h.id}", JSONObject().put("logo_path", logo ?: JSONObject.NULL)) }
         }
     }
-    if ((addingCenter || editingCenter != null) && assoc != null && r != null) CenterSheet(
-        existing = editingCenter, people = r.people.filter { !it.owner && it.associationId == assoc.id && it.role in setOf("admin", "supervisor", "teacher") },
+    if ((addingCenter || editingCenter != null) && r != null && (assoc != null || (isOwner && editingCenter != null))) CenterSheet(
+        existing = editingCenter, people = r.people.filter { !it.owner && it.associationId == assoc?.id && it.role in setOf("admin", "supervisor", "teacher") },
         onDismiss = { addingCenter = false; editingCenter = null },
         onSave = { name, kind, manager, logo ->
             val ed = editingCenter
             addingCenter = false; editingCenter = null
             if (ed == null) act("أُضيف $name") {
-                AppGraph.repo.writeConfirmed("centers", JSONObject().put("id", UUID.randomUUID().toString()).put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).put("active", true).also { if (assoc.id.isNotBlank()) it.put("association_id", assoc.id); if (logo != null) it.put("logo_path", logo) })
+                AppGraph.repo.writeConfirmed("centers", JSONObject().put("id", UUID.randomUUID().toString()).put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).put("active", true).also { assoc?.id?.takeIf { id -> id.isNotBlank() }?.let { id -> it.put("association_id", id) }; if (logo != null) it.put("logo_path", logo) })
             } else act("حُفظت التعديلات") {
                 AppGraph.repo.patchConfirmed("centers", "id=eq.${ed.id}", JSONObject().put("name", name).put("kind", kind).put("manager_id", manager ?: JSONObject.NULL).also { if (logo != ed.logo) it.put("logo_path", logo ?: JSONObject.NULL) })
             }
@@ -296,6 +328,43 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
             act("نُقلت ${h.name}") { AppGraph.repo.patchConfirmed("halaqas", "id=eq.${h.id}", JSONObject().put("center_id", target ?: JSONObject.NULL)) }
         }
     }
+    retiringAssociation?.let { a ->
+        HalaqatiAlertDialog(
+            onDismissRequest = { if (!retiringBusy) retiringAssociation = null },
+            title = { Text("حذف ${a.name}؟") },
+            text = { Text("ستبقى المراكز والحلقات والبرامج والطلاب والمحفظون والمشرفون وبياناتهم، وتصبح الأطر مستقلة. لن تُحذف سجلات التسميع أو الدفعات.") },
+            confirmButton = {
+                TextButton(enabled = isOwner && !retiringBusy && a.id.isNotBlank(), onClick = {
+                    if (!retiringBusy) {
+                        retiringBusy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { AppGraph.repo.retireAssociationConfirmed(a.id, profile.id) }
+                                if (AppGraph.repo.currentUserId() == profile.id) {
+                                    retiringAssociation = null
+                                    openId = null
+                                    message = "حُذفت الجمعية من الهيكل الإداري وحُفظت البيانات"
+                                    tick++
+                                    onRefresh()
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (AppGraph.repo.currentUserId() == profile.id) {
+                                    message = e.message ?: "تعذر تأكيد حذف الجمعية. تحقق من الاتصال وأعد المحاولة."
+                                    retiringAssociation = null
+                                    tick++
+                                }
+                            } finally {
+                                retiringBusy = false
+                            }
+                        }
+                    }
+                }) { Text(if (retiringBusy) "جارٍ الحذف…" else "حذف الجمعية", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(enabled = !retiringBusy, onClick = { retiringAssociation = null }) { Text("إلغاء") } },
+        )
+    }
     deleting?.let { c ->
         HalaqatiAlertDialog(
             onDismissRequest = { deleting = null },
@@ -306,21 +375,14 @@ fun OrgScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (
         )
     }
     removing?.let { (person, role) ->
+        val safeToDetach = false // Administrative detach awaits the atomic server permission contract.
         val roleName = when (role) { "admin" -> "مسؤول الجمعية"; "supervisor" -> "المشرف"; else -> "المحفّظ" }
         HalaqatiAlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("إزالة ${person.name} من الجمعية؟") },
-            text = { Text("يُفصل $roleName عن «${assoc?.name.orEmpty()}»" + (if (role != "admin") " ويُرفع عن حلقاتها" else "") + ". يبقى حسابه وبياناته كما هي، ويمكنك إعادة إضافته لاحقًا.") },
+            text = { Text(if (safeToDetach) "يُفصل $roleName عن الجمعية دون حذف حسابه أو بياناته." else "لا يمكن الفصل بأمان الآن؛ يجب ضمان بقاء صلاحيات الحلقات المرتبطة. لن تُحذف أي إسنادات.") },
             confirmButton = {
-                TextButton(onClick = {
-                    removing = null
-                    val hids = (assoc?.centers?.flatMap { it.halaqat }.orEmpty() + assoc?.unassigned.orEmpty()).map { it.id }
-                    act("أُزيل ${person.name} من الجمعية") {
-                        if (role == "teacher" && hids.isNotEmpty()) AppGraph.repo.deleteConfirmed("halaqa_teachers", "teacher_id=eq.${person.id}&halaqa_id=in.(${hids.joinToString(",")})")
-                        if (role == "supervisor" && hids.isNotEmpty()) AppGraph.repo.deleteConfirmed("halaqa_supervisors", "supervisor_id=eq.${person.id}&halaqa_id=in.(${hids.joinToString(",")})")
-                        AppGraph.repo.patchConfirmed("profiles", "id=eq.${person.id}", JSONObject().put("association_id", JSONObject.NULL))
-                    }
-                }) { Text("إزالة", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { removing = null }, enabled = true) { Text("إغلاق") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("تراجع") } },
         )
@@ -390,11 +452,23 @@ private fun OwnerHero(r: OrgRoot) {
                     Text("أنت: مسؤول النظام · تربط الجمعيات ومسؤوليها", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f))
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OrgStat("جمعيات", r.associations.size.toString(), Modifier.weight(1f))
-                OrgStat("مسؤولو جمعيات", r.associations.sumOf { it.admins.size }.toString(), Modifier.weight(1f))
-                OrgStat("حلقات", r.associations.sumOf { it.halaqatCount }.toString(), Modifier.weight(1f))
-                OrgStat("طلاب", r.associations.sumOf { it.students }.toString(), Modifier.weight(1f))
+            OwnerOrgStats(r.associations.size, r.associations.sumOf { it.admins.size }, r.halaqat.size, r.uniqueStudents)
+        }
+    }
+}
+
+/** Keep four statistics on ordinary screens; use two columns when text would be crowded. */
+@Composable
+internal fun OwnerOrgStats(associations: Int, admins: Int, halaqas: Int, students: Int) {
+    val values = listOf("جمعيات" to associations, "مسؤولون" to admins, "حلقات" to halaqas, "طلاب" to students)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+        val columns = if (largeText || maxWidth < 280.dp) 2 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            values.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { (label, count) -> OrgStat(label, count.toString(), Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -448,23 +522,31 @@ private fun OrgStat(label: String, value: String, modifier: Modifier = Modifier)
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = .16f)) {
         Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, color = Color.White)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = .95f), maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = .95f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
 
 @Composable
-private fun AssociationCard(a: OrgAssociation, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+private fun AssociationCard(a: OrgAssociation, modifier: Modifier = Modifier, onEdit: () -> Unit, onDelete: (() -> Unit)? = null, onOpen: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(modifier.fillMaxWidth().clickable(onClick = onOpen), shape = RoundedCornerShape(24.dp), color = cs.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().nourHeroFill(cs.primary).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OrgLogo(a.logo, Icons.Default.AccountBalance, HalaqatiGradients.Gold, tile = 52.dp, glyph = 28.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(a.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 2)
-                    Text(a.admins.firstOrNull()?.let { "المسؤول: " + it.name } ?: "لم يُعيَّن مسؤول بعد", style = MaterialTheme.typography.bodyMedium, color = if (a.admins.isEmpty()) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                    Text(a.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text(a.admins.firstOrNull()?.let { "المسؤول: " + it.name } ?: "لم يُعيَّن مسؤول بعد", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f), fontWeight = FontWeight.Bold)
                 }
-                Icon(Icons.Default.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                var menu by remember(a.id) { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "خيارات الجمعية", tint = Color.White) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("تعديل البيانات والشعار") }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text("إدارة الجمعية ومسؤوليها") }, onClick = { menu = false; onOpen() })
+                        if (onDelete != null) DropdownMenuItem(text = { Text("حذف الجمعية", color = cs.error) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = cs.error) }, onClick = { menu = false; onDelete() })
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("مشرفون" to a.supervisors.size, "مراكز" to a.centers.size, "حلقات" to a.halaqatCount, "محفّظون" to a.teachers.size, "طلاب" to a.students).forEach { (l, v) ->
@@ -515,21 +597,22 @@ private fun PersonCard(p: OrgPerson, pair: GradientPair, roleText: String, halaq
 }
 
 @Composable
-private fun PersonChip(p: OrgPerson, supervisor: Boolean) {
+private fun PersonChip(p: OrgPerson, supervisor: Boolean, localPreview: Boolean = false) {
     Surface(shape = RoundedCornerShape(50), color = if (supervisor) HalaqatiGradients.Gold.a else HalaqatiGradients.Emerald.a) {
         Row(Modifier.padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudentAvatar(p.photo, p.name, size = 26.dp)
+            StudentAvatar(p.photo, p.name, size = 26.dp, localPreferences = if (localPreview) com.mohammedsamir.halaqati.data.UiPreferences.defaults() else null)
             Text(p.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp))
         }
     }
 }
 
 @Composable
-private fun OrgCenterCard(
+internal fun OrgCenterCard(
     c: OrgCenter, open: Boolean, canEdit: Boolean, onToggle: () -> Unit,
     onEdit: (() -> Unit)?, onDelete: (() -> Unit)?, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit = {}, neutral: Boolean = false,
     onDetach: ((OrgHalaqa) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    localPreview: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val pair = if (neutral) HalaqatiGradients.Slate else kindPair(c.kind)
@@ -564,7 +647,7 @@ private fun OrgCenterCard(
             AnimatedVisibility(visible = open) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (c.halaqat.isEmpty()) Text("لا توجد حلقات هنا بعد.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    c.halaqat.forEach { h -> OrgHalaqaRow(h, pair, canEdit, onMove, onLogo, onDetach) }
+                    c.halaqat.forEach { h -> OrgHalaqaRow(h, pair, canEdit, onMove, onLogo, onDetach, localPreview) }
                 }
             }
         }
@@ -572,7 +655,7 @@ private fun OrgCenterCard(
 }
 
 @Composable
-private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit, onDetach: ((OrgHalaqa) -> Unit)? = null) {
+private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onMove: (OrgHalaqa) -> Unit, onLogo: (OrgHalaqa) -> Unit, onDetach: ((OrgHalaqa) -> Unit)? = null, localPreview: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(18.dp), color = cs.surfaceVariant) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -588,12 +671,12 @@ private fun OrgHalaqaRow(h: OrgHalaqa, pair: GradientPair, canMove: Boolean, onM
             } }
             if (h.supervisors.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("المشرف:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                h.supervisors.forEach { PersonChip(it, supervisor = true) }
+                h.supervisors.forEach { PersonChip(it, supervisor = true, localPreview = localPreview) }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("المحفّظ:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 if (h.teachers.isEmpty()) Text("لم يُعيَّن بعد", style = MaterialTheme.typography.labelMedium, color = cs.error, fontWeight = FontWeight.Bold)
-                h.teachers.forEach { PersonChip(it, supervisor = false) }
+                h.teachers.forEach { PersonChip(it, supervisor = false, localPreview = localPreview) }
             }
         }
     }
@@ -701,35 +784,48 @@ internal fun countAr(n: Int, singular: String, one: String, two: String, plural:
 }
 
 @Composable
-fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modifier = Modifier) {
-    var name by remember { mutableStateOf("") }
-    var associations by remember { mutableIntStateOf(0) }
-    var halaqat by remember { mutableIntStateOf(0) }
-    var staff by remember { mutableIntStateOf(0) }
-    val owner = PlatformOwnerState.isOwner
-    LaunchedEffect(profile.id) {
-        withContext(Dispatchers.IO) {
-            val repo = AppGraph.repo
-            val isOwner = runCatching { repo.table("profiles", "select=id,is_platform_owner&id=eq.${profile.id}&limit=1").sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
-            PlatformOwnerState.isOwner = isOwner
-            name = runCatching { repo.mySubscription()?.optString("name") }.getOrNull().orEmpty()
-            associations = runCatching { repo.table("associations", "select=id&limit=200").sRows().size }.getOrDefault(0)
-            halaqat = runCatching { repo.table("halaqas", "select=id,active&limit=400").sRows().count { it.optBoolean("active", true) } }.getOrDefault(0)
-            staff = runCatching { staffProfiles().size }.getOrDefault(0)
+fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modifier = Modifier, refreshKey: Long = 0L) {
+    val repo = AppGraph.repo
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    val mutationEpoch by repo.localMutationEpoch.collectAsState()
+    var counts by remember(profile.id) { mutableStateOf<List<Int?>>(listOf(null, null, null)) }
+    var lastRefresh by remember(profile.id) { mutableStateOf<Pair<Long, Long>?>(null) }
+    LaunchedEffect(profile.id, syncEpoch, mutationEpoch, refreshKey) {
+        val refresh = syncEpoch to refreshKey
+        val force = lastRefresh != refresh
+        val result = withContext(Dispatchers.IO) {
+            if (repo.currentUserId() != profile.id) return@withContext listOf(null, null, null)
+            suspend fun known(table: String, query: String, count: (List<JSONObject>) -> Int?): Int? =
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    count(repo.table(table, query, forceRefresh = force && repo.online(), requireKnownResult = true).sRows())
+                }.getOrNull()
+            listOf(
+                known("associations", OrgSummaryRules.ASSOCIATIONS, OrgSummaryRules::associations),
+                known("centers", OrgSummaryRules.CENTERS, OrgSummaryRules::centers),
+                known("halaqas", OrgSummaryRules.HALAQAT, OrgSummaryRules::independentHalaqat),
+            )
+        }
+        if (repo.currentUserId() == profile.id) {
+            counts = result
+            lastRefresh = refresh
         }
     }
     NourCard(modifier, onClick = { navigate("org") }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NourIconBadge(if (owner) Icons.Default.Public else Icons.Default.AccountTree, tone = "warning", size = NourAvatarSize.Large)
-            Column(Modifier.weight(1f)) {
-                Text(if (owner) "إدارة الجمعيات" else name.ifBlank { "الهيكل الإداري" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    if (owner) "${countAr(associations, "جمعية", "جمعية واحدة", "جمعيتان", "جمعيات")} · ${countAr(halaqat, "حلقة", "حلقة واحدة", "حلقتان", "حلقات")}"
-                    else "${countAr(halaqat, "حلقة", "حلقة واحدة", "حلقتان", "حلقات")} · ${countAr(staff, "عضو", "عضو واحد", "عضوان", "أعضاء")}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NourIconBadge(Icons.Default.AccountTree, tone = "warning", size = NourAvatarSize.Large)
+                Text("الهيكل الإداري", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.ChevronLeft, null, modifier = Modifier.size(NourIcon.Action), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Default.ChevronLeft, null, modifier = Modifier.size(NourIcon.Action), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("الجمعيات", "المراكز والمساجد", "الحلقات المستقلة").forEachIndexed { index, label ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Text(counts[index]?.toString() ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (counts.any { it == null }) Text("بعض الأعداد غير متاحة بدقة بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

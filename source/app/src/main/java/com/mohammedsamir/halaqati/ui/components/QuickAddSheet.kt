@@ -68,10 +68,11 @@ fun QuickAddSheet(showQuickMemorization: Boolean, onDismiss: () -> Unit, onPick:
         ) {
             Text("إضافة سريعة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             actions.forEachIndexed { index, action ->
-                var shown by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { delay(index * 45L); shown = true }
-                val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(220), label = "quick-alpha")
-                val lift by animateFloatAsState(if (shown) 0f else 14f, tween(260), label = "quick-lift")
+                val reduced = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
+                var shown by remember(reduced) { mutableStateOf(reduced) }
+                LaunchedEffect(reduced) { if (!reduced) delay(index * 45L); shown = true }
+                val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(if (reduced) 0 else 220), label = "quick-alpha")
+                val lift by animateFloatAsState(if (shown) 0f else 14f, tween(if (reduced) 0 else 260), label = "quick-lift")
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
