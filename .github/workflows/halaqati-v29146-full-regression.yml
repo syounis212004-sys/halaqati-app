@@ -1,7 +1,7 @@
-name: Halaqati 2.91.52 — Full regression and signed candidate (no publish)
+name: Halaqati 2.91.53 — Full regression and signed candidate (no publish)
 on:
   push:
-    branches: [candidate/2.91.52-native-pdf]
+    branches: [candidate/2.91.53-report-studio]
     paths:
       - '.github/workflows/halaqati-v29146-full-regression.yml'
       - 'source/**'
@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: halaqati-v29154-full-${{ github.sha }}
+  group: halaqati-v29155-full-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -18,7 +18,7 @@ jobs:
     name: Independent report performance and Android PDF validation
     uses: ./.github/workflows/report-v2-cutover-validation.yml
   package:
-    name: 2.91.52 regression / Android / package — compile gate
+    name: 2.91.53 regression / Android / package — compile gate
     needs: source-gates
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -105,7 +105,7 @@ jobs:
             source/app/build/reports/lint-results-*.html
 
   android:
-    name: 2.91.52 regression / Android / ${{ matrix.stage }}
+    name: 2.91.53 regression / Android / ${{ matrix.stage }}
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -250,7 +250,7 @@ jobs:
             source/app/build/reports/lint-results-*.html
 
   source-gates:
-    name: 2.91.52 regression / Source gates / modular build contract
+    name: 2.91.53 regression / Source gates / modular build contract
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -307,7 +307,7 @@ jobs:
           assert 'import com.mohammedsamir.halaqati.ui.screens.*' not in guide, 'Use explicit production screen imports'
           assert 'statusActive = true' in guide, 'Training card must match production HalaqaCardData contract'
           assert 'GuardianAchievementsContent(' in guide and 'DonorImpactContent(' in guide and 'ProgramDailyContent(' in guide
-          assert sum(line.strip() == 'name: halaqati-v29154-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
+          assert sum(line.strip() == 'name: halaqati-v29155-signed' for line in wf.splitlines())==2, 'Signed artifact upload/download mismatch'
           print('Onboarding preflight passed')
           PY
 
@@ -467,7 +467,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U postgres -d seven_fixture -v ON_ERROR_STOP=1 -f /tmp/seven/tests/seven_points_contracts.sql
 
   graph:
-    name: 2.91.52 regression / Graphify — bounded architecture discovery
+    name: 2.91.53 regression / Graphify — bounded architecture discovery
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -522,7 +522,7 @@ jobs:
           retention-days: 7
 
   design:
-    name: 2.91.52 regression / UI/UX Pro Max — RTL and Compose design searches
+    name: 2.91.53 regression / UI/UX Pro Max — RTL and Compose design searches
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -622,7 +622,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d awards_fixture -f /tmp/awards/tests/monthly_awards_v2_operations.sql
 
   month-invariants-sql:
-    name: 2.91.52 regression / Monthly plan identity and frozen archive SQL
+    name: 2.91.53 regression / Monthly plan identity and frozen archive SQL
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -671,7 +671,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U postgres -d mushaf_marks_fixture -v ON_ERROR_STOP=1 -f /tmp/month/tests/v29137_mushaf_marks_guard.sql
 
   report:
-    name: 2.91.52 regression / Unified evidence and acceptance gate (2.91.52)
+    name: 2.91.53 regression / Unified evidence and acceptance gate (2.91.53)
     if: always()
     needs: [graph, design, package, android, device, source-gates, education-sql, lifecycle-sql, guardian-activity-sql, independent-scope-sql, seven-points-contract-sql, manual-finish-sql, awards-v2-sql, month-invariants-sql]
     runs-on: ubuntu-24.04
@@ -690,7 +690,7 @@ jobs:
           import json, os
           from pathlib import Path
           results=json.loads(os.environ['RESULTS'])
-          lines=['# Monthly plans and awards on Halaqati 2.91.52', '', 'Candidate: '+os.environ['GITHUB_SHA']]
+          lines=['# Monthly plans and awards on Halaqati 2.91.53', '', 'Candidate: '+os.environ['GITHUB_SHA']]
           lines += [f"- {name}: {value['result']}" for name,value in results.items()]
           lines += [f"- Debug APK: {p.stat().st_size} bytes" for p in Path('evidence').rglob('*.apk')]
           lines += [f"- Rendered PNGs: {len(list(Path('evidence').rglob('*.png')))}"]
@@ -708,7 +708,7 @@ jobs:
           if-no-files-found: warn
 
   device:
-    name: 2.91.52 regression / Android emulator — real onboarding and Mushaf regression (${{ matrix.suite }})
+    name: 2.91.53 regression / Android emulator — real onboarding and Mushaf regression (${{ matrix.suite }})
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -937,7 +937,7 @@ jobs:
 
   signed:
     needs: [report, room-delta, exact-installer, stability-sql, stability-kotlin, report-performance]
-    if: github.ref == 'refs/heads/candidate/2.91.52-native-pdf'
+    if: github.ref == 'refs/heads/candidate/2.91.53-report-studio'
     # Sign only after all debug, lint, SQL and device checks succeed.
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -1049,19 +1049,19 @@ jobs:
           assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
           b=Path('verified/badging.txt').read_text()
           assert "name='com.mohammedsamir.halaqati'" in b
-          assert "versionName='2.91.52'" in b and "versionCode='29154'" in b
+          assert "versionName='2.91.53'" in b and "versionCode='29155'" in b
           assert "application-debuggable" not in b
           with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
               names=set(z.namelist())
               assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
               assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
           PY
-          cp "$APK" verified/Halaqati-v2.91.52-release.apk
+          cp "$APK" verified/Halaqati-v2.91.53-release.apk
           HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
           cp update-publish/version.json verified/version.json
-          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.52-publish-update.zip Halaqati-latest.apk version.json)
-          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.52 29154
-          (cd verified && sha256sum Halaqati-v2.91.52-release.apk Halaqati-v2.91.52-publish-update.zip version.json > SHA256SUMS.txt)
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.53-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.53 29155
+          (cd verified && sha256sum Halaqati-v2.91.53-release.apk Halaqati-v2.91.53-publish-update.zip version.json > SHA256SUMS.txt)
       - name: Verify final files and preserve current public update
         working-directory: source
         run: |
@@ -1071,11 +1071,11 @@ jobs:
           import hashlib, json, zipfile
           from pathlib import Path
           root=Path('verified')
-          apk=(root/'Halaqati-v2.91.52-release.apk').read_bytes()
+          apk=(root/'Halaqati-v2.91.53-release.apk').read_bytes()
           meta=json.loads((root/'version.json').read_text())
-          assert meta['versionName']=='2.91.52' and int(meta['versionCode'])==29154 and meta['mandatory'] is False
+          assert meta['versionName']=='2.91.53' and int(meta['versionCode'])==29155 and meta['mandatory'] is False
           assert meta['sha256']==hashlib.sha256(apk).hexdigest()
-          with zipfile.ZipFile(root/'Halaqati-v2.91.52-publish-update.zip') as z:
+          with zipfile.ZipFile(root/'Halaqati-v2.91.53-publish-update.zip') as z:
               assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
               assert z.read('Halaqati-latest.apk')==apk
               assert json.loads(z.read('version.json'))==meta
@@ -1087,20 +1087,20 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p private-delivery
-          (cd verified && zip -q -X "$RUNNER_TEMP/halaqati-29154.zip" \
-            Halaqati-v2.91.52-release.apk version.json apksigner.txt badging.txt)
+          (cd verified && zip -q -X "$RUNNER_TEMP/halaqati-29155.zip" \
+            Halaqati-v2.91.53-release.apk version.json apksigner.txt badging.txt)
           openssl cms -encrypt -binary -aes-256-gcm \
-            -in "$RUNNER_TEMP/halaqati-29154.zip" -outform DER \
-            -out private-delivery/halaqati-29154.zip.cms \
-            -recip ../.github/keys/halaqati-29154-delivery.pem -keyopt rsa_padding_mode:oaep
-          rm -f "$RUNNER_TEMP/halaqati-29154.zip"
-          (cd private-delivery && sha256sum halaqati-29154.zip.cms > SHA256SUMS.txt)
+            -in "$RUNNER_TEMP/halaqati-29155.zip" -outform DER \
+            -out private-delivery/halaqati-29155.zip.cms \
+            -recip ../.github/keys/halaqati-29155-delivery.pem -keyopt rsa_padding_mode:oaep
+          rm -f "$RUNNER_TEMP/halaqati-29155.zip"
+          (cd private-delivery && sha256sum halaqati-29155.zip.cms > SHA256SUMS.txt)
       - name: Remove restored private key
         if: always()
         run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
       - uses: actions/upload-artifact@v6
         with:
-          name: halaqati-v29154-signed
+          name: halaqati-v29155-signed
           path: source/private-delivery/
           if-no-files-found: error
           retention-days: 14
@@ -1113,15 +1113,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: halaqati-v29154-signed
+          name: halaqati-v29155-signed
           path: verified
       - name: Verify encrypted transport without exposing the APK
         run: |
           set -euo pipefail
           cd verified
-          test "$(find . -maxdepth 1 -type f -printf '%f\n' | sort | paste -sd ' ' -)" = "SHA256SUMS.txt halaqati-29154.zip.cms"
+          test "$(find . -maxdepth 1 -type f -printf '%f\n' | sort | paste -sd ' ' -)" = "SHA256SUMS.txt halaqati-29155.zip.cms"
           sha256sum -c SHA256SUMS.txt
-          openssl cms -cmsout -inform DER -in halaqati-29154.zip.cms -noout
+          openssl cms -cmsout -inform DER -in halaqati-29155.zip.cms -noout
           echo "Signed candidate encrypted for private delivery. No public release or updater change." >> "$GITHUB_STEP_SUMMARY"
 
 
@@ -1165,7 +1165,7 @@ jobs:
           sha256sum source/migration/proposals/v29141_stability_install_candidate.sql
       - uses: actions/upload-artifact@v6
         with:
-          name: halaqati-v29154-guarded-sql-candidate
+          name: halaqati-v29155-guarded-sql-candidate
           path: source/migration/proposals/v29141_stability_install_candidate.sql
           if-no-files-found: error
 
