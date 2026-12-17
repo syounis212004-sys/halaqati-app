@@ -4,6 +4,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -114,28 +122,20 @@ internal fun StudioReportSetup(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(reportStudioCatalog.getValue(selected), fontWeight = FontWeight.Bold)
             Text("هذه السجلات مسودة للمراجعة، ولا تُحفظ في الأرشيف الرسمي.", style = MaterialTheme.typography.bodySmall)
-            if (state == Generation.Loading) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                OutlinedButton(controller::reset) { Text("إلغاء التجهيز") }
-            } else {
-                if (state == Generation.Failed) Text("تعذر تجهيز التقرير أو حفظه. راجع الصلاحيات والاتصال وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
-                Button({
-                    val verifiedBuilder:((LiveReportDraft)->LivePremiumModelV2.Verified)? =
-                        verifiedBuild?.let { factory -> { draft -> factory(draft,settings.columns) } }
-                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate,verifiedBuilder)
-                }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
-                    Text(if (state == Generation.Failed) "إعادة المحاولة" else "معاينة التقرير")
-                }
-            }
-            var advancedExpanded by remember { mutableStateOf(false) }
-            OutlinedButton(
-                onClick = { advancedExpanded = !advancedExpanded },
-                enabled = state != Generation.Loading,
-                modifier = Modifier.fillMaxWidth().testTag("StudioAdvancedOptions"),
-            ) {
-                Text(if (advancedExpanded) "إخفاء التخصيص" else "تخصيص التقرير")
-            }
-            if (advancedExpanded && state != Generation.Loading) {
+            Text("تخصيص التقرير", style = MaterialTheme.typography.titleMedium)
+            var pageOpen by remember { mutableStateOf(false) }
+            var designOpen by remember { mutableStateOf(false) }
+            var contentOpen by remember { mutableStateOf(false) }
+            var columnsOpen by remember { mutableStateOf(false) }
+            val canCustomize = state != Generation.Loading
+            StudioChoiceRow(
+                icon = Icons.Default.Description,
+                title = "الصفحة والطباعة",
+                detail = if (!paged) "عرض متصل" else "${style.paper} · ${if (landscape) "أفقي" else "عمودي"}",
+                enabled = canCustomize,
+                modifier = Modifier.testTag("StudioPageOptions"),
+            ) { pageOpen = !pageOpen }
+            if (pageOpen && canCustomize) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(compact, { compact = !compact; prefs.edit().putBoolean("$keyName.compact", compact).apply() }, { Text("كثافة عالية") })
                     FilterChip(economic, { economic = !economic; prefs.edit().putBoolean("$keyName.economic", economic).apply() }, { Text("اقتصادي") })
@@ -144,16 +144,21 @@ internal fun StudioReportSetup(
                     FilterChip(paged, { paged = !paged; prefs.edit().putBoolean("$keyName.paged", paged).apply() }, { Text("صفحات ${style.paper}") })
                     if (paged) FilterChip(landscape, { landscape = !landscape; prefs.edit().putBoolean("$keyName.landscape", landscape).apply() }, { Text("أفقي") })
                 }
-                var customize by remember { mutableStateOf(false) }
-                OutlinedButton({ customize = true }) { Text("تخصيص التصميم") }
-                if (customize) PremiumStyleDialog(style, { customize = false }) {
-                    design = it
-                    prefs.edit().putString("$keyName.style", it.encode()).apply()
-                    customize = false
-                }
-                var columnsOpen by remember { mutableStateOf(false) }
+            }
+            StudioChoiceRow(Icons.Default.Palette, "الشكل والتنسيق", "الخط والغلاف والألوان",
+                canCustomize, Modifier.testTag("StudioDesignOptions")) { designOpen = true }
+            if (designOpen) PremiumStyleDialog(style, { designOpen = false }) {
+                design = it
+                prefs.edit().putString("$keyName.style", it.encode()).apply()
+                designOpen = false
+            }
+            StudioChoiceRow(Icons.Default.ViewColumn, "المحتوى والأعمدة", "الحقول والأقسام والقوالب",
+                canCustomize, Modifier.testTag("StudioContentOptions")) { contentOpen = !contentOpen }
+            if (contentOpen && canCustomize) {
                 if (selected in monthlyRangeFamilies) {
-                    OutlinedButton({ columnsOpen = true }) { Text("تخصيص أعمدة الحفظ والسرد والتثبيت") }
+                    OutlinedButton({ columnsOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("أعمدة الحفظ والسرد والتثبيت")
+                    }
                     if (columnsOpen) MonthlyColumnsDialog(monthly, { columnsOpen = false }) {
                         updateColumns(it)
                         columnsOpen = false
@@ -171,10 +176,50 @@ internal fun StudioReportSetup(
                         .remove("$keyName.paged").remove("$keyName.landscape").apply()
                 }) { Text("استعادة الإعدادات الافتراضية مع الاحتفاظ بالقوالب") }
             }
+            if (state == Generation.Loading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                OutlinedButton(controller::reset) { Text("إلغاء التجهيز") }
+            } else {
+                if (state == Generation.Failed) Text("تعذر تجهيز التقرير أو حفظه. راجع الصلاحيات والاتصال وأعد المحاولة.", color = MaterialTheme.colorScheme.error)
+                Button({
+                    val verifiedBuilder:((LiveReportDraft)->LivePremiumModelV2.Verified)? =
+                        verifiedBuild?.let { factory -> { draft -> factory(draft,settings.columns) } }
+                    controller.generate(settings, read, { build(it, settings.columns) }, valid, revalidate,verifiedBuilder)
+                }, modifier = Modifier.fillMaxWidth().testTag("StudioGenerate")) {
+                    Text(if (state == Generation.Failed) "إعادة المحاولة" else "معاينة التقرير")
+                }
+            }
         }
         if (state is Generation.Ready) {
             if (valid()) preview(state, settings, controller::edit) { controller.fail(state) }
             else SideEffect { controller.reset() }
+        }
+    }
+}
+
+@Composable
+private fun StudioChoiceRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    OutlinedCard(
+        onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -327,8 +372,10 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
         var pageText by remember(model, compact, economic, landscape) { mutableStateOf("1") }
         val page = pageText.toIntOrNull()?.takeIf { it in 1..300 }
         if (paged) {
-            OutlinedButton(enabled = !saving, modifier = Modifier.fillMaxWidth(),
-                onClick = { saveMeasuredDraft(null, true) }) { Text("حفظ ومشاركة PDF") }
+            StudioChoiceRow(Icons.Default.Share, "حفظ ومشاركة PDF", "التقرير كاملًا", !saving) {
+                saveMeasuredDraft(null, true)
+            }
+            Text("صورة من التقرير", style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
                 value = pageText,
                 onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) pageText = it },
@@ -339,11 +386,11 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
-                    onClick = { page?.let { saveMeasuredDraft(it, false) } }) { Text("حفظ الصورة") }
-                OutlinedButton(enabled = !saving && page != null, modifier = Modifier.weight(1f),
-                    onClick = { page?.let { saveMeasuredDraft(it, true) } }) { Text("حفظ ومشاركة الصورة") }
+            StudioChoiceRow(Icons.Default.Image, "حفظ الصورة", "الصفحة المحددة", !saving && page != null) {
+                page?.let { saveMeasuredDraft(it, false) }
+            }
+            StudioChoiceRow(Icons.Default.Share, "حفظ ومشاركة الصورة", "الصفحة المحددة", !saving && page != null) {
+                page?.let { saveMeasuredDraft(it, true) }
             }
         } else Text("فعّل خيار الصفحات لحفظ ومشاركة مسودة PDF أو صورة الصفحة.", style = MaterialTheme.typography.bodySmall)
         var raw by remember { mutableStateOf(false) }
@@ -351,10 +398,11 @@ private fun StudioExportActions(ready: Generation.Ready, settings: StudioSetting
             Checkbox(raw, { raw = it }, enabled = !saving)
             Text("تصدير جداول البيانات الخام قبل إخفاء الحقول والأقسام (Excel وWord)", style = MaterialTheme.typography.bodySmall)
         }
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf(ExportFormatV2.XLSX to "Excel",ExportFormatV2.DOCX to "Word").forEach{(format,label)->
-                OutlinedButton(enabled = !saving, onClick = { saveOffice(format, raw) }) { Text("مسودة "+label) }
-            }
+        StudioChoiceRow(Icons.Default.GridOn, "حفظ Excel", "جدول بيانات قابل للتعديل", !saving) {
+            saveOffice(ExportFormatV2.XLSX, raw)
+        }
+        StudioChoiceRow(Icons.Default.Description, "حفظ Word", "مستند قابل للتعديل", !saving) {
+            saveOffice(ExportFormatV2.DOCX, raw)
         }
     } else Text("حفظ المسودة في التنزيلات يتطلب Android 10 أو أحدث.",style=MaterialTheme.typography.bodySmall)
     if(saving)LinearProgressIndicator(Modifier.fillMaxWidth())
