@@ -59,10 +59,13 @@ private data class BulkCycleRow(
             ?: plan.target
 
     val hifzCompleted: Double
-        get() = hifzState?.frozenCompletedPages
-            ?: snapshot?.takeIf { it.phase?.phaseType != "sard" }?.phaseProgress?.completedPages
-            ?: snapshot?.takeIf { it.phase?.phaseType != "sard" }?.progress?.completed
-            ?: 0.0
+        get() {
+            val evidence = hifzPhase?.let { snapshot?.recordedPhasePages?.get(it.id) } ?: 0.0
+            return com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(hifzState?.frozenCompletedPages, evidence)
+                ?: snapshot?.takeIf { it.phase?.phaseType != "sard" }?.phaseProgress?.completedPages
+                ?: snapshot?.takeIf { it.phase?.phaseType != "sard" }?.progress?.completed
+                ?: evidence
+        }
 }
 
 private data class BulkCycleCustomization(
@@ -135,7 +138,7 @@ fun SmartPlanBulkCycleManagerSheet(
             loading = false
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) { load(force = true) }
 
     val studentById = remember(students) { students.associateBy { it.id } }
     val snapshotByPlan = remember(snapshots) { snapshots.associateBy { it.plan.id } }

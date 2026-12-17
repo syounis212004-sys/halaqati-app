@@ -160,6 +160,7 @@ data class RecitationDraft(
     /** Pages where the mushaf marks went over the circle's per-page limit; the server grades the entry "repeat" (V7). */
     val overLimitPages: List<Int> = emptyList(),
     val createdAt: String? = null,
+    val mushafMarks: JSONObject? = null,
 )
 
 data class RecitationRow(
@@ -194,6 +195,8 @@ data class RecitationRow(
     val tilawahAssessment: JSONObject? = null,
     val overLimitPages: List<Int> = emptyList(),
     val createdAt: String = "",
+    val mushafMarks: JSONObject? = null,
+    val quranSegments: List<String> = emptyList(),
 ) {
     companion object {
         private fun jsonStrings(array: org.json.JSONArray?): List<String> = if (array == null) emptyList() else
@@ -230,12 +233,14 @@ data class RecitationRow(
                 selectedSurahs = if (j.has("selected_surahs")) jsonInts(j.optJSONArray("selected_surahs")) else jsonInts(selection.optJSONArray("selected_surahs")),
                 selectedJuz = jsonInts(selection.optJSONArray("selected_juz")),
                 traversalDirection = selection.optNullableString("quran_traversal_direction"),
+                quranSegments = jsonStrings(selection.optJSONArray("quran_segments")),
                 smartPlanId = selection.optNullableString("smart_plan_id"),
                 smartPlanPhaseId = selection.optNullableString("smart_plan_phase_id") ?: j.optNullableString("phase_id"),
                 smartPlanType = selection.optNullableString("smart_plan_type"),
                 smartPlanDate = selection.optNullableString("smart_plan_date"),
                 tilawahAssessment = selection.optJSONObject("tilawah_assessment"),
                 overLimitPages = jsonInts(selection.optJSONArray("over_limit_pages")),
+                mushafMarks = selection.optJSONObject("mushaf_marks_v1") ?: if (selection.has("mushaf_marks_v1")) JSONObject() else null,
                 createdAt = j.optString("created_at"),
             )
         }
@@ -301,6 +306,9 @@ data class PlanSettingsRow(
     val sardTargetPages: Double = 0.0,
     val sardRouteDirection: String? = null,
     val monthlyHifzTargetPages: Double = 0.0,
+    val tathbitContinuousCycle: Boolean = false,
+    val continuationAnchorSurah: Int? = null,
+    val continuationAnchorAyah: Int? = null,
 )
 
 data class SmartPlanDraft(
@@ -459,6 +467,14 @@ data class PlanRow(
                     sardTargetPages = settingsJson.optDouble("sard_target_pages", settingsJson.optDouble("rc19_sard_target_pages", 0.0)),
                     sardRouteDirection = settingsJson.optNullableString("sard_route_direction"),
                     monthlyHifzTargetPages = settingsJson.optDouble("monthly_hifz_target_pages", 0.0),
+                    tathbitContinuousCycle = j.optString("plan_type") == "tathbit" &&
+                        (settingsJson.optString("tathbit_cycle_mode") == "continuous" ||
+                            (settingsJson.optString("tathbit_cycle_mode").isBlank() &&
+                                settingsJson.optString("continuation_mode") == "last_activity" &&
+                                nullableInt("range_end_surah", 1, 114) == null &&
+                                listOf("selected_surahs", "selected_juz", "selected_rubs").all { (j.optJSONArray(it)?.length() ?: 0) == 0 })),
+                    continuationAnchorSurah = settingsJson.optInt("continuation_anchor_surah").takeIf { it in 1..114 },
+                    continuationAnchorAyah = settingsJson.optInt("continuation_anchor_ayah").takeIf { it > 0 },
                 ),
             )
         }

@@ -34,9 +34,10 @@ fun WorkKindToggle(modifier: Modifier = Modifier) {
  */
 @Composable
 fun WorkScopeBar(role: com.mohammedsamir.halaqati.model.UserRole, modifier: Modifier = Modifier) {
+    if (!com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.isStaff(role)) return
     val state by WorkModeHolder.state.collectAsState()
     val savedScopes by com.mohammedsamir.halaqati.data.AppGraph.halaqaScope.selected.collectAsState()
-    val userId = remember { com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId }
+    val userId = com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId
     val choices = state.activeIds.map { it to (state.nameById[it] ?: "حلقة") }
     val scope = com.mohammedsamir.halaqati.ui.scope.HalaqaScopeRules.resolve(role.name.lowercase(), state.activeIds, savedScopes[userId])
     if (!scope.showSwitcher) return

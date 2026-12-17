@@ -10,6 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 object AddActionBus {
     private val kind = MutableStateFlow<String?>(null)
     val requested: StateFlow<String?> get() = kind
+    private var ownerId: String? = null
+    fun bindOwner(id: String?) {
+        if (ownerId != id) { ownerId = id; kind.value = null }
+    }
     fun request(what: String) { kind.value = what }
     fun consume() { kind.value = null }
 }

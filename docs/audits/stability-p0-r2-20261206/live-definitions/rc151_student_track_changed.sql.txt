@@ -1,0 +1,12 @@
+CREATE OR REPLACE FUNCTION public.rc151_student_track_changed()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+begin
+  if new.track_code is distinct from old.track_code and new.track_code = 'tathbit' then
+    update public.smart_plans set plan_type = 'tathbit', review_tier = 'none'
+     where scope_type = 'student' and student_id = new.id and plan_type <> 'tathbit' and status <> 'archived';
+  end if;
+  return new;
+end $function$

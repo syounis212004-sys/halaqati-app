@@ -301,7 +301,7 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
                     h, detailed = false,
                     onAlert = { alertFor = h },
                     onVisit = { AddActionBus.request("visit:${h.id}"); navigate("visits") },
-                    onOpen = { navigate("halaqas") },
+                    onOpen = { navigate("halaqas:${h.id}") },
                     offDay = b.offDay,
                 )
             }
@@ -312,6 +312,7 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
                         h, detailed = false,
                         onAlert = { alertFor = h },
                         onVisit = { AddActionBus.request("visit:${h.id}"); navigate("visits") },
+                        onOpen = { navigate("halaqas:${h.id}") },
                         offDay = b.offDay,
                     )
                 }
@@ -336,7 +337,7 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
 /* ============================== halaqas (read-only follow-up) ============================== */
 
 @Composable
-fun SupervisorHalaqasScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit) {
+fun SupervisorHalaqasScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit, initialHalaqaId: String? = null) {
     val scope = rememberCoroutineScope()
     var board by remember { mutableStateOf<SupBoard?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -350,13 +351,22 @@ fun SupervisorHalaqasScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     LaunchedEffect(syncEpoch) { reload() }
     val b = board
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var focusConsumed by remember(initialHalaqaId) { mutableStateOf(false) }
+    LaunchedEffect(b, initialHalaqaId) {
+        if (!focusConsumed && b != null && initialHalaqaId != null) {
+            val index = (b.halaqas + b.programs).indexOfFirst { it.id == initialHalaqaId }
+            if (index >= 0) listState.animateScrollToItem(index + 1)
+            focusConsumed = true
+        }
+    }
     Column {
         AppTopBar("الحلقات", onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending)
         message?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         toast?.let { StateNotice(it, kind = "success", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         if (b == null) { LoadingSkeleton(rows = 4, modifier = Modifier.padding(12.dp)); return@Column }
         LazyColumn(
-            state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            state = listState,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

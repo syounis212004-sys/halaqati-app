@@ -18,18 +18,18 @@ object RoleNavigationPolicy {
     // quick memorization or data import. Reports stay (he needs them).
     private val supervisor = listOf(
         AppDestination.Home, AppDestination.Notifications, AppDestination.Halaqas, AppDestination.Community,
-        AppDestination.Sessions, AppDestination.Students, AppDestination.Exams, AppDestination.Reports, AppDestination.Mushaf, AppDestination.Rankings,
+        AppDestination.Sessions, AppDestination.Students, AppDestination.Exams, AppDestination.Awards, AppDestination.Reports, AppDestination.Mushaf, AppDestination.Rankings,
         AppDestination.Insights, AppDestination.Supervision, AppDestination.Visits, AppDestination.Contests, AppDestination.Contribute, AppDestination.Approvals, AppDestination.Org, AppDestination.Team,
         AppDestination.SyncCenter, AppDestination.Settings,
     )
     private val teacher = admin.filterNot {
-        it == AppDestination.Users || it == AppDestination.Org || it == AppDestination.Team || it == AppDestination.ObserverRequests || it == AppDestination.Awards ||
+        it == AppDestination.Users || it == AppDestination.Org || it == AppDestination.Team || it == AppDestination.ObserverRequests ||
             it == AppDestination.Support || it == AppDestination.DonorChats || it == AppDestination.Supervision || it == AppDestination.Visits
     }
     private val guardian = listOf(
         AppDestination.Home, AppDestination.Notifications, AppDestination.Community,
         AppDestination.Plans, AppDestination.Exams, AppDestination.Contests, AppDestination.Contribute, AppDestination.Reports, AppDestination.Mushaf, AppDestination.GuardianCompetition,
-        AppDestination.GuardianAchievements, AppDestination.GuardianProfile,
+        AppDestination.GuardianAchievements, AppDestination.GuardianProfile, AppDestination.Awards,
         AppDestination.SyncCenter, AppDestination.Settings,
     )
     // RC32: the observer sees one read-only page (Home) plus notifications; all data comes from dedicated RPCs.
@@ -49,20 +49,23 @@ object RoleNavigationPolicy {
         else -> limited
     }
 
-    fun bottom(role: UserRole, mode: com.mohammedsamir.halaqati.plans.WorkMode = com.mohammedsamir.halaqati.plans.WorkMode.REGULAR) = if (role == UserRole.OBSERVER) {
+    fun isStaff(role: UserRole): Boolean = role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
+    fun hasOperationalHome(role: UserRole): Boolean = isStaff(role) || role in setOf(UserRole.GUARDIAN, UserRole.OBSERVER)
+
+    fun canQuickMemorize(role: UserRole, kind: com.mohammedsamir.halaqati.plans.WorkMode): Boolean =
+        kind == com.mohammedsamir.halaqati.plans.WorkMode.REGULAR && canOpen(role, AppDestination.QuickMemorization)
+
+    @Suppress("UNUSED_PARAMETER")
+    fun bottom(role: UserRole, mode: com.mohammedsamir.halaqati.plans.WorkMode = com.mohammedsamir.halaqati.plans.WorkMode.REGULAR) = if (!hasOperationalHome(role)) {
+        listOf(AppDestination.Home, AppDestination.More)
+    } else if (role == UserRole.OBSERVER) {
         listOf(AppDestination.Home, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.More)
     } else if (role == UserRole.GUARDIAN) {
         listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.GuardianAchievements, AppDestination.Community, AppDestination.More)
     } else if (role == UserRole.SUPERVISOR) {
         listOf(AppDestination.Home, AppDestination.Halaqas, AppDestination.Add, AppDestination.Supervision, AppDestination.More)
     } else {
-        // RC27.10: a program has no smart plans; its fourth tab is the ranking / statistics page.
-        if (mode == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) {
-            listOf(AppDestination.Home, AppDestination.Sessions, AppDestination.Add, AppDestination.Community, AppDestination.More)
-        } else {
-            // RC40: Students and Plans moved to the Home shortcuts / More; the middle "＋" is the smart add-session button.
-            listOf(AppDestination.Home, AppDestination.Sessions, AppDestination.Add, AppDestination.Community, AppDestination.More)
-        }
+        listOf(AppDestination.Home, AppDestination.Sessions, AppDestination.Add, AppDestination.Community, AppDestination.More)
     }
 
     /**
@@ -100,7 +103,6 @@ object RoleNavigationPolicy {
             item(AppDestination.ImportExport, "الاستيراد والتصدير"),
             item(AppDestination.Supervision, "متابعة المحفظين والمشرفين"),
             item(AppDestination.Visits, "زيارات المشرفين"),
-            item(AppDestination.Approvals, "طلبات الاعتماد"),
             item(AppDestination.Org, "الهيكل الإداري"),
             item(AppDestination.Team, "كادر الحلقات"),
             item(AppDestination.Users, "الحسابات والصلاحيات"),
@@ -115,9 +117,11 @@ object RoleNavigationPolicy {
             item(AppDestination.Sessions, "الجلسات اليومية"),
             item(AppDestination.Students, "الطلاب"),
             item(AppDestination.Exams, "الاختبارات"),
+            item(AppDestination.Awards, "التكريم الشهري"),
             item(AppDestination.Contests, "المسابقات"),
             item(AppDestination.Contribute, "المساهمة"),
             item(AppDestination.Reports, "التقارير"),
+            item(AppDestination.Mushaf, "المصحف"),
             item(AppDestination.Rankings, "الترتيب والإحصائيات"),
             item(AppDestination.Insights, "المتابعة والمقارنة"),
             item(AppDestination.Community, "الإعلانات والتواصل"),
@@ -136,6 +140,7 @@ object RoleNavigationPolicy {
             item(AppDestination.Plans, "الخطط الذكية"),
             item(AppDestination.Certificates, "الشهادات"),
             item(AppDestination.Exams, "الاختبارات"),
+            item(AppDestination.Awards, "التكريم الشهري"),
             item(AppDestination.Contests, "المسابقات"),
             item(AppDestination.Contribute, "المساهمة"),
             item(AppDestination.Reports, "التقارير"),
@@ -153,9 +158,11 @@ object RoleNavigationPolicy {
             item(AppDestination.Community, "الإعلانات ومنتدى الحلقة"),
             item(AppDestination.Plans, "خطط أبنائي الذكية"),
             item(AppDestination.Exams, "اختبارات أبنائي"),
+            item(AppDestination.Awards, "التكريم الشهري"),
             item(AppDestination.Contests, "المسابقات"),
             item(AppDestination.Contribute, "المساهمة"),
             item(AppDestination.Reports, "تقارير أبنائي"),
+            item(AppDestination.Mushaf, "المصحف"),
             item(AppDestination.GuardianCompetition, "إحصائيات ومنافسة"),
             item(AppDestination.GuardianAchievements, "الإنجازات"),
             item(AppDestination.GuardianProfile, "ملف الطالب"),
@@ -187,7 +194,7 @@ object RoleNavigationPolicy {
     fun moreSections(role: UserRole): List<MoreSection> {
         val allowed = destinations(role).toSet()
         fun sec(title: String, vararg c: AppDestination): MoreSection? {
-            val v = c.filter { it in allowed && it !in bottom(role) }
+            val v = c.filter { it in allowed && it !in bottom(role) && !(role == UserRole.ADMIN && it == AppDestination.Approvals) }
             return v.takeIf { it.isNotEmpty() }?.let { MoreSection(title, it) }
         }
         return listOfNotNull(

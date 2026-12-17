@@ -11,7 +11,7 @@ import java.time.LocalDate
  * duplicate archived month-roll plan as the current plan.
  */
 internal object StudentProfilePlanTiming {
-    fun nextUpcoming(plans: List<PlanRow>, student: Student, today: LocalDate): PlanRow? {
+    fun nextUpcoming(plans: List<PlanRow>, student: Student, today: LocalDate, halaqaId: String? = student.halaqaId): PlanRow? {
         val tathbit = TrackActivityPolicy.isTathbit(student.track)
         return plans.asSequence()
             .filter { plan ->
@@ -19,7 +19,7 @@ internal object StudentProfilePlanTiming {
                 val end = runCatching { LocalDate.parse(plan.endDate) }.getOrNull()
                 plan.status == "active" &&
                     start != null && start > today && end != null && end >= start &&
-                    plan.halaqaId == student.halaqaId &&
+                    plan.halaqaId == halaqaId &&
                     (if (tathbit) plan.type == "tathbit" else plan.type != "tathbit") &&
                     when (plan.scopeType) {
                         "student" -> plan.studentId == student.id

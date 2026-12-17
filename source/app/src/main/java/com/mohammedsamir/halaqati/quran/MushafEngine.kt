@@ -206,6 +206,15 @@ object MushafEngine {
 
         fun setPage(n: Int): Int { page = clampPage(n); return page }
         fun marksSnapshot(): List<Mark> = marks.toList()
+        /** Restore a saved baseline, not an undoable user action. */
+        fun restore(saved: List<Mark>) {
+            require(saved.map { it.id }.distinct().size == saved.size)
+            marks.clear()
+            marks.addAll(saved)
+            past.clear()
+            future.clear()
+            spanSeq = saved.maxOfOrNull { it.span } ?: 0
+        }
         fun getMark(id: String): Mark? = marks.firstOrNull { it.id == id }
         val canUndo: Boolean get() = past.isNotEmpty()
         val canRedo: Boolean get() = future.isNotEmpty()

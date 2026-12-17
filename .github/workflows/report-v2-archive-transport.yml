@@ -1,0 +1,22 @@
+name: Report V2 — new archive transport tests
+on:
+  push:
+    branches: [feat/report-v2-production-cutover-29146]
+    paths:
+      - 'source/supabase/functions/halaqati-report-download/**'
+      - '.github/workflows/report-v2-archive-transport.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node source/supabase/functions/halaqati-report-download/worker_test.mjs

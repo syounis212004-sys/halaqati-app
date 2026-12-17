@@ -1,0 +1,269 @@
+{
+  "viewport": "320x850",
+  "base": "http://127.0.0.1:4793/system-v2",
+  "narrow": {
+    "viewport": 320,
+    "pageWidth": 320,
+    "clientWidth": 207,
+    "scrollWidth": 207,
+    "tableMinWidth": "0px"
+  },
+  "matrix": {
+    "viewport": 320,
+    "pageWidth": 320,
+    "headerColumns": [
+      9,
+      8,
+      8,
+      8,
+      8,
+      8
+    ],
+    "sessionColumns": 31,
+    "measures": [
+      {
+        "scrollLeft": -300,
+        "maxScroll": 488,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.40625,
+            "right": 90.109375,
+            "width": 79.703125
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.40625,
+            "right": 390.109375,
+            "width": 79.703125
+          }
+        ],
+        "keyboardTabIndex": 0
+      },
+      {
+        "scrollLeft": -300,
+        "maxScroll": 408,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.453125,
+            "right": 90.109375,
+            "width": 79.65625
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.453125,
+            "right": 390.109375,
+            "width": 79.65625
+          }
+        ],
+        "keyboardTabIndex": 0
+      },
+      {
+        "scrollLeft": -300,
+        "maxScroll": 408,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.453125,
+            "right": 90.109375,
+            "width": 79.65625
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.453125,
+            "right": 390.109375,
+            "width": 79.65625
+          }
+        ],
+        "keyboardTabIndex": 0
+      },
+      {
+        "scrollLeft": -300,
+        "maxScroll": 408,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.453125,
+            "right": 90.109375,
+            "width": 79.65625
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.453125,
+            "right": 390.109375,
+            "width": 79.65625
+          }
+        ],
+        "keyboardTabIndex": 0
+      },
+      {
+        "scrollLeft": -300,
+        "maxScroll": 408,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.453125,
+            "right": 90.109375,
+            "width": 79.65625
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.453125,
+            "right": 390.109375,
+            "width": 79.65625
+          }
+        ],
+        "keyboardTabIndex": 0
+      },
+      {
+        "scrollLeft": -300,
+        "maxScroll": 408,
+        "before": [
+          {
+            "left": 230.109375,
+            "right": 300.109375,
+            "width": 70
+          },
+          {
+            "left": 90.109375,
+            "right": 230.109375,
+            "width": 140
+          },
+          {
+            "left": 10.453125,
+            "right": 90.109375,
+            "width": 79.65625
+          }
+        ],
+        "after": [
+          {
+            "left": 231.109375,
+            "right": 301.109375,
+            "width": 70
+          },
+          {
+            "left": 91.109375,
+            "right": 231.109375,
+            "width": 140
+          },
+          {
+            "left": 310.453125,
+            "right": 390.109375,
+            "width": 79.65625
+          }
+        ],
+        "keyboardTabIndex": 0
+      }
+    ]
+  },
+  "errors": [],
+  "tests": {
+    "narrowTableFits": true,
+    "sessionCoverage": true,
+    "noPageOverflow": true,
+    "stickyAndScrollable": true,
+    "noPageErrors": true
+  },
+  "passed": true
+}

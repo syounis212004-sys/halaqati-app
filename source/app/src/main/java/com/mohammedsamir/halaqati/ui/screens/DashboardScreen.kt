@@ -57,11 +57,17 @@ fun DashboardScreen(
     vm: DashboardViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    var orgRefreshKey by remember(p.id) { mutableStateOf(0L) }
     val uiPrefs by com.mohammedsamir.halaqati.data.AppGraph.uiPreferences.state.collectAsStateWithLifecycle()
     val compactHome = uiPrefs.homeStyle == com.mohammedsamir.halaqati.data.HomeStyle.COMPACT
     // RC27.10: work mode - a program has no smart plans, so plan cards / plan follow-up are hidden there.
     val workKind = com.mohammedsamir.halaqati.ui.components.rememberWorkKind()
-    val showPlans = com.mohammedsamir.halaqati.plans.WorkModeRules.showSmartPlans(workKind)
+    val showPlans = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN ||
+        com.mohammedsamir.halaqati.plans.WorkModeRules.showSmartPlans(workKind)
+    if (!showPlans) {
+        ProgramDailyScreen(p, sync, navigate)
+        return
+    }
     LaunchedEffect(p.id, sync) { vm.bind(p, sync) }
     LaunchedEffect(p.id) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -94,10 +100,7 @@ fun DashboardScreen(
     // RC81: counted from what really happened today. Present = marked present/late, or recited, or scheduled and not marked absent.
     // Waiting = present but not recited yet. (It used to count only students the plan scheduled today, so a day with many
     // recitations still showed "1 present, 1 waiting, 0 heard".)
-    val absentIds = remember(state.absentLate) { state.absentLate.map { it.studentId }.toSet() }
-    val presentSet = remember(state.presentIds, state.heardIds, state.dailyOperation.expectedStudentIds, absentIds) {
-        state.presentIds + state.heardIds + (state.dailyOperation.expectedStudentIds - absentIds)
-    }
+    val presentSet = state.presentIds
     val todayPresent = if (state.dailyOperation.countDailyMetrics) presentSet.size else 0
     val waitingCount = if (state.dailyOperation.countDailyMetrics) (presentSet - state.heardIds).size else 0
     val firstName = com.mohammedsamir.halaqati.ui.dashboard.HomeMessages.displayName(p.fullName)
@@ -124,7 +127,7 @@ fun DashboardScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar(
             title = "أهلًا، $firstName",
-            onRefresh = { vm.refresh(force = true) },
+            onRefresh = { orgRefreshKey++; vm.refresh(force = true) },
             pending = sync.pending,
             kicker = if (state.today.isBlank()) "لوحة اليوم · متابعة الحلقة" else "${state.today} · ${hijriToday()}",
         )
@@ -160,10 +163,14 @@ fun DashboardScreen(
                     onStart = { navigate("session_today") },
                 )
             }
-            if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate) }
+            if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate, refreshKey = orgRefreshKey) }
             if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = showPlans, navigate = navigate, showAwards = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = p.role) }
+            if (state.cachedPreview != null && state.loaded && state.refreshing) {
+                item { StateNotice("عرض البيانات المحفوظة · يجري تحديث التغييرات", kind = "info") }
+            }
             if (!state.loaded) {
+                state.cachedPreview?.let { preview -> item { StateNotice("آخر بيانات محفوظة · $preview", kind = "info") } }
                 item { LoadingSkeleton(rows = 2) }
             } else {
                 item {
@@ -175,7 +182,7 @@ fun DashboardScreen(
                 }
             }
 
-            if (showPlans) item {
+            if (com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.canQuickMemorize(p.role, workKind)) item {
                 FilledTonalButton(
                     onClick = { navigate("quick_memorization") },
                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
@@ -242,7 +249,8 @@ fun DashboardScreen(
         if (showPlans) item {
             Text("متابعة الخطة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
-        if (showPlans) item {
+        if (showPlans && !state.loaded) item { LoadingSkeleton(rows = 1) }
+        if (showPlans && state.loaded) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 planBuckets.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -24,6 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.data.IncompletePlanEvidenceException
+import com.mohammedsamir.halaqati.data.TrackActivityPolicy
+import com.mohammedsamir.halaqati.ui.components.GazaTime
+import com.mohammedsamir.halaqati.data.PlanEvidenceState
 import com.mohammedsamir.halaqati.data.PlanSnapshot
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
 import com.mohammedsamir.halaqati.data.StudentInsightEngine
@@ -45,24 +49,83 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.YearMonth
 
+private data class StudentProfileActivity(val id: String, val name: String, val program: Boolean, val primary: Boolean)
+
 @Composable
-fun StudentProfileScreen(
+fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, navigate: (String) -> Unit, initialActivityId: String? = null) {
+    var activities by remember(studentId) { mutableStateOf<List<StudentProfileActivity>>(emptyList()) }
+    var selected by rememberSaveable(studentId, initialActivityId) { mutableStateOf(initialActivityId) }
+    var loadingScopes by remember(studentId) { mutableStateOf(true) }
+    var scopeError by remember(studentId) { mutableStateOf<String?>(null) }
+    var refreshScopes by remember(studentId) { mutableIntStateOf(0) }
+    val epoch by AppGraph.connectivity.syncEpoch.collectAsState()
+    LaunchedEffect(studentId, initialActivityId, epoch, refreshScopes) {
+        try {
+            val available = withContext(Dispatchers.IO) {
+                val repo = AppGraph.repo
+                val online = repo.online()
+                val st = repo.students(forceRefresh = online).firstOrNull { it.id == studentId }
+                    ?: error("ملف الطالب غير متاح")
+                val ids = repo.activeSecondaryHalaqaIds(studentId, forceRefresh = online) + listOfNotNull(st.halaqaId)
+                val rows = repo.table("halaqas", "select=id,name,halaqa_type,active&order=name.asc&limit=400", forceRefresh = online)
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { it.optString("id") in ids }
+                    .map { row -> StudentProfileActivity(row.optString("id"), row.optString("name"),
+                        com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(row.optString("halaqa_type")), row.optString("id") == st.halaqaId) }
+                    .sortedByDescending { it.primary }
+            }
+            activities = available
+            selected = selected?.takeIf { id -> available.any { it.id == id } }
+                ?: if (initialActivityId == null) available.singleOrNull()?.id ?: available.firstOrNull { it.primary }?.id else null
+            scopeError = if (initialActivityId != null && available.none { it.id == initialActivityId }) "النشاط المطلوب غير متاح لهذا الطالب" else null
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { activities = emptyList(); selected = null; scopeError = e.message ?: "تعذر تحميل العضويات" }
+        finally { loadingScopes = false }
+    }
+    val activity = activities.firstOrNull { it.id == selected }
+    if (activity == null) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onBack) { Text("رجوع") }
+            if (loadingScopes) LoadingSkeleton(rows = 3)
+            else {
+                scopeError?.let { StateNotice(it,"warning") }
+                if (activities.isEmpty()) EmptyState("لا يوجد نشاط متاح لهذا الطالب")
+                else {
+                    Text("اختر الحلقة أو البرنامج", style = MaterialTheme.typography.titleMedium)
+                    activities.forEach { a -> OutlinedButton(onClick = { selected = a.id }, modifier = Modifier.fillMaxWidth()) { Text(a.name) } }
+                }
+                TextButton(onClick = { refreshScopes++ }) { Text("تحديث العضويات") }
+            }
+        }
+        return
+    }
+    key(studentId, activity.id) {
+        ScopedStudentProfile(studentId, pending, onBack, navigate, activity, activities, { selected = it })
+    }
+}
+
+@Composable
+private fun ScopedStudentProfile(
     studentId: String,
     pending: Int,
     onBack: () -> Unit,
     navigate: (String) -> Unit,
+    activity: StudentProfileActivity,
+    activities: List<StudentProfileActivity>,
+    onSelect: (String) -> Unit,
 ) {
     var profileTab by rememberSaveable(studentId) { mutableIntStateOf(0) }
+    var showStudentMushaf by remember(studentId, activity.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var student by remember(studentId) { mutableStateOf<Student?>(null) }
     var snapshots by remember(studentId) { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
     var upcomingPlan by remember(studentId) { mutableStateOf<PlanRow?>(null) }
+    var planUnavailable by remember(studentId) { mutableStateOf(false) }
     var phases by remember(studentId) { mutableStateOf<List<SmartPlanPhaseRow>>(emptyList()) }
     var phaseStates by remember(studentId) { mutableStateOf<List<SmartPlanPhaseStateRow>>(emptyList()) }
     var recitations by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var attendance by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var weekSessions by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var guardian by remember(studentId) { mutableStateOf<StudentGuardianRules.GuardianOption?>(null) }
+    var guardians by remember(studentId) { mutableStateOf<List<StudentGuardianRules.GuardianOption>>(emptyList()) }
     var monthlyComment by remember(studentId) { mutableStateOf<JSONObject?>(null) }
     var editFollowUpNote by remember(studentId) { mutableStateOf(false) }
     var loading by remember(studentId) { mutableStateOf(true) }
@@ -74,75 +137,79 @@ fun StudentProfileScreen(
     suspend fun reload(forceRequested: Boolean) {
         // RC79: opening the profile reads the copy stored on the device. The server is asked once per cycle
         // (after 20:00 Gaza time, or after this device saved new session data) or when the user pulls to refresh.
-        val gateKey = "student:$studentId"
+        val gateKey = "student:$studentId:${activity.id}"
         val force = forceRequested || com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
         if (forceRequested) refreshing = true else loading = student == null
         try {
             val result = withContext(Dispatchers.IO) {
-                val today = LocalDate.now()
+                val today = LocalDate.now(GazaTime.zone)
                 val monthStartDate = YearMonth.from(today).atDay(1)
                 val currentWeekStart = today.minusDays(SmartPlanEngine.weekday(today).toLong())
                 val historyFrom = minOf(monthStartDate, currentWeekStart.minusWeeks(3)).toString()
                 val monthStart = monthStartDate.toString()
                 val students = AppGraph.repo.students(forceRefresh = force)
                 val st = students.firstOrNull { it.id == studentId } ?: error("لم يتم العثور على الطالب")
-                val allPlans = AppGraph.repo.plans(forceRefresh = force)
+                val allPlans = if (activity.program) emptyList() else AppGraph.repo.plans(forceRefresh = force)
                 val scopePriority = mapOf("halaqa" to 1, "category" to 2, "student" to 3)
                 val currentPlan = allPlans.filter { p ->
                     val ps = runCatching { LocalDate.parse(p.startDate) }.getOrNull()
                     val pe = runCatching { LocalDate.parse(p.endDate) }.getOrNull()
-                    ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == st.halaqaId &&
+                    ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == activity.id && p.type in TrackActivityPolicy.allowedPlanTypes(st.track) &&
                         when (p.scopeType) {
                             "student" -> p.studentId == st.id
                             "category" -> !p.categoryId.isNullOrBlank() && p.categoryId == st.categoryId
-                            else -> true
+                            "halaqa" -> true
+                            else -> false
                         }
-                }.maxByOrNull { scopePriority[it.scopeType] ?: 0 }
+                }.maxWithOrNull(compareBy<PlanRow> { it.endDate >= today.toString() }
+                    .thenBy { scopePriority[it.scopeType] ?: 0 }
+                    .thenBy { it.updatedAt.ifBlank { it.createdAt } })
                 currentPlan?.let { runCatching { AppGraph.repo.reconcilePlanPhaseLifecycle(it.id, today) } }
-                val nextPlan = StudentProfilePlanTiming.nextUpcoming(allPlans, st, today)
-                val studentSnapshots = AppGraph.repo.planSnapshots(today, forceRefresh = force).filter { it.student.id == studentId }
+                val nextPlan = StudentProfilePlanTiming.nextUpcoming(allPlans, st, today, activity.id)
+                val batch = if (activity.program) null else try {
+                    AppGraph.repo.planSnapshotsForDisplay(today, forceRefresh = force)
+                } catch (_: IncompletePlanEvidenceException) {
+                    null
+                }
+                val studentSnapshots = batch?.snapshots.orEmpty().filter {
+                    it.student.id == studentId && it.plan.halaqaId == activity.id && it.plan.type in TrackActivityPolicy.allowedPlanTypes(st.track)
+                }
+                val activeToday = currentPlan?.endDate?.let { it >= today.toString() } == true
+                val unavailable = !activity.program && (batch == null || studentId in batch.unavailableStudentIds ||
+                    (activeToday && studentSnapshots.isEmpty()))
                 val studentPhases = currentPlan?.let { AppGraph.repo.planPhases(it.id, forceRefresh = force) }.orEmpty()
-                val studentPhaseStates = AppGraph.repo.planPhaseStates(studentId, forceRefresh = force)
+                    .filter { it.phaseType in TrackActivityPolicy.allowedPhaseTypes(st.track) }
+                val studentPhaseStates = if (activity.program) emptyList() else AppGraph.repo.planPhaseStates(studentId, forceRefresh = force)
+                    .filter { state -> studentPhases.any { it.id == state.phaseId } }
                 val recitationArray = AppGraph.repo.table(
                     "recitation_entries",
-                    "select=id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,safety_percentage,created_at," +
-                        "sessions!inner(session_date,session_type,title)" +
-                        "&student_id=eq.$studentId&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
+                    "select=id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,safety_percentage,created_at," +
+                        "sessions!inner(session_date,session_type,title,halaqa_id,status)" +
+                        "&student_id=eq.$studentId&sessions.halaqa_id=eq.${activity.id}&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
                         "&order=created_at.desc&limit=1000",
                     forceRefresh = force, preferCache = !force,
                 )
                 val attendanceArray = AppGraph.repo.table(
                     "attendance_records",
-                    "select=status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date)" +
-                        "&student_id=eq.$studentId&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
+                    "select=status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date,halaqa_id)" +
+                        "&student_id=eq.$studentId&sessions.halaqa_id=eq.${activity.id}&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
                         "&order=recorded_at.desc&limit=1000",
                     forceRefresh = force, preferCache = !force,
                 )
                 val currentWeekEnd = currentWeekStart.plusDays(6)
                 val sessionsArray = AppGraph.repo.table(
                     "sessions",
-                    "select=id,session_date,session_type,title,status&halaqa_id=eq.${st.halaqaId}" +
+                    "select=id,session_date,session_type,title,status&halaqa_id=eq.${activity.id}" +
                         "&session_date=gte.${currentWeekStart}&session_date=lte.${currentWeekEnd}&order=session_date.asc&limit=100",
                     forceRefresh = force,
                 )
-                val commentArray = AppGraph.repo.table(
+                val commentArray = if (!activity.primary) org.json.JSONArray() else AppGraph.repo.table(
                     "monthly_comments",
                     "select=id,student_id,month_start,teacher_comment,supervisor_comment,overall_rating,updated_at" +
                         "&student_id=eq.$studentId&month_start=eq.$monthStart&limit=1",
                     forceRefresh = force,
                 )
-                val guardianId = AppGraph.repo.primaryGuardianId(studentId, forceRefresh = force)
-                val guardianAccounts = AppGraph.repo.guardianAccounts(forceRefresh = force)
-                val guardianRow = (0 until guardianAccounts.length()).mapNotNull { guardianAccounts.optJSONObject(it) }
-                    .firstOrNull { it.optString("id") == guardianId }
-                val guardianOption = guardianRow?.let {
-                    StudentGuardianRules.GuardianOption(
-                        id = it.optString("id"),
-                        fullName = it.optString("full_name").ifBlank { it.optString("email", "ولي أمر") },
-                        email = it.optString("email").takeIf(String::isNotBlank),
-                        phone = it.optString("phone").takeIf(String::isNotBlank),
-                    )
-                }
+                val guardianOptions = if (activity.primary) AppGraph.repo.guardianLinks(studentId, forceRefresh = force) else emptyList()
                 val pendingComment = AppGraph.repo.queueSnapshot(500)
                     .filter { it.dedupe == "student-followup:$studentId:$monthStart" }
                     .maxByOrNull { it.created }
@@ -151,25 +218,27 @@ fun StudentProfileScreen(
                 ProfilePayload(
                     st,
                     studentSnapshots,
-                    nextPlan,
+                    nextPlan.takeUnless { unavailable && activeToday },
+                    unavailable,
                     studentPhases,
                     studentPhaseStates,
                     (0 until recitationArray.length()).mapNotNull { recitationArray.optJSONObject(it) },
                     (0 until attendanceArray.length()).mapNotNull { attendanceArray.optJSONObject(it) },
                     (0 until sessionsArray.length()).mapNotNull { sessionsArray.optJSONObject(it) },
-                    guardianOption,
-                    pendingComment ?: commentArray.optJSONObject(0),
+                    guardianOptions,
+                    if (activity.primary) pendingComment ?: commentArray.optJSONObject(0) else null,
                 )
             }
             student = result.student
             snapshots = result.snapshots
             upcomingPlan = result.upcomingPlan
+            planUnavailable = result.planUnavailable
             phases = result.phases
             phaseStates = result.phaseStates
             recitations = result.recitations
             attendance = result.attendance
             weekSessions = result.weekSessions
-            guardian = result.guardian
+            guardians = result.guardians
             monthlyComment = result.monthlyComment
             if (force) com.mohammedsamir.halaqati.data.RefreshGate.mark(gateKey)
             error = null
@@ -193,7 +262,7 @@ fun StudentProfileScreen(
     LaunchedEffect(syncEpoch) { if (syncEpoch > 0L) reload(false) }
 
     val primarySnapshot = snapshots.firstOrNull { it.plan.type in setOf("hifz", "tathbit") } ?: snapshots.firstOrNull()
-    val monthStartForMetrics = YearMonth.from(LocalDate.now()).atDay(1)
+    val monthStartForMetrics = YearMonth.from(LocalDate.now(GazaTime.zone)).atDay(1)
     val monthRecitations = recitations.filter { row ->
         row.optJSONObject("sessions")?.optString("session_date")
             ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -277,15 +346,29 @@ fun StudentProfileScreen(
                 ) {
                     error?.let { item { StateNotice(it, "warning") } }
                     student?.let { st ->
-                        item { StudentHero(st, insight, primarySnapshot, upcomingPlan.takeIf { primarySnapshot == null }) }
+                        item { StudentHero(st, insight, primarySnapshot, activity.program, activity.name, upcomingPlan.takeIf { primarySnapshot == null }, planUnavailable) }
                         item {
+                            OutlinedButton(onClick = { showStudentMushaf = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text("مصحف الطالب · مواضع الأخطاء والتلقين")
+                            }
+                        }
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("النشاط المعروض", style = MaterialTheme.typography.labelMedium)
+                                com.mohammedsamir.halaqati.ui.components.ResponsiveChipGrid(items = activities, minItemWidth = 140.dp, maxColumns = 2) { a, itemModifier ->
+                                    com.mohammedsamir.halaqati.ui.components.ProFilterChip(a.id == activity.id, { onSelect(a.id) }, a.name, itemModifier.fillMaxWidth(), showCheckIcon = true)
+                                }
+                            }
+                        }
+                        item {
+                            val tabs = if (activity.program) listOf(0 to "نظرة عامة", 2 to "السجل", 3 to "العضوية") else listOf(0 to "نظرة عامة", 1 to "الخطة والتقدم", 2 to "السجل", 3 to "البيانات")
                             ScrollableTabRow(
-                                selectedTabIndex = profileTab,
+                                selectedTabIndex = tabs.indexOfFirst { it.first == profileTab }.coerceAtLeast(0),
                                 edgePadding = 0.dp,
                                 containerColor = MaterialTheme.colorScheme.background,
                                 divider = {},
                             ) {
-                                listOf("نظرة عامة", "الخطة والتقدم", "السجل", "البيانات").forEachIndexed { index, label ->
+                                tabs.forEach { (index, label) ->
                                     Tab(selected = profileTab == index, onClick = { profileTab = index },
                                         text = { Text(label, style = MaterialTheme.typography.labelLarge) })
                                 }
@@ -293,14 +376,14 @@ fun StudentProfileScreen(
                         }
                         when (profileTab) {
                             0 -> {
-                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId), upcomingPlan.takeIf { primarySnapshot == null }) }
-                                item { QualityAttendanceCard(insight) }
-                                item { FollowUpCard(insight) }
-                                item { LastMeaningfulActivityCard(recitations, attendance) }
+                                if (!activity.program) item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(activity.id), upcomingPlan.takeIf { primarySnapshot == null }, planUnavailable) }
+                                item { QualityAttendanceCard(insight, activity.program) }
+                                if (!activity.program && !planUnavailable && (primarySnapshot != null || upcomingPlan == null)) item { FollowUpCard(insight) }
+                                item { LastMeaningfulActivityCard(recitations, attendance, activity.program) }
                             }
-                            1 -> {
-                                item { MonthlyPhaseSummaryCard(phases, phaseStates, snapshots, recitations) }
-                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(st.halaqaId), upcomingPlan.takeIf { primarySnapshot == null }) }
+                            1 -> if (!activity.program) {
+                                if (!TrackActivityPolicy.isTathbit(st.track)) item { MonthlyPhaseSummaryCard(phases, phaseStates, snapshots, recitations) }
+                                item { ProgressOverview(primarySnapshot, AppGraph.repo.isSmartPlanEligible(activity.id), upcomingPlan.takeIf { primarySnapshot == null }, planUnavailable) }
                                 item { WeeklyTimeline(phases, phaseStates, recitations, attendance, weekSessions) }
                                 item { FourWeekProgress(primarySnapshot, recitations) }
                                 item {
@@ -311,14 +394,14 @@ fun StudentProfileScreen(
                                 }
                             }
                             2 -> {
-                                item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle("آخر التسميعات") }
-                                if (recitations.isEmpty()) item { EmptyState("لا توجد تسميعات مسجلة هذا الشهر") }
+                                item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle(if (activity.program) "آخر أنشطة البرنامج" else "آخر التسميعات") }
+                                if (recitations.isEmpty()) item { EmptyState(if (activity.program) "لا توجد أنشطة مسجلة في هذا النطاق" else "لا توجد تسميعات مسجلة هذا الشهر") }
                                 items(recitations.take(8), key = { it.optString("id") }) { row -> RecitationCompactRow(row) }
-                                item { QualityAttendanceCard(insight) }
+                                item { QualityAttendanceCard(insight, activity.program) }
                             }
-                            3 -> {
-                                item { GuardianCard(guardian, st) }
-                                item { DataHealthCard(st, guardian, primarySnapshot, attendance, recitations) }
+                            3 -> if (activity.primary) {
+                                item { GuardianCard(guardians, st) }
+                                item { DataHealthCard(st, guardians, primarySnapshot, attendance, recitations, upcomingPlan == null && !planUnavailable) }
                                 item { FollowUpNoteCard(comment = monthlyComment?.optString("teacher_comment").orEmpty(), onEdit = { editFollowUpNote = true }) }
                                 item {
                                     OutlinedButton(onClick = { navigate("students:${st.id}") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -326,6 +409,8 @@ fun StudentProfileScreen(
                                         Spacer(Modifier.width(8.dp)); Text("إدارة بيانات الطالب")
                                     }
                                 }
+                            } else {
+                                item { StateNotice("هذا نشاط إضافي. تُدار بيانات الطالب الشخصية وملاحظته العامة من ملف النشاط الأساسي.", "info") }
                             }
                         }
                     }
@@ -334,7 +419,9 @@ fun StudentProfileScreen(
         }
     }
 
-    if (editFollowUpNote) {
+    if (showStudentMushaf) StudentMushafFollowup(studentId, activity.id) { showStudentMushaf = false }
+
+    if (editFollowUpNote && activity.primary) {
         FollowUpNoteDialog(
             initial = monthlyComment?.optString("teacher_comment").orEmpty(),
             close = { editFollowUpNote = false },
@@ -375,7 +462,7 @@ fun StudentProfileScreen(
 }
 
 @Composable
-private fun StudentHero(student: Student, insight: StudentInsightEngine.State, snapshot: PlanSnapshot?, upcomingPlan: PlanRow?) {
+private fun StudentHero(student: Student, insight: StudentInsightEngine.State, snapshot: PlanSnapshot?, program: Boolean, activityName: String, upcomingPlan: PlanRow?, planUnavailable: Boolean) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -383,17 +470,18 @@ private fun StudentHero(student: Student, insight: StudentInsightEngine.State, s
                 Column(Modifier.weight(1f)) {
                     Text(student.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        "${if (student.track == "tathbit") "التثبيت" else "الحفظ العام"} · ${studentStatusLabel(student.status)}",
+                        listOf(activityName, if (program) "برنامج تعليمي" else if (student.track == "tathbit") "التثبيت" else "الحفظ العام", studentStatusLabel(student.status)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusBadge(Icons.Default.Star, if (snapshot == null && upcomingPlan != null) "لم تبدأ الخطة" else insight.performanceLevel.label)
+            if (!program) FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusBadge(Icons.Default.Star, when { snapshot == null && upcomingPlan != null -> "لم تبدأ الخطة"; snapshot == null && planUnavailable -> "بيانات الخطة غير مكتملة"; else -> insight.performanceLevel.label })
                 val delay = snapshot?.progress?.behindBy ?: 0.0
                 val planLabel = when {
                     snapshot == null && upcomingPlan != null -> "تبدأ ${upcomingPlan.startDate}"
+                    snapshot == null && planUnavailable -> "لم يُحتسب التأخر"
                     snapshot == null -> if (AppGraph.repo.isSmartPlanEligible(student.halaqaId)) "لا توجد خطة" else "برنامج بلا خطة ذكية"
                     snapshot.coreState.completedEarly -> "أتم الخطة"
                     snapshot.progress.aheadBy > 0.01 -> "متقدم +${n(snapshot.progress.aheadBy)} ص"
@@ -426,10 +514,14 @@ private fun StatusBadge(icon: ImageVector, text: String) {
 }
 
 @Composable
-private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true, upcomingPlan: PlanRow? = null) {
+private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true, upcomingPlan: PlanRow? = null, planUnavailable: Boolean = false) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(if (snapshot == null && upcomingPlan != null) "الخطة المجدولة" else "الخطة الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(if (snapshot == null && upcomingPlan != null) "الخطة المجدولة" else when (snapshot?.phase?.phaseType) {
+                "hifz" -> "الخطة الشهرية · مرحلة الحفظ"
+                "sard" -> "الخطة الشهرية · مرحلة السرد"
+                else -> "الخطة الشهرية"
+            }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (snapshot == null) {
                 if (upcomingPlan != null) {
                     Text(
@@ -445,10 +537,15 @@ private fun ProgressOverview(snapshot: PlanSnapshot?, eligible: Boolean = true, 
                     Text("لم يبدأ موعد الخطة بعد؛ لا يُحتسب أي تأخر قبل تاريخ البداية.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (planUnavailable) {
+                    StateNotice("بيانات الخطة غير مكتملة محليًا؛ لم يُحتسب التأخر أو المقرر.", "warning")
                 } else {
                     Text(if (eligible) "لا توجد خطة فعالة لهذا الطالب" else "هذا الطالب في برنامج غير حلقي، ولا تُطبَّق عليه الخطط الذكية", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 return@Column
+            }
+            if (snapshot.evidenceState == PlanEvidenceState.StaleComplete || snapshot.evidenceState == PlanEvidenceState.LocalContinuation) {
+                Text("من البيانات المحفوظة على الجهاز", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val values = listOf(
                 "الهدف" to snapshot.plan.target,
@@ -496,7 +593,7 @@ private fun WeeklyTimeline(
     attendance: List<JSONObject>,
     sessions: List<JSONObject>,
 ) {
-    val today = LocalDate.now()
+    val today = LocalDate.now(GazaTime.zone)
     val weekStart = today.minusDays(SmartPlanEngine.weekday(today).toLong())
     val recitationByDate = recitations.groupBy { it.optJSONObject("sessions")?.optString("session_date").orEmpty() }
     val attendanceByDate = attendance.groupBy { it.optJSONObject("sessions")?.optString("session_date").orEmpty() }
@@ -532,6 +629,7 @@ private fun WeeklyTimeline(
                 val completed = rows.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                 val activity = when {
                     rows.isNotEmpty() -> activityLabel(rows.first().optString("activity_type"))
+                    phase?.phaseType == "tathbit" && scheduled -> "تثبيت"
                     phase?.phaseType == "sard" && scheduled -> "سرد"
                     phase?.phaseType == "hifz" && scheduled -> "حفظ"
                     sessionRows.isNotEmpty() -> activityLabel(sessionRows.first().optString("session_type"))
@@ -570,7 +668,7 @@ private fun WeeklyTimeline(
 @Composable
 private fun FourWeekProgress(snapshot: PlanSnapshot?, recitations: List<JSONObject>) {
     if (snapshot == null) return
-    val today = LocalDate.now()
+    val today = LocalDate.now(GazaTime.zone)
     val currentStart = today.minusDays(SmartPlanEngine.weekday(today).toLong())
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,12 +696,12 @@ private fun FourWeekProgress(snapshot: PlanSnapshot?, recitations: List<JSONObje
 }
 
 @Composable
-private fun QualityAttendanceCard(insight: StudentInsightEngine.State) {
+private fun QualityAttendanceCard(insight: StudentInsightEngine.State, program: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ElevatedCard(Modifier.weight(1f)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(Icons.Default.Verified, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("جودة التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(if (program) "جودة التلاوة" else "جودة التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(insight.averageSafety?.let { "${n(it)}%" } ?: "—", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily))
                 Text("${insight.mistakes} خطأ · ${insight.prompts} تلقين", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -619,17 +717,23 @@ private fun QualityAttendanceCard(insight: StudentInsightEngine.State) {
     }
 }
 
+
 @Composable
-private fun GuardianCard(guardian: StudentGuardianRules.GuardianOption?, student: Student) {
+private fun GuardianCard(guardians: List<StudentGuardianRules.GuardianOption>, student: Student) {
     ElevatedCard(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Default.SupervisorAccount, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f)) {
-                Text("ولي الأمر", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text(guardian?.fullName ?: "غير مرتبط بحساب ولي أمر", style = MaterialTheme.typography.bodyMedium)
-                val details = listOfNotNull(guardian?.phone ?: student.guardianPhone, guardian?.email ?: student.guardianEmail).joinToString(" · ")
-                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.SupervisorAccount, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("أولياء الأمور المرتبطون (${guardians.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
+            if (guardians.isEmpty()) Text("لا توجد ارتباطات معروضة", style = MaterialTheme.typography.bodyMedium)
+            guardians.forEach { guardian ->
+                Text(guardian.fullName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                val details = listOfNotNull(guardian.phone, guardian.email).joinToString(" · ")
+                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val contact = listOfNotNull(student.guardianPhone, student.guardianEmail).joinToString(" · ")
+            if (contact.isNotBlank()) Text("بيانات التواصل المسجلة: $contact", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -681,13 +785,13 @@ private fun FollowUpNoteDialog(initial: String, close: () -> Unit, save: (String
 }
 
 @Composable
-private fun LastMeaningfulActivityCard(recitations: List<JSONObject>, attendance: List<JSONObject>) {
+private fun LastMeaningfulActivityCard(recitations: List<JSONObject>, attendance: List<JSONObject>, program: Boolean = false) {
     val lastRecitation = recitations.firstOrNull()?.optJSONObject("sessions")?.optString("session_date").orEmpty()
     val lastAttendance = attendance.firstOrNull()?.optJSONObject("sessions")?.optString("session_date").orEmpty()
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("آخر نشاط فعلي", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            Text("آخر تسميع: ${lastRecitation.ifBlank { "لا يوجد" }}", style = MaterialTheme.typography.bodySmall)
+            Text("${if (program) "آخر نشاط" else "آخر تسميع"}: ${lastRecitation.ifBlank { "لا يوجد" }}", style = MaterialTheme.typography.bodySmall)
             Text("آخر حضور: ${lastAttendance.ifBlank { "لا يوجد" }}", style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -711,23 +815,30 @@ private fun MonthlyPhaseSummaryCard(
             ?: if (phase.goalMode == "juz") phase.targetUnits?.times(20.0) else null
         return base?.plus(state?.carryShortfallPages ?: 0.0)
     }
-    fun recitationPagesFor(phase: SmartPlanPhaseRow): Double {
-        val start = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return 0.0
-        val end = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return 0.0
+    fun recitationPagesFor(phase: SmartPlanPhaseRow, taggedOnly: Boolean = false): Double {
+        val state = stateByPhase[phase.id]
+        val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return 0.0
+        val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return 0.0
         return recitations.filter { row ->
             val date = row.optJSONObject("sessions")?.optString("session_date")
                 ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            val tagged = row.optString("phase_id")
+            val tagged = if (row.isNull("phase_id")) "" else row.optString("phase_id")
+            val planId = if (row.isNull("plan_id")) "" else row.optString("plan_id")
             val activity = row.optString("activity_type")
             val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-            typeMatches && (tagged == phase.id || (tagged.isBlank() && date != null && date >= start && date <= end))
+            typeMatches && date != null && date in start..end &&
+                row.optJSONObject("sessions")?.optString("status") != "cancelled" &&
+                (planId.isBlank() || planId == phase.planId) &&
+                (tagged == phase.id || (!taggedOnly && tagged.isBlank()))
         }.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
     }
     fun completedFor(phase: SmartPlanPhaseRow): Double {
         val state = stateByPhase[phase.id]
-        state?.frozenCompletedPages?.let { return it }
-        snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages?.let { return it }
-        return recitationPagesFor(phase)
+        val evidence = recitationPagesFor(phase, taggedOnly = true)
+        com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(state?.frozenCompletedPages, evidence)?.let { return it }
+        val computed = snapshots.firstOrNull { it.phase?.id == phase.id }?.phaseProgress?.completedPages
+        return com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine.recoverFrozenZero(computed, evidence)
+            ?: recitationPagesFor(phase)
     }
     fun statusFor(phase: SmartPlanPhaseRow): String {
         val state = stateByPhase[phase.id]
@@ -736,7 +847,7 @@ private fun MonthlyPhaseSummaryCard(
             "active" -> "نشطة"
             "skipped" -> "مستثناة"
             else -> {
-                val today = LocalDate.now()
+                val today = LocalDate.now(GazaTime.zone)
                 val start = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull()
                 val end = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull()
                 when {
@@ -808,10 +919,10 @@ private fun PhaseProfileLine(icon: ImageVector, title: String, value: String) {
 }
 
 @Composable
-private fun DataHealthCard(student: Student, guardian: StudentGuardianRules.GuardianOption?, snapshot: PlanSnapshot?, attendance: List<JSONObject>, recitations: List<JSONObject>) {
+private fun DataHealthCard(student: Student, guardians: List<StudentGuardianRules.GuardianOption>, snapshot: PlanSnapshot?, attendance: List<JSONObject>, recitations: List<JSONObject>, showMissingPlan: Boolean) {
     val issues = buildList {
-        if (guardian == null) add("لا يوجد حساب ولي أمر مرتبط")
-        if (snapshot == null && student.status == "active" && AppGraph.repo.isSmartPlanEligible(student.halaqaId)) add("لا توجد خطة ذكية فعالة")
+        if (guardians.isEmpty()) add("لا توجد ارتباطات معروضة لأولياء الأمور")
+        if (showMissingPlan && snapshot == null && student.status == "active" && AppGraph.repo.isSmartPlanEligible(student.halaqaId)) add("لا توجد خطة ذكية فعالة")
         if (attendance.isEmpty()) add("لا توجد بيانات حضور هذا الشهر")
         if (recitations.isEmpty()) add("لا توجد تسميعات هذا الشهر")
     }
@@ -854,12 +965,13 @@ private data class ProfilePayload(
     val student: Student,
     val snapshots: List<PlanSnapshot>,
     val upcomingPlan: PlanRow?,
+    val planUnavailable: Boolean,
     val phases: List<SmartPlanPhaseRow>,
     val phaseStates: List<SmartPlanPhaseStateRow>,
     val recitations: List<JSONObject>,
     val attendance: List<JSONObject>,
     val weekSessions: List<JSONObject>,
-    val guardian: StudentGuardianRules.GuardianOption?,
+    val guardians: List<StudentGuardianRules.GuardianOption>,
     val monthlyComment: JSONObject?,
 )
 
@@ -898,5 +1010,5 @@ private fun assignmentRangeLabel(a: SmartPlanEngine.Assignment): String = when {
 private fun n(v: Double): String = if (kotlin.math.abs(v - v.toInt()) < 0.005) v.toInt().toString() else "%.1f".format(java.util.Locale.US, v)
 private fun studentStatusLabel(value: String) = when(value) { "active" -> "نشط"; "inactive" -> "غير نشط"; "suspended" -> "موقوف"; "withdrawn" -> "منسحب"; else -> value }
 private fun planActivityLabel(value: String) = when(value) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; "tathbit" -> "تثبيت"; else -> value }
-private fun activityLabel(value: String) = when(value) { "new_hifz" -> "حفظ"; "sard" -> "سرد"; "review_near", "review_far" -> "مراجعة"; "test" -> "اختبار"; else -> value }
+private fun activityLabel(value: String) = when(value) { "new_hifz" -> "حفظ"; "tathbit" -> "تثبيت"; "sard" -> "سرد"; "review_near", "review_far" -> "مراجعة"; "test" -> "اختبار"; else -> value }
 private fun dayLabel(date: LocalDate) = when(date.dayOfWeek.value) { 7 -> "الأحد"; 1 -> "الإثنين"; 2 -> "الثلاثاء"; 3 -> "الأربعاء"; 4 -> "الخميس"; 5 -> "الجمعة"; else -> "السبت" }

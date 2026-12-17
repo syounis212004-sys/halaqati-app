@@ -38,11 +38,16 @@ fun StudentFollowUpScreen(
     navigate: (String) -> Unit,
     vm: DashboardViewModel = viewModel(),
 ) {
+    val kind = com.mohammedsamir.halaqati.ui.components.rememberWorkKind()
+    if (kind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) {
+        ProgramDailyScreen(profile, sync, navigate, onBack = onBack, followUpOnly = true)
+        return
+    }
     val state by vm.state.collectAsState()
     LaunchedEffect(profile.id, sync) { vm.bind(profile, sync) }
 
-    var query by remember { mutableStateOf("") }
-    var selectedGroup by remember { mutableStateOf("الكل") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf("") }
+    var selectedGroup by androidx.compose.runtime.saveable.rememberSaveable(profile.id) { mutableStateOf("الكل") }
     val groups = remember(state.attention, state.attendance, state.absentLate, state.notHeard) {
         FollowUpRules.group(
             delayed = state.attention,
@@ -154,7 +159,7 @@ fun StudentFollowUpScreen(
                     }
                 }
                 if (visibleGroups.all { group -> group.items.none(::matches) }) {
-                    item { EmptyState("لا توجد نتائج مطابقة للبحث") }
+                    item { EmptyState("لا توجد نتائج مطابقة للبحث"); androidx.compose.material3.TextButton(onClick = { query = ""; selectedGroup = "الكل" }) { Text("مسح الفلاتر") } }
                 }
             }
         }

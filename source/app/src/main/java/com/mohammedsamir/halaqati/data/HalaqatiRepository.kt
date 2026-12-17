@@ -1,5 +1,10 @@
 package com.mohammedsamir.halaqati.data
 
+// The database implementation lives in :offline-db; its API and package stay stable.
+import com.mohammedsamir.halaqati.data.report.ReportArabicV2
+import com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase
+
+import com.mohammedsamir.halaqati.plans.SmartPlanEligibility
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -25,6 +30,7 @@ import com.mohammedsamir.halaqati.quran.QuranRangeRequest
 import com.mohammedsamir.halaqati.quran.QuranSelection
 import com.mohammedsamir.halaqati.quran.QuranTraversalDirection
 import com.mohammedsamir.halaqati.ui.sessions.SessionWorkflowRules
+import com.mohammedsamir.halaqati.ui.sessions.SessionScheduleRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -32,6 +38,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.Duration
 import java.time.LocalDate
+import com.mohammedsamir.halaqati.data.report.LiveReportRow
+import com.mohammedsamir.halaqati.data.report.ReportSessionScope
+import com.mohammedsamir.halaqati.data.report.awardRows
+import com.mohammedsamir.halaqati.data.report.competitionRows
+import com.mohammedsamir.halaqati.data.report.recordedLeaders
+import com.mohammedsamir.halaqati.data.report.reportText
+import com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -64,6 +77,20 @@ data class PlanActivitySnapshot(
     val extraAssignment: SmartPlanEngine.Assignment? = null,
 )
 
+enum class PlanEvidenceState { Complete, StaleComplete, LocalContinuation, Incomplete, Unavailable }
+
+/** Only a monthly observation, never a daily assignment or a source of new scoring. */
+data class PlanMonthlyLastKnown(
+    val studentId: String, val studentName: String, val studentTrack: String,
+    val planId: String, val planTitle: String, val halaqaId: String,
+    val completed: Double, val target: Double, val observedOn: String,
+)
+
+private class PreservedDeltaCacheException(message: String) : kotlinx.coroutines.CancellationException(message)
+internal class IncompletePlanEvidenceException : IllegalStateException("بيانات التسميع المحلية غير مكتملة؛ تعذر تحديد المقرر والإنجاز الحالي")
+
+data class PlanDisplayBatch(val snapshots: List<PlanSnapshot>, val unavailableStudentIds: Set<String>)
+
 data class PlanSnapshot(
     val plan: PlanRow,
     val student: Student,
@@ -76,6 +103,8 @@ data class PlanSnapshot(
     val nextDuty: PlanNextDuty? = null,
     val activities: List<PlanActivitySnapshot> = emptyList(),
     val coreState: SmartPlanCoreStateEngine.State,
+    val recordedPhasePages: Map<String, Double> = emptyMap(),
+    val evidenceState: PlanEvidenceState = PlanEvidenceState.Complete,
 )
 
 data class PhaseTransitionRequest(
@@ -102,14 +131,25 @@ data class BulkPlanCycleRequest(
     val carryShortfallPages: Double = 0.0,
 )
 
+private const val CORE_HALAQA_QUERY = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
+private const val CORE_HALAQA_SHORT_QUERY = "select=id,name,active&order=name.asc&limit=200"
+private const val CORE_HALAQA_ACTIVE_QUERY = "select=id,name&active=eq.true&order=name.asc&limit=100"
+private const val CORE_CATEGORY_QUERY = "select=id,halaqa_id,name,active&order=name.asc&limit=500"
+private const val CORE_MEMBERSHIP_QUERY = "select=*&order=created_at.asc&limit=2000"
+private const val CACHE_CORE_HEAD = "mobile-delta:head:v1"
+private const val PHOTO_STATE_KEY = "student-photos:state:v1"
+private const val LAST_GOOD_PLAN_MONTH = "plans:last-good-month:v1"
 private const val CACHE_STUDENTS = "students"
 private const val CACHE_SESSIONS = "sessions"
 private const val CACHE_PLANS = "plans"
 private const val CACHE_DASHBOARD_RECITATIONS = "dashboard:recitations"
 private const val CACHE_PLAN_RECITATIONS = "plans:recitations"
+private const val CACHE_PLAN_RECITATIONS_RANGE = "plans:evidence-range:v1"
+private const val CACHE_PLAN_EVIDENCE_REPAIRED = "plan-evidence:nov-dec-2026:v1"
 private const val CACHE_SESSION_RECITATIONS_PREFIX = "session:recitations:"
 private const val CACHE_SESSION_ATTENDANCE_PREFIX = "session:attendance:"
 private const val CACHE_SESSION_NOTES_PREFIX = "session:notes:"
+private const val CACHE_EDUCATION_PREFIX = "session:education:"
 private const val CACHE_PRIMARY_HALAQA = "meta:primary_halaqa"
 private const val CACHE_PROFILE = "profile:self"
 private const val CACHE_PLAN_EVENTS = "plans:events"
@@ -152,18 +192,41 @@ class HalaqatiRepository(
     val cache: LocalCache,
     private val offlineDb: HalaqatiOfflineDatabase,
 ) {
+    private val planSnapshotLoadGate = PlanSnapshotLoadGate()
+    private val planSnapshotGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val localPlanCalculationLock = Any()
+    private data class PlanMemoKey(
+        val owner: String, val day: LocalDate, val student: Student, val row: PlanRow,
+        val phases: List<String>, val states: List<String>, val recitations: List<SmartPlanEngine.Recitation>,
+        val events: List<SmartPlanEngine.Event>,
+    )
+    private data class PlanMemoValue(val key: PlanMemoKey, val snapshot: PlanSnapshot)
+    @Volatile private var planMemo: Map<Pair<String, String>, PlanMemoValue> = emptyMap()
+    @Volatile private var planSnapshotMemoryOwner: String? = null
     @Volatile private var planSnapshotMemoryDate: LocalDate? = null
     @Volatile private var planSnapshotMemoryAt = 0L
+    @Volatile private var planSnapshotMemoryGeneration = -1L
     @Volatile private var planRecDeltaAt = 0L
+    @Volatile private var planEvidenceRefreshedOwner: String? = null
     @Volatile private var rankingTailAt = 0L
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
     private fun planMemoryValid(today: LocalDate) =
-        planSnapshotMemoryDate == today && planSnapshotMemory.isNotEmpty() &&
+        planSnapshotMemoryOwner != null && planSnapshotMemoryOwner == currentUserId() &&
+            planSnapshotMemoryDate == today && planSnapshotMemoryGeneration == planSnapshotGeneration.get() && planSnapshotMemory.isNotEmpty() &&
             (!online() || System.currentTimeMillis() - planSnapshotMemoryAt < 60_000L)
     @Volatile private var planSnapshotMemory: List<PlanSnapshot> = emptyList()
     private val pushLock = Any()
     private val _localMutationEpoch = MutableStateFlow(0L)
     val localMutationEpoch = _localMutationEpoch.asStateFlow()
+    private val _mushafSessionChanges = MutableStateFlow<Pair<Long, Set<String>>>(0L to emptySet())
+    val mushafSessionChanges = _mushafSessionChanges.asStateFlow()
+
+    private fun markSessionRecitationsStale(owner: String, ids: Set<String>) {
+        if (ids.isEmpty() || currentUserId() != owner) return
+        val cachedIds = ids.filter { id -> cache.savedAt(owner, CACHE_SESSION_RECITATIONS_PREFIX + id) != null }.toSet()
+        cachedIds.forEach { id -> cache.put(owner, "mushaf:stale-session:$id", UUID.randomUUID().toString()) }
+        if (cachedIds.isNotEmpty()) _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to cachedIds
+    }
 
     private fun signalLocalMutation() {
         reportSummaryMemo.clear()
@@ -173,16 +236,84 @@ class HalaqatiRepository(
     /** RC27.10: the month summary is the heaviest read; computed once and shared by Students, profile and Reports for a minute. */
     private class SummaryMemo(val at: Long, val rows: JSONArray)
     private val reportSummaryMemo = java.util.concurrent.ConcurrentHashMap<String, SummaryMemo>()
+    private val reportSummaryLock = Any()
+    private val reportFetchPool = java.util.concurrent.Executors.newFixedThreadPool(3) { task -> Thread(task, "report-fetch").apply { isDaemon = true } }
 
     @Volatile private var lastScheduleSyncAt = 0L
+
+    // Keep the last verified own-profile status account scoped. Serialize profile reads and
+    // cache updates so an older response cannot overwrite a newly observed freeze.
+    private val profileAccessLock = Any()
+    @Volatile private var signingOut = false
+    private val _observedProfile = MutableStateFlow<Profile?>(null)
+    val observedProfile = _observedProfile.asStateFlow()
+    private fun sessionAccountId(): String? = store.load()?.userId?.takeIf { it.isNotBlank() }
+    fun isCurrentSession(owner: String): Boolean = sessionAccountId() == owner
+
+    private fun rememberProfile(session: UserSession, json: JSONObject): Profile {
+        if (!isCurrentSession(session.userId)) throw kotlinx.coroutines.CancellationException("Sync account changed")
+        // Legacy fallback projections omit frozen/active state. They may not thaw
+        // a previously blocked account; only an explicit server response may do that.
+        val known = _observedProfile.value?.takeIf { it.id == session.userId }
+        if (known != null && !AccountAccessPolicy.allowsOperational(known) &&
+            (!json.has("frozen") || json.isNull("frozen"))) return known
+        val profile = profileFromJson(json, session)
+        check(profile.id == session.userId) { "Profile owner mismatch" }
+        // Publish denial before touching disk, so a storage failure cannot leave the shell open.
+        if (known == null || known.role != profile.role || AccountAccessPolicy.allowsOperational(known) != AccountAccessPolicy.allowsOperational(profile)) {
+            mobileDeltaCoordinator.invalidateGeneration()
+        }
+        _observedProfile.value = profile
+        if ((known != null && known.role != profile.role) || !AccountAccessPolicy.allowsOperational(profile)) {
+            synchronized(competitionSyncLock) { purgeContestV2Reads(session.userId) }
+        }
+        cache.put(session.userId, CACHE_PROFILE, json.toString())
+        return profile
+    }
+
+    /** A cached active row is not authorization to mutate the Outbox on reconnect. */
+    private fun verifyOperationalSync(owner: String): Boolean {
+        if (!isCurrentSession(owner) || !online()) return false
+        val profile = try { profileStrictRefresh() } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { return false }
+        return isCurrentSession(owner) && AccountAccessPolicy.allowsOperational(profile)
+    }
+
+    private fun requireVisibleOwner(owner: String?) {
+        if (owner != null && currentUserId() != owner)
+            throw kotlinx.coroutines.CancellationException("Account access suspended or changed")
+    }
+
+    private inline fun <T> withOperationalQueue(owner: String, action: () -> T): T = synchronized(profileAccessLock) {
+        requireVisibleOwner(owner)
+        check(_observedProfile.value?.let { it.id == owner && AccountAccessPolicy.allowsOperational(it) } == true) {
+            "تعذر التحقق من صلاحية الحساب"
+        }
+        action()
+    }
 
     fun loggedIn() = store.load() != null
 
     fun signOut() {
+        synchronized(profileAccessLock) {
+            signingOut = true
+            mobileDeltaCoordinator.reset()
+        }
+        try {
         reportSummaryMemo.clear()
         // RC18 privacy: never keep role-specific in-memory plan snapshots across an account switch.
-        planSnapshotMemoryDate = null
-        planSnapshotMemory = emptyList()
+        invalidatePlanSnapshotMemory()
+        planEvidenceRefreshedOwner = null
+        planSnapshotMemoryOwner = null
+        planMemo = emptyMap()
+        lastCoreDeltaScheduledAt = 0L
+        lastPhotoBackfillScheduledAt = 0L
+        mobileDeltaMissingAt = 0L
+        mobileDeltaV2MissingAt = 0L
+        mobileBatchMissingAt = 0L
+        mobileHeadMissingAt = 0L
+        tathbitRollDate = null
         // Revoke the session on the server and drop this account's downloaded student data from the device.
         // Unsynced work (outbox rows and dirty students) is kept on purpose: it belongs to the same owner id
         // and is uploaded after that user signs in again.
@@ -193,9 +324,15 @@ class HalaqatiRepository(
             runCatching { offlineDb.students().clearClean(owner) }
             runCatching { context.getSharedPreferences("halaqati_native_report_cache", Context.MODE_PRIVATE).edit().clear().apply() }
         }
-        store.clear()
+        synchronized(profileAccessLock) {
+            store.clear()
+            _observedProfile.value = null
+        }
         // the reminder belongs to the signed-in person: nothing is shown on a signed-out device
         runCatching { com.mohammedsamir.halaqati.reminders.ReminderPrefs.setRole(context, null); com.mohammedsamir.halaqati.reminders.ReminderScheduler.cancel(context) }
+        } finally {
+            synchronized(profileAccessLock) { signingOut = false }
+        }
     }
 
     fun authCallbackType(url: String): String = api.callbackType(url)
@@ -216,10 +353,11 @@ class HalaqatiRepository(
             dedupe = "profile-name:$userId",
         )
         // RC62: the header and the greeting read the cached profile; update it right away instead of waiting for the next login.
-        runCatching {
+        runCatching { synchronized(profileAccessLock) {
             val cachedJson = cache.get(userId, CACHE_PROFILE, maxAge = null)?.let { JSONObject(it) }
-            if (cachedJson != null) cache.put(userId, CACHE_PROFILE, cachedJson.put("full_name", name).toString())
-        }
+            if (cachedJson != null && isCurrentSession(userId))
+                cache.put(userId, CACHE_PROFILE, cachedJson.put("full_name", name).toString())
+        } }
         profileRevision.value = profileRevision.value + 1
     }
 
@@ -227,10 +365,11 @@ class HalaqatiRepository(
     fun updateMyAvatar(dataUrl: String?) {
         val userId = store.load()?.userId ?: error("لا توجد جلسة مستخدم")
         patchConfirmed("profiles", "id=eq.$userId", JSONObject().put("avatar_path", dataUrl ?: JSONObject.NULL))
-        runCatching {
+        runCatching { synchronized(profileAccessLock) {
             val cachedJson = cache.get(userId, CACHE_PROFILE, maxAge = null)?.let { JSONObject(it) }
-            if (cachedJson != null) cache.put(userId, CACHE_PROFILE, cachedJson.put("avatar_path", dataUrl ?: JSONObject.NULL).toString())
-        }
+            if (cachedJson != null && isCurrentSession(userId))
+                cache.put(userId, CACHE_PROFILE, cachedJson.put("avatar_path", dataUrl ?: JSONObject.NULL).toString())
+        } }
         profileRevision.value = profileRevision.value + 1
     }
 
@@ -256,7 +395,7 @@ class HalaqatiRepository(
     fun requestPasswordReset(email: String) = api.requestPasswordReset(email)
 
     fun registerPushToken(token: String) {
-        if (store.load()?.userId.isNullOrBlank() || token.isBlank()) return
+        if (currentUserId().isNullOrBlank() || token.isBlank()) return
         if (!online()) return
         api.function(
             "halaqati-notify",
@@ -483,12 +622,14 @@ class HalaqatiRepository(
      */
     fun runSmartPlanAlerts(now: ZonedDateTime = ZonedDateTime.now(ZoneId.of("Asia/Gaza"))): Int {
         if (!loggedIn() || !online()) return 0
-        val profile = profileWithRefresh()
-        if (profile.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return 0
+        val owner = sessionAccountId() ?: return 0
+        if (!verifyOperationalSync(owner)) return 0
+        val profile = _observedProfile.value ?: return 0
+        if (profile.id != owner || profile.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return 0
 
         val today = now.toLocalDate()
         var delivered = 0
-        val todaySnapshots = planSnapshots(today)
+        val todaySnapshots = planSnapshots(today).filter { it.evidenceState != PlanEvidenceState.LocalContinuation }
         // RC51: stop at the first authentication / rate-limit failure instead of firing one doomed request per student.
         var authStopped = false
         todaySnapshots.forEach { snapshot ->
@@ -503,7 +644,10 @@ class HalaqatiRepository(
             runCatching { recordPlanHealthSnapshot(snapshot, today, inputs) }.onFailure { failure ->
                 if (failure is SupabaseException && (failure.status == 401 || failure.status == 403 || failure.status == 429)) authStopped = true
             }.onSuccess { healthState ->
-                if (!healthState.optBoolean("should_notify", false)) remember()
+                // A live session is not a final health day. A later close or retry can
+                // change alert eligibility without changing the counters/signature.
+                if (!healthState.optBoolean("should_notify", false) &&
+                    !healthState.optBoolean("retry_when_session_closed", false)) remember()
                 if (healthState.optBoolean("should_notify", false)) {
                     runCatching {
                         val lagPercent = healthState.optDouble("lag_percent", 0.0)
@@ -666,7 +810,7 @@ class HalaqatiRepository(
     // ---- RC27.42: multi-level account approval (see migration/20261020_v2642_rc27_42_approval_hierarchy.sql) ----
 
     private fun rpcObject(name: String, args: JSONObject): JSONObject {
-        val raw = withAuthRetry { api.rpc(name, args) }
+        val raw = withAuthRetry(allowRestricted = name == "rc_complete_signup") { api.rpc(name, args) }
         return runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("ok", false).put("error", "رد غير متوقع من الخادم") }
     }
 
@@ -704,7 +848,7 @@ class HalaqatiRepository(
 
     /** What a waiting account sees: a short Arabic status line, or null when the server has no such function yet. */
     fun mySignupStatusText(): String? = runCatching {
-        val raw = withAuthRetry { api.rpc("rc_my_signup_status", JSONObject()) }
+        val raw = withAuthRetry(allowRestricted = true) { api.rpc("rc_my_signup_status", JSONObject()) }
         JSONObject(raw).optString("text").takeIf { it.isNotBlank() }
     }.getOrNull()
 
@@ -748,24 +892,36 @@ class HalaqatiRepository(
 
     private fun invalidateAccountsCache() { currentUserId()?.let { cache.invalidate(it, CACHE_ACCOUNTS) } }
 
-    fun cachedProfile(): Profile? {
-        val session = store.load() ?: return null
+    fun cachedProfile(): Profile? = synchronized(profileAccessLock) {
+        val session = store.load() ?: return@synchronized null
         val cached = cache.get(session.userId, CACHE_PROFILE, maxAge = null)
-            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
-        return profileFromJson(cached, session)
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@synchronized null
+        val profile = profileFromJson(cached, session)
+        val known = _observedProfile.value?.takeIf { it.id == session.userId }
+        if (known != null && !AccountAccessPolicy.allowsOperational(known) &&
+            AccountAccessPolicy.allowsOperational(profile)) return@synchronized known
+        if (isCurrentSession(session.userId)) {
+            if (known == null || known.role != profile.role || AccountAccessPolicy.allowsOperational(known) != AccountAccessPolicy.allowsOperational(profile)) {
+                mobileDeltaCoordinator.invalidateGeneration()
+            }
+            _observedProfile.value = profile
+        }
+        profile
     }
 
-    fun profile(): Profile {
+    fun profile(): Profile = synchronized(profileAccessLock) {
         val session = store.load() ?: error("not signed in")
         val cached = cache.get(session.userId, CACHE_PROFILE, maxAge = null)
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (!online() && cached != null) return profileFromJson(cached, session)
+        if (!online() && cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable")
 
         val json = runCatching {
             selectOwnProfileRow(session.userId)
         }.getOrElse { error ->
-            cached ?: throw error
-        } ?: cached ?: JSONObject()
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            if (cached != null) return@synchronized cachedProfile() ?: throw error
+            throw error
+        } ?: if (cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable") else JSONObject()
             .put("id", session.userId)
             .put("full_name", session.email)
             .put("role", "guardian")
@@ -773,8 +929,7 @@ class HalaqatiRepository(
             .put("approval_status", "pending")
             .put("active", true)
 
-        cache.put(session.userId, CACHE_PROFILE, json.toString())
-        return profileFromJson(json, session)
+        rememberProfile(session, json)
     }
 
     fun profileWithRefresh(): Profile = try {
@@ -791,12 +946,15 @@ class HalaqatiRepository(
      * where an administrator approved a guardian but the client kept showing "بانتظار الاعتماد"
      * until an unrelated profile edit invalidated the cache.
      */
-    fun profileStrictRefresh(): Profile {
+    fun profileStrictRefresh(): Profile = synchronized(profileAccessLock) {
         val session = store.load() ?: error("not signed in")
         require(online()) { "تحديث حالة الاعتماد يحتاج اتصالًا بالخادم" }
-        val json = withAuthRetry { selectOwnProfileRow(session.userId) } ?: error("لم يعثر الخادم على ملف الحساب")
-        cache.put(session.userId, CACHE_PROFILE, json.toString())
-        return profileFromJson(json, session)
+        val json = withAuthRetry(allowRestricted = true) { selectOwnProfileRow(session.userId) }
+            ?: error("لم يعثر الخادم على ملف الحساب")
+        require(listOf("frozen", "active", "approval_status").all { json.has(it) && !json.isNull(it) }) {
+            "تعذر التحقق من صلاحية الحساب"
+        }
+        rememberProfile(session, json)
     }
 
     private val readCacheFreshness: Duration = Duration.ofMinutes(5)
@@ -806,7 +964,7 @@ class HalaqatiRepository(
         val local = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
         if (forceRefresh && online()) return refreshStudents()
         if (local.isNotEmpty()) {
-            if (online()) scheduleSync()
+            if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
             return local
         }
         cachedStudents(owner, null)?.let { cached ->
@@ -821,7 +979,8 @@ class HalaqatiRepository(
      * the broad students() master-data endpoint. The server RPC checks student_guardians against
      * auth.uid(); the cache is owner-scoped and is the only offline fallback.
      */
-    fun guardianChildren(forceRefresh: Boolean = false): List<Student> {
+    fun guardianChildren(forceRefresh: Boolean = false, requireFresh: Boolean = false): List<Student> {
+        require(!requireFresh || forceRefresh)
         val owner = currentUserId() ?: return emptyList()
         val cached = cache.get(owner, CACHE_GUARDIAN_CHILDREN, null)
             ?.let { runCatching { studentsFromJson(it) }.getOrNull() }
@@ -829,11 +988,15 @@ class HalaqatiRepository(
             if (online()) scheduleSync()
             return cached
         }
-        if (!online()) return cached.orEmpty()
+        if (!online()) {
+            check(!requireFresh) { "تحديث قائمة الأبناء يحتاج اتصالًا بالإنترنت" }
+            return cached.orEmpty()
+        }
         val fresh = runCatching {
             val arr = runCatching {
                 JSONArray(withAuthRetry { api.rpc("guardian_children", JSONObject()) })
-            }.getOrElse {
+            }.getOrElse { error ->
+                if (requireFresh) throw error
                 // Upgrade-safe fallback before the RC18 migration is applied: query only rows
                 // explicitly linked to auth.uid(), never the broad students endpoint.
                 val links = withAuthRetry {
@@ -845,9 +1008,16 @@ class HalaqatiRepository(
                     api.select("students", "select=*&id=in.(${ids.joinToString(",")})&status=eq.active&order=full_name.asc&limit=100")
                 }
             }
+            val freshChildren = studentsFromJson(arr.toString())
+            check(currentUserId() == owner)
+            val allowedIds = freshChildren.filter { it.status == "active" }.map { it.id }.toSet()
+            cached.orEmpty().filter { it.id !in allowedIds }.forEach { cache.invalidate(owner, "mushaf:followup:${it.id}:") }
             cache.put(owner, CACHE_GUARDIAN_CHILDREN, arr.toString())
-            studentsFromJson(arr.toString())
-        }.getOrElse { cached.orEmpty() }
+            freshChildren
+        }.getOrElse { error ->
+            if (requireFresh) throw error
+            cached.orEmpty()
+        }
         return fresh.filter { it.status == "active" }.sortedBy { it.fullName }
     }
 
@@ -936,13 +1106,54 @@ class HalaqatiRepository(
         invalidateTableCache("student_halaqa_memberships")
     }
 
-    fun saveStudentSecondaryMemberships(studentId: String, halaqaIds: Set<String>, confirmed: Boolean = true) {
+
+    /** New online enrollment is acknowledged as one transaction, not a chain of optimistic writes. */
+    fun registerStudentConfirmed(payload: JSONObject, additionalProgramIds: Set<String>) {
+        requireConfirmedMutationConnection()
+        val owner = currentUserId() ?: error("الجلسة غير صالحة")
+        val studentId = payload.optString("id")
+        val scopeId = payload.optString("halaqa_id")
+        require(studentId.isNotBlank() && scopeId.isNotBlank())
+        val args = JSONObject().put("p_student_id", studentId).put("p_halaqa_id", scopeId)
+            .put("p_student", StudentSchemaContract.sanitize(payload))
+            .put("p_program_ids", JSONArray(additionalProgramIds.toList()))
+        val result = rpcObject("rc_enroll_student_v12", args)
+        check(result.optBoolean("ok")) { result.optString("error").ifBlank { "تعذر تسجيل الطالب" } }
+        val row = result.optJSONObject("student") ?: error("لم يؤكد الخادم حفظ الطالب")
+        check(row.optString("id") == studentId) { "استجابة التسجيل غير متطابقة" }
+        upsertStudentLocal(owner, row, dirty = false)
+        cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
+        invalidateTableCache("students")
+        invalidateTableCache("student_halaqa_memberships")
+    }
+
+    /** Existing record enrollment never overwrites personal data or other memberships. */
+    fun enrollExistingStudent(studentId: String, halaqaId: String) {
+        require(studentId.isNotBlank() && halaqaId.isNotBlank())
+        val args = JSONObject().put("p_student_id", studentId).put("p_halaqa_id", halaqaId)
+        if (online()) {
+            val result = rpcObject("rc_enroll_student_v12", args)
+            check(result.optBoolean("ok")) { result.optString("error").ifBlank { "تعذر التسجيل في البرنامج" } }
+            invalidateTableCache("student_halaqa_memberships")
+        } else {
+            queued("POST", "/rest/v1/rpc/rc_enroll_student_v12", args, "enroll-existing:$studentId:$halaqaId")
+        }
+    }
+
+    fun saveStudentSecondaryMemberships(
+        studentId: String,
+        addedHalaqaIds: Set<String>,
+        removedHalaqaIds: Set<String>,
+        confirmed: Boolean = true,
+    ) {
         require(studentId.isNotBlank())
+        if (addedHalaqaIds.isEmpty() && removedHalaqaIds.isEmpty()) return
         val existing = studentHalaqaMemberships(studentId = studentId, forceRefresh = online())
         val byHalaqa = (0 until existing.length()).mapNotNull { existing.optJSONObject(it) }
             .associateBy { it.optString("halaqa_id") }
         val today = LocalDate.now().toString()
-        halaqaIds.filter(String::isNotBlank).forEach { hid ->
+        addedHalaqaIds.filter(String::isNotBlank).forEach { hid ->
+            if (byHalaqa[hid]?.optString("status") == "active") return@forEach
             val payload = JSONObject()
                 .put("student_id", studentId)
                 .put("halaqa_id", hid)
@@ -954,8 +1165,8 @@ class HalaqatiRepository(
             if (confirmed && online()) writeConfirmed("student_halaqa_memberships", payload, onConflict = "student_id,halaqa_id")
             else write("student_halaqa_memberships", payload, onConflict = "student_id,halaqa_id", dedupe = "student-membership:$studentId:$hid")
         }
-        byHalaqa.forEach { (hid, row) ->
-            if (hid.isBlank() || hid in halaqaIds || row.optString("status") != "active") return@forEach
+        removedHalaqaIds.filter(String::isNotBlank).forEach { hid ->
+            if (byHalaqa[hid]?.optString("status") != "active") return@forEach
             val patch = JSONObject()
                 .put("status", "withdrawn")
                 .put("ended_at", today)
@@ -987,63 +1198,300 @@ class HalaqatiRepository(
         return out
     }
 
-    fun refreshStudents(): List<Student> {
-        val owner = currentUserId() ?: return emptyList()
+    @Volatile private var mobileDeltaMissingAt = 0L
+    @Volatile private var mobileDeltaV2MissingAt = 0L
+    @Volatile private var mobileBatchMissingAt = 0L
+    private val mobileDeltaCoordinator = MobileDeltaSyncCoordinator()
+    private val mobileDeltaLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    // The installed B2 contract is restricted to operational admin/supervisor/teacher accounts.
+    private fun v3Eligible(owner: String?) = owner != null && _observedProfile.value?.let {
+        it.id == owner && AccountAccessPolicy.allowsOperational(it) &&
+            it.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
+    } == true
+
+    private fun mobileDeltaAvailable() = RpcAvailability.shouldTry(mobileDeltaMissingAt, System.currentTimeMillis()) ||
+        RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis()) ||
+        (v3Eligible(currentUserId()) && mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()))
+
+    private inline fun <T> withDeltaCommit(owner: String, generation: Long, action: () -> T): T = synchronized(profileAccessLock) {
+        if (currentUserId() != owner || !mobileDeltaCoordinator.isCurrentGeneration(generation))
+            throw kotlinx.coroutines.CancellationException("Sync account or scope changed")
+        action()
+    }
+
+    private data class DeltaRead(val owner: String, val dataset: String,
+        val stamp: MobileDeltaSyncCoordinator.ReadStamp, val rows: JSONArray)
+
+    private inline fun <T> publishDeltaRead(read: DeltaRead, action: (JSONArray) -> T): T =
+        synchronized(mobileDeltaLocks.getOrPut(read.dataset) { Any() }) {
+            withDeltaCommit(read.owner, read.stamp.generation) {
+                if (!mobileDeltaCoordinator.isCurrentRead(read.dataset, read.stamp))
+                    throw kotlinx.coroutines.CancellationException("Newer dataset already synchronized")
+                action(read.rows)
+            }
+        }
+
+    private fun rawDeltaRows(owner: String, dataset: String) =
+        cache.deltaEntries(owner, dataset).map { MobileDeltaJson.row(JSONObject(it.jsonValue)) }
+
+    private fun readDeltaV2(owner: String, dataset: String, from: String?, to: String?, first: JSONObject?): MobileDeltaCursor.Result<JSONObject>? {
+        if (first == null && !RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis())) return null
+        val start = cache.deltaCursor(owner, dataset, from, to)
+        fun collect(cursor: String?, supplied: JSONObject?): MobileDeltaCursor.Result<JSONObject>? {
+            var initial = supplied
+            return MobileDeltaCursor.collect(cursor, { rawDeltaRows(owner, dataset) }) { token ->
+                check(currentUserId() == owner) { "Sync account changed" }
+                val response = initial ?: rpcObject(withAuthRetry {
+                    api.rpc("rc_mobile_delta_v2", JSONObject().put("p_dataset", dataset)
+                        .put("p_cursor", token ?: JSONObject.NULL).put("p_from", from ?: JSONObject.NULL)
+                        .put("p_to", to ?: JSONObject.NULL))
+                })
+                initial = null
+                MobileDeltaJson.cursorPage(response)
+            }
+        }
+        return try {
+            val result = collect(start, first)
+            if (result == null && start != null) collect(null, null) else result
+        } catch (e: SupabaseException) {
+            if (!RpcAvailability.isMissing(e.status, e.sqlState, e.message)) throw e
+            mobileDeltaV2MissingAt = System.currentTimeMillis()
+            null
+        }
+    }
+
+    /** Raw rows are isolated from optimistic projections. A cursor is committed only with its entire verified dataset. */
+    private fun mobileDeltaRows(dataset: String, from: String? = null, to: String? = null, v2FirstPage: JSONObject? = null,
+        expectedGeneration: Long? = null, fallback: () -> JSONArray): DeltaRead {
+        val owner = currentUserId() ?: throw kotlinx.coroutines.CancellationException("No active sync account")
+        val generation = expectedGeneration ?: mobileDeltaCoordinator.currentGeneration()
+        val lock = mobileDeltaLocks.getOrPut(dataset) { Any() }
+        return synchronized(lock) {
+            fun finish(rows: JSONArray): DeltaRead = withDeltaCommit(owner, generation) {
+                DeltaRead(owner, dataset, mobileDeltaCoordinator.stamp(dataset, generation), rows)
+            }
+            withDeltaCommit(owner, generation) { Unit }
+            if (!mobileDeltaAvailable() && v2FirstPage == null) {
+                if (cache.deltaCursorMetadata(owner, dataset, 3) != null)
+                    throw kotlinx.coroutines.CancellationException("Verified V3 dataset cannot use an unverified legacy fallback")
+                return@synchronized finish(fallback())
+            }
+            val receipts = if (dataset == "plan_recitations") cache.planAckEntries(owner) else emptyList()
+            val v3Decision = if (v2FirstPage == null && v3Eligible(owner)) {
+                PerfLog.time("delta v3: $dataset") {
+                    mobileDeltaCoordinator.runV3(
+                        startV3Cursor = cache.deltaCursor(owner, dataset, from, to, protocol = 3),
+                        generation = generation,
+                        nowMs = { System.currentTimeMillis() },
+                        isOwnerValid = { currentUserId() == owner },
+                        base = { rawDeltaRows(owner, dataset) },
+                        isMissingRpc = { e -> e is SupabaseException && e.sqlState == "PGRST202" },
+                    ) { token ->
+                        val response = rpcObject(withAuthRetry {
+                            api.rpc("rc_mobile_delta_v3", JSONObject().put("p_dataset", dataset)
+                                .put("p_cursor", token ?: JSONObject.NULL).put("p_from", from ?: JSONObject.NULL)
+                                .put("p_to", to ?: JSONObject.NULL))
+                        })
+                        MobileDeltaJson.cursorPage(response, expectedDataset = dataset)
+                    }
+                }
+            } else MobileDeltaSyncCoordinator.Decision.FallbackToV2
+            val (v2, deltaProtocol) = when (v3Decision) {
+                is MobileDeltaSyncCoordinator.Decision.Commit -> v3Decision.result to v3Decision.protocol
+                is MobileDeltaSyncCoordinator.Decision.StaleGeneration -> throw kotlinx.coroutines.CancellationException("Sync account changed")
+                is MobileDeltaSyncCoordinator.Decision.NotAuthorizedRevalidate -> {
+                    // Revalidate own profile strictly so a newly frozen account transitions to
+                    // AuthState.Frozen without wiping local cache or pending Outbox work.
+                    if (!verifyOperationalSync(owner)) {
+                        throw kotlinx.coroutines.CancellationException("Account access suspended or changed")
+                    }
+                    throw kotlinx.coroutines.CancellationException("تعذّر التحقق من صلاحية الحساب للمزامنة")
+                }
+                is MobileDeltaSyncCoordinator.Decision.PreserveCache -> {
+                    // B2 never authorizes a cache read on a failed chain. Keep the durable
+                    // cache and Outbox unchanged; do not pass old raw rows as a new snapshot.
+                    throw PreservedDeltaCacheException("V3 synchronization incomplete: ${v3Decision.reason}")
+                }
+                is MobileDeltaSyncCoordinator.Decision.FallbackToV2 ->
+                    PerfLog.time("delta v2: $dataset") { readDeltaV2(owner, dataset, from, to, v2FirstPage) } to 2
+            }
+            val merged = if (v2 != null) {
+                withDeltaCommit(owner, generation) { Unit }
+                val ceiling = when (dataset) {
+                    "students" -> 20000
+                    "sessions" -> 300
+                    "halaqas_summary" -> 200
+                    "categories_summary" -> 500
+                    "memberships" -> 2000
+                    "plans", "phases" -> PLAN_ROWS_CEILING
+                    "states" -> 5000
+                    "dashboard_recitations" -> 1200
+                    else -> PLAN_RECITATION_CEILING
+                }
+                require(v2.rows.size <= ceiling) { "V2 dataset exceeds verified window" }
+                val affectedSessions = if (dataset == "plan_recitations" && (v2.snapshot || v2.deletes.isNotEmpty() || v2.upserts.isNotEmpty())) {
+                    if (!v2.snapshot && v2.deletes.isEmpty()) v2.upserts.mapNotNull { it.value.optString("session_id").takeIf(String::isNotBlank) }.toSet()
+                    else {
+                        val oldById = rawDeltaRows(owner, dataset).associateBy { it.id }
+                        val changed = v2.upserts.filter { oldById[it.id]?.version != it.version }
+                        val removed = if (v2.snapshot) oldById.keys - v2.rows.map { it.id }.toSet() else v2.deletes
+                        (changed.map { it.value } + changed.mapNotNull { oldById[it.id]?.value } +
+                            removed.mapNotNull { oldById[it]?.value }).mapNotNull { it.optString("session_id").takeIf(String::isNotBlank) }.toSet()
+                    }
+                } else emptySet()
+                withDeltaCommit(owner, generation) {
+                    offlineDb.runInTransaction(Runnable {
+                        cache.commitDeltaEntries(owner, dataset, v2.upserts, v2.deletes, v2.cursor, from, to, v2.rows.size, v2.snapshot, deltaProtocol)
+                        if (dataset == "plan_recitations" && from != null && to != null) {
+                            publishAcknowledgedEvidence(owner, from, to, v2.rows, receipts, v2.snapshot,
+                                v2.upserts.map { it.id }.toSet() + v2.deletes)
+                        }
+                    })
+                }
+                markSessionRecitationsStale(owner, affectedSessions)
+                v2.rows
+            } else {
+                // A V3 baseline may only downgrade to a complete V2 snapshot, not V1 or raw REST.
+                if (cache.deltaCursorMetadata(owner, dataset, 3) != null)
+                    throw kotlinx.coroutines.CancellationException("V2 could not establish a verified replacement for V3")
+                // A legacy read cannot advance or retain a V2 cursor for the same raw rows.
+                withDeltaCommit(owner, generation) { cache.clearDeltaCursor(owner, dataset) }
+                if (!RpcAvailability.shouldTry(mobileDeltaMissingAt, System.currentTimeMillis())) return@synchronized finish(fallback())
+                val base = rawDeltaRows(owner, dataset)
+                val response = try {
+                    PerfLog.time("delta network: $dataset") {
+                        JSONObject(withAuthRetry {
+                            api.rpc("rc_mobile_delta_v1", JSONObject().put("p_dataset", dataset)
+                                .put("p_known", MobileDeltaJson.manifest(base))
+                                .put("p_from", from ?: JSONObject.NULL).put("p_to", to ?: JSONObject.NULL))
+                        })
+                    }
+                } catch (e: SupabaseException) {
+                    if (!RpcAvailability.isMissing(e.status, e.sqlState, e.message)) throw e
+                    mobileDeltaMissingAt = System.currentTimeMillis()
+                    return@synchronized finish(fallback())
+                }
+                withDeltaCommit(owner, generation) { Unit }
+                val rows = MobileDeltaJson.apply(base, response)
+                val changed = MobileDeltaJson.rows(response.getJSONArray("upserts"))
+                val deleted = response.getJSONArray("deletes")
+                val removed = (0 until deleted.length()).map { deleted.getString(it) }.toSet()
+                if (changed.isNotEmpty() || removed.isNotEmpty() || dataset == "plan_recitations") {
+                    withDeltaCommit(owner, generation) {
+                        offlineDb.runInTransaction(Runnable {
+                            cache.commitDeltaEntries(owner, dataset, changed, removed)
+                            if (dataset == "plan_recitations" && from != null && to != null) {
+                                publishAcknowledgedEvidence(owner, from, to, rows, receipts, false,
+                                    changed.map { it.id }.toSet() + removed)
+                            }
+                        })
+                    }
+                    if (dataset == "plan_recitations") {
+                        val affectedIds = changed.map { it.id }.toSet() + removed
+                        markSessionRecitationsStale(owner, (changed + base.filter { it.id in affectedIds })
+                            .mapNotNull { it.value.optString("session_id").takeIf(String::isNotBlank) }.toSet())
+                    }
+                }
+                rows
+            }
+            val sorted = when (dataset) {
+                "students" -> merged.sortedBy { it.value.optString("full_name") }
+                "halaqas_summary", "categories_summary" -> merged.sortedBy { it.value.optString("name") }
+                "memberships" -> merged.sortedBy { it.value.optString("created_at") }
+                "sessions" -> merged.sortedByDescending { it.value.optString("session_date") }
+                "plans", "states" -> merged.sortedByDescending { it.value.optString("updated_at") }
+                "phases" -> merged.sortedWith(compareBy<VersionedRow<JSONObject>> { it.value.optString("plan_id") }.thenBy { it.value.optInt("phase_order") })
+                "plan_recitations", "events" -> merged.sortedBy { it.value.optString("created_at") }
+                else -> merged.sortedByDescending { it.value.optString("created_at") }
+            }
+            finish(JSONArray().apply { sorted.forEach { put(it.value) } })
+        }
+    }
+
+    /**
+     * The raw rows, verified range and receipt retirement share the same transaction.
+     * A receipt read before the request is never removed by an older/in-flight response.
+     */
+    private fun publishAcknowledgedEvidence(owner: String, from: String, to: String,
+        rows: List<VersionedRow<JSONObject>>, receipts: List<CacheEntryEntity>, snapshot: Boolean, changedIds: Set<String>) {
+        check(currentUserId() == owner) { "Sync account changed" }
+        val projection = JSONArray().apply { rows.sortedBy { it.value.optString("created_at") }.forEach { put(it.value) } }
+        if (cache.storeEvidenceWindow(owner, CACHE_PLAN_RECITATIONS, projection.toString(), CACHE_PLAN_RECITATIONS_RANGE, "$from|$to")) invalidatePlanSnapshotMemory()
+        val byId = rows.associateBy { it.id }
+        for (entry in receipts) {
+            val ack = JSONObject(entry.jsonValue)
+            val id = ack.optString("id")
+            val date = ack.optString("date")
+            if (date.isBlank() || date !in from..to) continue
+            // A post-ack snapshot or changed row is authoritative. An unchanged cursor
+            // may still predate a successful local write, so do not discard that receipt.
+            if (snapshot || id in changedIds || (ack.optBoolean("deleted") && id !in byId)) cache.retirePlanAck(entry)
+        }
+    }
+
+    fun refreshStudents(): List<Student> = refreshStudents(requireRemote = false)
+
+    private fun refreshStudents(requireRemote: Boolean): List<Student> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val localFallback = { offlineDb.students().all(owner).map { Student.from(it.asJson()) } }
-        if (!online()) return localFallback()
+        if (!online()) {
+            check(!requireRemote) { "Remote student refresh requires connectivity" }
+            return localFallback()
+        }
         // RC79: the bulk list no longer carries photo_path (about 15 KB per student). Photos are fetched once, then only for
         // students whose row changed on the server, and are kept in the local database in between.
-        val arr = runCatching { withAuthRetry {
+        val read = runCatching { mobileDeltaRows("students") { withAuthRetry {
             selectAllPages("students", "select=$STUDENT_COLUMNS_NO_PHOTO&order=full_name.asc,id.asc")
-        } }.getOrElse { return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() } }
-        val dirtyIds = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
-        val localPhotos = offlineDb.students().all(owner).associate { it.id to it.photoPath }
-        val photoStamps = studentPhotoStamps()
-        val needPhoto = mutableListOf<String>()
-        for (index in 0 until arr.length()) {
-            val row = arr.optJSONObject(index) ?: continue
-            val id = row.optString("id")
-            if (id in dirtyIds) continue
-            if (photoStamps.optString(id) != row.optString("updated_at") || id !in localPhotos) needPhoto += id
+        } } }.getOrElse {
+            if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it
+            return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() }
         }
-        val fetchedPhotos = hashMapOf<String, String?>()
-        // RC95: photos are data URLs (tens of KB each). A chunk of 40 could exceed the 20 s read timeout on a slow line,
-        // and one failed chunk left all of its students without a photo on every refresh. Smaller chunks, and a failed
-        // chunk is retried in threes (stopping at the first failed retry).
-        fun takePhotos(photos: org.json.JSONArray) {
-            for (i in 0 until photos.length()) photos.optJSONObject(i)?.let {
-                fetchedPhotos[it.optString("id")] = it.optString("photo_path").takeUnless { p -> p.isBlank() || p == "null" }
-            }
-        }
-        var lineDown = false
-        for (ids in needPhoto.chunked(12)) {
-            if (lineDown) break
-            runCatching {
-                withAuthRetry { api.select("students", "select=id,photo_path&id=in.(${ids.joinToString(",")})") }
-            }.onSuccess(::takePhotos).onFailure {
-                // Retry in threes; if that fails too the connection is the problem, so stop instead of waiting on every student.
-                for (few in ids.chunked(3)) {
-                    val ok = runCatching { withAuthRetry { api.select("students", "select=id,photo_path&id=in.(${few.joinToString(",")})") } }
-                        .onSuccess(::takePhotos).isSuccess
-                    if (!ok) { lineDown = true; break }
+        // The metadata snapshot and photo state are committed together. Never wait for
+        // image payloads on the core/foreground refresh path.
+        publishDeltaRead(read) { arr ->
+        offlineDb.runInTransaction(Runnable {
+            check(currentUserId() == owner) { "Sync account changed" }
+            val oldStudents = offlineDb.students().all(owner).associateBy { it.id }
+            val dirtyIds = offlineDb.students().dirty(owner).mapTo(hashSetOf()) { it.id }
+            val previous = photoStates(owner)
+            val next = JSONObject()
+            val fresh = ArrayList<StudentLocalEntity>(arr.length())
+            for (index in 0 until arr.length()) {
+                val row = JSONObject(arr.getJSONObject(index).toString())
+                val id = row.optString("id")
+                if (id.isBlank()) continue
+                if (id in dirtyIds) {
+                    previous.optJSONObject(id)?.let { next.put(id, it) }
+                    continue
                 }
+                val hashMode = row.has("photo_hash")
+                val expected = if (hashMode) row.optString("photo_hash").takeUnless { row.isNull("photo_hash") || it.isBlank() }
+                    else row.optString("updated_at").takeIf { it.isNotBlank() }
+                var photo = oldStudents[id]?.photoPath
+                val oldState = previous.optJSONObject(id)
+                val same = oldState != null && oldState.optBoolean("hash") == hashMode &&
+                    oldState.optString("expected", "") == expected.orEmpty()
+                val kind = when {
+                    hashMode && expected == null -> { photo = null; "CONFIRMED_ABSENT" }
+                    photo != null && hashMode && (same && oldState?.optString("kind") == "PRESENT" ||
+                        photoDigest(photo) == expected) -> "PRESENT"
+                    same && photo != null && oldState?.optString("kind") == "PRESENT" -> "PRESENT"
+                    same && photo == null && oldState?.optString("kind") == "CONFIRMED_ABSENT" -> "CONFIRMED_ABSENT"
+                    else -> "MISSING_RETRY"
+                }
+                next.put(id, JSONObject().put("kind", kind).put("hash", hashMode).put("expected", expected.orEmpty()))
+                // Derived sync metadata is NOT a students table column. Never send it in a mutation.
+                row.remove("photo_hash")
+                row.put("photo_path", photo ?: JSONObject.NULL)
+                fresh += StudentLocalEntity.fromJson(owner, row, dirty = false)
             }
+            offlineDb.students().replaceClean(owner, fresh)
+            cache.put(owner, PHOTO_STATE_KEY, next.toString())
+            if (cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())) invalidatePlanSnapshotMemory()
+        })
         }
-        // The replacement is ONE transaction: a process death between "delete the clean rows" and "insert the new ones" can no longer leave the table empty.
-        val fresh = ArrayList<StudentLocalEntity>(arr.length())
-        for (index in 0 until arr.length()) {
-            val row = arr.optJSONObject(index) ?: continue
-            val id = row.optString("id")
-            if (id in dirtyIds || id.isBlank()) continue
-            val photo = if (fetchedPhotos.containsKey(id)) fetchedPhotos[id] else localPhotos[id]
-            row.put("photo_path", photo ?: JSONObject.NULL)
-            fresh += StudentLocalEntity.fromJson(owner, row, dirty = false)
-            if (fetchedPhotos.containsKey(id)) photoStamps.put(id, row.optString("updated_at"))
-        }
-        offlineDb.students().replaceClean(owner, fresh)
-        saveStudentPhotoStamps(photoStamps)
-        cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
-        markPulled(owner)
+        scheduleStudentPhotoBackfill()
         return localFallback()
     }
 
@@ -1052,14 +1500,90 @@ class HalaqatiRepository(
         return offlineDb.students().byId(owner, studentId)?.takeUnless { it.deleted }?.asJson()
     }
 
-    private fun studentPhotoStamps(): JSONObject = runCatching {
-        val owner = currentUserId() ?: "anon"
-        JSONObject(context.applicationContext.getSharedPreferences("halaqati_photo_stamps", Context.MODE_PRIVATE).getString("students:$owner", "{}") ?: "{}")
-    }.getOrDefault(JSONObject())
+    private fun photoStates(owner: String): JSONObject =
+        cache.get(owner, PHOTO_STATE_KEY)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-    private fun saveStudentPhotoStamps(stamps: JSONObject) {
-        val owner = currentUserId() ?: "anon"
-        context.applicationContext.getSharedPreferences("halaqati_photo_stamps", Context.MODE_PRIVATE).edit().putString("students:$owner", stamps.toString()).apply()
+    private fun photoDigest(value: String): String = java.security.MessageDigest.getInstance("MD5")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private val photoBackfillRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastPhotoBackfillScheduledAt = 0L
+
+    private fun scheduleStudentPhotoBackfill() {
+        if (!online()) return
+        val now = System.currentTimeMillis()
+        if (now - lastPhotoBackfillScheduledAt < 30_000L) return
+        lastPhotoBackfillScheduledAt = now
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "halaqati-student-photo-backfill", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<StudentPhotoBackfillWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        )
+    }
+
+    /** Retry the missing image payloads independently of the core head/cursor fast path. */
+    fun backfillStudentPhotos(): Boolean {
+        val owner = sessionAccountId() ?: return true
+        if (!online()) return false
+        if (!verifyOperationalSync(owner)) return true
+        if (_observedProfile.value?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return true
+        if (!photoBackfillRunning.compareAndSet(false, true)) return true
+        try {
+            val state = photoStates(owner)
+            val pending = offlineDb.students().all(owner).filter { student ->
+                val entry = state.optJSONObject(student.id)
+                !student.dirty && !student.deleted && (entry?.optString("kind") == "MISSING_RETRY" ||
+                    entry?.optString("kind") == "PRESENT" && student.photoPath.isNullOrBlank())
+            }
+            var retry = false
+            var changed = false
+            for (batch in pending.chunked(12)) {
+                check(currentUserId() == owner) { "Sync account changed" }
+                val ids = batch.map { it.id }
+                val response = try {
+                    withAuthRetry { api.select("students", "select=id,photo_path,updated_at&id=in.(${ids.joinToString(",")})") }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    retry = true
+                    continue
+                }
+                val returned = (0 until response.length()).map { response.getJSONObject(it) }.associateBy { it.optString("id") }
+                offlineDb.runInTransaction(Runnable {
+                    check(currentUserId() == owner) { "Sync account changed" }
+                    val latest = photoStates(owner)
+                    for (student in batch) {
+                        val wanted = state.optJSONObject(student.id) ?: continue
+                        val active = latest.optJSONObject(student.id)
+                        val current = offlineDb.students().byId(owner, student.id)
+                        val row = returned[student.id]
+                        if (current == null || current.dirty || current.deleted ||
+                            current.remoteUpdatedAt != student.remoteUpdatedAt || active?.toString() != wanted.toString()) continue
+                        if (row == null || !row.has("photo_path")) { retry = true; continue }
+                        val photo = row.optString("photo_path").takeUnless { row.isNull("photo_path") || it.isBlank() }
+                        val actual = if (wanted.optBoolean("hash")) photo?.let(::photoDigest).orEmpty()
+                            else row.optString("updated_at")
+                        if (actual != wanted.optString("expected")) { retry = true; continue }
+                        val json = current.asJson().put("photo_path", photo ?: JSONObject.NULL)
+                        offlineDb.students().upsert(StudentLocalEntity.fromJson(owner, json, dirty = false))
+                        latest.put(student.id, JSONObject(wanted.toString()).put("kind", if (photo == null) "CONFIRMED_ABSENT" else "PRESENT"))
+                        changed = true
+                    }
+                    cache.putIfChanged(owner, PHOTO_STATE_KEY, latest.toString())
+                    if (changed) cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
+                })
+            }
+            if (changed && currentUserId() == owner) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+                _remoteCoreEpoch.value += 1L
+            }
+            return !retry
+        } finally {
+            photoBackfillRunning.set(false)
+        }
     }
 
     private fun upsertStudentLocal(owner: String, row: JSONObject, dirty: Boolean) {
@@ -1099,18 +1623,25 @@ class HalaqatiRepository(
     fun cachedSessions(ownerId: String, maxAge: Duration? = null, includeArchived: Boolean = false): List<SessionRow>? =
         cache.get(ownerId, CACHE_SESSIONS, maxAge)?.let { sessionsFromJson(it, includeArchived) }
 
-    fun refreshSessions(includeArchived: Boolean = false): List<SessionRow> {
-        val owner = currentUserId() ?: return emptyList()
+    fun refreshSessions(includeArchived: Boolean = false): List<SessionRow> = refreshSessions(includeArchived, requireRemote = false)
+
+    private fun refreshSessions(includeArchived: Boolean, requireRemote: Boolean): List<SessionRow> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val stale = cachedSessions(owner, maxAge = null, includeArchived = includeArchived).orEmpty()
-        if (!online()) return stale
-        val arr = runCatching { withAuthRetry { api.select("sessions", "select=*&status=neq.cancelled&order=session_date.desc&limit=300") } }
-            .getOrElse { return stale }
-        val merged = withPendingSessions(owner, arr)
-        cache.put(owner, CACHE_SESSIONS, merged.toString())
-        return sessionsFromJson(merged.toString(), includeArchived)
+        if (!online()) {
+            check(!requireRemote) { "Remote refresh requires connectivity" }
+            return stale
+        }
+        val read = runCatching { mobileDeltaRows("sessions") { withAuthRetry { api.select("sessions", "select=*&status=neq.cancelled&order=session_date.desc&limit=300") } } }
+            .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
+        return publishDeltaRead(read) { arr ->
+            val merged = withPendingSessions(owner, arr)
+            if (cache.putCoreProjection(owner, CACHE_SESSIONS, merged.toString(), requireRemote && coreDeltaRunning.get(), dataset = "sessions")) invalidatePlanSnapshotMemory()
+            sessionsFromJson(merged.toString(), includeArchived)
+        }
     }
 
-    /** Sessions created here but not uploaded yet stay in the list; sessions deleted here but not yet deleted on the server stay hidden. */
+    /** Keep confirmed server rows visible until a queued delete is acknowledged. */
     private fun withPendingSessions(owner: String, server: JSONArray): JSONArray {
         val pending = runCatching { queue.snapshot(owner, 1_000) }.getOrDefault(emptyList())
             .filter { it.entityTable == "sessions" || it.path.contains("/rest/v1/sessions") }
@@ -1134,7 +1665,8 @@ class HalaqatiRepository(
     fun plans(forceRefresh: Boolean = false): List<PlanRow> {
         val owner = currentUserId() ?: return emptyList()
         if (!forceRefresh) cachedPlans(owner, maxAge = null)?.let { cached ->
-            if (cached.isNotEmpty()) { if (online()) scheduleSync(); return cached }
+            if (online()) scheduleSync()
+            return cached
         }
         if (!online()) return cachedPlans(owner, maxAge = null).orEmpty()
         return refreshPlans()
@@ -1143,15 +1675,25 @@ class HalaqatiRepository(
     fun cachedPlans(ownerId: String, maxAge: Duration? = null): List<PlanRow>? =
         cache.get(ownerId, CACHE_PLANS, maxAge)?.let(::plansFromJson)
 
-    fun refreshPlans(): List<PlanRow> {
-        val owner = currentUserId() ?: return emptyList()
+    fun refreshPlans(): List<PlanRow> = refreshPlans(requireRemote = false)
+
+    private fun refreshPlans(requireRemote: Boolean): List<PlanRow> {
+        val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
         val stale = cachedPlans(owner, maxAge = null).orEmpty()
-        if (!online()) return stale
-        val arr = runCatching { withAuthRetry { api.select("smart_plans", "select=*&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") } }
-            .getOrElse { return stale }
-        cache.put(owner, CACHE_PLANS, arr.toString())
-        invalidatePlanSnapshotMemory()
-        return plansFromJson(arr.toString())
+        if (!online()) {
+            check(!requireRemote) { "Remote refresh requires connectivity" }
+            return stale
+        }
+        if (cache.hasBlockingCoreWrites(owner, "plans")) {
+            check(!requireRemote) { "Local edits awaiting plan sync" }
+            return stale
+        }
+        val read = runCatching { mobileDeltaRows("plans") { withAuthRetry { api.select("smart_plans", "select=*&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") } } }
+            .getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; return stale }
+        return publishDeltaRead(read) { arr ->
+            if (cache.putCoreProjection(owner, CACHE_PLANS, arr.toString(), true, dataset = "plans")) invalidatePlanSnapshotMemory()
+            plansFromJson(arr.toString())
+        }
     }
 
     private fun studentsFromJson(raw: String): List<Student> {
@@ -1433,36 +1975,46 @@ class HalaqatiRepository(
         return CertificateRecord.from(obj)
     }
 
-    fun planPhases(planId: String? = null, forceRefresh: Boolean = false): List<SmartPlanPhaseRow> {
+    fun planPhases(planId: String? = null, forceRefresh: Boolean = false, requireRemote: Boolean = false): List<SmartPlanPhaseRow> {
+        check(!requireRemote || online()) { "Remote plan refresh requires connectivity" }
         val owner = currentUserId() ?: return emptyList()
-        val cached = cache.get(owner, CACHE_PLAN_PHASES, maxAge = null)?.let(::phasesFromJson).orEmpty()
-        val all = if (!forceRefresh && cached.isNotEmpty()) {
+        val rawCached = cache.get(owner, CACHE_PLAN_PHASES, maxAge = null)
+        val cached = rawCached?.let(::phasesFromJson).orEmpty()
+        val blocked = cache.hasBlockingCoreWrites(owner, "phases")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        val all = if (blocked || !forceRefresh && rawCached != null) {
             if (online()) scheduleSync()
             cached
         } else if (!online()) cached else {
             runCatching {
-                val arr = withAuthRetry { api.select("smart_plan_phases", "select=*&order=plan_id.asc,phase_order.asc&limit=$PLAN_ROWS_CEILING") }
-                cache.put(owner, CACHE_PLAN_PHASES, arr.toString())
-                invalidatePlanSnapshotMemory()
-                phasesFromJson(arr.toString())
-            }.getOrElse { cached }
+                val read = mobileDeltaRows("phases") { withAuthRetry { api.select("smart_plan_phases", "select=*&order=plan_id.asc,phase_order.asc&limit=$PLAN_ROWS_CEILING") } }
+                publishDeltaRead(read) { arr ->
+                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASES, arr.toString(), true, dataset = "phases")) invalidatePlanSnapshotMemory()
+                    phasesFromJson(arr.toString())
+                }
+            }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
         }
         return if (planId.isNullOrBlank()) all else all.filter { it.planId == planId }
     }
 
-    fun planPhaseStates(studentId: String? = null, forceRefresh: Boolean = false): List<SmartPlanPhaseStateRow> {
+    fun planPhaseStates(studentId: String? = null, forceRefresh: Boolean = false, requireRemote: Boolean = false): List<SmartPlanPhaseStateRow> {
+        check(!requireRemote || online()) { "Remote plan refresh requires connectivity" }
         val owner = currentUserId() ?: return emptyList()
-        val cached = cache.get(owner, CACHE_PLAN_PHASE_STATES, maxAge = null)?.let(::phaseStatesFromJson).orEmpty()
-        val all = if (!forceRefresh && cached.isNotEmpty()) {
+        val rawCached = cache.get(owner, CACHE_PLAN_PHASE_STATES, maxAge = null)
+        val cached = rawCached?.let(::phaseStatesFromJson).orEmpty()
+        val blocked = cache.hasBlockingCoreWrites(owner, "states")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        val all = if (blocked || !forceRefresh && rawCached != null) {
             if (online()) scheduleSync()
             cached
         } else if (!online()) cached else {
             runCatching {
-                val arr = withAuthRetry { api.select("smart_plan_phase_states", "select=*&order=updated_at.desc&limit=5000") }
-                cache.put(owner, CACHE_PLAN_PHASE_STATES, arr.toString())
-                invalidatePlanSnapshotMemory()
-                phaseStatesFromJson(arr.toString())
-            }.getOrElse { cached }
+                val read = mobileDeltaRows("states") { withAuthRetry { api.select("smart_plan_phase_states", "select=*&order=updated_at.desc&limit=5000") } }
+                publishDeltaRead(read) { arr ->
+                    if (cache.putCoreProjection(owner, CACHE_PLAN_PHASE_STATES, arr.toString(), true, dataset = "states")) invalidatePlanSnapshotMemory()
+                    phaseStatesFromJson(arr.toString())
+                }
+            }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; cached }
         }
         return if (studentId.isNullOrBlank()) all else all.filter { it.studentId == studentId }
     }
@@ -1630,18 +2182,22 @@ class HalaqatiRepository(
     fun cachedDashboardRecitations(ownerId: String, maxAge: Duration? = null): JSONArray? =
         cache.get(ownerId, CACHE_DASHBOARD_RECITATIONS, maxAge)?.let(::JSONArray)
 
-    fun refreshDashboardRecitations(): JSONArray {
+    fun refreshDashboardRecitations(): JSONArray = refreshDashboardRecitations(requireRemote = false)
+
+    private fun refreshDashboardRecitations(requireRemote: Boolean): JSONArray {
+        check(!requireRemote || online()) { "Remote dashboard refresh requires connectivity" }
         val owner = currentUserId()
         val cached = owner?.let { cachedDashboardRecitations(it, maxAge = null) } ?: JSONArray()
-        val remote = if (online()) runCatching {
-            withAuthRetry {
+        val read = if (owner != null && online()) runCatching {
+            mobileDeltaRows("dashboard_recitations") { withAuthRetry {
                 api.select(
                     "recitation_entries",
                     "select=id,session_id,student_id,activity_type,pages_count,mistakes,prompts,evaluation,safety_percentage,created_at,sessions!inner(session_date)" +
                         "&order=created_at.desc&limit=1200",
                 )
-            }
-        }.getOrElse { cached } else cached
+            } }
+        }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; null } else null
+        fun merged(remote: JSONArray): JSONArray {
         val byId = linkedMapOf<String, JSONObject>()
         for (i in 0 until remote.length()) {
             val row = remote.optJSONObject(i) ?: continue
@@ -1665,15 +2221,27 @@ class HalaqatiRepository(
         byId.values
             .sortedByDescending { it.optString("created_at") }
             .forEach(arr::put)
-        owner?.let { cache.put(it, CACHE_DASHBOARD_RECITATIONS, arr.toString()) }
         return arr
+        }
+        // Offline/failed reads may be displayed under the existing offline policy,
+        // but never refresh a verified projection timestamp or replace a newer read.
+        if (read == null) return merged(cached)
+        return publishDeltaRead(read) { remote ->
+            val arr = merged(remote)
+            if (cache.putCoreProjection(read.owner, CACHE_DASHBOARD_RECITATIONS, arr.toString(), requireRemote && coreDeltaRunning.get(), dataset = "dashboard_recitations")) invalidatePlanSnapshotMemory()
+            arr
+        }
     }
 
-    fun attendanceForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, AttendanceRow> {
+    fun attendanceForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, AttendanceRow> =
+        attendanceForSession(sessionId, allowNetwork, null)
+
+    internal fun attendanceForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, AttendanceRow> {
         val owner = currentUserId()
         val key = CACHE_SESSION_ATTENDANCE_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (source == null && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, key, "attendance:$sessionId:") }
             source = runCatching {
                 withAuthRetry {
                     api.select(
@@ -1683,13 +2251,15 @@ class HalaqatiRepository(
                     )
                 }
             }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, key, source.toString())
+            if (source != null && owner != null && !cache.putRemoteIfUnchanged(token, source.toString())) {
+                source = cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: source
+            }
         }
         if (source == null && owner != null) source = cache.get(owner, key, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         val rows = linkedMapOf<String, AttendanceRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(AttendanceRow::from)?.let { rows[it.studentId] = it }
-        queueSnapshot(1200).forEach { item ->
+        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("attendance:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = AttendanceRow.from(body)
@@ -1698,11 +2268,15 @@ class HalaqatiRepository(
         return rows
     }
 
-    fun notesForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, DailyNoteRow> {
+    fun notesForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, DailyNoteRow> =
+        notesForSession(sessionId, allowNetwork, null)
+
+    internal fun notesForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, DailyNoteRow> {
         val owner = currentUserId()
         val key = CACHE_SESSION_NOTES_PREFIX + sessionId
         var source = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (source == null && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, key, "note:$sessionId:") }
             source = runCatching {
                 withAuthRetry {
                     api.select(
@@ -1712,13 +2286,15 @@ class HalaqatiRepository(
                     )
                 }
             }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, key, source.toString())
+            if (source != null && owner != null && !cache.putRemoteIfUnchanged(token, source.toString())) {
+                source = cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: source
+            }
         }
         if (source == null && owner != null) source = cache.get(owner, key, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         val rows = linkedMapOf<String, DailyNoteRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(DailyNoteRow::from)?.let { rows[it.studentId] = it }
-        queueSnapshot(1200).forEach { item ->
+        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("note:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = DailyNoteRow.from(body)
@@ -1727,7 +2303,10 @@ class HalaqatiRepository(
         return rows
     }
 
-    fun recitationsForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, List<RecitationRow>> {
+    fun recitationsForSession(sessionId: String, allowNetwork: Boolean = true): Map<String, List<RecitationRow>> =
+        recitationsForSession(sessionId, allowNetwork, null)
+
+    internal fun recitationsForSession(sessionId: String, allowNetwork: Boolean, prefetchedQueue: List<OfflineQueue.SnapshotItem>?): Map<String, List<RecitationRow>> {
         val owner = currentUserId()
         val cacheKey = CACHE_SESSION_RECITATIONS_PREFIX + sessionId
         var source: JSONArray? = null
@@ -1738,8 +2317,13 @@ class HalaqatiRepository(
             source = cache.get(owner, cacheKey, maxAge = null)
                 ?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
-        if (source == null && allowNetwork && online()) {
-            source = runCatching {
+        val staleKey = "mushaf:stale-session:$sessionId"
+        val staleMarker = owner?.takeIf { allowNetwork }?.let { cache.get(it, staleKey) }
+        val stale = allowNetwork && owner != null && (staleMarker != null ||
+            (cache.savedAt(owner, cacheKey)?.let { System.currentTimeMillis() - it >= 300_000L } ?: true))
+        if ((source == null || stale) && allowNetwork && online()) {
+            val token = owner?.let { cache.remoteToken(it, cacheKey, "recitation:$sessionId:") }
+            val fresh = runCatching {
                 withAuthRetry {
                     api.select(
                         "recitation_entries",
@@ -1747,8 +2331,19 @@ class HalaqatiRepository(
                             "&session_id=eq.$sessionId&order=created_at.asc&limit=2000",
                     )
                 }
-            }.getOrNull() ?: source
-            if (source != null && owner != null) cache.put(owner, cacheKey, source.toString())
+            }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if (it is SupabaseException && it.status in setOf(401,403)) {
+                    if (owner != null) cache.invalidate(owner, cacheKey)
+                    throw it
+                }
+                null
+            }
+            check(currentUserId() == owner) { "Sync account changed" }
+            if (fresh != null && owner != null && cache.putRemoteIfUnchanged(token, fresh.toString())) {
+                source = fresh
+                cache.clearMarkerIfUnchanged(owner, staleKey, staleMarker)
+            } else if (owner != null) source = cache.get(owner, cacheKey)?.let { JSONArray(it) } ?: source
         }
         if (source == null && owner != null) {
             source = cache.get(owner, cacheKey, maxAge = null)
@@ -1765,7 +2360,7 @@ class HalaqatiRepository(
 
         // Optimistic/local-first overlay. The exact object that will be uploaded is rendered now,
         // so "حفظ" immediately changes the roster even with no internet.
-        queueSnapshot(1500).forEach { item ->
+        (prefetchedQueue?.take(1500) ?: queueSnapshot(1500)).forEach { item ->
             val dedupe = item.dedupe.orEmpty()
             if (!dedupe.startsWith("recitation:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
@@ -1799,7 +2394,8 @@ class HalaqatiRepository(
                 val ayah = last.endAyah ?: return@let null
                 QuranLocation(surah, ayah)
             } ?: return null
-            SmartPlanActivityRules.nextLocation(anchor, route) ?: return null
+            (if (activity == "tathbit") SmartPlanActivityRules.nextTathbitLocation(anchor, route, row.settings.tathbitContinuousCycle)
+                else SmartPlanActivityRules.nextFiniteActivityLocation(anchor, activity, route)) ?: return null
         }
         val reverse = route == "reverse_surahs_forward_ayahs"
         // Both Hifz and Sard in the general-hifz reverse route are defined as Nas -> Baqarah.
@@ -1812,7 +2408,7 @@ class HalaqatiRepository(
             else -> null
         }
         val globalTerminal = QuranLocation(globalTerminalSurah, QuranMetadata.maxAyah(globalTerminalSurah))
-        val terminal = configuredTerminal ?: globalTerminal
+        val terminal = if (activity == "tathbit" && row.settings.tathbitContinuousCycle) globalTerminal else configuredTerminal ?: globalTerminal
         val direction = planTraversalDirection(route)
         val track = if (activity == "tathbit") "tathbit" else "general_hifz"
         val activityType = SmartPlanActivityRules.activityTypeFor(activity)
@@ -1884,7 +2480,7 @@ class HalaqatiRepository(
         phaseProgress: SmartPlanPhaseEngine.Progress? = null,
     ): List<PlanActivitySnapshot> {
         val enabled = SmartPlanActivityRules.enabledActivities(row.type, row.settings.enabledActivities)
-        val passingRecitations = recitations.filter { SmartPlanEngine.isPassing(it, plan) }
+        val passingRecitations = recitations.filter { it.date <= today && SmartPlanEngine.isPassing(it, plan) }
         val schedule = SmartPlanEngine.planDates(plan)
         val nextDate = schedule.firstOrNull { it > today }
         val activeToday = today in schedule || primaryProgress.assignment.isCatchUp || primaryProgress.assignment.blockedByRetry
@@ -1900,6 +2496,7 @@ class HalaqatiRepository(
             } else passingRecitations.filter { it.date <= today }
             val phaseLast = SmartPlanActivityRules.latestAnchor(currentPhaseRecitations, activity)
             val assignmentAnchorRecitations = when {
+                activity == "tathbit" && !row.settings.tathbitContinuousCycle -> passingRecitations.filter { it.date in plan.startDate..plan.endDate && (it.taggedPlanId == null || it.taggedPlanId == plan.id) }
                 activity != "sard" -> passingRecitations
                 activePhase?.phaseType != "sard" -> passingRecitations
                 activePhase.startMode in setOf(SmartPlanPhaseEngine.START_LAST_SARD, SmartPlanPhaseEngine.START_LAST_ACTIVITY) -> passingRecitations
@@ -1921,6 +2518,17 @@ class HalaqatiRepository(
                     else -> null
                 }
             } else null
+            val tathbitStart = if (activity == "tathbit" && assignmentLast == null) {
+                if (row.rangeStartSurah != null && row.rangeStartAyah != null) QuranLocation(row.rangeStartSurah, row.rangeStartAyah)
+                else row.rangeStartPage?.let(QuranMetadata::pageStart)
+            } else null
+            // For a student's first hifz, the plan's explicit range is authoritative.
+            // Never reset a learner with an accepted activity anchor; retry remains higher priority.
+            val hifzStart = if (activity == "hifz" && assignmentLast == null) {
+                if (row.rangeStartSurah != null && row.rangeStartAyah != null) QuranLocation(row.rangeStartSurah, row.rangeStartAyah)
+                else row.rangeStartPage?.let(QuranMetadata::pageStart)
+            } else null
+            val activityStart = explicitPhaseStart ?: tathbitStart ?: hifzStart
             val target = when {
                 activity == "sard" && activePhase?.phaseType == "sard" -> phaseProgress?.targetPages ?: 0.0
                 activity == "sard" -> row.settings.sardTargetPages.takeIf { it > 0.0 } ?: 0.0
@@ -1935,6 +2543,7 @@ class HalaqatiRepository(
             }
             val continueSurplus = activity == "sard" && activePhaseState?.settings?.optBoolean("continue_surplus", false) == true
             val dailyComputed = when {
+                activity == "tathbit" -> primaryProgress.assignment.pages.coerceIn(0.0, primaryProgress.remaining)
                 activity == "sard" && activePhase?.phaseType == "sard" && phaseProgress?.targetPages == null -> 0.0
                 activity == "sard" && activePhase?.phaseType == "sard" && phaseProgress?.goalComplete == true && continueSurplus -> plannedDaily
                 activity == "sard" && activePhase?.phaseType == "sard" -> phaseProgress?.suggestedTodayPages ?: 0.0
@@ -1955,7 +2564,8 @@ class HalaqatiRepository(
             val daily = if (activity == "hifz" && dailyComputed <= 0.001 && plannedDaily > 0.001) plannedDaily else dailyComputed
             val assignment = when {
                 !activeToday -> null
-                activity == "hifz" && primaryProgress.assignment.kind != "hifz" -> primaryProgress.assignment
+                activity == "hifz" && (primaryProgress.assignment.kind != "hifz" || primaryProgress.assignment.blockedByRetry) -> primaryProgress.assignment
+                activity == "hifz" && assignmentLast == null && hifzStart != null && primaryProgress.assignment.kind == "hifz" && primaryProgress.assignment.lineKeys.isNotEmpty() -> primaryProgress.assignment
                 activity == "sard" && phaseProgress?.goalComplete == true && !continueSurplus -> null
                 activity == "sard" && assignmentLast == null && explicitPhaseStart == null -> null
                 daily <= 0.001 -> null
@@ -1965,7 +2575,7 @@ class HalaqatiRepository(
                     recitations = assignmentAnchorRecitations,
                     activity = activity,
                     requestedPages = daily,
-                    startOverride = explicitPhaseStart,
+                    startOverride = activityStart,
                 )
             }
             // RC27.9: students may recite on days the plan does not schedule: offer the usual daily amount from
@@ -1974,7 +2584,7 @@ class HalaqatiRepository(
                 activity == "sard" && assignmentLast == null && explicitPhaseStart == null -> null
                 activity == "sard" && phaseProgress?.goalComplete == true && !continueSurplus -> null
                 else -> {
-                    val pages = if (daily > 0.001) daily else plannedDaily
+                    val pages = if (activity == "tathbit") minOf(primaryProgress.remaining, plannedDaily) else if (daily > 0.001) daily else plannedDaily
                     if (pages <= 0.001) null else runCatching {
                         activityAssignmentFromAnchor(
                             row = row,
@@ -1982,7 +2592,7 @@ class HalaqatiRepository(
                             recitations = assignmentAnchorRecitations,
                             activity = activity,
                             requestedPages = pages,
-                            startOverride = explicitPhaseStart,
+                            startOverride = activityStart,
                         )
                     }.getOrNull()
                 }
@@ -1993,14 +2603,18 @@ class HalaqatiRepository(
                 recitations = assignmentAnchorRecitations,
                 activity = activity,
                 todayAssignment = assignment,
-                nextDate = nextDate,
-                requestedPages = daily.coerceAtLeast(1.0 / 15.0),
+                nextDate = nextDate.takeUnless { activity == "tathbit" && primaryProgress.remaining <= 0.001 },
+                requestedPages = if (activity == "tathbit") minOf(primaryProgress.remaining, plannedDaily) else daily.coerceAtLeast(1.0 / 15.0),
             )
             PlanActivitySnapshot(
                 key = activity,
                 label = when (activity) { "sard" -> "السرد"; "review" -> "المراجعة"; "tathbit" -> "التثبيت"; else -> "الحفظ" },
                 scheduledToday = activeToday,
-                lastRecitation = if (activity == "sard") (phaseLast ?: globalLast) else globalLast,
+                lastRecitation = when (activity) {
+                    "sard" -> phaseLast ?: globalLast
+                    "tathbit" -> SmartPlanActivityRules.latestAnchor(recitations.filter { it.date <= today }, "tathbit")
+                    else -> globalLast
+                },
                 assignment = assignment,
                 nextDuty = next,
                 needsStart = activity == "sard" && assignmentLast == null && explicitPhaseStart == null,
@@ -2018,14 +2632,17 @@ class HalaqatiRepository(
      * same idempotent function daily; this is a best-effort catch-up and never blocks the UI.
      * Returns true only when the server actually created or froze a plan (plans cache refresh).
      */
-    private fun rollTathbitMonthsOncePerDay(today: LocalDate): Boolean {
-        if (tathbitRollDate == today || !online()) return false
-        tathbitRollDate = today
+    private fun rollTathbitMonthsOncePerDay(today: LocalDate, requireRemote: Boolean = false): Boolean {
+        if (tathbitRollDate == today) return false
+        if (!online()) {
+            check(!requireRemote) { "Rollover requires connectivity" }
+            return false
+        }
         return runCatching {
-            val raw = withAuthRetry { api.rpc("rc152_roll_tathbit_months", JSONObject()) }.trim()
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            (json?.optInt("created") ?: 0) + (json?.optInt("frozen") ?: 0) > 0
-        }.getOrDefault(false)
+            val json = rpcObject(withAuthRetry { api.rpc("rc152_roll_tathbit_months", JSONObject()) })
+            tathbitRollDate = today
+            json.optInt("created") + json.optInt("frozen") > 0
+        }.getOrElse { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it; false }
     }
 
     /**
@@ -2049,23 +2666,231 @@ class HalaqatiRepository(
     fun isSmartPlanEligible(halaqaId: String?): Boolean =
         com.mohammedsamir.halaqati.plans.SmartPlanEligibility.isEligible(halaqaId, ineligibleHalaqas)
 
-    fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false): List<PlanSnapshot> =
-        PerfLog.time(if (!forceRefresh && planMemoryValid(today)) "planSnapshots (memory)" else "planSnapshots (compute)") {
-            planSnapshotsImpl(today, forceRefresh, baseInputsFresh)
-        }
+    private data class LocalPlanInputs(
+        val students: List<Student>, val plans: List<PlanRow>, val phases: List<SmartPlanPhaseRow>,
+        val states: List<SmartPlanPhaseStateRow>, val recitations: JSONArray, val events: JSONArray, val ineligible: Set<String>,
+        val uncoveredStudentPlans: Set<Pair<String, String>> = emptySet(),
+        val localContinuation: Boolean = false,
+    )
 
-    private fun planSnapshotsImpl(today: LocalDate, forceRefresh: Boolean, baseInputsFresh: Boolean): List<PlanSnapshot> {
-        smartPlanIneligibleHalaqaIds()
-        if (!forceRefresh && planMemoryValid(today)) {
-            if (online()) scheduleSync()
-            return planSnapshotMemory
+    private fun evidenceCovers(owner: String, from: String, to: String): Boolean {
+        val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return false
+        return bounds.size == 2 && bounds[0] <= from && bounds[1] >= to
+    }
+
+    // Phase dates (including student overrides) can precede the parent plan's window.
+    private fun planEvidenceStart(today: LocalDate, plans: List<SmartPlanEngine.Plan>,
+        phases: List<SmartPlanPhaseRow>, states: List<SmartPlanPhaseStateRow>): String {
+        val planTypes = plans.associate { it.id to it.planType }
+        val relevant = phases.filter { phase -> phase.status != "archived" && planTypes[phase.planId]?.let {
+            (it == "tathbit") == (phase.phaseType == "tathbit")
+        } == true }
+        val phaseIds = relevant.map { it.id }.toSet()
+        val dates = plans.map { it.startDate } + relevant.mapNotNull { runCatching { LocalDate.parse(it.startDate) }.getOrNull() } +
+            states.filter { it.phaseId in phaseIds }.mapNotNull { state ->
+                state.startDateOverride?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            }
+        return (dates.minOrNull()?.let { minOf(today, it.minusMonths(6)) } ?: today).toString()
+    }
+
+    private fun localPlanInputs(owner: String, today: LocalDate): LocalPlanInputs? =
+        localPlanInputsForDisplay(owner, today, allowLocalContinuation = !online())
+
+    private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowLocalContinuation: Boolean): LocalPlanInputs? {
+        if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
+        if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
+        val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
+        val plans = cachedPlans(owner) ?: return null
+        val enginePlans = plans.mapNotNull { it.toEnginePlan() }
+        val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
+        if (bounds.size != 2) return null
+        val (verifiedFrom, verifiedThrough) = runCatching {
+            LocalDate.parse(bounds[0]) to LocalDate.parse(bounds[1])
+        }.getOrNull() ?: return null
+        if (verifiedFrom > verifiedThrough || verifiedFrom > today) return null
+        // A verified, intact local projection remains usable after its last synchronization.
+        // Compute for the requested day with durable recitation receipts and pending writes;
+        // never extend the server coverage watermark or claim that continuation is server-verified.
+        val localContinuation = verifiedThrough < today
+        if (localContinuation && !allowLocalContinuation) return null
+        val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
+        val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
+        val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
+                bounds[0], bounds[1]) ?: return null
+        val events = cachedPlanEvents(owner) ?: return null
+        val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
+        val halaqas = cache.get(owner, "table:halaqas:${query.hashCode()}")?.let(::JSONArray) ?: return null
+        val ineligible = com.mohammedsamir.halaqati.plans.SmartPlanEligibility.ineligibleHalaqaIds(
+            (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }.map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } }
+        )
+        val eligiblePlans = enginePlans.filter { it.halaqaId !in ineligible }
+        val phasesByPlan = phases.groupBy { it.planId }
+        val statesByStudent = states.groupBy { it.studentId }
+        val uncovered = buildSet {
+            students.filter { it.halaqaId !in ineligible }.forEach { student ->
+                val engineStudent = SmartPlanEngine.Student(student.id, student.halaqaId.orEmpty(), student.categoryId, student.track)
+                SmartPlanEngine.effectivePlans(eligiblePlans, engineStudent, today).forEach { plan ->
+                    val planPhases = phasesByPlan[plan.id].orEmpty()
+                    val planStates = statesByStudent[student.id].orEmpty()
+                    if (bounds[0] > planEvidenceStart(today, listOf(plan), planPhases, planStates))
+                        add(student.id to plan.id)
+                }
+            }
         }
-        val rolled = rollTathbitMonthsOncePerDay(today)
-        val students = students(forceRefresh = forceRefresh && !baseInputsFresh)
-        val planRows = plans(forceRefresh = (forceRefresh && !baseInputsFresh) || rolled)
+        if (currentUserId() != owner) return null
+        return LocalPlanInputs(students, plans, phases, states, evidence, events, ineligible, uncovered, localContinuation)
+    }
+
+    /** Scope-bound last-known-good contains no daily duty, health judgement or editable snapshot. */
+    fun lastKnownPlanProgress(today: LocalDate = LocalDate.now()): List<PlanMonthlyLastKnown> {
+        val owner = currentUserId() ?: return emptyList()
+        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return emptyList()
+        return offlineDb.runInTransaction(java.util.concurrent.Callable {
+            val scope = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it).optString("scope") }.getOrNull() }
+                ?.takeIf { it.isNotBlank() } ?: return@Callable emptyList()
+            val saved = cache.get(owner, LAST_GOOD_PLAN_MONTH)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: return@Callable emptyList()
+            if (saved.optString("scope") != scope || saved.optString("month") != today.withDayOfMonth(1).toString()) return@Callable emptyList()
+            val plans = cachedPlans(owner)?.associateBy { it.id } ?: return@Callable emptyList()
+            val students = offlineDb.students().all(owner).associateBy { it.id }
+            val items = saved.optJSONArray("items") ?: return@Callable emptyList()
+            val result = (0 until items.length()).mapNotNull { index ->
+                val row = items.optJSONObject(index) ?: return@mapNotNull null
+                val plan = plans[row.optString("plan")] ?: return@mapNotNull null
+                val student = students[row.optString("student")] ?: return@mapNotNull null
+                if (plan.status !in setOf("active", "paused") || plan.updatedAt != row.optString("plan_revision") ||
+                    plan.startDate != row.optString("start") || plan.endDate != row.optString("end") ||
+                    plan.halaqaId != row.optString("halaqa") || (plan.studentId != null && plan.studentId != student.id) ||
+                    student.halaqaId.orEmpty() != row.optString("student_halaqa") ||
+                    student.categoryId.orEmpty() != row.optString("category") ||
+                    student.track != row.optString("track")) return@mapNotNull null
+                val done = row.optDouble("completed")
+                val target = row.optDouble("target")
+                if (!done.isFinite() || !target.isFinite() || done < 0.0 || target < 0.0) return@mapNotNull null
+                PlanMonthlyLastKnown(student.id, student.fullName, student.track, plan.id, plan.title,
+                    plan.halaqaId, done, target, saved.optString("day"))
+            }
+            if (currentUserId() == owner) result else emptyList()
+        })
+    }
+
+    private fun saveLastKnownPlanProgress(owner: String, today: LocalDate, snapshots: List<PlanSnapshot>) {
+        val scope = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it).optString("scope") }.getOrNull() }
+            ?.takeIf { it.isNotBlank() } ?: return
+        if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return
+        val items = JSONArray()
+        for (snapshot in snapshots) {
+            val plan = snapshot.plan
+            if (today.toString() !in plan.startDate..plan.endDate) continue
+            val phase = snapshot.phaseProgress?.takeIf { snapshot.phase?.phaseType == "sard" }
+            items.put(JSONObject().put("student", snapshot.student.id).put("plan", plan.id)
+                .put("plan_revision", plan.updatedAt).put("start", plan.startDate).put("end", plan.endDate)
+                .put("halaqa", plan.halaqaId).put("student_halaqa", snapshot.student.halaqaId.orEmpty())
+                .put("category", snapshot.student.categoryId.orEmpty()).put("track", snapshot.student.track)
+                .put("completed", phase?.completedPages ?: snapshot.progress.completed)
+                .put("target", phase?.targetPages ?: plan.target))
+        }
+        cache.put(owner, LAST_GOOD_PLAN_MONTH, JSONObject().put("scope", scope)
+            .put("month", today.withDayOfMonth(1).toString()).put("day", today.toString()).put("items", items).toString())
+    }
+
+    /** No network and no rollover RPC. Offline continuation is local only, not a verified server projection. */
+    fun cachedPlanSnapshots(today: LocalDate = LocalDate.now()): List<PlanSnapshot>? = synchronized(localPlanCalculationLock) {
+        val owner = currentUserId() ?: return@synchronized null
+        if (planMemoryValid(today)) return@synchronized planSnapshotMemory.map { it.copy(evidenceState = PlanEvidenceState.StaleComplete) }
+        val generation = planSnapshotGeneration.get()
+        val inputs = localPlanInputs(owner, today) ?: return@synchronized null
+        if (inputs.uncoveredStudentPlans.isNotEmpty()) return@synchronized null
+        if (planSnapshotGeneration.get() != generation) return@synchronized null
+        planSnapshotsImpl(today, false, false, inputs, generation)
+            .takeIf { currentUserId() == owner && planSnapshotGeneration.get() == generation }
+    }
+
+    /** UI only: never publish incomplete or locally continued results as verified projections. */
+    fun planSnapshotsForDisplay(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false): PlanDisplayBatch {
+        if (online()) {
+            try { return PlanDisplayBatch(planSnapshots(today, forceRefresh), emptySet()) }
+            catch (e: Exception) {
+                // Only certified local display fallback; other failures and cancellations propagate.
+                if (e !is PreservedDeltaCacheException && e !is IncompletePlanEvidenceException) throw e
+            }
+        }
+        return synchronized(localPlanCalculationLock) {
+            val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
+            val generation = planSnapshotGeneration.get()
+            val inputs = localPlanInputsForDisplay(owner, today, allowLocalContinuation = true) ?: throw IncompletePlanEvidenceException()
+            val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
+            // Evaluate selection before filtering: an uncovered individual override must not
+            // accidentally fall back to its lower-priority category/group plan.
+            val result = planSnapshotsImpl(today, false, false, inputs, generation)
+            if (currentUserId() != owner || planSnapshotGeneration.get() != generation) throw IncompletePlanEvidenceException()
+            PlanDisplayBatch(result, missing)
+        }
+    }
+
+    fun planSnapshots(today: LocalDate = LocalDate.now(), forceRefresh: Boolean = false, baseInputsFresh: Boolean = false,
+        eventsFresh: Boolean = false): List<PlanSnapshot> {
+        val owner = currentUserId() ?: return emptyList()
+        if (!forceRefresh) cachedPlanSnapshots(today)?.let {
+            if (online()) { scheduleSync(); scheduleMobileCoreRefresh() }
+            return it
+        }
+        if (!online() || listOf("plans", "phases", "states", "events").any { cache.hasBlockingCoreWrites(owner, it) })
+            return cachedPlanSnapshots(today) ?: throw IncompletePlanEvidenceException()
+        val requestedAt = System.nanoTime()
+        return planSnapshotLoadGate.load(owner, today, forceRefresh, { planMemoryValid(today) && currentUserId() == owner }) { refresh ->
+            PerfLog.record("plans: shared-load wait", (System.nanoTime() - requestedAt) / 1_000_000L)
+            if (currentUserId() != owner) emptyList()
+            else PerfLog.time(if (!refresh && planMemoryValid(today)) "planSnapshots (memory)" else "planSnapshots (compute)") {
+                planSnapshotsImpl(today, refresh, baseInputsFresh, eventsFresh = eventsFresh)
+            }
+        }
+    }
+
+    private fun planSnapshotsImpl(today: LocalDate, forceRefresh: Boolean, baseInputsFresh: Boolean, local: LocalPlanInputs? = null,
+        localGeneration: Long? = null, eventsFresh: Boolean = false): List<PlanSnapshot> {
+        val ineligible = local?.ineligible ?: smartPlanIneligibleHalaqaIds()
+        val owner = currentUserId()
+        val mutationAtStart = localMutationEpoch.value
+        val planGenerationAtStart = localGeneration ?: planSnapshotGeneration.get()
+        // A server-side repair can change historical associations without changing created_at.
+        val refreshEvidence = local == null && online() && owner != null && owner != planEvidenceRefreshedOwner &&
+            cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
+        val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
+        if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
+        if (!forceRefresh && !refreshEvidence && local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
+            if (local == null && online()) scheduleSync()
+            return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
+                .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
+        }
+        val rolled = local == null && today == LocalDate.now(ZoneId.of("Asia/Gaza")) && rollTathbitMonthsOncePerDay(today)
+        val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh)).filter { it.halaqaId !in ineligible }
+        val planRows = PerfLog.time("plans: base rows") {
+            local?.plans ?: if (refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled) refreshPlans(requireRemote = true) else plans()
+        }.filter { it.halaqaId !in ineligible }
+            .map { row ->
+                // Older servers copied the previous month's range at a Quran boundary. Normalize the
+                // read model until the guarded database repair is deployed; never change stored recitations.
+                val settings = row.settings
+                val anchor = if (settings.continuationAnchorSurah != null && settings.continuationAnchorAyah != null)
+                    QuranLocation(settings.continuationAnchorSurah, settings.continuationAnchorAyah) else null
+                val route = settings.routeDirection ?: defaultPlanRouteDirection(row.type)
+                if (row.type == "tathbit" && settings.tathbitContinuousCycle && anchor != null &&
+                    SmartPlanActivityRules.nextLocation(anchor, route) == null) {
+                    val next = SmartPlanActivityRules.nextTathbitLocation(anchor, route, true)
+                    if (next != null) row.copy(rangeStartSurah = next.surah, rangeStartAyah = next.ayah,
+                        rangeStartPage = null, rangeEndPage = null, rangeEndSurah = null, rangeEndAyah = null,
+                        settings = settings.copy(memorizationLineKeys = emptyList())) else row
+                } else row
+            }
+        if (local == null && owner != null && listOf(CACHE_STUDENTS, CACHE_PLANS).any { cache.savedAt(owner, it) == null })
+            throw IncompletePlanEvidenceException()
         if (students.isEmpty() || planRows.isEmpty()) return emptyList()
-        val phaseRows = planPhases(forceRefresh = forceRefresh)
-        val phaseStates = planPhaseStates(forceRefresh = forceRefresh)
+        val phaseRows = PerfLog.time("plans: phases") { local?.phases ?: planPhases(forceRefresh = forceRefresh || refreshEvidence, requireRemote = forceRefresh || refreshEvidence) }
+        val phaseStates = PerfLog.time("plans: states") { local?.states ?: planPhaseStates(forceRefresh = forceRefresh || refreshEvidence, requireRemote = forceRefresh || refreshEvidence) }
+        if (local == null && owner != null && listOf(CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES).any { cache.savedAt(owner, it) == null })
+            throw IncompletePlanEvidenceException()
         val phasesByPlan = phaseRows.groupBy { it.planId }
         val phaseStatesByStudent = phaseStates.groupBy { it.studentId }
 
@@ -2074,16 +2899,30 @@ class HalaqatiRepository(
 
         // RC11 needs the previous Sard anchor even when it belongs to the prior monthly plan.
         // Pull a bounded six-month history, then strictly scope progress to the active plan/phase below.
-        val start = enginePlansById.values.minOf { it.startDate }.minusMonths(6).toString()
-        val end = maxOf(today, enginePlansById.values.maxOf { it.endDate }).toString()
-        val recitations = planRecitations(start, end, forceRefresh)
+        val start = planEvidenceStart(today, enginePlansById.values.toList(), phaseRows, phaseStates)
+        val end = today.toString()
+        val recitations = PerfLog.time("plans: recitation evidence") {
+            planRecitations(start, end, forceRefresh || refreshEvidence, evidenceRefreshStarted = evidenceRefreshStarted, cachedOnlyRows = local?.recitations, requireCompleteEvidence = true)
+        }
         // v2.30 Performance Core parity: filter once, then every plan works on the student's
         // short recitation list instead of rescanning thousands of rows per card.
         val recitationsByStudent = recitations.groupBy { it.studentId }
-        val events = planEvents(forceRefresh)
+        val events = PerfLog.time("plans: events") { planEvents(forceRefresh && !eventsFresh || refreshEvidence, local?.events, requireRemote = local == null && (forceRefresh && !eventsFresh || refreshEvidence)) }
+        if (local == null && owner != null && cache.savedAt(owner, CACHE_PLAN_EVENTS) == null)
+            throw IncompletePlanEvidenceException()
         val rowsById = planRows.associateBy { it.id }
+        val generationAtCompute = planSnapshotGeneration.get()
+        val previousMemo = planMemo
+        val evidenceState = when {
+            local?.localContinuation == true -> PlanEvidenceState.LocalContinuation
+            local == null && online() -> PlanEvidenceState.Complete
+            else -> PlanEvidenceState.StaleComplete
+        }
+        val nextMemo = linkedMapOf<Pair<String, String>, PlanMemoValue>()
+        val diskMemoKeys = linkedSetOf<String>()
+        val diskMemoWrites = linkedMapOf<String, String>()
 
-        val result = buildList {
+        val result = PerfLog.time("plans: engine only") { buildList {
             students.forEach { student ->
                 val engineStudent = SmartPlanEngine.Student(
                     id = student.id,
@@ -2091,10 +2930,11 @@ class HalaqatiRepository(
                     categoryId = student.categoryId,
                     track = student.track,
                 )
-                val studentRecitations = recitationsByStudent[student.id].orEmpty()
+                val studentRecitations = recitationsByStudent[student.id].orEmpty().filter { it.date <= today }
                 SmartPlanEngine.effectivePlans(enginePlansById.values.toList(), engineStudent, today)
-                    .forEach { enginePlan ->
-                        val row = rowsById[enginePlan.id] ?: return@forEach
+                    .forEach planLoop@ { enginePlan ->
+                        if ((student.id to enginePlan.id) in local?.uncoveredStudentPlans.orEmpty()) return@planLoop
+                        val row = rowsById[enginePlan.id] ?: return@planLoop
                         val candidatePhaseRows = phasesByPlan[enginePlan.id].orEmpty().filter { ph ->
                             // RC15.1: a tathbit plan never runs hifz/sard phases (legacy rows from a track switch).
                             if (row.type == "tathbit") ph.phaseType == "tathbit" else ph.phaseType != "tathbit"
@@ -2102,6 +2942,32 @@ class HalaqatiRepository(
                         val candidatePhases = candidatePhaseRows.mapNotNull { it.toEnginePhase() }
                         val studentPhaseStates = phaseStatesByStudent[student.id].orEmpty()
                             .filter { state -> candidatePhaseRows.any { it.id == state.phaseId } }
+                        val planEvents = events[enginePlan.id].orEmpty().filter { it.date == null || it.date <= today }
+                        val memoId = student.id to enginePlan.id
+                        val memoKey = PlanMemoKey(owner.orEmpty(), today, student, row,
+                            candidatePhaseRows.map { it.toString() }, studentPhaseStates.map { it.toString() },
+                            studentRecitations, planEvents)
+                        val diskKey = PlanSnapshotCodec.key(student.id, enginePlan.id)
+                        diskMemoKeys.add(diskKey)
+                        val existing = previousMemo[memoId]
+                        if (existing != null && existing.key == memoKey) {
+                            val qualified = existing.snapshot.copy(evidenceState = evidenceState)
+                            add(qualified)
+                            nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
+                            return@planLoop
+                        }
+                        val inputHash = owner?.let { account -> runCatching {
+                            PlanSnapshotCodec.inputHash(account, today, student, row, candidatePhaseRows, studentPhaseStates, studentRecitations, planEvents)
+                        }.getOrNull() }
+                        val disk = if (owner != null && inputHash != null) runCatching {
+                            PlanSnapshotCodec.read(cache.get(owner, diskKey), inputHash, today, student, enginePlan.id, candidatePhaseRows, studentPhaseStates)
+                        }.getOrNull() else null
+                        if (disk != null) {
+                            val qualified = disk.copy(evidenceState = evidenceState)
+                            add(qualified)
+                            nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
+                            return@planLoop
+                        }
                         val enginePhaseStates = studentPhaseStates.map { state ->
                             SmartPlanPhaseEngine.StudentState(
                                 phaseId = state.phaseId,
@@ -2134,19 +3000,16 @@ class HalaqatiRepository(
                             ),
                         )
                         val progressRecitations = studentRecitations.filter { rec ->
-                            val inEffectiveDates = rec.date >= phaseAwareEnginePlan.startDate && rec.date <= phaseAwareEnginePlan.endDate
-                            when {
-                                activePhase != null && rec.taggedPhaseId == activePhase.id -> inEffectiveDates // phase_id owns the record, but never bypasses this month's phase dates
-                                activePhase != null && rec.taggedPhaseId == null -> inEffectiveDates && recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
-                                activePhase != null -> false
-                                else -> inEffectiveDates && recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
-                            }
+                            val inEffectiveDates = rec.date >= (phaseAwareEnginePlan.evidenceStartDate ?: phaseAwareEnginePlan.startDate) &&
+                                rec.date <= (phaseAwareEnginePlan.evidenceEndDate ?: phaseAwareEnginePlan.endDate) && rec.date <= today
+                            val activityMatches = recitationMatchesPlanType(phaseAwareEnginePlan.planType, rec.activityType)
+                            inEffectiveDates && activityMatches &&
+                                (activePhase == null || rec.taggedPhaseId == null || rec.taggedPhaseId == activePhase.id)
                         }.map { rec ->
                             // RC12.1: a matching phase_id is authoritative. Legacy/imported JSON may
                             // carry a null/stale smart_plan_id; do not let that shadow the real phase FK.
                             if (activePhase != null && rec.taggedPhaseId == activePhase.id) rec.copy(taggedPlanId = phaseAwareEnginePlan.id) else rec
                         }
-                        val planEvents = events[enginePlan.id].orEmpty()
                         val rawProgress = SmartPlanEngine.calculateProgress(
                             plan = phaseAwareEnginePlan,
                             studentId = student.id,
@@ -2175,10 +3038,29 @@ class HalaqatiRepository(
                         )
                         val hifzActivity = activities.firstOrNull { it.key == "hifz" }
                         val sardActivity = activities.firstOrNull { it.key == "sard" }
+                        val tathbitActivity = activities.firstOrNull { it.key == "tathbit" }
                         val progress = when {
                             phaseAwareEnginePlan.planType == "hifz" && rawProgress.assignment.kind == "hifz" && hifzActivity?.assignment != null -> rawProgress.copy(assignment = hifzActivity.assignment)
                             phaseAwareEnginePlan.planType == "sard" && sardActivity?.assignment != null -> rawProgress.copy(assignment = sardActivity.assignment)
+                            phaseAwareEnginePlan.planType == "tathbit" && !rawProgress.assignment.blockedByRetry -> {
+                                val duty = tathbitActivity?.assignment
+                                if (duty != null) rawProgress.copy(assignment = duty, nextPage = duty.startPage)
+                                else rawProgress.copy(assignment = rawProgress.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                            }
                             else -> rawProgress
+                        }.let { p ->
+                            // Do not let a stale raw plan manufacture another hifz duty after a
+                            // passing terminal anchor. This is route completion, not khatm approval.
+                            val last = hifzActivity?.lastRecitation
+                            val anchor = if (last?.endSurah != null && last.endAyah != null)
+                                QuranLocation(last.endSurah, last.endAyah) else null
+                            val route = SmartPlanActivityRules.routeFor("hifz", normalizedRow.type,
+                                normalizedRow.settings.routeDirection, normalizedRow.settings.sardRouteDirection)
+                            if (phaseAwareEnginePlan.planType == "hifz" && p.assignment.kind == "hifz" &&
+                                !p.assignment.blockedByRetry && anchor != null &&
+                                SmartPlanActivityRules.reachedActivityEnd(anchor, "hifz", route)) {
+                                p.copy(assignment = p.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                            } else p
                         }.let { p ->
                             // RC52: today's ward must never start at or before the last passing recitation's end
                             // (Rabah recited 21:90-99 yet the ward read 21:91-101).
@@ -2187,6 +3069,7 @@ class HalaqatiRepository(
                         val last = when (phaseAwareEnginePlan.planType) {
                             "hifz" -> hifzActivity?.lastRecitation
                             "sard" -> sardActivity?.lastRecitation
+                            "tathbit" -> tathbitActivity?.lastRecitation
                             else -> progressRecitations
                                 .asSequence()
                                 .filter { recitationMatchesPlanType(phaseAwareEnginePlan.planType, it.activityType) }
@@ -2197,6 +3080,7 @@ class HalaqatiRepository(
                         val next = when (phaseAwareEnginePlan.planType) {
                             "hifz" -> hifzActivity?.nextDuty
                             "sard" -> sardActivity?.nextDuty
+                            "tathbit" -> tathbitActivity?.nextDuty
                             else -> smartPlanNextDuty(phaseAwareEnginePlan, student.id, studentRecitations, planEvents, today)
                         }
                         val weeklyTargetOverride = when (phaseAwareEnginePlan.planType) {
@@ -2212,7 +3096,7 @@ class HalaqatiRepository(
                             today = today,
                             weeklyTargetOverride = weeklyTargetOverride,
                         )
-                        add(PlanSnapshot(
+                        val snapshot = PlanSnapshot(
                             plan = normalizedRow,
                             student = student,
                             progress = progress,
@@ -2224,7 +3108,21 @@ class HalaqatiRepository(
                             nextDuty = next,
                             activities = activities,
                             coreState = coreState,
-                        ))
+                            recordedPhasePages = candidatePhaseRows.filter { it.status != "archived" }.associate { phase ->
+                                val state = studentPhaseStates.firstOrNull { it.phaseId == phase.id }
+                                val (_, evidencePlan) = phaseAwarePlan(row, enginePlan, phase, state, studentRecitations = studentRecitations)
+                                val records = studentRecitations.filter { it.date <= today &&
+                                    recitationMatchesPlanType(phase.phaseType, it.activityType) &&
+                                    (it.taggedPhaseId == phase.id || it.taggedPhaseId == null && (it.taggedPlanId == null || it.taggedPlanId == enginePlan.id))
+                                }.map { if (it.taggedPhaseId == phase.id) it.copy(taggedPlanId = enginePlan.id) else it }
+                                phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
+                            },
+                        )
+                        val qualified = snapshot.copy(evidenceState = evidenceState)
+                        add(qualified)
+                        nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
+                        if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
+                            .onSuccess { diskMemoWrites[diskKey] = it }
                     }
             }
         }.sortedWith(
@@ -2232,9 +3130,27 @@ class HalaqatiRepository(
                 .thenByDescending { it.progress.behindBy }
                 .thenBy { it.student.fullName },
         )
-        planSnapshotMemoryDate = today
-        planSnapshotMemoryAt = System.currentTimeMillis()
-        planSnapshotMemory = result
+        }
+        if (currentUserId() != owner) return emptyList()
+        if (local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+            (local == null || generationAtCompute == planGenerationAtStart)) {
+            planSnapshotMemoryOwner = owner
+            planSnapshotMemoryAt = System.currentTimeMillis()
+            planMemo = nextMemo
+            planSnapshotMemory = result
+            planSnapshotMemoryGeneration = generationAtCompute
+            planSnapshotMemoryDate = today
+            if (owner != null && currentUserId() == owner && planSnapshotGeneration.get() == generationAtCompute) runCatching {
+                cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
+                // Independent of the day/hash-bound PlanSnapshotCodec. Never save a daily duty here.
+                if (local != null || listOf(CACHE_STUDENTS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
+                        CACHE_PLAN_EVENTS, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE).all { cache.savedAt(owner, it) != null }) {
+                    saveLastKnownPlanProgress(owner, today, result)
+                }
+            }
+        }
+        if (currentUserId() != owner || planSnapshotGeneration.get() != generationAtCompute || localMutationEpoch.value != mutationAtStart ||
+            (local != null && planGenerationAtStart != generationAtCompute)) throw IncompletePlanEvidenceException()
         return result
     }
 
@@ -2334,51 +3250,77 @@ class HalaqatiRepository(
         return null
     }
 
-    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false): List<SmartPlanEngine.Recitation> {
+    private fun planRecitations(from: String, to: String, forceRefresh: Boolean = false, evidenceRefreshStarted: Long = 0L, cachedOnlyRows: JSONArray? = null, requireCompleteEvidence: Boolean = false): List<SmartPlanEngine.Recitation> {
         val owner = currentUserId()
-        var arr: JSONArray? = null
-        if (!forceRefresh && owner != null) {
-            arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
-        }
-        val planRecCols = "select=id,session_id,student_id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
-            "selection_data,created_at,sessions!inner(session_date)"
-        // RC27.39: the cached history never expired, so recitations saved by another teacher/device (or already pushed from
-        // this phone) did not show on the Smart Plan until the next full refresh. Pull only the last 3 days and merge by id.
-        if (!forceRefresh && owner != null && arr != null && online() && System.currentTimeMillis() - planRecDeltaAt > 30_000L) {
-            val since = java.time.Instant.now().minus(java.time.Duration.ofDays(3)).toString()
-            val delta = runCatching {
-                withAuthRetry {
-                    api.select(
-                        "recitation_entries",
-                        "$planRecCols&created_at=gte.$since&sessions.session_date=gte.$from&sessions.session_date=lte.$to&order=created_at.asc&limit=3000",
-                    )
-                }
-            }.getOrNull()
-            if (delta != null) {
-                planRecDeltaAt = System.currentTimeMillis()
-                val byRowId = linkedMapOf<String, JSONObject>()
-                val base = arr ?: JSONArray()
-                for (i in 0 until base.length()) base.optJSONObject(i)?.let { byRowId[it.optString("id")] = it }
-                for (i in 0 until delta.length()) delta.optJSONObject(i)?.let { byRowId[it.optString("id")] = it }
-                val merged = JSONArray()
-                byRowId.values.forEach { merged.put(it) }
-                arr = merged
-                cache.put(owner, CACHE_PLAN_RECITATIONS, merged.toString())
+        var arr: JSONArray? = cachedOnlyRows
+        if (cachedOnlyRows == null && !forceRefresh && owner != null && evidenceCovers(owner, from, to)) {
+            arr = PerfLog.time("recitations: disk and JSON") {
+                cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD, from, to)
             }
         }
-        if (arr == null && online()) {
-            arr = runCatching {
-                val query = "$planRecCols&sessions.session_date=gte.$from&sessions.session_date=lte.$to&order=created_at.desc&limit=$PLAN_RECITATION_CEILING"
-                QueryWindowRules.oldestFirst(withAuthRetry { api.select("recitation_entries", query) })
-            }.getOrNull()
-            if (arr != null && owner != null) cache.put(owner, CACHE_PLAN_RECITATIONS, arr.toString())
+        val planRecCols = "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts," +
+            "selection_data,created_at,sessions!inner(session_date,status)"
+        // RC27.39: the cached history never expired, so recitations saved by another teacher/device (or already pushed from
+        // this phone) did not show on the Smart Plan until the next full refresh. Pull only the last 3 days and merge by id.
+        if (cachedOnlyRows == null && !forceRefresh && owner != null && arr != null && online() && System.currentTimeMillis() - planRecDeltaAt > 30_000L) {
+            val since = java.time.Instant.now().minus(java.time.Duration.ofDays(3)).toString()
+            val merged = PerfLog.time("recitations: network delta") {
+                runCatching {
+                    mobileDeltaRows("plan_recitations", from, to) {
+                        // Legacy server compatibility only; the new RPC also detects updates and removals.
+                        val delta = withAuthRetry {
+                            api.select("recitation_entries",
+                                "$planRecCols&created_at=gte.$since&sessions.session_date=gte.$from&sessions.session_date=lte.$to&order=created_at.asc&limit=3000")
+                        }
+                        val byRowId = linkedMapOf<String, JSONObject>()
+                        val base = arr ?: JSONArray()
+                        for (i in 0 until base.length()) base.optJSONObject(i)?.let { byRowId[it.optString("id")] = it }
+                        for (i in 0 until delta.length()) delta.optJSONObject(i)?.let { byRowId[it.optString("id")] = it }
+                        JSONArray().apply { byRowId.values.forEach { put(it) } }
+                    }
+                }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; null }
+            }
+            if (merged != null) publishDeltaRead(merged) { rows ->
+                planRecDeltaAt = System.currentTimeMillis()
+                arr = rows
+                if (cache.storeEvidenceWindow(owner, CACHE_PLAN_RECITATIONS, rows.toString(), CACHE_PLAN_RECITATIONS_RANGE, "$from|$to")) invalidatePlanSnapshotMemory()
+            }
         }
-        if (arr == null && owner != null) {
+        if (arr == null && owner != null && online()) {
+            val read = PerfLog.time("recitations: network full") {
+                runCatching {
+                    val query = "$planRecCols&sessions.session_date=gte.$from&sessions.session_date=lte.$to&order=created_at.desc&limit=$PLAN_RECITATION_CEILING"
+                    mobileDeltaRows("plan_recitations", from, to) { QueryWindowRules.oldestFirst(withAuthRetry { api.select("recitation_entries", query) }) }
+                }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; null }
+            }
+            if (read != null) publishDeltaRead(read) { rows ->
+                arr = rows
+                if (cache.storeEvidenceWindow(owner, CACHE_PLAN_RECITATIONS, rows.toString(), CACHE_PLAN_RECITATIONS_RANGE, "$from|$to")) invalidatePlanSnapshotMemory()
+                planRecDeltaAt = System.currentTimeMillis()
+                // The one-time repair is complete only after all input caches were refreshed in this pass.
+                if (evidenceRefreshStarted > 0 && currentUserId() == owner &&
+                    listOf(CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES).all {
+                        (cache.savedAt(owner, it) ?: 0L) >= evidenceRefreshStarted
+                    }) {
+                    cache.put(owner, CACHE_PLAN_EVIDENCE_REPAIRED, "verified")
+                    planEvidenceRefreshedOwner = owner
+                }
+            }
+        }
+        if (arr == null && owner != null && (!requireCompleteEvidence || evidenceCovers(owner, from, to))) {
             arr = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         }
+        // Never compute/persist a zero-progress plan from unavailable evidence.
+        // Other historical callers retain their existing best-effort behavior.
+        if (requireCompleteEvidence && arr == null) {
+            throw IncompletePlanEvidenceException()
+        }
+        return PerfLog.time("recitations: decode and local overlay") {
         val sessionsById = owner?.let { cachedSessions(it, maxAge = null) }.orEmpty().associateBy { it.id }
         val byId = linkedMapOf<String, SmartPlanEngine.Recitation>()
         fun toEngine(row: JSONObject, fallbackDate: String? = null): SmartPlanEngine.Recitation? {
+            if (row.optJSONObject("sessions")?.optString("status") == "cancelled") return null
             val dateText = row.optJSONObject("sessions")?.optString("session_date")
                 ?.takeIf { it.isNotBlank() }
                 ?: fallbackDate
@@ -2404,23 +3346,51 @@ class HalaqatiRepository(
                 evaluation = row.optString("evaluation").ifBlank { null },
                 mistakes = row.optInt("mistakes", 0),
                 prompts = row.optInt("prompts", 0),
-                taggedPlanId = selection.optNullableString("smart_plan_id")
+                taggedPlanId = row.optNullableString("plan_id")
+                    ?: selection.optNullableString("smart_plan_id")
                     ?: selection.optNullableString("plan_id"),
-                taggedPhaseId = selection.optNullableString("smart_plan_phase_id")
-                    ?: row.optNullableString("phase_id"),
+                taggedPhaseId = row.optNullableString("phase_id")
+                    ?: selection.optNullableString("smart_plan_phase_id"),
                 qcfLineKeys = lines,
                 createdAt = row.optString("created_at"),
+                inputMethod = row.optString("input_method").ifBlank { selection.optString("input_method") },
+                traversal = selection.optNullableString("quran_traversal_direction"),
+                quranSegments = selection.optJSONArray("quran_segments")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
             )
         }
-        val source = arr ?: JSONArray()
+        // Take the latest projection, receipts and pending mutations from one Room
+        // snapshot, so a concurrent pull cannot retire an ack between our reads.
+        val overlays = owner?.let { account ->
+            offlineDb.runInTransaction(java.util.concurrent.Callable {
+                val durable = if (evidenceCovers(account, from, to))
+                    cache.get(account, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() } else null
+                Triple(durable, cache.planAckEntries(account), queue.snapshot(account, 1501))
+            })
+        }
+        if (requireCompleteEvidence && (overlays?.third?.size ?: 0) > 1500)
+            error("توجد عمليات محلية كثيرة لم تكتمل؛ تعذر التحقق من الإنجاز")
+        val source = overlays?.first ?: arr ?: JSONArray()
         for (index in 0 until source.length()) {
             val row = source.optJSONObject(index) ?: continue
             val rec = toEngine(row) ?: continue
-            if (rec.id.isNotBlank()) byId[rec.id] = rec
+            if (rec.id.isNotBlank() && rec.date.toString() >= from && rec.date.toString() <= to) byId[rec.id] = rec
         }
-        // Overlay local outbox mutations so Smart Plans rebuild from the same history the
-        // teacher currently sees, even before the server round-trip succeeds.
-        queueSnapshot(1500).forEach { item ->
+        // A confirmed upload remains a durable local receipt until a later verified
+        // delta acknowledges that exact row (or replaces it with newer server evidence).
+        overlays?.second?.forEach { entry ->
+                val ack = JSONObject(entry.jsonValue)
+                val id = ack.optString("id")
+                if (ack.optBoolean("deleted")) byId.remove(id)
+                else {
+                    val row = ack.optJSONObject("row") ?: return@forEach
+                    val rec = toEngine(row, ack.optString("date").takeIf { it.isNotBlank() })
+                        ?: return@forEach
+                    if (rec.date.toString() in from..to) byId[rec.id] = rec
+                    else byId.remove(id)
+                }
+        }
+        // Pending/conflicting local edits take precedence over the acknowledged base.
+        (overlays?.third ?: emptyList()).forEach { item ->
             val dedupe = item.dedupe.orEmpty()
             if (dedupe.startsWith("recitation-delete:")) {
                 val recitationId = dedupe.substringAfterLast(':')
@@ -2434,27 +3404,34 @@ class HalaqatiRepository(
             if (rec.date.toString() < from || rec.date.toString() > to) return@forEach
             if (rec.id.isNotBlank()) byId[rec.id] = rec
         }
-        return byId.values.sortedWith(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
+        byId.values.sortedWith(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
+        }
     }
 
     private fun cachedPlanEvents(owner: String): JSONArray? =
         cache.get(owner, CACHE_PLAN_EVENTS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
 
-    private fun planEvents(forceRefresh: Boolean = false): Map<String, List<SmartPlanEngine.Event>> {
+    private fun planEvents(forceRefresh: Boolean = false, cachedOnlyRows: JSONArray? = null, requireRemote: Boolean = false): Map<String, List<SmartPlanEngine.Event>> {
+        check(!requireRemote || online()) { "Remote plan refresh requires connectivity" }
         val owner = currentUserId()
-        var arr = if (!forceRefresh) owner?.let(::cachedPlanEvents) ?: JSONArray() else JSONArray()
-        if ((forceRefresh || arr.length() == 0) && online()) {
+        val cached = cachedOnlyRows ?: owner?.let(::cachedPlanEvents)
+        var arr = cached ?: JSONArray()
+        val blocked = owner != null && cache.hasBlockingCoreWrites(owner, "events")
+        check(!requireRemote || !blocked) { "Local edits awaiting plan sync" }
+        if (!blocked && cachedOnlyRows == null && (forceRefresh || cached == null) && online()) {
             runCatching {
-                withAuthRetry {
+                mobileDeltaRows("events") { withAuthRetry {
                     api.select(
                         "smart_plan_events",
                         "select=client_event_id,plan_id,phase_id,student_id,event_type,payload,event_date,created_at&order=created_at.desc&limit=$PLAN_RECITATION_CEILING",
                     ).let(QueryWindowRules::oldestFirst)
+                } }
+            }.onSuccess { read ->
+                publishDeltaRead(read) { remote ->
+                    arr = remote
+                    if (cache.putCoreProjection(read.owner, CACHE_PLAN_EVENTS, remote.toString(), true, dataset = "events")) invalidatePlanSnapshotMemory()
                 }
-            }.onSuccess { remote ->
-                arr = remote
-                owner?.let { cache.put(it, CACHE_PLAN_EVENTS, remote.toString()) }
-            }
+            }.onFailure { if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it }
         }
 
         val rowsByIdentity = linkedMapOf<String, JSONObject>()
@@ -2594,6 +3571,7 @@ class HalaqatiRepository(
                 intensiveWeekdays = settings.intensiveWeekdays.filter { it in 0..6 }.toSet(),
                 memorizationLineKeys = canonicalLineKeys,
                 routeDirection = effectiveRouteDirection,
+                tathbitContinuousCycle = settings.tathbitContinuousCycle,
             ),
         )
     }
@@ -2789,7 +3767,13 @@ class HalaqatiRepository(
                 sardTargetPages = if (phase.type == "sard") effectiveTarget else baseRow.settings.sardTargetPages,
             ),
         )
+        // Monthly evidence includes accepted activity on every day of its month; pacing still uses phase dates.
+        val wholeMonth = basePlan.scopeType == "student" && basePlan.planType == "hifz" &&
+            basePlan.startDate.dayOfMonth == 1 && basePlan.endDate == basePlan.startDate.plusMonths(1).minusDays(1) &&
+            phase.type in setOf("hifz", "sard")
         val engine = basePlan.copy(
+            evidenceStartDate = basePlan.startDate.takeIf { wholeMonth },
+            evidenceEndDate = basePlan.endDate.takeIf { wholeMonth },
             planType = phase.type,
             targetPages = effectiveTarget,
             startDate = phase.startDate,
@@ -2826,13 +3810,14 @@ class HalaqatiRepository(
      */
     /**
      * `table()` for lists that can pass PostgREST's 1000-row response cap (insight screens read thousands of attendance and
-     * recitation rows). Pages of 1000 by `id`, so the query must not carry its own limit/order. shortcut: 20 pages (20,000 rows).
+     * recitation rows). Uses each table's stable sort key. The caller must omit limit/order. Bounded to 20 pages.
      */
     fun tablePaged(name: String, query: String, forceRefresh: Boolean = false): JSONArray {
         val out = JSONArray()
         var offset = 0
+        val order = BackupRules.orderFor(name)
         repeat(20) {
-            val page = table(name, "$query&order=id.asc&limit=1000&offset=$offset", forceRefresh = forceRefresh && offset == 0)
+            val page = table(name, "$query&order=$order.asc&limit=1000&offset=$offset", forceRefresh = forceRefresh)
             for (i in 0 until page.length()) out.put(page.get(i))
             if (page.length() < 1000) return out
             offset += 1000
@@ -2845,11 +3830,14 @@ class HalaqatiRepository(
         query: String = "select=*&order=created_at.desc&limit=250",
         forceRefresh: Boolean = false,
         preferCache: Boolean = false,
+        requireKnownResult: Boolean = false,
     ): JSONArray {
-        val owner = currentUserId() ?: return JSONArray()
+        val owner = currentUserId() ?: if (requireKnownResult) error("لا يوجد حساب نشط") else return JSONArray()
         if (sessionCachesDirty && online()) {
             sessionCachesDirty = false
-            invalidateSessionDerivedCaches()
+            val dropEvidence = planEvidenceInvalidationPending
+            planEvidenceInvalidationPending = false
+            invalidateSessionDerivedCaches(dropPlanRecitations = dropEvidence)
         }
         if (table == "students") {
             Regex("(?:^|&)id=eq\\.([^&]+)").find(query)?.groupValues?.getOrNull(1)?.let { id ->
@@ -2857,26 +3845,45 @@ class HalaqatiRepository(
             }
         }
         val key = "table:$table:${query.hashCode()}"
-        val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
-        // RC27.18: tables derived from sessions go stale when someone else deletes or edits a session, so online reads of
-        // them are reused for at most 90 seconds; offline the last copy is still served.
-        val fresh = if (table in SESSION_DERIVED_TABLES && online()) {
-            cache.get(owner, key, java.time.Duration.ofSeconds(90))?.let { runCatching { JSONArray(it) }.getOrNull() }
-        } else if (online()) {
-            // RC84: stored copies used to live forever while online, so a deleted halaqa, a re-assigned teacher or a changed
-            // supervisor scope kept showing on that device. Online, a stored copy is now reused for at most 30 minutes.
-            cache.get(owner, key, java.time.Duration.ofMinutes(30))?.let { runCatching { JSONArray(it) }.getOrNull() }
-        } else cached
+        val coreDataset = when {
+            table == "halaqas" && query == CORE_HALAQA_QUERY -> "halaqas_summary"
+            table == "student_categories" && query == CORE_CATEGORY_QUERY -> "categories_summary"
+            table == "student_halaqa_memberships" && query == CORE_MEMBERSHIP_QUERY -> "memberships"
+            else -> null
+        }
+        // Read and decode one coherent cache snapshot; use its timestamp for the same freshness policy.
+        val entry = PerfLog.time("table cache: $table") { cache.entry(owner, key) }
+        val cached = entry?.let { runCatching { JSONArray(it.jsonValue) }.getOrNull() }
+        val maxAge = if (online()) {
+            if (table in SESSION_DERIVED_TABLES) java.time.Duration.ofSeconds(90)
+            else java.time.Duration.ofMinutes(30)
+        } else null
+        val fresh = if (entry != null && LocalCache.isUsable(java.time.Instant.ofEpochMilli(entry.savedAt), maxAge)) cached else null
+        if (!forceRefresh && coreDataset != null && cached != null &&
+            cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER) &&
+            mobileDeltaAvailable()) {
+            if (online()) { scheduleSync(); scheduleMobileCoreRefresh() }
+            return cached
+        }
         if (!forceRefresh && fresh != null) {
             if (online()) scheduleSync()
             return fresh
         }
         // RC79: callers that follow the once-per-cycle gate (student profile) accept the stored copy even past the 90 s window.
         if (!forceRefresh && preferCache && cached != null) return cached
-        if (!online()) return cached ?: JSONArray()
-        return runCatching { withAuthRetry { api.select(table, query) } }
-            .onSuccess { cache.put(owner, key, it.toString()) }
-            .getOrElse { cached ?: JSONArray() }
+        if (!online()) {
+            check(!forceRefresh || !requireKnownResult) { "Remote table refresh requires connectivity" }
+            return cached ?: if (requireKnownResult) error("لا توجد نسخة محلية لهذه البيانات") else JSONArray()
+        }
+        if (coreDataset == null) return runCatching { withAuthRetry { api.select(table, query) } }
+            .onSuccess { cache.putCoreProjection(owner, key, it.toString(), false, dataset = null) }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException || forceRefresh && requireKnownResult) throw it; cached ?: if (requireKnownResult) throw it else JSONArray() }
+        return runCatching { mobileDeltaRows(coreDataset) { withAuthRetry { api.select(table, query) } } }
+            .map { read -> publishDeltaRead(read) { rows ->
+                if (cache.putCoreProjection(owner, key, rows.toString(), forceRefresh && requireKnownResult && coreDeltaRunning.get(), dataset = coreDataset)) invalidatePlanSnapshotMemory()
+                rows
+            } }
+            .getOrElse { if (it is kotlinx.coroutines.CancellationException || forceRefresh && requireKnownResult) throw it; cached ?: if (requireKnownResult) throw it else JSONArray() }
     }
 
     /**
@@ -2895,6 +3902,7 @@ class HalaqatiRepository(
 
     private fun invalidateTableCache(table: String) {
         currentUserId()?.let { owner -> cache.invalidate(owner, "table:$table:") }
+        if (table in setOf("halaqas", "students", "smart_plans", "smart_plan_phases", "smart_plan_phase_states", "student_halaqa_memberships")) invalidatePlanSnapshotMemory()
         signalLocalMutation()
     }
 
@@ -2904,22 +3912,32 @@ class HalaqatiRepository(
      * a deleted session's attendance, grades and points from a cached copy that never expired.
      */
     @Volatile private var sessionCachesDirty = false
+    @Volatile private var planEvidenceInvalidationPending = false
 
-    private fun invalidateSessionDerivedCaches(dropPlanRecitations: Boolean = true) {
+    private fun invalidateSessionDerivedCaches(dropPlanRecitations: Boolean = true, owner: String? = currentUserId()) {
         // RC27.23: offline, the cached copy is the ONLY copy. Dropping it (RC27.18 did, on every queued write) left the
         // sessions, recitations, plans and reports empty until the network came back. Offline we keep the cache and
         // remember to drop it once we are online again.
         if (!online()) {
             sessionCachesDirty = true
+            if (dropPlanRecitations) planEvidenceInvalidationPending = true
             invalidatePlanSnapshotMemory()
             signalLocalMutation()
             return
         }
-        currentUserId()?.let { owner ->
+        owner?.let { owner ->
             SESSION_DERIVED_TABLES.forEach { cache.invalidate(owner, "table:$it:") }
             // RC27.23: the plan recitation cache also holds rows saved on this phone that the server has not received yet;
             // it is only dropped when a session was deleted/cancelled/archived/restored/edited, never on an ordinary save.
-            if (dropPlanRecitations) cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+            if (dropPlanRecitations) {
+                // A missing projection must never retain a certificate of complete coverage.
+                offlineDb.runInTransaction(Runnable {
+                    cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+                    cache.invalidate(owner, CACHE_PLAN_RECITATIONS_RANGE)
+                    cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
+                    cache.clearDeltaCursor(owner, "plan_recitations")
+                })
+            }
             cache.invalidate(owner, "guardian:plan-history:")
             cache.invalidate(owner, "guardian:badges:")
             cache.invalidate(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX)
@@ -2957,6 +3975,31 @@ class HalaqatiRepository(
         return result
     }
 
+    /** Administrative retirement is confirmed online, never queued or implemented as a raw DELETE. */
+    fun retireAssociationConfirmed(associationId: String, expectedOwner: String) {
+        requireConfirmedMutationConnection()
+        require(currentUserId() == expectedOwner && expectedOwner.isNotBlank()) { "تغيّر الحساب النشط" }
+        require(runCatching { UUID.fromString(associationId) }.isSuccess) { "الجمعية غير صالحة" }
+        synchronized(pushLock) {
+            require(currentUserId() == expectedOwner) { "تغيّر الحساب النشط" }
+            require(queue.size(expectedOwner) == 0) { "زامن عملياتك المعلقة أولًا ثم أعد المحاولة" }
+            val result = try {
+                JSONObject(withAuthRetry { api.rpc("rc_retire_association_v1", JSONObject().put("p_association", associationId)) })
+            } catch (e: SupabaseException) {
+                if (e.status == 404) error("حذف الجمعية الآمن يحتاج تفعيل مسار الخادم المعتمد أولًا")
+                throw e
+            }
+            require(result.optBoolean("ok", false)) { "لم يؤكد الخادم حذف الجمعية" }
+            listOf("associations", "centers", "halaqas", "profiles", "students").forEach { cache.invalidate(expectedOwner, "table:$it:") }
+            cache.invalidate(expectedOwner, CACHE_ACCOUNTS)
+            cache.invalidate(expectedOwner, CACHE_FULL_REFRESH_AT)
+            if (currentUserId() == expectedOwner) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+            }
+        }
+    }
+
     fun deleteConfirmed(table: String, filter: String): JSONArray {
         requireConfirmedMutationConnection()
         val result = withAuthRetry { api.delete(table, filter) }
@@ -2992,7 +4035,7 @@ class HalaqatiRepository(
 
     fun approveAccount(userId: String, role: String) {
         requireDirectAccountConnection()
-        require(role in setOf("guardian", "teacher", "supervisor", "observer")) { "الصلاحية المطلوبة غير صالحة" }
+        require(role in setOf("teacher", "supervisor", "observer")) { "اعتماد ولي الأمر من شاشة طلبات الاعتماد" }
         val uid = store.load()?.userId ?: error("الجلسة غير صالحة")
         withAuthRetry {
             api.patch(
@@ -3019,6 +4062,106 @@ class HalaqatiRepository(
 
     // ---- RC46: monthly honour awards (computed on the server, approved by the admin, shown to the donor). ----
     private fun jsonRpc(name: String, args: JSONObject): String = withAuthRetry { api.rpc(name, args) }
+
+    // v2 preview is opt-in; a missing endpoint must not silently switch to the rc46 engine.
+    private fun awardV2Read(name: String, args: JSONObject): String {
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val key = "award-v2:$name:" + args.toString()
+        if (!online()) {
+            val saved = cache.get(owner, key, null) ?: error("لا توجد نتيجة محفوظة لهذا النطاق")
+            require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+            return saved
+        }
+        val raw = try {
+            jsonRpc(name, args)
+        } catch (e: SupabaseException) {
+            if (e.status in setOf(401, 403, 404) || e.sqlState == "42501") cache.invalidate(owner, "award-v2:")
+            throw e
+        }
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        cache.put(owner, key, raw)
+        return raw
+    }
+
+    private fun awardV2Write(name: String, args: JSONObject): JSONObject {
+        require(online()) { "يلزم اتصال بالإنترنت" }
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val raw = jsonRpc(name, args)
+        cache.invalidate(owner, "award-v2:")
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        return JSONObject(raw)
+    }
+
+    fun awardV2Context(): JSONArray = JSONArray(awardV2Read("rc_awards_v2_context", JSONObject()))
+
+    private fun awardV2Scope(month: String, halaqa: String, track: String) =
+        JSONObject().put("p_month", month).put("p_halaqa", halaqa).put("p_track", track)
+
+    fun awardV2Snapshot(month: String, halaqa: String, track: String): JSONObject =
+        JSONObject(awardV2Read("rc_awards_v2_snapshot", awardV2Scope(month, halaqa, track)))
+
+    fun awardV2Policy(halaqa: String?, track: String): JSONObject =
+        JSONObject(awardV2Read("rc_award_policy_v2", JSONObject().put("p_halaqa", halaqa ?: JSONObject.NULL).put("p_track", track)))
+
+    fun saveAwardV2Policy(halaqa: String?, track: String, policy: JSONObject, expected: Long?): JSONObject =
+        awardV2Write("rc_save_award_policy_v2", JSONObject().put("p_halaqa", halaqa ?: JSONObject.NULL)
+            .put("p_track", track).put("p_policy", policy).put("p_expected", expected ?: JSONObject.NULL))
+
+    fun computeAwardV2(month: String, halaqa: String, track: String, expected: Long?, reason: String? = null): JSONObject =
+        awardV2Write("rc_awards_v2_compute", awardV2Scope(month, halaqa, track)
+            .put("p_expected", expected ?: JSONObject.NULL).put("p_reopen_reason", reason ?: JSONObject.NULL))
+
+    fun reviewAwardV2(month: String, halaqa: String, track: String, expected: Long, action: String, student: String?, reason: String): JSONObject =
+        awardV2Write("rc_awards_v2_review", awardV2Scope(month, halaqa, track)
+            .put("p_expected", expected).put("p_action", action).put("p_student", student ?: JSONObject.NULL).put("p_reason", reason))
+
+    // Contact details must never enter the offline awards cache.
+    private fun awardV2Online(name: String, args: JSONObject): String {
+        require(online()) { "يلزم اتصال بالإنترنت" }
+        val owner = currentUserId() ?: error("لا يوجد حساب نشط")
+        val raw = jsonRpc(name, args)
+        require(currentUserId() == owner) { "تغيّر الحساب النشط" }
+        return raw
+    }
+
+    fun awardV2MonthReview(month: String, expected: List<Long>? = null, reason: String? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_month_review", JSONObject().put("p_month", month)
+            .put("p_expected", expected?.let { JSONArray(it) } ?: JSONObject.NULL).put("p_reason", reason ?: JSONObject.NULL)))
+
+    fun awardV2NotificationOptions(halaqa: String, guardians: Boolean? = null, teachers: Boolean? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_notifications", JSONObject().put("p_halaqa", halaqa)
+            .put("p_guardians", guardians ?: JSONObject.NULL).put("p_teachers", teachers ?: JSONObject.NULL)))
+
+    fun awardV2Inbox(month: String, halaqa: String, track: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_inbox", awardV2Scope(month, halaqa, track)))
+
+    fun awardV2ContactOptions(student: String, halaqa: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_contact_options", JSONObject().put("p_student", student).put("p_halaqa", halaqa)))
+
+    fun setAwardV2Contact(student: String, halaqa: String, donor: String, allowed: Boolean): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_contact_consent", JSONObject().put("p_student", student).put("p_halaqa", halaqa)
+            .put("p_donor", donor).put("p_allowed", allowed)))
+
+    fun awardV2ContactRead(student: String, halaqa: String, month: String, track: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_contact_read", awardV2Scope(month, halaqa, track).put("p_student", student)))
+
+    fun awardV2CategoryMaps(halaqa: String): JSONArray =
+        JSONArray(awardV2Online("rc_awards_v2_category_maps", JSONObject().put("p_halaqa", halaqa)))
+
+    fun mapAwardV2Category(category: String, key: String): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_map_category", JSONObject().put("p_category", category).put("p_key", key)))
+
+    fun awardV2Global(month: String, track: String, expected: Long? = null, action: String = "read", reason: String? = null): JSONObject {
+        val args = JSONObject().put("p_month", month).put("p_track", track).put("p_expected", expected ?: JSONObject.NULL).put("p_action", action).put("p_reason", reason ?: JSONObject.NULL)
+        return if (action == "read") JSONObject(awardV2Read("rc_awards_v2_global", args)) else awardV2Write("rc_awards_v2_global", args)
+    }
+
+    fun awardV2Scheduler(enabled: Boolean? = null, firstMonth: String? = null): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_scheduler", JSONObject().put("p_enabled", enabled ?: JSONObject.NULL)
+            .put("p_first_month", firstMonth ?: JSONObject.NULL)))
+
+    fun issueAwardV2Certificate(run: Long, student: String): JSONObject =
+        JSONObject(awardV2Online("rc_awards_v2_issue_certificate", JSONObject().put("p_run", run).put("p_student", student)))
 
     fun awardMonths(): List<JSONObject> {
         require(online()) { "يلزم اتصال بالإنترنت" }
@@ -3092,6 +4235,670 @@ class HalaqatiRepository(
     }
 
     // ---- Donor contests (migration 20261125_v2920): lists are read through the stored-RPC cache so they open offline. ----
+
+    // V2 uses the existing account-scoped Room tables; V1 announcements remain independent.
+    private val competitionSyncLock = Any()
+    private val competitionMutationEpoch = MutableStateFlow(0L)
+    val contestV2MutationEpoch = competitionMutationEpoch.asStateFlow()
+
+    private fun contestV2Owner(): String = currentUserId() ?: error("يلزم تسجيل الدخول")
+    private fun requireContestOwner(owner: String) {
+        if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
+    }
+
+    private fun purgeContestV2Day(owner: String, dataset: String) {
+        cache.commitDeltaEntries(owner, dataset, emptyList(), emptySet(), replaceAll = true)
+        offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:$dataset:")
+    }
+
+    private fun purgeContestV2Reads(owner: String) {
+        offlineDb.runInTransaction(Runnable {
+            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:")
+            offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:")
+            offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:")
+            offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:")
+            offlineDb.cache().deleteExact(owner, "contest-v2:list")
+            offlineDb.cache().deleteExact(owner, "contest-v2:enabled")
+        })
+    }
+
+    /** Called under the competition lock and in a Room transaction. Writes/outbox are not read caches. */
+    private fun purgeContestV2Scope(owner: String, contest: String, removeFromList: Boolean = true) {
+        offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v1:contest-v2:$contest:")
+        offlineDb.cache().deletePrefixExact(owner, "mobile-delta:v2:contest-v2:$contest:")
+        offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:contest-v2:$contest:")
+        offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$contest:")
+        if (removeFromList) {
+            val key = "contest-v2:list"
+            val previous = cache.get(owner, key)?.let(::JSONArray) ?: return
+            val retained = (0 until previous.length()).map { previous.getJSONObject(it) }
+                .filterNot { it.optString("id") == contest }
+            cache.put(owner, key, JSONArray(retained).toString())
+        }
+    }
+
+    fun contestV2Available(): Boolean {
+        val owner = currentUserId() ?: return false
+        if (!online()) return cache.get(owner, "contest-v2:enabled") == "true"
+        return api.withExpectedAccount(owner) {
+            synchronized(competitionSyncLock) {
+                requireContestOwner(owner)
+                val enabled = try {
+                    val response = rpcObject(withAuthRetry { api.rpc("contest_v2_capabilities") })
+                    check(response.has("version") && response.has("enabled")) { "رد صلاحيات المسابقات غير مكتمل" }
+                    response.optInt("version") == 1 && response.optBoolean("enabled")
+                } catch (e: SupabaseException) {
+                    if (!contestV2RevokesCachedReads(e)) throw e
+                    false
+                }
+                requireContestOwner(owner)
+                if (enabled) cache.put(owner, "contest-v2:enabled", "true")
+                else purgeContestV2Reads(owner)
+                enabled
+            }
+        }
+    }
+
+    fun contestV2ListCached(): List<JSONObject> = contestV2ListCached(contestV2Owner())
+
+    private fun contestV2ListCached(owner: String): List<JSONObject> = synchronized(competitionSyncLock) {
+        requireContestOwner(owner)
+        val raw = if (cache.get(owner, "contest-v2:enabled") == "true")
+            cache.get(owner, "contest-v2:list") else null
+        val list = JSONArray(raw ?: "[]")
+        requireContestOwner(owner)
+        (0 until list.length()).map { list.getJSONObject(it) }
+    }
+
+    fun contestV2List(): List<JSONObject> {
+        val owner = contestV2Owner()
+        if (!online()) return contestV2ListCached(owner)
+        val key = "contest-v2:list"
+        return api.withExpectedAccount(owner) {
+            synchronized(competitionSyncLock) {
+                requireContestOwner(owner)
+                val response = try {
+                    withAuthRetry { api.rpc("contest_v2_list") }
+                } catch (e: SupabaseException) {
+                    requireContestOwner(owner)
+                    if (contestV2RevokesCachedReads(e)) purgeContestV2Reads(owner)
+                    throw e
+                }
+                val fresh = JSONArray(response)
+                val list = (0 until fresh.length()).map { fresh.getJSONObject(it) }
+                val ids = list.map { UUID.fromString(it.getString("id")).toString() }.toSet()
+                check(ids.size == list.size) { "قائمة المسابقات غير مكتملة" }
+                requireContestOwner(owner)
+                offlineDb.runInTransaction(Runnable {
+                    val previous = cache.get(owner, key)?.let(::JSONArray) ?: JSONArray()
+                    (0 until previous.length()).map { previous.getJSONObject(it).getString("id") }
+                        .filterNot { it in ids }.forEach { purgeContestV2Scope(owner, it, removeFromList = false) }
+                    cache.put(owner, key, response)
+                })
+                list
+            }
+        }
+    }
+
+    private fun contestV2OnlineRpc(name: String, args: JSONObject = JSONObject(), owner: String = contestV2Owner()): JSONObject {
+        requireContestOwner(owner)
+        require(online()) { "هذه العملية تحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val result = rpcObject(withAuthRetry { api.rpc(name, args) })
+            requireContestOwner(owner)
+            check(!result.has("error")) { result.optString("error", "رد غير متوقع") }
+            result
+        }
+    }
+
+    fun contestV2Setup(kind: String? = null, ids: List<String> = emptyList()): JSONObject =
+        contestV2OnlineRpc("contest_v2_setup", if (kind == null) JSONObject() else
+            JSONObject().put("p_scope_kind", kind).put("p_scope_ids", JSONArray(ids)))
+
+    fun contestV2Draft(): JSONObject? {
+        val owner = contestV2Owner()
+        val draft = cache.get(owner, "contest-v2:draft")?.let(::JSONObject)
+        requireContestOwner(owner)
+        return draft
+    }
+
+    fun contestV2SaveDraft(draft: JSONObject) {
+        val owner = contestV2Owner()
+        val key = "contest-v2:draft"
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val prior = cache.get(owner, key)?.let(::JSONObject)
+            if (prior?.optBoolean("_submitted") == true) {
+                check(prior.getString("p_op_id") == draft.getString("p_op_id")) { "تحقق من الطلب المرسل أولًا" }
+                return@Runnable // Do not overwrite an unconfirmed submission, even with the same operation ID.
+            }
+            check(!draft.optBoolean("_submitted")) { "الطلب المرسل غير محفوظ" }
+            cache.put(owner, key, draft.toString())
+        })
+    }
+
+    fun contestV2Create(draft: JSONObject): JSONObject {
+        val owner = contestV2Owner()
+        val key = "contest-v2:draft"
+        val op = draft.getString("p_op_id")
+        require(UUID.fromString(op).toString() == op)
+        val saved = offlineDb.runInTransaction(java.util.concurrent.Callable {
+            requireContestOwner(owner)
+            val prior = cache.get(owner, key)?.let(::JSONObject)
+            check(prior == null || prior.optString("p_op_id") == op) { "تغيّرت المسودة" }
+            // A retry reuses the persisted payload, never whatever the UI currently holds.
+            if (prior?.optBoolean("_submitted") == true) {
+                prior.apply { remove("_submitted") }
+            } else {
+                val request = JSONObject(draft.toString()).apply { remove("_submitted") }
+                cache.put(owner, key, JSONObject(request.toString()).put("_submitted", true).toString())
+                request
+            }
+        })
+        val response = contestV2OnlineRpc("contest_v2_create", saved, owner)
+        check(response.optString("approval_status") == "pending" && response.optString("id").isNotBlank())
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val current = cache.get(owner, key)?.let(::JSONObject)
+            if (current?.optString("p_op_id") == op && current.optBoolean("_submitted")) {
+                offlineDb.cache().deleteExact(owner, key)
+            }
+        })
+        return response
+    }
+
+    fun contestV2Certificate(contest: String, student: String, kind: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_certificate", JSONObject().put("p_contest", contest)
+            .put("p_student", student).put("p_kind", kind))
+
+    fun contestV2IssueCertificate(contest: String, student: String, version: Int, kind: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_issue_certificate", JSONObject().put("p_contest", contest)
+            .put("p_student", student).put("p_version", version).put("p_kind", kind))
+
+    fun contestV2Get(contest: String): JSONObject {
+        require(UUID.fromString(contest).toString() == contest)
+        val owner = contestV2Owner()
+        if (!online()) return contestV2ListCached(owner).firstOrNull { it.optString("id") == contest } ?: JSONObject()
+        return synchronized(competitionSyncLock) {
+            requireContestOwner(owner)
+            val response = try {
+                contestV2OnlineRpc("contest_v2_get", JSONObject().put("p_contest", contest), owner)
+            } catch (e: SupabaseException) {
+                requireContestOwner(owner)
+                if (contestV2RevokesCachedReads(e)) {
+                    offlineDb.runInTransaction(Runnable { purgeContestV2Scope(owner, contest) })
+                }
+                throw e
+            }
+            requireContestOwner(owner)
+            if (response.length() == 0) {
+                offlineDb.runInTransaction(Runnable { purgeContestV2Scope(owner, contest) })
+            } else check(response.optString("id") == contest) { "رد المسابقة غير مطابق" }
+            response
+        }
+    }
+
+    fun contestV2OverviewCached(contest: String, offset: Int): JSONObject =
+        contestV2OverviewCached(contest, offset, contestV2Owner())
+
+    private fun contestV2OverviewCached(contest: String, offset: Int, owner: String): JSONObject =
+        synchronized(competitionSyncLock) {
+            require(UUID.fromString(contest).toString() == contest && offset in 0..10000)
+            requireContestOwner(owner)
+            val result = if (cache.get(owner, "contest-v2:enabled") == "true")
+                cache.get(owner, "contest-v2-overview:$contest:$offset")?.let(::JSONObject) else null
+            requireContestOwner(owner)
+            (result ?: JSONObject().put("available", false)).put("offline_snapshot", true)
+        }
+
+    fun contestV2Overview(contest: String, offset: Int = 0): JSONObject {
+        require(UUID.fromString(contest).toString() == contest && offset in 0..10000)
+        val owner = contestV2Owner()
+        if (!online()) return contestV2OverviewCached(contest, offset, owner)
+        return refreshContestV2Overview(contest, offset, owner) {
+            contestV2OnlineRpc("contest_v2_overview", JSONObject().put("p_contest", contest)
+                .put("p_offset", offset).put("p_limit", 100), owner)
+        }
+    }
+
+    internal fun refreshContestV2Overview(contest: String, offset: Int, owner: String, fetch: () -> JSONObject): JSONObject =
+        synchronized(competitionSyncLock) {
+            require(UUID.fromString(contest).toString() == contest && offset in 0..10000)
+            requireContestOwner(owner)
+            val response = try {
+                fetch()
+            } catch (e: Exception) {
+                requireContestOwner(owner)
+                if (e is SupabaseException && contestV2RevokesCachedReads(e)) {
+                    offlineDb.runInTransaction(Runnable { purgeContestV2Scope(owner, contest) })
+                } else if (contestV2AllowsStaleRead(e)) {
+                    val cached = contestV2OverviewCached(contest, offset, owner)
+                    if (cached.optBoolean("available")) return@synchronized cached
+                }
+                throw e
+            }
+            requireContestOwner(owner)
+            // Replace only after validating a complete authorized reply. A new first page
+            // invalidates older pages atomically, since their ordering/visibility may differ.
+            val available = response.getBoolean("available")
+            if (available) {
+                response.getJSONArray("rows")
+                check(response.optInt("offset", offset) == offset) { "صفحة المسابقة غير مطابقة" }
+            }
+            offlineDb.runInTransaction(Runnable {
+                requireContestOwner(owner)
+                if (!available || offset == 0) {
+                    offlineDb.cache().deletePrefixExact(owner, "contest-v2-overview:$contest:")
+                }
+                if (available) cache.put(owner, "contest-v2-overview:$contest:$offset", response.toString())
+            })
+            response.put("offline_snapshot", false)
+        }
+
+    fun contestV2CopyRejected(contest: String): JSONObject {
+        val owner = contestV2Owner()
+        val response = contestV2OnlineRpc("contest_v2_rejected_draft", JSONObject().put("p_contest", contest), owner)
+        check(response.optBoolean("available")) { "لا يمكن إعادة تقديم هذا الطلب" }
+        val draft = JSONObject(response.getJSONObject("draft").toString())
+            .put("p_op_id", UUID.randomUUID().toString())
+        requireContestOwner(owner)
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            check(cache.get(owner, "contest-v2:draft") == null) { "لديك مسودة محفوظة؛ أكملها أو احذفها أولًا" }
+            cache.put(owner, "contest-v2:draft", draft.toString())
+        })
+        return response
+    }
+
+    fun contestV2EditSubmittedDraft(op: String): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(op).toString() == op)
+        val before = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) } ?: error("لا توجد مسودة")
+        check(before.optBoolean("_submitted") && before.optString("p_op_id") == op)
+        val response = contestV2OnlineRpc("contest_v2_abandon_create", JSONObject().put("p_op", op), owner)
+        requireContestOwner(owner)
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val current = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) }
+            check(current?.optString("p_op_id") == op) { "تغيّرت المسودة" }
+            when (response.optString("status")) {
+                "abandoned" -> {
+                    before.remove("_submitted")
+                    before.put("p_op_id", UUID.randomUUID().toString())
+                    cache.put(owner, "contest-v2:draft", before.toString())
+                }
+                "submitted" -> offlineDb.cache().deleteExact(owner, "contest-v2:draft")
+                else -> error("لم يؤكد الخادم حالة الطلب")
+            }
+        })
+        return response
+    }
+
+    fun contestV2DiscardUnsentDraft(op: String) {
+        val owner = contestV2Owner()
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            val current = cache.get(owner, "contest-v2:draft")?.let { JSONObject(it) } ?: return@Runnable
+            check(!current.optBoolean("_submitted") && current.optString("p_op_id") == op) { "تحقق من الطلب المرسل أولًا" }
+            offlineDb.cache().deleteExact(owner, "contest-v2:draft")
+        })
+    }
+
+    fun contestV2Manage(contest: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_manage", JSONObject().put("p_contest", contest))
+
+    // A conflict is retained until the server explicitly confirms its terminal decision.
+    private fun settleContestCorrections(owner: String, contest: String) {
+        val receipts = offlineDb.outbox().snapshotByDedupePrefix(owner, "contest-v2-op:$contest:")
+            .filter { it.state == OutboxState.CONFLICT }
+            .mapNotNull { row -> row.serverJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { it.optString("status") == "correction_requested" }
+                ?.optString("correction_id")?.takeIf { id -> id.isNotBlank() && id != "null" }?.let { id -> id to row } }
+        for (page in receipts.chunked(100)) {
+            val response = JSONArray(withAuthRetry {
+                api.rpc("contest_v2_correction_receipts", JSONObject().put("p_ids", JSONArray(page.map { it.first })))
+            })
+            val states = (0 until response.length()).associate { i ->
+                val row = response.getJSONObject(i)
+                row.getString("id") to row.getString("state")
+            }
+            requireContestOwner(owner)
+            offlineDb.runInTransaction(Runnable {
+                requireContestOwner(owner)
+                for ((id, row) in page) {
+                    val state = states[id]
+                    if (state in setOf("approved", "rejected") && offlineDb.outbox().byId(owner, row.id) == row) {
+                        cache.put(owner, "contest-v2-correction-receipt:$id", JSONObject().put("id", id).put("state", state).toString())
+                        queue.done(row.id, owner)
+                    }
+                }
+            })
+        }
+    }
+
+    fun contestV2Corrections(contest: String, after: String? = null): JSONObject =
+        contestV2OnlineRpc("contest_v2_corrections", JSONObject().put("p_contest", contest)
+            .put("p_after", after ?: JSONObject.NULL).put("p_limit", 100))
+
+    fun contestV2DecideCorrection(id: String, op: String, approve: Boolean, revision: Int): JSONObject =
+        contestV2OnlineRpc("contest_v2_review_correction", JSONObject().put("p_op", op)
+            .put("p_correction", id).put("p_approve", approve).put("p_expected", revision))
+
+    fun contestV2Assign(contest: String, op: String, actor: String, halaqa: String,
+        prayers: List<String>, from: String, until: String, active: Boolean): JSONObject =
+        contestV2OnlineRpc("contest_v2_assign_recorder", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_actor", actor).put("p_halaqa", halaqa)
+            .put("p_prayers", JSONArray(prayers)).put("p_from", from).put("p_until", until).put("p_active", active))
+
+    fun contestV2Participation(contest: String, op: String, students: List<String>, action: String, reason: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_participation", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_students", JSONArray(students))
+            .put("p_action", action).put("p_reason", reason))
+
+    fun contestV2Suspend(contest: String, op: String, day: String, prayers: List<String>, active: Boolean, reason: String): JSONObject =
+        contestV2OnlineRpc("contest_v2_suspend", JSONObject().put("p_op", op)
+            .put("p_contest", contest).put("p_day", day).put("p_prayers", JSONArray(prayers))
+            .put("p_active", active).put("p_reason", reason))
+
+    fun contestV2Results(contest: String): List<JSONObject> {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest)
+        require(online()) { "عرض النتائج المعتمدة يحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val result = mutableListOf<JSONObject>()
+            val seen = hashSetOf<String>()
+            var after: String? = null
+            var version: Int? = null
+            repeat(100) {
+                val response = rpcObject(withAuthRetry { api.rpc("contest_v2_results", JSONObject()
+                    .put("p_contest", contest).put("p_after_student", after ?: JSONObject.NULL).put("p_limit", 200)) })
+                requireContestOwner(owner)
+                val rows = response.getJSONArray("rows")
+                val pageVersion = if (response.isNull("result_version")) null else response.getInt("result_version")
+                if (it == 0) version = pageVersion else check(pageVersion == version) { "تغيّرت نسخة النتائج، حدّث الصفحة" }
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    check(seen.add(row.getString("student_key"))) { "نتائج مكررة" }
+                    result.add(row)
+                }
+                val next = response.optString("next_after").takeUnless { token -> token.isBlank() || token == "null" }
+                if (next == null) return@withExpectedAccount result
+                check(next != after)
+                after = next
+            }
+            error("تجاوزت النتائج حد القراءة")
+        }
+    }
+
+    fun contestV2Action(contest: String, op: String, action: String, reason: String, review: Int): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest && UUID.fromString(op).toString() == op)
+        require(online()) { "القرار يحتاج اتصالًا بالإنترنت" }
+        val args = JSONObject().put("p_op", op).put("p_contest", contest)
+        val rpc = when (action) {
+            "approve", "reject" -> {
+                if (action == "reject") require(reason.trim().length in 3..500)
+                args.remove("p_op")
+                args.remove("p_contest")
+                args.put("p_op_id", op).put("p_contest_id", contest).put("p_decision", action)
+                    .put("p_reason", reason.trim().takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                "contest_v2_decide"
+            }
+            "signoff", "finalize" -> {
+                require(review > 0)
+                api.withExpectedAccount(owner) { settleContestCorrections(owner, contest) }
+                check(offlineDb.outbox().countDedupePrefix(owner, "contest-v2-op:$contest:") == 0) {
+                    "أكمل مزامنة جميع عمليات رصد هذه المسابقة ومراجعة تعارضاتها أولًا"
+                }
+                args.put("p_review", review)
+                "contest_v2_$action"
+            }
+            "begin_review", "reopen" -> {
+                require(reason.trim().length in 3..500)
+                args.put("p_reason", reason.trim())
+                "contest_v2_$action"
+            }
+            "pause", "resume", "archive", "cancel" -> {
+                require(reason.trim().length in 3..500)
+                args.put("p_action", action).put("p_reason", reason.trim())
+                "contest_v2_transition"
+            }
+            else -> error("قرار غير مدعوم")
+        }
+        return api.withExpectedAccount(owner) {
+            val response = rpcObject(withAuthRetry { api.rpc(rpc, args) })
+            requireContestOwner(owner)
+            check(response.length() > 0 && !response.has("error")) { "لم يؤكد الخادم القرار" }
+            response
+        }
+    }
+
+    fun contestV2Progress(contest: String, student: String): JSONObject {
+        val owner = contestV2Owner()
+        require(UUID.fromString(contest).toString() == contest && UUID.fromString(student).toString() == student)
+        require(online()) { "عرض تقدم الطالب يحتاج اتصالًا بالإنترنت" }
+        return api.withExpectedAccount(owner) {
+            val response = rpcObject(withAuthRetry { api.rpc("contest_v2_progress",
+                JSONObject().put("p_contest", contest).put("p_student", student)) })
+            requireContestOwner(owner)
+            response
+        }
+    }
+
+    /** Raw authoritative rows and local outbox proposals are deliberately separate. */
+    fun contestV2Daily(contest: String, day: String, refresh: Boolean = true): List<JSONObject> {
+        val owner = contestV2Owner()
+        val dataset = PrayerCompetitionSync.dataset(contest, day)
+        return api.withExpectedAccount(owner) {
+            synchronized(competitionSyncLock) {
+                requireContestOwner(owner)
+                if (refresh && online()) {
+                    fun collect(start: String?): MobileDeltaCursor.Result<JSONObject>? =
+                        MobileDeltaCursor.collect(start, { rawDeltaRows(owner, dataset) }) { token ->
+                            requireContestOwner(owner)
+                            val response = rpcObject(withAuthRetry {
+                                api.rpc("contest_v2_delta", JSONObject().put("p_contest", contest)
+                                    .put("p_day", day).put("p_cursor", token ?: JSONObject.NULL).put("p_limit", 100))
+                            })
+                            if (response.optBoolean("fallback_required")) {
+                                requireContestOwner(owner)
+                                offlineDb.runInTransaction(Runnable { purgeContestV2Day(owner, dataset) })
+                            }
+                            MobileDeltaJson.cursorPage(response)
+                        }
+                    val result = try {
+                        settleContestCorrections(owner, contest)
+                        val start = cache.deltaCursor(owner, dataset, day, day)
+                        collect(start) ?: if (start != null) collect(null) else null
+                    } catch (e: SupabaseException) {
+                        if (contestV2RevokesCachedReads(e)) {
+                            requireContestOwner(owner)
+                            offlineDb.runInTransaction(Runnable { purgeContestV2Scope(owner, contest) })
+                        }
+                        throw e
+                    }
+                    requireContestOwner(owner)
+                    if (result != null) {
+                        require(result.rows.size <= 10000)
+                        offlineDb.runInTransaction(Runnable {
+                            cache.commitDeltaEntries(owner, dataset, result.upserts, result.deletes, result.cursor, day, day, result.rows.size, result.snapshot)
+                            offlineDb.cache().deletePrefixExact(owner, "contest-v2-ack:$dataset:")
+                        })
+                    } else return@synchronized emptyList()
+                }
+                if (cache.deltaCursor(owner, dataset, day, day) == null) return@synchronized emptyList()
+                val proposals = offlineDb.outbox().snapshotByDedupePrefix(owner, "contest-v2-op:$contest:$day:")
+                    .filter { it.path == PrayerCompetitionSync.RECORD_PATH }
+                    .mapNotNull { item -> item.body?.let { raw ->
+                        runCatching { JSONObject(raw) }.getOrNull()?.takeIf {
+                            it.optString("p_contest") == contest && it.optString("p_day") == day
+                        }?.apply { put("local_state", if (item.state != OutboxState.PENDING) "review" else "pending") }
+                    } }
+                    .groupBy { it.optString("p_student") + ":" + it.optString("p_prayer") }
+                val acknowledgements = offlineDb.cache().firstChunks(owner, "contest-v2-ack:$dataset:")
+                    .associate { it.cacheKey to it.jsonValue }
+                val output = rawDeltaRows(owner, dataset).flatMap { entry ->
+                    val rows = entry.value.getJSONArray("rows")
+                    (0 until rows.length()).map { i ->
+                        val row = JSONObject(rows.getJSONObject(i).toString())
+                        val cell = row.getString("student_id") + ":" + row.getString("prayer")
+                        if (row.has("fact_revision")) {
+                            val pending = proposals[cell].orEmpty()
+                            val ack = acknowledgements["contest-v2-ack:$dataset:$cell"]
+                            if (pending.isNotEmpty()) row.put("local_proposals", JSONArray(pending))
+                            else if (ack != null) row.put("local_ack", JSONObject(ack))
+                        }
+                        row
+                    }
+                }
+                requireContestOwner(owner)
+                output
+            }
+        }
+    }
+
+    /** One durable operation per cell/kind until acknowledged; no last-write-wins replacement. */
+    fun contestV2QueueRecord(contest: String, day: String, student: String, prayer: String,
+        kind: String, status: String, mosque: String?, expected: Int): String {
+        val owner = contestV2Owner()
+        val op = enqueueContestV2Record(owner, contest, day, student, prayer, kind, status, mosque, expected)
+        competitionMutationEpoch.value += 1
+        return op
+    }
+
+    fun contestV2QueueBatch(contest: String, day: String, cells: List<JSONObject>,
+        kind: String, status: String, mosque: String?): Int {
+        require(cells.size in 1..100)
+        require(cells.map { it.getString("student_id") + ":" + it.getString("prayer") }.distinct().size == cells.size)
+        val owner = contestV2Owner()
+        offlineDb.runInTransaction(Runnable {
+            cells.forEach { cell ->
+                enqueueContestV2Record(owner, contest, day, cell.getString("student_id"), cell.getString("prayer"),
+                    kind, status, mosque, cell.getInt(if (kind == "fact") "fact_revision" else "override_revision"))
+            }
+        })
+        competitionMutationEpoch.value += 1
+        return cells.size
+    }
+
+    private fun enqueueContestV2Record(owner: String, contest: String, day: String, student: String, prayer: String,
+        kind: String, status: String, mosque: String?, expected: Int): String {
+        val dataset = PrayerCompetitionSync.dataset(contest, day)
+        require(UUID.fromString(student).toString() == student)
+        require(prayer in setOf("fajr", "dhuhr", "asr", "maghrib", "isha"))
+        require(expected >= 0 && kind in setOf("fact", "override"))
+        require(if (kind == "fact") status in setOf("in_mosque", "outside_mosque", "not_prayed")
+            else status in setOf("excused", "condition_unmet", "none"))
+        require(if (status == "in_mosque") !mosque.isNullOrBlank() && mosque.trim().length <= 120 else mosque == null)
+        val op = UUID.randomUUID().toString()
+        val dedupe = "contest-v2-op:$contest:$day:$student:$prayer:$kind:"
+        offlineDb.runInTransaction(Runnable {
+            requireContestOwner(owner)
+            check(cache.get(owner, "contest-v2:enabled") == "true") { "ميزة المسابقات غير مفعّلة" }
+            check(cache.deltaCursor(owner, dataset, day, day) != null) { "حدّث كشف اليوم أولًا" }
+            val row = cache.get(owner, "mobile-delta:v1:$dataset:row:$student")
+                ?.let { MobileDeltaJson.row(JSONObject(it)).value }?.getJSONArray("rows")
+                ?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }.firstOrNull { it.optString("prayer") == prayer } }
+                ?: error("السجل خارج النطاق المحفوظ")
+            check(row.has(if (kind == "fact") "fact_revision" else "override_revision") && row.optString("status") != "suspended") { "الرصد غير متاح" }
+            check(kind != "override" || row.optBoolean("can_override")) { "ليس لديك صلاحية اعتماد الأعذار" }
+            check(row.getInt(if (kind == "fact") "fact_revision" else "override_revision") == expected) { "تغيّر السجل، حدّث الكشف" }
+            check(offlineDb.outbox().countDedupePrefix(owner, dedupe) == 0) { "يوجد تعديل محفوظ لهذه الصلاة، زامن أولًا" }
+            check(cache.get(owner, "contest-v2-ack:$dataset:$student:$prayer") == null) { "حدّث الكشف بعد الحفظ السابق" }
+            val body = JSONObject().put("p_op", op).put("p_contest", contest).put("p_student", student)
+                .put("p_day", day).put("p_prayer", prayer).put("p_kind", kind).put("p_status", status)
+                .put("p_mosque", mosque?.trim() ?: JSONObject.NULL).put("p_expected", expected)
+            queue.add(owner, "POST", PrayerCompetitionSync.RECORD_PATH, body.toString(),
+                dedupe = dedupe + op, entityTable = PrayerCompetitionSync.ENTITY, entityId = op, preserveExisting = true)
+        })
+        return op
+    }
+
+    private fun flushContestV2Records(owner: String, items: List<OfflineQueue.Item>): Int {
+        require(items.size in 1..100)
+        val bodies = items.map { JSONObject(requireNotNull(it.body)) }
+        val contest = bodies.first().getString("p_contest")
+        check(bodies.all { it.getString("p_contest") == contest })
+        val results = if (items.size == 1) {
+            try {
+                listOf(rpcObject(withAuthRetry { api.rpc("contest_v2_record", bodies.single()) }))
+            } catch (e: SupabaseException) {
+                if (e.status == 403 || e.sqlState == "42501") {
+                    synchronized(competitionSyncLock) {
+                        requireContestOwner(owner)
+                        offlineDb.runInTransaction(Runnable {
+                            purgeContestV2Day(owner, PrayerCompetitionSync.dataset(contest, bodies.single().getString("p_day")))
+                        })
+                    }
+                }
+                throw e
+            }
+        } else {
+            val payload = JSONArray()
+            bodies.forEach { body ->
+                payload.put(JSONObject().put("op_id", body.getString("p_op"))
+                    .put("student_id", body.getString("p_student")).put("day", body.getString("p_day"))
+                    .put("prayer", body.getString("p_prayer")).put("kind", body.getString("p_kind"))
+                    .put("status", body.getString("p_status")).put("mosque", body.get("p_mosque"))
+                    .put("expected_revision", body.getInt("p_expected")))
+            }
+            val response = try {
+                JSONArray(withAuthRetry { api.rpc("contest_v2_record_batch", JSONObject()
+                    .put("p_contest", contest).put("p_items", payload)) })
+            } catch (e: SupabaseException) {
+                if (e.status == 403 || e.sqlState == "42501") synchronized(competitionSyncLock) {
+                    requireContestOwner(owner)
+                    offlineDb.runInTransaction(Runnable {
+                        bodies.map { PrayerCompetitionSync.dataset(contest, it.getString("p_day")) }.distinct()
+                            .forEach { purgeContestV2Day(owner, it) }
+                    })
+                }
+                throw e
+            }
+            check(response.length() == items.size) { "لم يؤكد الخادم جميع عناصر الدفعة" }
+            (0 until response.length()).map { response.getJSONObject(it) }
+        }
+        requireContestOwner(owner)
+        var saved = 0
+        synchronized(competitionSyncLock) {
+            withOperationalQueue(owner) {
+            offlineDb.runInTransaction(Runnable {
+                requireContestOwner(owner)
+                results.forEachIndexed { index, ack ->
+                    val item = items[index]
+                    val body = bodies[index]
+                    val dataset = PrayerCompetitionSync.dataset(contest, body.getString("p_day"))
+                    val revision = (ack.opt("revision") as? Number)?.toInt()
+                    val correctionId = ack.optString("correction_id").takeUnless { it.isBlank() || it == "null" }
+                    val outcome = PrayerCompetitionSync.ack(ack.optString("status"), revision, correctionId, body.getInt("p_expected"))
+                    when (outcome) {
+                        PrayerCompetitionSync.Ack.SAVED -> {
+                            val cell = body.getString("p_student") + ":" + body.getString("p_prayer")
+                            cache.put(owner, "contest-v2-ack:$dataset:$cell", ack.toString())
+                            queue.done(item.id, owner)
+                            saved++
+                        }
+                        PrayerCompetitionSync.Ack.REVIEW -> queue.markConflict(item.id, owner,
+                            "أرسل طلب التصحيح للخادم؛ ينتظر المراجعة", ack.toString())
+                        PrayerCompetitionSync.Ack.RETRY -> {
+                            val code = ack.optString("code")
+                            if (ack.optString("status") == "error" && code in setOf("42501", "22023", "22P02", "22007", "22008", "22003")) {
+                                if (code == "42501") purgeContestV2Day(owner, dataset)
+                                queue.markBlocked(item.id, owner, "رفض الخادم عنصر الرصد [$code]؛ بقي محفوظًا للمراجعة")
+                            } else {
+                                queue.fail(item.id, owner, "لم يؤكد الخادم حفظ عنصر الرصد")
+                                if (item.attempts >= 6) queue.markBlocked(item.id, owner, "تكرر رد غير مكتمل من الخادم")
+                            }
+                        }
+                    }
+                }
+            })
+            }
+        }
+        competitionMutationEpoch.value += 1
+        return saved
+    }
+
     fun contestsMine(force: Boolean = false): List<Contest> = storedRpcList("contest_my", force).map(Contest::fromJson)
     fun contestsAdmin(force: Boolean = false): List<Contest> = storedRpcList("contest_admin_list", force).map(Contest::fromJson)
     fun contestsVisible(force: Boolean = false): List<Contest> = storedRpcList("contest_visible", force).map(Contest::fromJson)
@@ -3403,6 +5210,41 @@ class HalaqatiRepository(
             .getOrElse { cached ?: JSONArray() }
     }
 
+
+    /** Relationship rows, not email or legacy primary display pointers, are the authority. */
+    fun guardianLinks(studentId: String, forceRefresh: Boolean = false): List<StudentGuardianRules.GuardianOption> {
+        require(studentId.isNotBlank()) { "الطالب غير صالح" }
+        val query = "select=guardian_id&student_id=eq.$studentId&order=guardian_id.asc"
+        val owner = currentUserId() ?: error("الجلسة غير صالحة")
+        val rows = if (forceRefresh && online()) {
+            withAuthRetry { api.select("student_guardians", query) }.also {
+                cache.put(owner, "table:student_guardians:${query.hashCode()}", it.toString())
+            }
+        } else table("student_guardians", query)
+        val accounts = guardianAccounts(forceRefresh)
+        val options = (0 until accounts.length()).mapNotNull { i -> accounts.optJSONObject(i) }.map { row ->
+            StudentGuardianRules.GuardianOption(
+                id = row.optString("id"),
+                fullName = row.optString("full_name").ifBlank { "ولي أمر مرتبط" },
+                email = row.optString("email").takeIf { it.isNotBlank() && it != "null" },
+                phone = row.optString("phone").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+        val ids = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optString("guardian_id") }
+        return StudentGuardianRules.linkedOptions(ids, options)
+    }
+
+    /** Administrative removal needs server confirmation; it must never enter the legacy outbox. */
+    fun unlinkGuardian(studentId: String, guardianId: String, reason: String) {
+        requireConfirmedMutationConnection()
+        require(studentId.isNotBlank() && guardianId.isNotBlank() && reason.isNotBlank())
+        val result = rpcObject("rc_unlink_guardian", JSONObject()
+            .put("p_student_id", studentId).put("p_guardian_id", guardianId).put("p_reason", reason.trim()))
+        check(result.optBoolean("ok", false)) { result.optString("error").ifBlank { "تعذر إزالة الارتباط" } }
+        invalidateTableCache("student_guardians")
+        currentUserId()?.let { cache.invalidate(it, CACHE_GUARDIAN_ACCOUNTS) }
+    }
+
     private fun pendingPrimaryGuardianId(studentId: String): Pair<Boolean, String?> {
         val pending = queueSnapshot(2_000)
             .asSequence()
@@ -3448,6 +5290,563 @@ class HalaqatiRepository(
     }
 
 
+    // Report Studio live draft: no legacy table cache, fallback, cross-account reads or broad scope.
+    internal fun reportStudioSessionBinding(owner: String): String = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online()) { "Report access requires current online account" }
+        val token = checkNotNull(api.currentAccessToken())
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun reportStudioProfile(owner: String): Profile = api.withExpectedAccount(owner) {
+        check(currentUserId() == owner && online())
+        profileStrictRefresh()
+    }
+
+    private fun reportStudioSelect(owner: String, table: String, query: String): JSONArray =
+        api.withExpectedAccount(owner) {
+            check(currentUserId() == owner && online())
+            withAuthRetry { api.selectReportStudioComplete(table, query) }
+        }
+
+    internal fun reportStudioScopeAllowed(owner: String, halaqa: String): Boolean {
+        // Validate again at the API boundary, not only at the UI.
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val rows = reportStudioSelect(owner, "halaqas", "select=id&active=is.true&id=eq.$halaqa&limit=2")
+        return rows.length() == 1 && rows.getJSONObject(0).getString("id") == halaqa
+    }
+
+    // Only a negative capability result is cached; never a data or permission proof.
+    private data class RevisionUnavailable(val owner:String,val binding:String,val until:Long)
+    @Volatile private var revisionUnavailable:RevisionUnavailable?=null
+
+    /** Only the supported core family uses this RPC. Null means an explicitly unavailable capability. */
+    private fun reportStudioCoreRevisionCall(owner:String,halaqa:String,from:String,to:String,track:String,kind:String,revision:String?):JSONObject? =
+        api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner)
+            val epoch=localMutationEpoch.value
+            fun checkCurrent() {
+                check(currentUserId()==owner && localMutationEpoch.value==epoch && reportStudioSessionBinding(owner)==binding)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
+            }
+            checkCurrent()
+            if(revision==null && revisionUnavailable?.let {
+                it.owner==owner && it.binding==binding && android.os.SystemClock.elapsedRealtime()<it.until
+            }==true) return@withExpectedAccount null
+            fun markUnavailable() {
+                if(revision==null) revisionUnavailable=RevisionUnavailable(owner,binding,android.os.SystemClock.elapsedRealtime()+60_000L)
+            }
+            val raw=try { withAuthRetry { api.rpc("report_v2_atomic_revision",JSONObject()
+                .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to)
+                .put("p_track",track).put("p_kind",kind).put("p_revision",revision?:JSONObject.NULL)) } }
+            catch(e:SupabaseException) {
+                if(e.status==404 && e.sqlState=="PGRST202" && revision==null) {
+                    checkCurrent()
+                    markUnavailable()
+                    return@withExpectedAccount null
+                }
+                throw e
+            }
+            checkCurrent()
+            val obj=JSONObject(raw)
+            check(obj.get("schemaVersion")==2)
+            if(obj.getString("status")=="unsupported") {
+                check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status"))
+                markUnavailable()
+                return@withExpectedAccount null
+            }
+            revisionUnavailable=null
+            check(obj.keys().asSequence().toSet()==setOf("schemaVersion","status","role","revision","snapshot"))
+            check(obj.getString("revision").matches(Regex("[0-9a-f]{64}")))
+            check(UserRole.from(obj.getString("role")) in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+            obj
+        }
+
+    internal fun reportStudioCoreSnapshot(owner:String,halaqa:String,from:String,to:String,track:String,kind:String):com.mohammedsamir.halaqati.data.report.CoreReportSnapshot? {
+        val response=reportStudioCoreRevisionCall(owner,halaqa,from,to,track,kind,null) ?: return null
+        check(response.getString("status")=="snapshot")
+        val snapshot=response.getJSONObject("snapshot")
+        check(snapshot.keys().asSequence().toSet()==setOf("atomic","circle","centers","roster","categories","sessions"))
+        val request=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request(halaqa,from,to,track,kind,null,"session")
+        val atomic=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(snapshot.getJSONObject("atomic").toString(),request)
+        return com.mohammedsamir.halaqati.data.report.CoreReportSnapshot(
+            response.getString("revision"), UserRole.from(response.getString("role")),
+            atomic,
+            reportStudioEmeraldScope(owner,halaqa,from,to,track,kind,snapshot),
+            reportStudioEmeraldBranding(owner,halaqa,snapshot),
+        )
+    }
+
+    internal fun reportStudioCoreRevisionMatches(draft:com.mohammedsamir.halaqati.data.report.LiveReportDraft):Boolean {
+        val revision=checkNotNull(draft.coreRevision)
+        val response=reportStudioCoreRevisionCall(draft.accountId,draft.halaqaId,draft.from,draft.to,draft.track,draft.sessionType,revision) ?: return false
+        return response.getString("status")=="match" && response.getString("revision")==revision &&
+            UserRole.from(response.getString("role"))==draft.role && response.isNull("snapshot")
+    }
+
+    /** Staging-only RPC adapter. Do not use as an official snapshot or legacy fallback.
+     * The candidate endpoint must be separately reviewed and deployed to staging first. */
+    internal fun readReportV2SessionEvidenceCandidate(
+        owner: String, halaqa: String, from: String, to: String,
+    ): com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceResultV2 = api.withExpectedAccount(owner) {
+        val binding = reportStudioSessionBinding(owner)
+        val epoch = localMutationEpoch.value
+        fun ensureCurrent() {
+            check(currentUserId() == owner && online() && localMutationEpoch.value == epoch)
+            check(pendingQueueSize() + blockedQueueSize() + conflictQueueSize() == 0)
+            check(reportStudioSessionBinding(owner) == binding)
+        }
+        ensureCurrent()
+        val profile = reportStudioProfile(owner)
+        check(profile.id == owner && AccountAccessPolicy.allowsOperational(profile) &&
+            profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER))
+        check(reportStudioScopeAllowed(owner,halaqa))
+        val raw = withAuthRetry {
+            api.rpc("report_v2_session_evidence_candidate", JSONObject()
+                .put("p_halaqa",halaqa).put("p_from",from).put("p_to",to))
+        }
+        val result = com.mohammedsamir.halaqati.domain.report.v2.SessionEvidenceDecoderV2.decode(raw,halaqa,from,to)
+        val after = reportStudioProfile(owner)
+        check(after.id == owner && AccountAccessPolicy.allowsOperational(after) && after.role == profile.role)
+        check(reportStudioScopeAllowed(owner,halaqa))
+        ensureCurrent()
+        result
+    }
+
+    /** Production rollout is controlled by the server ACL, not a client trust claim.
+     * Missing capability RPC on an old server preserves the existing recorded-data preview.
+     * Once enabled, errors from the actual source fail closed, never silently fall back. */
+    private fun reportV2AtomicAvailable(owner:String):Boolean = api.withExpectedAccount(owner) {
+        if (BuildConfig.DEBUG && BuildConfig.REPORT_V2_ATOMIC_SESSION_ENABLED &&
+            !BuildConfig.SUPABASE_URL.contains("xlxzwucqdtggkfwwqibk",ignoreCase=true)) return@withExpectedAccount true
+        check(currentUserId()==owner && online())
+        val binding=reportStudioSessionBinding(owner)
+        val raw=try { withAuthRetry { api.rpc("report_v2_source_capabilities") } }
+        catch(e:SupabaseException) {
+            if(e.sqlState=="PGRST202" && e.status==404) return@withExpectedAccount false
+            throw e
+        }
+        val obj=JSONObject(raw)
+        check(obj.keys().asSequence().toSet()==setOf("schemaVersion","atomicSourcesEnabled","official"))
+        check(obj.get("schemaVersion")==1 && obj.get("official")==false && obj.get("atomicSourcesEnabled") is Boolean)
+        check(currentUserId()==owner && reportStudioSessionBinding(owner)==binding)
+        obj.getBoolean("atomicSourcesEnabled")
+    }
+
+    internal fun readAtomicSessionCandidate(owner:String,
+        request:com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.Request):
+        com.mohammedsamir.halaqati.data.report.AuthorizedSession {
+        val enabled = reportV2AtomicAvailable(owner)
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner)
+            val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile))
+                if(request.family=="guardian") {
+                    check(profile.role==UserRole.GUARDIAN&&request.student!=null&&reportStudioGuardianChoices(owner,request.circle).containsKey(request.student))
+                } else {
+                    check(profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                    check(reportStudioScopeAllowed(owner,request.circle))
+                }
+                return profile.role
+            }
+            val before=verify()
+            if (!enabled) return@withExpectedAccount com.mohammedsamir.halaqati.data.report.AuthorizedSession(before, null)
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_session_candidate",JSONObject()
+                .put("p_halaqa",request.circle).put("p_from",request.from).put("p_to",request.to)
+                .put("p_track",request.track).put("p_kind",request.kind).put("p_student",request.student?:JSONObject.NULL).put("p_family",request.family))}
+            val result=com.mohammedsamir.halaqati.domain.report.v2.AtomicSessionSourceV2.decode(raw,request)
+            check(verify()==before)
+            com.mohammedsamir.halaqati.data.report.AuthorizedSession(before, result)
+        }
+    }
+
+    internal fun readAtomicSpecialCandidate(owner:String,request:com.mohammedsamir.halaqati.data.report.AtomicSpecialRequestV2):
+        com.mohammedsamir.halaqati.data.report.AtomicSpecialEvidenceV2? {
+        if(!reportV2AtomicAvailable(owner))return null
+        return api.withExpectedAccount(owner) {
+            val binding=reportStudioSessionBinding(owner);val epoch=localMutationEpoch.value
+            fun verify():UserRole {
+                check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
+                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                val profile=reportStudioProfile(owner)
+                check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
+                check(reportStudioScopeAllowed(owner,request.circle))
+                return profile.role
+            }
+            val before=verify()
+            val raw=withAuthRetry {api.rpc("report_v2_atomic_special_candidate",JSONObject().put("p_halaqa",request.circle)
+                .put("p_from",request.from).put("p_to",request.to).put("p_track",request.track)
+                .put("p_kind",request.kind).put("p_family",request.type.wireName))}
+            val result=com.mohammedsamir.halaqati.data.report.decodeAtomicSpecialV2(raw,request)
+            check(verify()==before)
+            result
+        }
+    }
+
+    /** Accept only bounded raster data already visible through the report account's RLS scope.
+     * Never resolve arbitrary paths, remote URLs, SVG or a different circle's logo. */
+    internal fun reportStudioEmeraldBranding(owner:String,halaqa:String,snapshot:JSONObject?=null):com.mohammedsamir.halaqati.data.report.EmeraldBranding {
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        fun logo(raw:String?):String? {
+            if(raw.isNullOrBlank()||raw.length>300_000)return null
+            val mime=when{
+                raw.startsWith("data:image/jpeg;base64,")->"image/jpeg"
+                raw.startsWith("data:image/png;base64,")->"image/png"
+                else->return null
+            }
+            val data=raw.substringAfter(',')
+            if(data.isEmpty()||data.length%4!=0||data.any{it !in 'A'..'Z'&&it !in 'a'..'z'&&it !in '0'..'9'&&it!='+'&&it!='/'&&it!='='})return null
+            return try {
+                val bytes=android.util.Base64.decode(data,android.util.Base64.NO_WRAP)
+                val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                if(options.outMimeType!=mime||options.outWidth !in 1..2048||options.outHeight !in 1..2048||options.outWidth.toLong()*options.outHeight>2_000_000L)null
+                else "data:"+mime+";base64,"+android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+            }catch(_:IllegalArgumentException){null}
+        }
+        fun name(row:JSONObject)=row.getString("name").also{require(it.isNotBlank()&&it.length<=300)}
+        val rows=snapshot?.getJSONArray("circle") ?: reportStudioSelect(owner,"halaqas","select=id,name,logo_path,center_id&active=is.true&id=eq.$halaqa&limit=2")
+        check(rows.length()==1)
+        val circle=rows.getJSONObject(0);check(circle.getString("id")==halaqa)
+        val centerId=circle.optString("center_id").takeUnless{it.isBlank()||it=="null"}
+        val center=if(centerId!=null){
+            require(java.util.UUID.fromString(centerId).toString()==centerId)
+            val visible=snapshot?.getJSONArray("centers") ?: reportStudioSelect(owner,"centers","select=id,name,logo_path&id=eq.$centerId&limit=2")
+            check(visible.length()<=1)
+            if(visible.length()==1)visible.getJSONObject(0).also{check(it.getString("id")==centerId)}else null
+        }else null
+        return com.mohammedsamir.halaqati.data.report.EmeraldBranding(
+            name(circle),logo(circle.optString("logo_path")),center?.let(::name),center?.let{logo(it.optString("logo_path"))})
+    }
+
+    /** Picker metadata only. Historical trend/behavior may include inactive students. */
+    internal fun reportStudioStudentChoices(
+        owner: String, halaqa: String, track: String, activeOnly: Boolean,
+    ): Map<String, String> {
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val filters = ReportSessionScope(track, "all")
+        val trackFilter = if (track == "all") "" else "&" + StudentTrackRules.postgrestFilter("track_code", track)
+        val statusFilter = if (activeOnly) "&status=eq.active" else ""
+        val rows = reportStudioSelect(owner, "students",
+            "select=id,full_name,halaqa_id,status,track_code&halaqa_id=eq.$halaqa$statusFilter$trackFilter&order=id.asc&limit=1000")
+        return buildMap {
+            for (index in 0 until rows.length()) {
+                val row = rows.getJSONObject(index)
+                check(row.getString("halaqa_id") == halaqa && (!activeOnly || row.getString("status") == "active"))
+                filters.checkRow(row.getString("track_code"), null)
+                val id = row.reportText("id")
+                check(java.util.UUID.fromString(id).toString() == id)
+                check(put(id, row.reportText("full_name")) == null)
+            }
+        }
+    }
+
+    /** Student/category metadata only. The caller authorizes the scope before and after this read. */
+    internal fun reportStudioEmeraldRoster(owner: String, halaqa: String, track: String, snapshot:JSONObject?=null):
+        List<com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent> {
+        val filters = ReportSessionScope(track, "all")
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val trackFilter=if(track=="all") "" else "&"+StudentTrackRules.postgrestFilter("track_code",track)
+        val roster=snapshot?.getJSONArray("roster") ?: reportStudioSelect(owner,"students",
+            "select=id,full_name,track_code,category_id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active$trackFilter&order=id.asc&limit=1000")
+        val categoryIds=(0 until roster.length()).mapNotNull { i ->
+            roster.getJSONObject(i).optString("category_id").takeUnless { it.isBlank()||it=="null" }
+        }.distinct()
+        val categories=mutableMapOf<String,String>()
+        for(ids in categoryIds.chunked(100)) {
+            require(ids.all { java.util.UUID.fromString(it).toString()==it })
+            val data=if(snapshot==null) reportStudioSelect(owner,"student_categories",
+                "select=id,name&id=in.(${ids.joinToString(",")})&order=id.asc&limit=1000")
+            else snapshot.getJSONArray("categories").let { all ->
+                JSONArray((0 until all.length()).map { all.getJSONObject(it) }.filter { it.getString("id") in ids })
+            }
+            for(i in 0 until data.length()) {
+                val row=data.getJSONObject(i); val id=row.getString("id")
+                check(id in ids && categories.put(id,row.getString("name"))==null)
+            }
+        }
+        return List(roster.length()) { i ->
+            val row=roster.getJSONObject(i)
+            check(row.getString("halaqa_id")==halaqa && row.getString("status")=="active")
+            val stored=row.getString("track_code")
+            filters.checkRow(stored, null)
+            com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent(
+                row.getString("id"),row.getString("full_name"),if(stored=="sard")"general_hifz" else stored,
+                categories[row.optString("category_id")], row.optString("category_id").takeIf { it in categories })
+        }
+    }
+
+    /** Current roster and held dates only; not a reconstructed historical roster. */
+    internal fun reportStudioEmeraldScope(owner:String,halaqa:String,from:String,to:String,track:String,sessionType:String,snapshot:JSONObject?=null):
+        com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence {
+        ReportSessionScope(track,sessionType)
+        com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa,setOf(halaqa))
+        val start=java.time.LocalDate.parse(from)
+        val end=java.time.LocalDate.parse(to)
+        require(!end.isBefore(start))
+        val students = reportStudioEmeraldRoster(owner, halaqa, track, snapshot)
+        val kind=if(sessionType=="all") "" else "&session_type=eq.$sessionType"
+        val sessions=snapshot?.getJSONArray("sessions") ?: reportStudioSelect(owner,"sessions",
+            "select=id,session_date,halaqa_id,status,session_type&halaqa_id=eq.$halaqa&status=eq.closed&session_date=gte.$from&session_date=lte.$to$kind&order=id.asc&limit=1000")
+        val dates=List(sessions.length()) { i ->
+            val row=sessions.getJSONObject(i); val day=java.time.LocalDate.parse(row.getString("session_date"))
+            check(row.getString("halaqa_id")==halaqa&&row.getString("status")=="closed"&&!day.isBefore(start)&&!day.isAfter(end))
+            check(sessionType=="all"||row.getString("session_type")==sessionType)
+            day.toString()
+        }.sorted()
+        val sessionIds=List(sessions.length()){sessions.getJSONObject(it).getString("id")}
+        val kinds=(0 until sessions.length()).map{sessions.getJSONObject(it)}.groupBy{it.getString("session_date")}.mapValues{(_,rows)->rows.map{it.getString("session_type")}.distinct().sorted().joinToString(",")}
+        return com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(students,dates,sessionIds,kinds)
+    }
+
+    internal fun reportStudioEmeraldPlans(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"smart_plan_month_archives",
+            "select=id,student_id,halaqa_id,period_month,plan_type,plan_title,target_pages,done_pages,sard_target_pages,sard_done_pages&halaqa_id=eq.$halaqa&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(r.getString("halaqa_id")==halaqa&&month in first..last&&month.dayOfMonth==1)
+            fun value(key:String)=if(r.isNull(key))null else r.get(key).toString().also{require(it.toBigDecimalOrNull()?.let{n->n.signum()>=0}==true)}
+            com.mohammedsamir.halaqati.data.report.EmeraldPlanArchive(r.getString("student_id"),month.toString(),r.getString("plan_type"),r.optString("plan_title"),value("target_pages"),value("done_pages"),value("sard_target_pages"),value("sard_done_pages"))
+        }
+    }
+
+    internal fun reportStudioEmeraldBadges(owner:String,halaqa:String,from:String,to:String):List<com.mohammedsamir.halaqati.data.report.EmeraldBadge> {
+        val first=java.time.YearMonth.from(java.time.LocalDate.parse(from)).atDay(1)
+        val last=java.time.YearMonth.from(java.time.LocalDate.parse(to)).atDay(1)
+        require(!last.isBefore(first))
+        val rows=reportStudioSelect(owner,"student_badge_awards",
+            "select=id,student_id,badge_code,period_month,students!inner(halaqa_id,status),achievement_badge_definitions(title)&students.halaqa_id=eq.$halaqa&students.status=eq.active&period_month=gte.$first&period_month=lte.$last&order=id.asc&limit=1000")
+        return List(rows.length()){i->
+            val r=rows.getJSONObject(i);val student=r.getJSONObject("students");val month=java.time.LocalDate.parse(r.getString("period_month"))
+            check(student.getString("halaqa_id")==halaqa&&student.getString("status")=="active"&&month in first..last)
+            val code=r.getString("badge_code")
+            com.mohammedsamir.halaqati.data.report.EmeraldBadge(r.getString("student_id"),code,r.optJSONObject("achievement_badge_definitions")?.optString("title")?.takeIf{it.isNotBlank()}?:code,month.toString())
+        }
+    }
+
+    internal fun reportStudioAttendance(
+        owner: String, halaqa: String, from: String, to: String,
+        track: String = "all", sessionType: String = "all", studentId: String? = null,
+    ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
+        val filters = ReportSessionScope(track, sessionType, studentId)
+        val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val start = java.time.LocalDate.parse(from)
+        val end = java.time.LocalDate.parse(to)
+        require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        val rows = reportStudioSelect(owner, "attendance_records",
+            "select=id,student_id,session_id,status,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
+                "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
+                "$scope${filters.query}&order=id.asc&limit=1000")
+        val ids = mutableSetOf<String>()
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val s = row.getJSONObject("sessions")
+            filters.checkRow(row.getJSONObject("students").optString("track_code"),
+                row.getJSONObject("sessions").optString("session_type"), row.reportText("student_id"))
+            val date = java.time.LocalDate.parse(s.getString("session_date"))
+            val status = row.getString("status")
+            check(ids.add(row.getString("id")) && s.getString("halaqa_id") == halaqa &&
+                !date.isBefore(start) && !date.isAfter(end) && s.getString("status") != "cancelled" &&
+                status in setOf("present", "absent", "excused", "late")) { "Invalid report source row" }
+            com.mohammedsamir.halaqati.data.report.LiveAttendanceRow(
+                studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
+                studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
+                sessionDate = date.toString(), status = status,
+                recordId = row.getString("id"), sessionId = row.getString("session_id"),
+                sessionClosed = s.getString("status") == "closed",
+            )
+        }
+    }
+
+    // Source evidence only; no inference of missing plans, rubric scores or official attendance.
+    internal fun reportStudioEvidence(
+        owner: String, halaqa: String, from: String, to: String,
+        type: ReportTypeV2,
+        track: String = "all", sessionType: String = "all", studentId: String? = null,
+        includeTeacherNotes: Boolean = false,
+    ): List<LiveReportRow> {
+        val filters = ReportSessionScope(track, sessionType, studentId)
+        val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
+        val start = java.time.LocalDate.parse(from)
+        val end = java.time.LocalDate.parse(to)
+        require(start.toString() == from && end.toString() == to && !end.isBefore(start))
+        if (type == ReportTypeV2.COMPETITION) {
+            require(filters.query.isEmpty())
+            val roster = reportStudioSelect(owner, "students",
+                "select=id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active&order=id.asc&limit=1000")
+            return api.withExpectedAccount(owner) {
+                val contests = JSONArray(withAuthRetry { api.rpc("contest_v2_list") })
+                competitionRows(halaqa, start, end, roster, contests, ::contestV2Results)
+            }
+        }
+        val program = type in setOf(ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION)
+        if (type == ReportTypeV2.AWARDS || program) {
+            val circle = reportStudioSelect(owner, "halaqas",
+                "select=id,halaqa_type&active=is.true&id=eq.$halaqa&limit=2")
+            check(circle.length() == 1 && circle.getJSONObject(0).reportText("id") == halaqa)
+            val isProgram = com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(
+                circle.getJSONObject(0).reportText("halaqa_type"))
+            if (type == ReportTypeV2.AWARDS) {
+                require(sessionType == "all" && studentId == null && (!isProgram || track == "all"))
+                val tracks = when {
+                    isProgram -> listOf("program")
+                    track == "all" -> StudentTrackRules.allowed.toList()
+                    else -> listOf(track)
+                }
+                return api.withExpectedAccount(owner) {
+                    awardRows(halaqa, start, end, tracks) { date, category ->
+                        JSONObject(awardV2Online("rc_awards_v2_snapshot", awardV2Scope(date, halaqa, category)))
+                    }
+                }
+            }
+            check(isProgram)
+        }
+        if (type == ReportTypeV2.PLANS) {
+            require(filters.query.isEmpty())
+            // Current persisted plan definitions only, never a reconstructed historical duty.
+            val rows = reportStudioSelect(owner, "smart_plans",
+                "select=id,title,scope_type,halaqa_id,student_id,start_date,end_date,plan_type,target_pages,status,students(full_name)" +
+                    "&halaqa_id=eq.$halaqa&start_date=lte.$to&end_date=gte.$from&order=id.asc&limit=1000")
+            val ids = mutableSetOf<String>()
+            return List(rows.length()) { i ->
+                val row = rows.getJSONObject(i)
+                val id = row.getString("id")
+                val planStart = java.time.LocalDate.parse(row.getString("start_date"))
+                val planEnd = java.time.LocalDate.parse(row.getString("end_date"))
+                check(id.isNotBlank() && ids.add(id) && row.getString("halaqa_id") == halaqa &&
+                    !planEnd.isBefore(planStart) && !planStart.isAfter(end) && !planEnd.isBefore(start))
+                val studentId = if (row.isNull("student_id")) "" else row.getString("student_id")
+                val subject = when (row.getString("scope_type")) {
+                    "student" -> {
+                        check(studentId.isNotBlank())
+                        row.getJSONObject("students").getString("full_name").also { check(it.isNotBlank()) }
+                    }
+                    "category" -> "نطاق الفئة".also { check(studentId.isEmpty()) }
+                    "halaqa" -> "نطاق الحلقة".also { check(studentId.isEmpty()) }
+                    else -> error("Unsupported plan scope")
+                }
+                LiveReportRow(studentId, subject, planStart.toString(),
+                    "تعريف الخطة الحالي: ${row.getString("title")} · النوع: ${ReportArabicV2.activity(row.getString("plan_type"))} · إلى: $planEnd · الهدف المسجل: ${ReportArabicV2.number(row.getString("target_pages"))} ص · الحالة: ${ReportArabicV2.planStatus(row.getString("status"))} · ليس مقررًا يوميًا ولا إنجازًا", id)
+            }
+        }
+        val (table, fields) = when (type) {
+            ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION ->
+                "recitation_entries" to "activity_type,points,selection_data"
+            ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
+                "recitation_entries" to "points,activity_type"
+            ReportTypeV2.RECITATION_LOG ->
+                "recitation_entries" to "activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,mistakes,prompts,safety_percentage,points,evaluation,scoring_version,created_at"+(if(includeTeacherNotes)",teacher_note" else "")
+            ReportTypeV2.BEHAVIOR_GROUP ->
+                "student_daily_notes" to ("behavior,behavior_score"+(if(includeTeacherNotes)",teacher_comment" else ""))
+            else -> error("Unsupported evidence family")
+        }
+        val rows = reportStudioSelect(owner, table,
+            "select=id,student_id,session_id,$fields,students!inner(full_name,track_code),sessions!inner(session_date,halaqa_id,status,session_type)" +
+                "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
+                "$scope${filters.query}&order=id.asc&limit=1000")
+        val ids = mutableSetOf<String>()
+        val records = List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val session = row.getJSONObject("sessions")
+            filters.checkRow(row.getJSONObject("students").optString("track_code"),
+                row.getJSONObject("sessions").optString("session_type"), row.reportText("student_id"))
+            val date = java.time.LocalDate.parse(session.getString("session_date"))
+            val id = row.getString("id")
+            check(id.isNotBlank() && ids.add(id) && session.getString("halaqa_id") == halaqa &&
+                !date.isBefore(start) && !date.isAfter(end) && session.getString("status") != "cancelled")
+            fun value(key:String):String? = if(row.isNull(key))null else row.get(key).toString()
+            val range = if(type==ReportTypeV2.RECITATION_LOG) {
+                    fun endpoint(key:String):Int?=value(key)?.toIntOrNull()
+                    com.mohammedsamir.halaqati.data.report.RecordedQuranRangeV2(
+                        row.getString("activity_type"),endpoint("start_surah"),endpoint("start_ayah"),
+                        endpoint("end_surah"),endpoint("end_ayah"),value("pages_count"),value("mistakes"),value("prompts"),
+                        value("points"),value("safety_percentage"),value("evaluation"),value("scoring_version"))
+                } else null
+            val detail = when (type) {
+                ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> {
+                    val score = row.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
+                        ?.opt("overall_score") as? Number
+                    ReportArabicV2.program(row.getString("activity_type"),score?.toString(),value("points"))
+                }
+                ReportTypeV2.LEADERS, ReportTypeV2.POINTS ->
+                    ReportArabicV2.points(row.getString("activity_type"),value("points"))
+                ReportTypeV2.RECITATION_LOG ->
+                    ReportArabicV2.recitation(requireNotNull(range),value("start_page"),value("end_page"))
+                ReportTypeV2.BEHAVIOR_GROUP ->
+                    ReportArabicV2.behavior(value("behavior"),value("behavior_score"))
+                else -> error("Unsupported evidence family")
+            }
+            LiveReportRow(
+                studentId = (row.get("student_id") as? String).orEmpty().also { check(it.isNotBlank()) },
+                studentName = (row.getJSONObject("students").get("full_name") as? String).orEmpty().also { check(it.isNotBlank()) },
+                sessionDate = date.toString(),
+                detail = detail,
+                recordId = id, sessionId = row.getString("session_id"),
+                quranRange = range,
+                recordedAt = if (type == ReportTypeV2.RECITATION_LOG && !row.isNull("created_at")) {
+                    runCatching { java.time.OffsetDateTime.parse(row.getString("created_at")).toInstant().toString() }.getOrNull()
+                } else null,
+                teacherNote = if(includeTeacherNotes) {
+                    val key=if(type==ReportTypeV2.BEHAVIOR_GROUP)"teacher_comment" else "teacher_note"
+                    if(row.isNull(key))null else row.getString(key).trim().takeUnless{it.isBlank()||it=="null"}
+                } else null,
+                behaviorState = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior"))row.getString("behavior") else null,
+                behaviorScore = if(type==ReportTypeV2.BEHAVIOR_GROUP&&!row.isNull("behavior_score"))row.get("behavior_score").toString() else null,
+            )
+        }
+        if (type == ReportTypeV2.LEADERS) {
+            return recordedLeaders(records.mapIndexed { index, record ->
+                record to (rows.getJSONObject(index).get("points") as Number).toString().toBigDecimal()
+            })
+        }
+        if (!program) return records
+        val attendance = reportStudioAttendance(owner, halaqa, from, to, track, sessionType, studentId)
+        return records.map { it.copy(sourceKind = type.wireName) } + attendance.map {
+            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = "الحضور المسجل ${ReportArabicV2.attendance(it.status)} · لا يثبت إتمام الدورة", recordId = "attendance:${it.recordId}",
+                sessionId = it.sessionId, sourceKind = type.wireName)
+        }
+    }
+
+    internal fun reportStudioGuardianChoices(owner: String, halaqa: String): Map<String, String> {
+        val binding = reportStudioSessionBinding(owner)
+        val profile = reportStudioProfile(owner)
+        check(profile.id == owner && profile.role == UserRole.GUARDIAN && AccountAccessPolicy.allowsOperational(profile))
+        val children = api.withExpectedAccount(owner) { JSONArray(withAuthRetry { api.rpc("guardian_children") }) }
+        val choices = buildMap {
+            for (index in 0 until children.length()) {
+                val child = children.getJSONObject(index)
+                if (child.optString("halaqa_id") != halaqa || child.reportText("status") != "active") continue
+                check(put(child.reportText("id"), child.reportText("full_name")) == null)
+            }
+        }
+        check(binding == reportStudioSessionBinding(owner))
+        return choices
+    }
+
+    internal fun reportStudioGuardian(
+        owner: String, halaqa: String, from: String, to: String, studentId: String,
+    ): List<LiveReportRow> {
+        val binding = reportStudioSessionBinding(owner)
+        val name = reportStudioGuardianChoices(owner, halaqa).getValue(studentId)
+        val attendance = reportStudioAttendance(owner, halaqa, from, to, studentId = studentId)
+        val activities = reportStudioEvidence(owner, halaqa, from, to, ReportTypeV2.RECITATION_LOG, studentId = studentId)
+        val rows = activities + attendance.map {
+            LiveReportRow(studentId = it.studentId, studentName = it.studentName, sessionDate = it.sessionDate,
+                detail = "الحضور المسجل ${ReportArabicV2.attendance(it.status)}", recordId = "attendance:${it.recordId}", sessionId = it.sessionId)
+        }
+        check(rows.all { it.studentId == studentId && it.studentName == name })
+        check(reportStudioGuardianChoices(owner, halaqa)[studentId] == name && binding == reportStudioSessionBinding(owner))
+        return rows.map { it.copy(sourceKind = ReportTypeV2.GUARDIAN.wireName) }
+    }
+
     fun reportRecitations(
         from: String,
         to: String,
@@ -3455,11 +5854,12 @@ class HalaqatiRepository(
         halaqaId: String = "all",
         sessionType: String = "all",
         forceRefresh: Boolean = false,
+        scopedHalaqaIds: Set<String>? = null,
     ): JSONArray {
         require(track in setOf("all", "general_hifz", "tathbit")) { "المسار غير صالح" }
         require(sessionType in setOf("all", "tasmee", "sard", "review", "test", "tajweed", "tilawah", "lesson", "other")) { "نوع اللقاء غير صالح" }
         val trackFilter = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("students.track_code", track)}"
-        val halaqaFilter = if (halaqaId == "all") "" else "&sessions.halaqa_id=eq.$halaqaId"
+        val halaqaFilter = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
         val typeFilter = sessionTypeQuery(sessionType)
         val query = "select=student_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,selected_surahs,selection_data,pages_count,mistakes,prompts,evaluation,safety_percentage,points,teacher_note,created_at," +
             "students!inner(full_name,track_code,halaqa_id,category_id,date_of_birth),sessions!inner(session_date,halaqa_id,session_type,status)" +
@@ -3475,11 +5875,12 @@ class HalaqatiRepository(
         halaqaId: String = "all",
         sessionType: String = "all",
         forceRefresh: Boolean = false,
+        scopedHalaqaIds: Set<String>? = null,
     ): JSONArray {
         require(track in setOf("all", "general_hifz", "tathbit")) { "المسار غير صالح" }
         require(sessionType in setOf("all", "tasmee", "sard", "review", "test", "tajweed", "tilawah", "lesson", "other")) { "نوع اللقاء غير صالح" }
         val trackFilter = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("students.track_code", track)}"
-        val halaqaFilter = if (halaqaId == "all") "" else "&sessions.halaqa_id=eq.$halaqaId"
+        val halaqaFilter = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
         val typeFilter = sessionTypeQuery(sessionType)
         val query = "select=student_id,behavior,behavior_score,teacher_comment,homework,participation,created_at," +
             "students!inner(full_name,track_code,halaqa_id),sessions!inner(session_date,halaqa_id,session_type,status)" +
@@ -3495,10 +5896,11 @@ class HalaqatiRepository(
         track: String = "all",
         halaqaId: String = "all",
         sessionType: String = "all",
+        scopedHalaqaIds: Set<String>? = null,
     ): JSONArray {
         require(track in setOf("all", "general_hifz", "tathbit")) { "المسار غير صالح" }
         val trackFilter = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("students.track_code", track)}"
-        val halaqaFilter = if (halaqaId == "all") "" else "&sessions.halaqa_id=eq.$halaqaId"
+        val halaqaFilter = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
         val typeFilter = sessionTypeQuery(sessionType)
         val query = "select=student_id,status,students!inner(full_name,track_code,halaqa_id),sessions!inner(session_date,halaqa_id,session_type,status)" +
             "&status=in.(absent,excused)&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled" +
@@ -3516,12 +5918,23 @@ class HalaqatiRepository(
         halaqaId: String = "all",
         sessionType: String = "all",
         forceRefresh: Boolean = false,
+        scopedHalaqaIds: Set<String>? = null,
+        reuseWarmedBase: Boolean = false,
     ): JSONArray {
-        val memoKey = "${currentUserId()}|$from|$to|$track|$halaqaId|$sessionType"
-        val now = System.currentTimeMillis()
-        if (!forceRefresh) reportSummaryMemo[memoKey]?.takeIf { now - it.at < 60_000L }?.let { return it.rows }
-        return PerfLog.time("reportSummary (compute)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh) }.also {
-            reportSummaryMemo[memoKey] = SummaryMemo(System.currentTimeMillis(), it)
+        val owner = currentUserId() ?: return JSONArray()
+        val memoKey = "$owner|$from|$to|$track|$halaqaId|$sessionType|${com.mohammedsamir.halaqati.plans.ReportScopeRules.cachePart(scopedHalaqaIds)}"
+        return synchronized(reportSummaryLock) {
+            check(currentUserId() == owner) { "Report account changed" }
+            val now = System.currentTimeMillis()
+            if (!forceRefresh) reportSummaryMemo[memoKey]?.takeIf { now - it.at < 60_000L }?.let { return@synchronized it.rows }
+            val epoch = localMutationEpoch.value
+            PerfLog.time("reportSummary (total)") { reportSummaryCompute(from, to, track, halaqaId, sessionType, forceRefresh, scopedHalaqaIds, owner, memoKey, epoch, reuseWarmedBase) }.also {
+                check(currentUserId() == owner) { "Report account changed" }
+                if (localMutationEpoch.value == epoch) {
+                    if (reportSummaryMemo.size >= 32) reportSummaryMemo.clear()
+                    reportSummaryMemo[memoKey] = SummaryMemo(System.currentTimeMillis(), it)
+                }
+            }
         }
     }
 
@@ -3532,6 +5945,8 @@ class HalaqatiRepository(
         halaqaId: String,
         sessionType: String,
         forceRefresh: Boolean,
+        scopedHalaqaIds: Set<String>?,
+        owner: String, memoKey: String, epoch: Long, reuseWarmedBase: Boolean,
     ): JSONArray {
         val start = runCatching { LocalDate.parse(from) }.getOrElse { error("تاريخ البداية غير صالح") }
         val end = runCatching { LocalDate.parse(to) }.getOrElse { error("تاريخ النهاية غير صالح") }
@@ -3539,12 +5954,25 @@ class HalaqatiRepository(
         require(track in setOf("all", "general_hifz", "tathbit")) { "المسار غير صالح" }
         require(sessionType in setOf("all", "tasmee", "sard", "review", "test", "tajweed", "tilawah", "lesson", "other")) { "نوع اللقاء غير صالح" }
 
+        val inputs = PerfLog.time("reportSummary (fetch)") {
         val studentTrack = if (track == "all") "" else "&${StudentTrackRules.postgrestFilter("track_code", track)}"
         // RC27.19: a report of one halaqa / program also covers the students who participate in it from another halaqa.
+        check(currentUserId() == owner) { "Report account changed" }
+        val coreStaff = cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
+        val verifiedHead = if ((!forceRefresh || reuseWarmedBase) && coreStaff && !coreDeltaRunning.get())
+            cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() } else null
+        val verifiedLocal = verifiedHead?.optString("local")?.takeIf { it.isNotBlank() }
+        val completeCore = verifiedLocal != null && verifiedLocal == coreLocalStamp(owner)
+        fun knownCore(key: String, ceiling: Int, dataset: String): JSONArray? {
+            if (!completeCore || !cache.hasActiveDeltaCursor(owner, dataset, null, null)) return null
+            return cache.get(owner, key)?.let { runCatching { JSONArray(it) }.getOrNull() }
+                ?.takeIf { it.length() < ceiling }
+        }
+        val canonicalMemberships = knownCore("table:student_halaqa_memberships:${CORE_MEMBERSHIP_QUERY.hashCode()}", 2000, "memberships")
         val memberIds = if (halaqaId == "all") emptyList() else runCatching {
-            val m = studentHalaqaMemberships(halaqaId = halaqaId, forceRefresh = forceRefresh)
+            val m = canonicalMemberships ?: studentHalaqaMemberships(halaqaId = halaqaId, forceRefresh = forceRefresh)
             (0 until m.length()).mapNotNull { m.optJSONObject(it) }
-                .filter { it.optString("status", "active") == "active" }
+                .filter { it.optString("status", "active") == "active" && it.optString("halaqa_id") == halaqaId }
                 .mapNotNull { it.optString("student_id").takeIf(String::isNotBlank) }
                 .distinct()
         }.getOrDefault(emptyList())
@@ -3553,12 +5981,138 @@ class HalaqatiRepository(
             memberIds.isEmpty() -> "&halaqa_id=eq.$halaqaId"
             else -> "&or=(halaqa_id.eq.$halaqaId,id.in.(${memberIds.joinToString(",")}))"
         }
-        val students = table(
+        val knownStudents = knownCore(CACHE_STUDENTS, 20_000, "students")?.takeIf { rows ->
+            (0 until rows.length()).all { i -> rows.optJSONObject(i)?.let { it.has("id") && it.has("status") && it.has("track_code") && it.has("halaqa_id") } == true }
+        }
+        val students = knownStudents?.let { rows ->
+            JSONArray().apply {
+                val members = memberIds.toSet()
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                    .filter { row -> row.optString("status") == "active" &&
+                        (track == "all" || track == "general_hifz" && row.optString("track_code") in setOf("general_hifz", "sard") || track == "tathbit" && row.optString("track_code") == "tathbit") &&
+                        (halaqaId == "all" || row.optString("halaqa_id") == halaqaId || row.optString("id") in members) }
+                    .sortedBy { it.optString("full_name") }
+                    .forEach { put(it) }
+            }
+        } ?: table(
             "students",
             "select=id,full_name,track_code,category_id,halaqa_id,status&status=eq.active$studentTrack$studentHalaqa&order=full_name.asc&limit=$REPORT_STUDENT_CEILING",
             forceRefresh = forceRefresh,
         )
-        val categories = table("student_categories", "select=id,name&limit=1000", forceRefresh = forceRefresh)
+        val categories = knownCore("table:student_categories:${CORE_CATEGORY_QUERY.hashCode()}", 500, "categories_summary")
+            ?: table("student_categories", "select=id,name&limit=1000", forceRefresh = forceRefresh)
+        val sessionHalaqa = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqaId, scopedHalaqaIds)
+        val sessionTypeFilter = sessionTypeQuery(sessionType)
+        val sessionFilters = "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled$sessionHalaqa$sessionTypeFilter"
+        // Three independent sources, bounded across all report calls. No additional requests.
+        val tasks: List<() -> JSONArray> = listOf(
+            { table(
+            "recitation_entries",
+            "select=student_id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
+                "sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
+            forceRefresh = forceRefresh,
+        ) },
+            { table(
+            "attendance_records",
+            "select=student_id,status,sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
+            forceRefresh = forceRefresh,
+        ) },
+            { if (scopedHalaqaIds != null) JSONArray() else table(
+            "student_points",
+            "select=student_id,points&awarded_at=gte.$from&awarded_at=lte.$to&limit=10000",
+            forceRefresh = forceRefresh,
+        ) },
+        )
+        val fetched = reportFetchPool.invokeAll(tasks.map { task -> java.util.concurrent.Callable {
+            check(currentUserId() == owner) { "Report account changed" }
+            task().also { check(currentUserId() == owner) { "Report account changed" } }
+        } }).map { future ->
+            try { future.get() } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
+        }
+        val recitations = fetched[0]
+        val attendance = fetched[1]
+        val extraPoints = fetched[2]
+        val scopedMemberIds = scopedHalaqaIds?.let { ids ->
+            val memberships = canonicalMemberships ?: studentHalaqaMemberships(forceRefresh = forceRefresh)
+            (0 until memberships.length()).mapNotNull { memberships.optJSONObject(it) }
+                .filter { it.optString("status") == "active" && it.optString("halaqa_id") in ids }
+                .map { it.optString("student_id") }.toSet()
+        }
+
+        val reportPlans = plans(forceRefresh = forceRefresh && !reuseWarmedBase).filter { plan ->
+            plan.status != "archived" && plan.startDate <= to && plan.endDate >= from &&
+                (halaqaId == "all" || plan.halaqaId == halaqaId) &&
+                (scopedHalaqaIds == null || plan.halaqaId in scopedHalaqaIds)
+        }
+        val reportPhases = planPhases(forceRefresh = forceRefresh && !reuseWarmedBase).filter { phase ->
+            phase.status != "archived" && phase.startDate <= to && phase.endDate >= from
+        }
+        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh && !reuseWarmedBase).associateBy { it.phaseId to it.studentId }
+
+            ReportInputs(students, categories, recitations, attendance, extraPoints, scopedMemberIds, reportPlans, reportPhases, reportPhaseStates)
+        }
+        check(currentUserId() == owner) { "Report account changed" }
+        val diskKey = "reports:engine:v1:" + ReportInputFingerprint.digest(sequenceOf(memoKey))
+        val signature = PerfLog.time("reportSummary (fingerprint)") {
+            ReportInputFingerprint.digest(sequence {
+                yield(BuildConfig.VERSION_CODE.toString())
+                yield(inputs.students.toString()); yield(inputs.categories.toString())
+                yield(inputs.recitations.toString()); yield(inputs.attendance.toString()); yield(inputs.extraPoints.toString())
+                yield(inputs.scopedMemberIds?.sorted()?.joinToString(",") ?: "unscoped")
+                inputs.reportPlans.forEach { yield(it.toString()) }
+                inputs.reportPhases.forEach { yield(it.toString()) }
+                inputs.reportPhaseStates.values.forEach { yield(it.toString()) }
+            })
+        }
+        val restored = PerfLog.time("reportSummary (Room)") {
+            cache.get(owner, diskKey)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { it.optString("input_hash") == signature }?.optJSONArray("rows")
+        }
+        if (restored != null && localMutationEpoch.value == epoch && currentUserId() == owner) return restored
+        val computed = PerfLog.time("reportSummary (compute)") { computeReportInputs(inputs, scopedHalaqaIds) }
+        if (currentUserId() == owner && localMutationEpoch.value == epoch) {
+            runCatching {
+                cache.putBoundedReport(owner, "reports:engine:v1:", diskKey,
+                    JSONObject().put("input_hash", signature).put("rows", computed).toString())
+            }
+        }
+        return computed
+    }
+
+    // Preview cache is account/scope bound, separate from verified computation reuse.
+    fun readReportPreview(key: String): String? {
+        val owner = currentUserId() ?: return null
+        if (!key.startsWith("$owner|")) return null
+        val scope = reportPreviewScope(owner)
+        val raw = cache.get(owner, "reports:preview:v2:" + ReportInputFingerprint.digest(sequenceOf(key))) ?: return null
+        val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (envelope.optString("scope") != scope || currentUserId() != owner) return null
+        return envelope.optString("payload").takeIf { it.isNotBlank() }
+    }
+
+    fun writeReportPreview(key: String, raw: String) {
+        val owner = currentUserId() ?: return
+        if (!key.startsWith("$owner|")) return
+        val scope = reportPreviewScope(owner)
+        val diskKey = "reports:preview:v2:" + ReportInputFingerprint.digest(sequenceOf(key))
+        if (currentUserId() == owner) cache.putBoundedReport(owner, "reports:preview:v2:", diskKey,
+            JSONObject().put("scope", scope).put("payload", raw).toString())
+    }
+
+    private fun reportPreviewScope(owner: String): String {
+        val head = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        return (cachedProfile()?.role?.name ?: "UNKNOWN") + ":" + (head?.optString("scope") ?: "")
+    }
+
+    private data class ReportInputs(
+        val students: JSONArray, val categories: JSONArray, val recitations: JSONArray,
+        val attendance: JSONArray, val extraPoints: JSONArray, val scopedMemberIds: Set<String>?,
+        val reportPlans: List<PlanRow>, val reportPhases: List<SmartPlanPhaseRow>,
+        val reportPhaseStates: Map<Pair<String, String>, SmartPlanPhaseStateRow>,
+    )
+
+    private fun computeReportInputs(inputs: ReportInputs, scopedHalaqaIds: Set<String>?): JSONArray {
+        val (students, categories, recitations, attendance, extraPoints, scopedMemberIds, reportPlans, reportPhases, reportPhaseStates) = inputs
         val categoryNames = buildMap<String, String> {
             for (i in 0 until categories.length()) {
                 categories.optJSONObject(i)?.let { row ->
@@ -3567,26 +6121,14 @@ class HalaqatiRepository(
             }
         }
 
-        val sessionHalaqa = if (halaqaId == "all") "" else "&sessions.halaqa_id=eq.$halaqaId"
-        val sessionTypeFilter = sessionTypeQuery(sessionType)
-        val sessionFilters = "&sessions.session_date=gte.$from&sessions.session_date=lte.$to&sessions.status=neq.cancelled$sessionHalaqa$sessionTypeFilter"
-        val recitations = table(
-            "recitation_entries",
-            "select=student_id,phase_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,mistakes,prompts,points,evaluation,safety_percentage," +
-                "sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
-            forceRefresh = forceRefresh,
-        )
-        val attendance = table(
-            "attendance_records",
-            "select=student_id,status,sessions!inner(session_date,halaqa_id,session_type,status)$sessionFilters&limit=$REPORT_ROW_CEILING",
-            forceRefresh = forceRefresh,
-        )
-        val extraPoints = table(
-            "student_points",
-            "select=student_id,points&awarded_at=gte.$from&awarded_at=lte.$to&limit=10000",
-            forceRefresh = forceRefresh,
-        )
 
+        val evidence = ReportEvidenceIndex(
+            (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) },
+            { it.optString("student_id") }, { it.optString("activity_type") },
+            { if (it.isNull("phase_id")) "" else it.optString("phase_id") },
+            { if (it.isNull("plan_id")) "" else it.optString("plan_id") },
+            { it.optJSONObject("sessions")?.optString("session_date") },
+        )
         data class Aggregate(
             val student: JSONObject,
             var hifz: Double = 0.0,
@@ -3594,6 +6136,8 @@ class HalaqatiRepository(
             var review: Double = 0.0,
             var sard: Double = 0.0,
             var tilawah: Double = 0.0,
+            var tajweed: Double = 0.0,
+            var testPages: Double = 0.0,
             var mistakes: Int = 0,
             var prompts: Int = 0,
             var recitationPoints: Double = 0.0,
@@ -3610,7 +6154,7 @@ class HalaqatiRepository(
         for (i in 0 until students.length()) {
             val student = students.optJSONObject(i) ?: continue
             val id = student.optString("id")
-            if (id.isNotBlank()) byStudent[id] = Aggregate(student)
+            if (id.isNotBlank() && (scopedHalaqaIds == null || student.optString("halaqa_id") in scopedHalaqaIds || id in scopedMemberIds.orEmpty())) byStudent[id] = Aggregate(student)
         }
         for (i in 0 until attendance.length()) {
             val row = attendance.optJSONObject(i) ?: continue
@@ -3629,6 +6173,7 @@ class HalaqatiRepository(
             val row = recitations.optJSONObject(i) ?: continue
             val aggregate = byStudent[row.optString("student_id")] ?: continue
             val pages = row.optDouble("pages_count", 0.0).coerceAtLeast(0.0)
+            val reportActivity = com.mohammedsamir.halaqati.plans.ReportScopeRules.reportActivity(row.optString("activity_type"), row.optJSONObject("sessions")?.optString("session_type"))
             if (row.optString("activity_type") == "new_hifz" &&
                 !TrackActivityPolicy.isTathbit(aggregate.student.optString("track_code"))
             ) hifzSpanEntries.getOrPut(row.optString("student_id")) { mutableListOf() }.add(hifzSpanEntryOf(row))
@@ -3636,13 +6181,16 @@ class HalaqatiRepository(
                 !TrackActivityPolicy.isTathbit(aggregate.student.optString("track_code"))
             ) sardSpanEntries.getOrPut(row.optString("student_id")) { mutableListOf() }.add(hifzSpanEntryOf(row))
             when {
+                reportActivity == "tilawah" -> aggregate.tilawah += pages
+                reportActivity == "tajweed" -> aggregate.tajweed += pages
+                reportActivity == "test" -> aggregate.testPages += pages
                 row.optString("activity_type") == "tathbit" -> aggregate.tathbit += pages
                 // RC15.1: every non-test recitation of a tathbit student (incl. legacy review_far/new_hifz/sard) is tathbit.
                 TrackActivityPolicy.isTathbit(aggregate.student.optString("track_code")) && row.optString("activity_type") != "test" -> aggregate.tathbit += pages
                 row.optString("activity_type") == "new_hifz" -> aggregate.hifz += pages
                 row.optString("activity_type").contains("review") -> aggregate.review += pages
                 row.optString("activity_type") == "sard" -> aggregate.sard += pages
-                else -> aggregate.tilawah += pages
+                else -> Unit
             }
             aggregate.mistakes += row.optInt("mistakes", 0).coerceAtLeast(0)
             aggregate.prompts += row.optInt("prompts", 0).coerceAtLeast(0)
@@ -3664,21 +6212,14 @@ class HalaqatiRepository(
 
         // RC11: enrich monthly rows with separate Hifz/Sard phase targets. This keeps
         // Sard achievement out of the Hifz total while preserving the existing activity totals.
-        val reportPlans = plans(forceRefresh = forceRefresh).filter { plan ->
-            plan.status != "archived" && plan.startDate <= to && plan.endDate >= from &&
-                (halaqaId == "all" || plan.halaqaId == halaqaId)
-        }
-        val reportPhases = planPhases(forceRefresh = forceRefresh).filter { phase ->
-            phase.status != "archived" && phase.startDate <= to && phase.endDate >= from
-        }
         val reportPhasesByPlan = reportPhases.groupBy { it.planId }
-        val reportPhaseStates = planPhaseStates(forceRefresh = forceRefresh).associateBy { it.phaseId to it.studentId }
+        val reportPlansByHalaqa = reportPlans.groupBy { it.halaqaId }
         fun phasesForStudent(student: JSONObject): List<SmartPlanPhaseRow> {
             val sid = student.optString("id")
             val hid = student.optString("halaqa_id")
             val cid = student.optString("category_id")
             val tathbitStudent = TrackActivityPolicy.isTathbit(student.optString("track_code").ifBlank { student.optString("track") })
-            val matches = reportPlans.filter { plan ->
+            val matches = reportPlansByHalaqa[hid].orEmpty().filter { plan ->
                 // RC15.1: tathbit students are never measured against general hifz/sard phases.
                 (if (tathbitStudent) plan.type == "tathbit" else plan.type != "tathbit") &&
                 plan.halaqaId == hid && when (plan.scopeType) {
@@ -3694,7 +6235,7 @@ class HalaqatiRepository(
 
         val ordered = byStudent.values.sortedWith(
             compareByDescending<Aggregate> { it.recitationPoints + it.bonusPoints }
-                .thenByDescending { it.hifz + it.tathbit + it.review + it.sard + it.tilawah }
+                .thenByDescending { it.hifz + it.tathbit + it.review + it.sard + it.tilawah + it.tajweed + it.testPages }
                 .thenBy { it.student.optString("full_name") },
         )
         return JSONArray().apply {
@@ -3715,23 +6256,17 @@ class HalaqatiRepository(
                 fun completedFor(phase: SmartPlanPhaseRow?, fallback: Double): Double {
                     phase ?: return fallback
                     val state = reportPhaseStates[phase.id to studentId]
-                    state?.frozenCompletedPages?.let { return it }
-                    val tagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        row.optString("student_id") == studentId && row.optString("phase_id") == phase.id
-                    }
+                    val frozen = state?.frozenCompletedPages
+                    if (frozen != null && frozen > 0.0) return frozen
+                    val pStart = runCatching { LocalDate.parse(state?.startDateOverride ?: phase.startDate) }.getOrNull() ?: return frozen ?: fallback
+                    val pEnd = runCatching { LocalDate.parse(state?.endDateOverride ?: phase.endDate) }.getOrNull() ?: return frozen ?: fallback
+                    val tagged = evidence.matching(studentId, phase.id, phase.planId, phase.phaseType == "sard", pStart, pEnd, tagged = true)
+                    SmartPlanPhaseEngine.recoverFrozenZero(frozen, tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) })?.let { return it }
                     if (tagged.isNotEmpty()) {
                         return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(tagged.map(::hifzSpanEntryOf))
                         else tagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                     }
-                    val pStart = runCatching { LocalDate.parse(phase.startDate) }.getOrNull() ?: return fallback
-                    val pEnd = runCatching { LocalDate.parse(phase.endDate) }.getOrNull() ?: return fallback
-                    val untagged = (0 until recitations.length()).mapNotNull { recitations.optJSONObject(it) }.filter { row ->
-                        if (row.optString("student_id") != studentId || row.optString("phase_id").isNotBlank()) return@filter false
-                        val activity = row.optString("activity_type")
-                        val typeMatches = if (phase.phaseType == "sard") activity == "sard" else activity in setOf("new_hifz", "hifz")
-                        val date = row.optJSONObject("sessions")?.optString("session_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                        typeMatches && date != null && date in pStart..pEnd
-                    }
+                    val untagged = evidence.matching(studentId, phase.id, phase.planId, phase.phaseType == "sard", pStart, pEnd, tagged = false)
                     return if (phase.phaseType == "hifz" || phase.phaseType == "sard") com.mohammedsamir.halaqati.plans.HifzSpanRules.pages(untagged.map(::hifzSpanEntryOf))
                     else untagged.sumOf { it.optDouble("pages_count", 0.0).coerceAtLeast(0.0) }
                 }
@@ -3741,7 +6276,7 @@ class HalaqatiRepository(
                 val sardCompleted = completedFor(sardPhase, a.sard)
                 // Keep the overall total consistent with the same phase-aware values shown
                 // in Hifz/Sard columns instead of mixing legacy aggregates with frozen phases.
-                val totalPages = hifzCompleted + a.tathbit + a.review + sardCompleted + a.tilawah
+                val totalPages = hifzCompleted + a.tathbit + a.review + sardCompleted + a.tilawah + a.tajweed + a.testPages
                 val qualityPercent = if (a.safetyCount > 0) a.safetySum / a.safetyCount else 0.0
                 val qualityLabel = when {
                     a.safetyCount == 0 -> "—"
@@ -3761,6 +6296,8 @@ class HalaqatiRepository(
                         .put("review_pages", kotlin.math.round(a.review * 100.0) / 100.0)
                         .put("sard_pages", kotlin.math.round(sardCompleted * 100.0) / 100.0)
                         .put("tilawah_pages", kotlin.math.round(a.tilawah * 100.0) / 100.0)
+                        .put("tajweed_pages", kotlin.math.round(a.tajweed * 100.0) / 100.0)
+                        .put("test_pages", kotlin.math.round(a.testPages * 100.0) / 100.0)
                         .put("total_pages", kotlin.math.round(totalPages * 100.0) / 100.0)
                         .put("hifz_target_pages", hifzTarget ?: JSONObject.NULL)
                         .put("sard_target_pages", sardTarget ?: JSONObject.NULL)
@@ -3982,7 +6519,7 @@ class HalaqatiRepository(
             ?: fallback
     }
 
-    private fun queueOwnerId(): String = store.load()?.userId?.takeIf { it.isNotBlank() }
+    private fun queueOwnerId(): String = currentUserId()
         ?: error("لا يمكن حفظ عملية محلية دون جلسة مستخدم صالحة")
 
     private fun queued(
@@ -3993,17 +6530,19 @@ class HalaqatiRepository(
         baseUpdatedAt: String? = null,
         entityTable: String? = null,
         entityId: String? = null,
+        preserveExisting: Boolean = false,
     ) {
-        queue.add(queueOwnerId(), method, path, obj?.toString(), dedupe, baseUpdatedAt, entityTable, entityId)
-        signalLocalMutation()
+        queue.add(queueOwnerId(), method, path, obj?.toString(), dedupe, baseUpdatedAt, entityTable, entityId, preserveExisting)
         if (entityTable in setOf("smart_plans", "smart_plan_events", "smart_plan_phases", "smart_plan_phase_states", "recitation_entries", "sessions")) {
-            planSnapshotMemoryDate = null
-            planSnapshotMemory = emptyList()
+            invalidatePlanSnapshotMemory()
         }
         // RC27.23: only a queued DELETE drops the derived caches. Inserts/updates are merged into the caches by their own
         // writers; dropping them here wiped the counters and the plan progress right after every save (the rows were still
         // only in the outbox), until a manual refresh.
-        if (method.equals("DELETE", ignoreCase = true) && path.substringAfter("/rest/v1/").substringBefore('?') in SESSION_DERIVED_TABLES) invalidateSessionDerivedCaches()
+        if (method.equals("DELETE", ignoreCase = true) && entityTable != "sessions" &&
+            path.substringAfter("/rest/v1/").substringBefore('?') in SESSION_DERIVED_TABLES
+        ) invalidateSessionDerivedCaches(dropPlanRecitations = false)
+        signalLocalMutation()
         // WorkManager is the durable fallback. While the app is open and Android has already
         // validated the network, also kick the lightweight Outbox flusher immediately instead of
         // waiting for WorkManager scheduling latency.
@@ -4017,15 +6556,25 @@ class HalaqatiRepository(
         else -> false
     }
 
-    private inline fun <T> withAuthRetry(block: () -> T): T {
+    private inline fun <T> withAuthRetry(allowRestricted: Boolean = false, block: () -> T): T {
+        val account = sessionAccountId()
+        if (!allowRestricted) requireVisibleOwner(account)
         val staleToken = api.currentAccessToken()
-        return try {
+        val result = try {
             block()
         } catch (e: SupabaseException) {
+            if (sessionAccountId() != account) throw kotlinx.coroutines.CancellationException("Sync account changed")
+            if (!allowRestricted) requireVisibleOwner(account)
             if (e.status != 401) throw e
-            api.refresh(staleToken) ?: throw e
+            val refreshed = api.refresh(staleToken) ?: throw e
+            if (refreshed.userId != account || sessionAccountId() != account)
+                throw kotlinx.coroutines.CancellationException("Sync account changed")
+            if (!allowRestricted) requireVisibleOwner(account)
             block()
         }
+        if (sessionAccountId() != account) throw kotlinx.coroutines.CancellationException("Sync account changed")
+        if (!allowRestricted) requireVisibleOwner(account)
+        return result
     }
 
     private fun studentIdFromFilter(filter: String): String? =
@@ -4051,8 +6600,22 @@ class HalaqatiRepository(
             output.put(created)
         }
         cache.put(owner, CACHE_PLANS, output.toString())
-        planSnapshotMemoryDate = null
-        planSnapshotMemory = emptyList()
+        invalidatePlanSnapshotMemory()
+    }
+
+    private fun queuePlanWrite(owner: String, method: String, path: String, body: JSONObject, dedupe: String, id: String) {
+        // The visible plan and its durable outbound edit must survive or roll back together.
+        synchronized(pushLock) {
+            offlineDb.runInTransaction(Runnable {
+                requireVisibleOwner(owner)
+                queue.add(owner, method, path, body.toString(), dedupe, entityTable = "smart_plans", entityId = id)
+                upsertPlanCache(owner, id, body)
+                requireVisibleOwner(owner)
+            })
+        }
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
     }
 
     private fun mergeStudentPatch(owner: String, id: String, patch: JSONObject): String? {
@@ -4084,7 +6647,6 @@ class HalaqatiRepository(
             upsertStudentLocal(owner, current, dirty = true)
             cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
         }
-        if (table == "smart_plans") upsertPlanCache(owner, id, obj)
         if (table == "smart_plan_phases") upsertJsonArrayCache(owner, CACHE_PLAN_PHASES, obj)
         if (table == "smart_plan_phase_states") upsertJsonArrayCache(owner, CACHE_PLAN_PHASE_STATES, obj)
         if (table == "smart_plan_phase_templates") upsertJsonArrayCache(owner, CACHE_PLAN_PHASE_TEMPLATES, obj)
@@ -4093,7 +6655,8 @@ class HalaqatiRepository(
         val queuedBody = if (table == "students") StudentSchemaContract.sanitize(offlineDb.students().byId(owner, id)?.asJson() ?: obj) else obj
         val path = if (table == "students") "/rest/v1/students?on_conflict=id"
         else "/rest/v1/$table${onConflict?.let { "?on_conflict=$it" }.orEmpty()}"
-        queued("POST", path, queuedBody, if (table == "students") "student:$id" else dedupe, base, table, id)
+        if (table == "smart_plans") queuePlanWrite(owner, "POST", path, queuedBody, dedupe, id)
+        else queued("POST", path, queuedBody, if (table == "students") "student:$id" else dedupe, base, table, id)
         return JSONArray().put(queuedBody)
     }
 
@@ -4111,12 +6674,11 @@ class HalaqatiRepository(
             queued("POST", "/rest/v1/students?on_conflict=id", full, "student:$id", base, table, id)
             return JSONArray().put(full)
         }
-        if (table == "smart_plans") {
-            Regex("(?:^|&)id=eq\\.([^&]+)").find(filter)?.groupValues?.getOrNull(1)?.let { planId ->
-                upsertPlanCache(owner, planId, obj)
-            }
+        val genericId = studentIdFromFilter(filter)
+        if (table == "smart_plans" && genericId != null) {
+            queuePlanWrite(owner, "PATCH", "/rest/v1/$table?$filter", obj, dedupe, genericId)
+            return JSONArray().put(obj)
         }
-        val genericId = Regex("(?:^|&)id=eq\\.([^&]+)").find(filter)?.groupValues?.getOrNull(1)
         if (!genericId.isNullOrBlank()) {
             val cachedPatch = JSONObject(obj.toString()).put("id", genericId)
             when (table) {
@@ -4180,7 +6742,7 @@ class HalaqatiRepository(
                 val result = withAuthRetry { api.rpc(name, args) }
                 // A previous timeout may have left the exact same deterministic mutation
                 // in the Outbox. Once the server confirms success, remove that stale retry.
-                queue.discardDedupe(owner, dedupe)
+                withOperationalQueue(owner) { queue.discardDedupe(owner, dedupe) }
                 invalidatePlanSnapshotMemory()
                 signalLocalMutation()
                 result
@@ -4834,13 +7396,24 @@ class HalaqatiRepository(
         val draft = withAutoFilledRange(draft, effectiveType)
         val now = java.time.Instant.now().toString()
         val planId = draft.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-        val settings = JSONObject()
+        val existingRaw = draft.id?.takeIf { it.isNotBlank() }?.let { id ->
+            val owner = queueOwnerId()
+            val saved = cache.get(owner, CACHE_PLANS)
+            if (saved == null) plans()
+            val rows = cache.get(owner, CACHE_PLANS)?.let(::JSONArray)
+                ?: error("تعذر التحقق من إعدادات الخطة")
+            (0 until rows.length()).firstNotNullOfOrNull { index ->
+                rows.optJSONObject(index)?.takeIf { it.optString("id") == id }
+            } ?: error("الخطة غير موجودة في النسخة المحفوظة")
+        }
+        val settings = (existingRaw?.optJSONObject("settings")?.let { JSONObject(it.toString()) } ?: JSONObject())
             .put("minimum_daily_mode", draft.minimumDailyMode.ifBlank { "dynamic" })
             .put("minimum_daily_pages", draft.minimumDailyPages.coerceAtLeast(0.0))
             .put("intensive_weekdays", JSONArray(draft.intensiveWeekdays.distinct().filter { it in 0..6 }))
             .put("memorization_line_keys", JSONArray(draft.memorizationLineKeys.filter { it.isNotBlank() }))
             .put("enabled_activities", JSONArray(SmartPlanActivityRules.enabledActivities(effectiveType, draft.enabledActivities)))
             .put("sard_target_pages", draft.sardTargetPages.coerceIn(0.0, 604.0))
+        listOf("intensive_week_from", "intensive_week_to", "route_direction", "sard_route_direction").forEach { settings.remove(it) }
         draft.intensiveWeekFrom?.takeIf { it.isNotBlank() }?.let { settings.put("intensive_week_from", it) }
         draft.intensiveWeekTo?.takeIf { it.isNotBlank() }?.let { settings.put("intensive_week_to", it) }
         draft.routeDirection?.takeIf { it.isNotBlank() }?.let { settings.put("route_direction", it) }
@@ -4912,6 +7485,10 @@ class HalaqatiRepository(
                 }
             }
         }
+        if (existingRaw == null ||
+            existingRaw.optString("start_date") != obj.optString("start_date") ||
+            existingRaw.optString("end_date") != obj.optString("end_date")
+        ) settings.put("plan_calendar_mode", "fixed_duration")
         store.load()?.userId?.let { obj.put("created_by", it) }
 
         if (draft.id.isNullOrBlank()) {
@@ -4950,6 +7527,144 @@ class HalaqatiRepository(
         return result
     }
 
+    /** Guardian membership lists and overviews are cached by child and activity, not pooled across memberships. */
+    fun guardianActivities(studentId: String): JSONArray {
+        require(guardianOwnsCachedChild(studentId)) { "الطالب غير مرتبط بهذا الحساب" }
+        val owner = currentUserId() ?: return JSONArray()
+        val key = "guardian:activities:$studentId"
+        if (!online()) return cache.get(owner,key,null)?.let { JSONArray(it) } ?: JSONArray()
+        val result = withAuthRetry { api.rpc("rc_guardian_activities_v12", JSONObject().put("p_student_id",studentId)) }
+        val rows = JSONArray(result)
+        cache.put(owner,key,rows.toString())
+        return rows
+    }
+
+    /** Single learner and activity, minimal projection, never teacher_note or all-student roster.
+     * Offline authorization lease is deliberately short; online failures never silently fall back.
+     */
+    data class MushafHistory(val rows: JSONArray, val expiresAt: Long, val cached: Boolean)
+    fun studentMushafHistory(studentId: String, halaqaId: String, days: Int): MushafHistory {
+        require(java.util.UUID.fromString(studentId).toString().equals(studentId, true))
+        require(java.util.UUID.fromString(halaqaId).toString().equals(halaqaId, true))
+        require(days in setOf(0, 7, 30))
+        val owner = currentUserId() ?: error("يرجى تسجيل الدخول")
+        val prefix = "mushaf:followup:$studentId:"
+        val today = LocalDate.now()
+        val key = "$prefix$halaqaId:$days:$today"
+        try {
+            val profile = cachedProfile() ?: error("تعذر التحقق من الحساب")
+            require(profile.active && !profile.frozen && profile.approvalStatus == "approved") { "الحساب غير مصرح له" }
+            require(profile.role in setOf(UserRole.GUARDIAN, UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) { "لا توجد صلاحية متابعة المصحف" }
+            if (!online()) {
+                if (profile.role == UserRole.GUARDIAN) require(guardianOwnsCachedChild(studentId)) { "الطالب غير مرتبط بهذا الحساب" }
+                val entry = cache.entry(owner, key) ?: error("اتصل بالإنترنت للتحقق من صلاحية عرض مصحف الطالب")
+                val now = System.currentTimeMillis()
+                require(entry.savedAt <= now && now - entry.savedAt < 900_000L) { "انتهت صلاحية العرض المحفوظ؛ اتصل بالإنترنت" }
+                check(currentUserId() == owner)
+                return MushafHistory(JSONArray(entry.jsonValue), entry.savedAt + 900_000L, true)
+            }
+            if (profile.role == UserRole.GUARDIAN) {
+                require(guardianChildren(forceRefresh = true, requireFresh = true).any { it.id == studentId }) { "الطالب غير مرتبط بهذا الحساب" }
+            }
+            check(currentUserId() == owner)
+            val range = if (days == 0) "" else "&sessions.session_date=gte.${today.minusDays(days.toLong()-1)}&sessions.session_date=lte.$today"
+            val limit = if (days == 0) 1 else 100
+            val rows = PerfLog.time("mushafFollowup (fetch)") {
+                withAuthRetry {
+                    api.select("recitation_entries",
+                        "select=id,student_id,activity_type,start_page,end_page,mistakes,prompts,created_at,mushaf_marks:selection_data->mushaf_marks_v1,sessions!inner(session_date,halaqa_id,status)" +
+                            "&student_id=eq.$studentId&sessions.halaqa_id=eq.$halaqaId&sessions.status=neq.cancelled" +
+                            "&activity_type=neq.tilawah$range&order=sessions(session_date).desc,created_at.desc,id.desc&limit=$limit")
+                }
+            }
+            check(currentUserId() == owner)
+            require((0 until rows.length()).all { rows.getJSONObject(it).optString("student_id") == studentId &&
+                rows.getJSONObject(it).optJSONObject("sessions")?.optString("halaqa_id") == halaqaId }) { "نطاق المتابعة غير مطابق" }
+            if (rows.length() == 0) cache.invalidate(owner, prefix)
+            cache.putBoundedReport(owner, prefix, key, rows.toString(), maxEntries = 10)
+            return MushafHistory(rows, System.currentTimeMillis() + 900_000L, false)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            if (currentUserId() == owner) cache.invalidate(owner, prefix)
+            throw e
+        }
+    }
+
+    fun cachedGuardianActivityOverview(studentId: String, halaqaId: String): JSONObject? {
+        val owner = currentUserId() ?: return null
+        if (!guardianOwnsCachedChild(studentId)) return null
+        return cache.get(owner, "${CACHE_GUARDIAN_OVERVIEW_PREFIX}$studentId:$halaqaId", null)?.let { JSONObject(it) }
+    }
+
+    private fun missingProjection(e: SupabaseException): Boolean = e.sqlState in setOf("PGRST202", "42883")
+
+    fun linkedStaffDisplay(halaqaIds: Collection<String>): JSONArray {
+        val owner = currentUserId() ?: return JSONArray()
+        val result = JSONArray()
+        halaqaIds.distinct().sorted().chunked(80).forEach { ids ->
+            val key = "linked-staff-v2:" + ids.joinToString(",")
+            val rows = if (!online()) cache.get(owner,key,null)?.let { JSONArray(it) } ?: JSONArray()
+            else try {
+                JSONArray(withAuthRetry { api.rpc("rc_linked_staff_display_v2", JSONObject().put("p_halaqa_ids",JSONArray(ids))) })
+                    .also { cache.put(owner,key,it.toString()) }
+            } catch (e: SupabaseException) {
+                if (missingProjection(e)) JSONArray() else throw e
+            }
+            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { row ->
+                if (row.optString("halaqa_id") in ids) result.put(row)
+            }
+        }
+        return result
+    }
+
+    /** One batch per roster; account-scoped known-empty results are distinct from missing data. */
+    fun previousTilawahBatch(sessionId: String, studentIds: Collection<String>, forceRefresh: Boolean = false): Map<String, JSONObject> {
+        val owner = currentUserId() ?: return emptyMap()
+        val connected = online()
+        val result = mutableMapOf<String, JSONObject>()
+        val pending = mutableListOf<String>()
+        studentIds.distinct().sorted().forEach { id ->
+            val key = "tilawah-history-v2:$sessionId:$id:"
+            val stored = if (forceRefresh && connected) null else cache.get(owner,key,if (connected) Duration.ofMinutes(5) else null)
+            if (stored == null) pending += id else result[id] = JSONObject(stored)
+        }
+        if (!connected) return result
+        pending.chunked(80).forEach { batch ->
+            val rows = try {
+                JSONArray(withAuthRetry { api.rpc("rc_tilawah_previous_v2", JSONObject()
+                    .put("p_session_id",sessionId).put("p_student_ids",JSONArray(batch))) })
+            } catch (e: SupabaseException) {
+                if (missingProjection(e)) return result else throw e
+            }
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("student_id")
+                if (id in batch) {
+                    result[id] = row
+                    cache.put(owner,"tilawah-history-v2:$sessionId:$id:",row.toString())
+                }
+            }
+        }
+        return result
+    }
+
+    fun guardianActivityOverview(studentId: String, halaqaId: String): JSONObject? {
+        require(guardianOwnsCachedChild(studentId)) { "الطالب غير مرتبط بهذا الحساب" }
+        if (!online()) return cachedGuardianActivityOverview(studentId,halaqaId)
+        val owner = currentUserId() ?: return null
+        val args = JSONObject().put("p_student_id",studentId).put("p_halaqa_id",halaqaId)
+        val result = try {
+            JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v13",args) })
+        } catch (e: SupabaseException) {
+            if (!missingProjection(e)) throw e
+            JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v12",args) })
+        }
+        require(result.optJSONObject("student")?.optString("id") == studentId && result.optJSONObject("student")?.optString("halaqa_id") == halaqaId) { "نطاق البيانات غير مطابق" }
+        localizeGuardianOverview(studentId,result)
+        cache.put(owner, "${CACHE_GUARDIAN_OVERVIEW_PREFIX}$studentId:$halaqaId", result.toString())
+        return result
+    }
+
     /** RC17: cache-only read, instant (no network). Null when nothing was cached yet. */
     fun cachedGuardianChildOverview(studentId: String): JSONObject? {
         val owner = currentUserId() ?: return null
@@ -4970,6 +7685,12 @@ class HalaqatiRepository(
         }.getOrNull()
         if (fresh != null && fresh.length() > 0) {
             localizeGuardianOverview(studentId, fresh)
+            // RLS restricts grades to the linked child; never include private teacher notes.
+            val education = runCatching {
+                withAuthRetry { api.select("educational_assessments",
+                    "select=session_id,student_id,metric,score,sessions!inner(session_date,title,halaqa_id,halaqas(name))&student_id=eq.$studentId&sessions.session_date=gte.${LocalDate.now().minusDays(62)}&order=updated_at.desc&limit=300") }
+            }.getOrNull()
+            if (education != null) fresh.put("educational_assessments", education)
             cache.put(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX + studentId, fresh.toString())
             return fresh
         }
@@ -4985,8 +7706,11 @@ class HalaqatiRepository(
     /** RC44: the guardian sees the SAME plan figures as the teacher: month facts first, then the plan engine's phase numbers on top. */
     private fun localizeGuardianOverview(studentId: String, json: JSONObject) {
         localizeGuardianMonth(studentId, json)
-        unifyGuardianWithPlan(studentId, json)
-        attachGuardianWard(studentId, json)
+        val halaqaType = json.optJSONObject("student")?.optString("halaqa_type")
+        if (SmartPlanEligibility.isHalaqaType(halaqaType)) {
+            unifyGuardianWithPlan(studentId, json)
+            attachGuardianWard(studentId, json)
+        }
         attachGuardianPhoto(studentId, json)
     }
 
@@ -5056,10 +7780,17 @@ class HalaqatiRepository(
     private fun localizeGuardianMonth(studentId: String, json: JSONObject) {
         runCatching {
             val monthStart = LocalDate.now().withDayOfMonth(1).toString()
+            val student = json.optJSONObject("student") ?: return@runCatching
+            val halaqaId = student.optString("halaqa_id").takeUnless { it.isBlank() || it == "null" }
+                ?: guardianChildren().firstOrNull { it.id == studentId }?.halaqaId
+                ?: return@runCatching
+            val activityFilter = if (SmartPlanEligibility.isHalaqaType(student.optString("halaqa_type"))) ""
+                else "&activity_type=in.(tilawah,test)"
             val rows = table(
                 "recitation_entries",
                 "select=activity_type,start_surah,start_ayah,end_surah,end_ayah,pages_count,evaluation,safety_percentage,mistakes,prompts," +
-                    "sessions!inner(session_date,status)&student_id=eq.$studentId&sessions.session_date=gte.$monthStart&sessions.status=neq.cancelled&limit=3000",
+                    "sessions!inner(session_date,status,halaqa_id)&student_id=eq.$studentId&sessions.halaqa_id=eq.$halaqaId" +
+                    "&sessions.session_date=gte.$monthStart&sessions.status=neq.cancelled$activityFilter&limit=3000",
             )
             val list = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
             if (list.isEmpty()) return@runCatching
@@ -5210,17 +7941,52 @@ class HalaqatiRepository(
         return BackupSummary(tablesJson.length(), totalRows, failed, skipped)
     }
 
-    fun studentPlanMonthHistory(studentId: String): JSONArray {
+    data class PlanMonthHistoryResult(
+        val rows: JSONArray?,
+        val fresh: Boolean,
+        val verifiedAt: String? = null,
+        val notice: String? = null,
+    )
+
+    fun studentPlanMonthHistoryResult(studentId: String): PlanMonthHistoryResult {
         require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
-        val owner = currentUserId() ?: return JSONArray()
+        val owner = currentUserId() ?: return PlanMonthHistoryResult(null, false, notice = "يلزم تسجيل الدخول لعرض الأرشيف")
         val key = "guardian:plan-history:$studentId"
         val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
-        if (!online()) return cached ?: JSONArray()
-        return runCatching {
-            JSONArray(withAuthRetry { api.rpc("student_plan_month_history", JSONObject().put("p_student_id", studentId)) })
-        }.onSuccess { cache.put(owner, key, it.toString()) }
-            .getOrElse { cached ?: JSONArray() }
+        val verifiedAt = cache.get(owner, "$key:verified-at", null)
+        fun unavailable(notice: String, allowCache: Boolean): PlanMonthHistoryResult {
+            val rows = cached.takeIf { allowCache && currentUserId() == owner }
+            return PlanMonthHistoryResult(rows, false, verifiedAt.takeIf { rows != null }, notice)
+        }
+        if (!online()) return unavailable(
+            if (cached == null) "الأرشيف غير متاح دون اتصال" else "عرض نسخة محفوظة محليًا؛ لم يتم التحقق من الخادم",
+            true,
+        )
+        return try {
+            val rows = JSONArray(withAuthRetry { api.rpc("student_plan_month_history", JSONObject().put("p_student_id", studentId)) })
+            if (currentUserId() != owner) return PlanMonthHistoryResult(null, false, notice = "تغيّر الحساب النشط")
+            val now = ZonedDateTime.now(ZoneId.of("Asia/Gaza")).toString()
+            cache.put(owner, key, rows.toString())
+            cache.put(owner, "$key:verified-at", now)
+            PlanMonthHistoryResult(rows, true, now)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val temporary = when (e) {
+                is SupabaseException -> e.status in 500..599 || e.status == 408 || e.status == 429
+                is IOException -> true
+                else -> false
+            }
+            unavailable(
+                if (temporary && cached != null) "تعذرت المزامنة؛ تُعرض آخر نسخة محفوظة محليًا" else "تعذر التحقق من أرشيف الخطط. أعد المحاولة.",
+                temporary,
+            )
+        }
     }
+
+    // Preserve the existing caller contract; screens that display sync state use the typed result.
+    fun studentPlanMonthHistory(studentId: String): JSONArray =
+        studentPlanMonthHistoryResult(studentId).rows ?: JSONArray()
 
     /** RC18 evidence-backed badges. The RPC recomputes current eligibility idempotently. */
     fun studentAchievementBadges(studentId: String, month: LocalDate = LocalDate.now().withDayOfMonth(1)): JSONArray {
@@ -5250,7 +8016,9 @@ class HalaqatiRepository(
             cache.invalidate(owner, CACHE_PLANS)
             cache.invalidate(owner, CACHE_PLAN_PHASES)
             cache.invalidate(owner, CACHE_PLAN_PHASE_STATES)
-            cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+            // A rollover changes the plan definitions, not previously recorded Quran evidence.
+            // Coverage is checked again against the new plan window.
+            cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
             cache.invalidate(owner, "guardian:plan-history:")
             cache.invalidate(owner, "guardian:badges:")
             cache.invalidate(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX)
@@ -5540,10 +8308,22 @@ class HalaqatiRepository(
             if (existing != null) return SessionRow.from(existing).also(::cacheSession)
         }
 
-        // Saturday is the fixed halaqa off-day. Reading/opening today's workflow must
-        // never create a phantom session. Existing exceptional sessions were returned above.
-        if (SmartPlanEngine.weekday(sessionDate) == 6) {
-            error("اليوم السبت إجازة حسب نظام الحلقة. لا يتم إنشاء جلسة تلقائيًا في يوم الإجازة.")
+        // Existing exceptional sessions were returned above. Schedule is independent of smart-plan days.
+        val group = table("halaqas", "select=*&id=eq.$halaqaId&limit=1", forceRefresh = online()).optJSONObject(0)
+            ?: if (!online()) {
+                val rows = table("halaqas", "select=*&order=created_at.asc&limit=200")
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.firstOrNull { it.optString("id") == halaqaId }
+            } else null
+        requireNotNull(group) { "تعذر التحقق من جدول النشاط. أنشئ جلسة يدويًا بعد اختيار النشاط." }
+        require(group.optBoolean("active", false)) { "النشاط غير مفعل" }
+        val program = com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(group.optString("halaqa_type"))
+        val configuredDays = group.optJSONArray("session_weekdays")?.let { a ->
+            (0 until a.length()).map { a.optInt(it, -1) }.toSet()
+        }
+        val configuredAuto = if (group.has("auto_session_enabled") && !group.isNull("auto_session_enabled"))
+            group.optBoolean("auto_session_enabled") else null
+        check(SessionScheduleRules.allowsAutomatic(sessionDate, program, configuredDays, configuredAuto)) {
+            "لا توجد جلسة تلقائية حسب جدول النشاط. يمكنك إنشاء جلسة مخصصة يدويًا."
         }
 
         val title = when (sessionType) {
@@ -5609,39 +8389,37 @@ class HalaqatiRepository(
     }
 
     /** Merge an optimistic local mutation into a session-scoped JSONArray cache immediately. */
-    private fun upsertSessionScopedCache(prefix: String, sessionId: String, row: JSONObject) {
-        val owner = currentUserId() ?: return
-        val key = prefix + sessionId
-        val current = cache.get(owner, key, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-        val id = row.optString("id")
-        val merged = JSONArray()
-        var replaced = false
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (id.isNotBlank() && existing.optString("id") == id) {
-                merged.put(JSONObject(row.toString()))
-                replaced = true
-            } else {
-                merged.put(existing)
+    private fun upsertSessionScopedCache(prefix: String, sessionId: String, row: JSONObject, owner: String? = currentUserId()) {
+        if (owner == null) return
+        cache.update(owner, prefix + sessionId) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+            val id = row.optString("id")
+            val merged = JSONArray()
+            var replaced = false
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (id.isNotBlank() && existing.optString("id") == id) {
+                    merged.put(JSONObject(row.toString()))
+                    replaced = true
+                } else merged.put(existing)
             }
+            if (!replaced) merged.put(JSONObject(row.toString()))
+            merged.toString()
         }
-        if (!replaced) merged.put(JSONObject(row.toString()))
-        cache.put(owner, key, merged.toString())
     }
 
     private fun removeSessionScopedCacheRow(prefix: String, sessionId: String, rowId: String) {
         val owner = currentUserId() ?: return
         if (rowId.isBlank()) return
-        val key = prefix + sessionId
-        val current = cache.get(owner, key, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return
-        val remaining = JSONArray()
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") != rowId) remaining.put(existing)
+        cache.update(owner, prefix + sessionId) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val remaining = JSONArray()
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") != rowId) remaining.put(existing)
+            }
+            remaining.toString()
         }
-        cache.put(owner, key, remaining.toString())
     }
 
     private fun upsertPlanRecitationCacheRow(row: JSONObject, sessionId: String) {
@@ -5654,35 +8432,40 @@ class HalaqatiRepository(
                 enriched.put("sessions", JSONObject().put("session_date", date))
             }
         }
-        val current = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-        val merged = JSONArray()
-        var replaced = false
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") == id) {
-                merged.put(enriched)
-                replaced = true
-            } else merged.put(existing)
+        cache.update(owner, CACHE_PLAN_RECITATIONS) { raw ->
+            // The outbox holds new evidence even when there is no complete local window.
+            // Never create a partial projection that inherits an old coverage marker.
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val merged = JSONArray()
+            var replaced = false
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") == id) {
+                    merged.put(enriched)
+                    replaced = true
+                } else merged.put(existing)
+            }
+            if (!replaced) merged.put(enriched)
+            merged.toString()
         }
-        if (!replaced) merged.put(enriched)
-        cache.put(owner, CACHE_PLAN_RECITATIONS, merged.toString())
     }
 
     private fun removePlanRecitationCacheRow(recitationId: String) {
         val owner = currentUserId() ?: return
         if (recitationId.isBlank()) return
-        val current = cache.get(owner, CACHE_PLAN_RECITATIONS, maxAge = null)
-            ?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return
-        val remaining = JSONArray()
-        for (index in 0 until current.length()) {
-            val existing = current.optJSONObject(index) ?: continue
-            if (existing.optString("id") != recitationId) remaining.put(existing)
+        cache.update(owner, CACHE_PLAN_RECITATIONS) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val remaining = JSONArray()
+            for (index in 0 until current.length()) {
+                val existing = current.optJSONObject(index) ?: continue
+                if (existing.optString("id") != recitationId) remaining.put(existing)
+            }
+            remaining.toString()
         }
-        cache.put(owner, CACHE_PLAN_RECITATIONS, remaining.toString())
     }
 
     private fun invalidatePlanSnapshotMemory() {
+        planSnapshotGeneration.incrementAndGet()
         planSnapshotMemoryDate = null
         planSnapshotMemory = emptyList()
     }
@@ -5709,8 +8492,8 @@ class HalaqatiRepository(
     }
 
 
-    private fun removeSessionFromLocalCache(sessionId: String) {
-        val owner = currentUserId() ?: return
+    private fun removeSessionFromLocalCache(sessionId: String, owner: String? = currentUserId()) {
+        if (owner == null) return
         val remaining = cachedSessions(owner, maxAge = null, includeArchived = true).orEmpty().filterNot { it.id == sessionId }
         val arr = JSONArray()
         remaining.forEach { session ->
@@ -5761,7 +8544,9 @@ class HalaqatiRepository(
         } ?: error("تعذر قراءة الجلسة المعدلة")
         val updated = SessionRow.from(obj)
         cacheSession(updated)
-        invalidateSessionDerivedCaches()
+        // A description-only edit must not discard the evidence window.
+        invalidateSessionDerivedCaches(dropPlanRecitations = updated.date != session.date || updated.halaqaId != session.halaqaId || updated.type != session.type)
+        scheduleMobileCoreRefresh()
         return updated
     }
 
@@ -5782,7 +8567,8 @@ class HalaqatiRepository(
             } ?: error("تعذر قراءة حالة الجلسة")
             val updated = SessionRow.from(obj)
             cacheSession(updated)
-            invalidateSessionDerivedCaches()
+            invalidateSessionDerivedCaches(dropPlanRecitations = false)
+            scheduleMobileCoreRefresh()
             return updated
         }
         val activity = runCatching { JSONObject(session.activityDataJson) }.getOrElse { JSONObject() }
@@ -5802,7 +8588,7 @@ class HalaqatiRepository(
             JSONObject().put("status", status).put("activity_data", activity),
             dedupe = "session-archive:${session.id}",
         )
-        invalidateSessionDerivedCaches()
+        invalidateSessionDerivedCaches(dropPlanRecitations = false)
         return session.copy(status = status, archived = archived, activityDataJson = activity.toString()).also(::cacheSession)
     }
 
@@ -5813,6 +8599,35 @@ class HalaqatiRepository(
         patch("sessions", "id=eq.$sessionId", JSONObject().put("status", "cancelled"), dedupe = "session-cancel:$sessionId")
         removeSessionFromLocalCache(sessionId)
         invalidateSessionDerivedCaches()
+    }
+
+    /** Explicit closing atomically settles attendance on the server; opening remains status-only. */
+    fun transitionSession(session: SessionRow, to: String): SessionRow {
+        requireConfirmedMutationConnection()
+        require(!session.archived && SessionWorkflowRules.canTransition(session.status, to)) { "انتقال حالة الجلسة غير صالح" }
+        val owner = currentUserId() ?: error("الجلسة غير صالحة")
+        return synchronized(pushLock) {
+            val pending = queue.snapshot(owner, 2000)
+            check(pending.size < 2000 && pending.none { item ->
+                val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+                SessionScheduleRules.pendingFor(session.id, item.dedupe, item.path, body?.optString("session_id"))
+                    || item.entityTable == "sessions" && item.entityId == session.id
+            }) { "توجد عمليات معلقة لهذه الجلسة. أتمم المزامنة وعالج الأخطاء أولًا." }
+            val result = if (to == "closed") {
+                rpcObject("rc_finish_session_v13", JSONObject().put("p_session_id", session.id).put("p_expected_status", session.status))
+            } else rpcObject("rc_transition_session_v12", JSONObject()
+                .put("p_session_id", session.id).put("p_expected_status", session.status).put("p_status", to))
+            check(result.optBoolean("ok")) { result.optString("error").ifBlank { "لم يؤكد الخادم تغيير حالة الجلسة" } }
+            val row = result.optJSONObject("session") ?: error("لم يرجع الخادم بيانات الجلسة")
+            val updated = SessionRow.from(row)
+            check(updated.id == session.id && updated.status == to) { "حالة الجلسة غير متطابقة" }
+            cacheSession(updated)
+            // Open/close changes attendance and status, not the historical Quran evidence.
+            // Keep the durable projection; a later delta may update it without an offline gap.
+            invalidateSessionDerivedCaches(dropPlanRecitations = false)
+            scheduleMobileCoreRefresh()
+            updated
+        }
     }
 
     fun archiveSession(sessionId: String) {
@@ -5829,8 +8644,6 @@ class HalaqatiRepository(
         // student_daily_notes and notifications to sessions. Queue one mutation instead of four;
         // this is materially faster on weak/VPN mobile links and remains atomic on the server.
         delete("sessions", "id=eq.$sessionId", dedupe = "session-delete:$sessionId")
-        removeSessionFromLocalCache(sessionId)
-        invalidateSessionDerivedCaches()
     }
 
     /** RC8.6: one reconnect refresh warms recent rosters in three batched requests instead of
@@ -5839,16 +8652,21 @@ class HalaqatiRepository(
         val ids = sessionIds.filter { it.isNotBlank() }.distinct().take(24)
         if (ids.isEmpty() || !online()) return
         val filter = ids.joinToString(",")
-        fun distribute(rows: JSONArray, keyPrefix: String) {
+        fun tokens(keyPrefix: String, dedupe: String) = ids.associateWith { id ->
+            cache.remoteToken(owner, keyPrefix + id, "$dedupe:$id:")
+        }
+        fun distribute(rows: JSONArray, tokens: Map<String, LocalCache.RemoteToken?>) {
             val grouped = linkedMapOf<String, JSONArray>()
             ids.forEach { grouped[it] = JSONArray() }
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
                 grouped[row.optString("session_id")]?.put(row)
             }
-            grouped.forEach { (sessionId, arr) -> cache.put(owner, keyPrefix + sessionId, arr.toString()) }
+            if (currentUserId() != owner) return
+            grouped.forEach { (sessionId, arr) -> cache.putRemoteIfUnchanged(tokens[sessionId], arr.toString()) }
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_ATTENDANCE_PREFIX, "attendance")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -5856,10 +8674,11 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=in.($filter)&limit=10000",
                     )
                 },
-                CACHE_SESSION_ATTENDANCE_PREFIX,
+                before,
             )
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_NOTES_PREFIX, "note")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -5867,10 +8686,11 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,behavior,behavior_score,teacher_comment,homework,parent_visible,participation&session_id=in.($filter)&limit=10000",
                     )
                 },
-                CACHE_SESSION_NOTES_PREFIX,
+                before,
             )
         }
         runCatching {
+            val before = tokens(CACHE_SESSION_RECITATIONS_PREFIX, "recitation")
             distribute(
                 withAuthRetry {
                     api.select(
@@ -5878,8 +8698,15 @@ class HalaqatiRepository(
                         "select=id,session_id,student_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,ayahs_count,surahs_count,mistakes,prompts,evaluation,safety_percentage,points,teacher_note,selected_surahs,selection_data,created_at&session_id=in.($filter)&order=created_at.asc&limit=10000",
                     )
                 },
-                CACHE_SESSION_RECITATIONS_PREFIX,
+                before,
             )
+        }
+    }
+
+    private val sessionMushafRefreshLock = Any()
+    fun refreshMushafSession(sessionId: String) {
+        synchronized(sessionMushafRefreshLock) {
+            recitationsForSession(sessionId, allowNetwork = true)
         }
     }
 
@@ -5924,6 +8751,44 @@ class HalaqatiRepository(
         // Persist the optimistic value in the same cache read by the roster. The Outbox is then
         // durability/sync metadata, not the only place where the UI can rediscover this write.
         upsertSessionScopedCache(CACHE_SESSION_ATTENDANCE_PREFIX, sessionId, obj)
+    }
+
+    /** Independent educational grades; pending writes remain account-scoped. */
+    fun educationScores(sessionId: String, refresh: Boolean = false): Map<String, Map<String, Int>> {
+        val owner = currentUserId() ?: return emptyMap()
+        val key = CACHE_EDUCATION_PREFIX + sessionId
+        var rows = cache.get(owner, key, null)?.let { JSONArray(it) } ?: JSONArray()
+        if (refresh && online()) {
+            rows = withAuthRetry { api.select("educational_assessments", "select=session_id,student_id,metric,score&session_id=eq.$sessionId&order=student_id.asc,metric.asc&limit=1000") }
+            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { row ->
+                row.put("id", "${row.optString("student_id")}:${row.optString("metric")}")
+            }
+            cache.put(owner, key, rows.toString())
+        }
+        val result = linkedMapOf<String, MutableMap<String, Int>>()
+        fun put(student: String, metric: String, score: Int) {
+            if (student.isNotBlank() && com.mohammedsamir.halaqati.ui.sessions.EducationScoreRules.valid(metric, score)) {
+                result.getOrPut(student) { linkedMapOf() }[metric] = score
+            }
+        }
+        for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { put(it.optString("student_id"), it.optString("metric"), it.optInt("score")) }
+        queueSnapshot(2000).filter { it.dedupe.orEmpty().startsWith("education:$sessionId:") }.forEach { item ->
+            val obj = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
+            val student = obj.optString("p_student_id")
+            val metric = obj.optString("p_metric")
+            if (!obj.optBoolean("p_only_unrated") || result[student]?.containsKey(metric) != true)
+                put(student, metric, obj.optInt("p_score"))
+        }
+        return result
+    }
+
+    fun saveEducationScore(sessionId: String, studentId: String, metric: String, score: Int, onlyUnrated: Boolean = false) {
+        require(com.mohammedsamir.halaqati.ui.sessions.EducationScoreRules.valid(metric, score)) { "درجة التقييم غير صالحة" }
+        require(sessionId.isNotBlank() && studentId.isNotBlank())
+        val args = JSONObject().put("p_session_id", sessionId).put("p_student_id", studentId)
+            .put("p_metric", metric).put("p_score", score).put("p_only_unrated", onlyUnrated)
+        queued("POST", "/rest/v1/rpc/rc_save_education_score_v12", args, "education:$sessionId:$studentId:$metric",
+            preserveExisting = onlyUnrated)
     }
 
     fun saveDailyNote(
@@ -5980,23 +8845,71 @@ class HalaqatiRepository(
         return runCatching { offlineDb.students().byId(queueOwnerId(), studentId)?.asJson()?.optString("track_code") }.getOrNull()
     }
 
-    fun saveRecitationLocalFirst(draft: RecitationDraft): String = saveRecitationNormalized(
-        // RC15: a tathbit student can only receive tathbit (or test); tathbit is never stored as review_far.
-        draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), draft.activityType)),
-    )
+    fun saveRecitationLocalFirst(draft: RecitationDraft): String = saveRecitationNormalized(prepareRecitation(draft))
 
-    private fun saveRecitationNormalized(draft: RecitationDraft): String {
+    /** New same-day recitations may create attendance, but never overwrite an explicit status.
+     * The conditional write is local-first and uses ignore-duplicates at the cloud boundary. */
+    internal fun saveRecitationForSession(draft: RecitationDraft, session: SessionRow, isNew: Boolean): String {
+        if (!isNew || session.archived || session.status != "open" ||
+            session.date != LocalDate.now(java.time.ZoneId.of("Asia/Gaza")).toString()) return saveRecitation(draft)
+        require(session.id == draft.sessionId)
+        val owner = queueOwnerId()
+        requireVisibleOwner(owner)
+        val normalized = prepareRecitation(draft)
+        val planId = resolveRecitationPlanId(normalized)
+        return synchronized(pushLock) {
+            offlineDb.runInTransaction(java.util.concurrent.Callable {
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val id = saveRecitationNormalized(normalized, planId)
+                val dedupe = "attendance:${session.id}:${draft.studentId}"
+                val cached = attendanceForSession(session.id, allowNetwork = false)[draft.studentId]
+                if (cached == null && offlineDb.outbox().byDedupe(owner, dedupe) == null) {
+                    val row = JSONObject()
+                        .put("id", UUID.nameUUIDFromBytes("${session.id}:${draft.studentId}".toByteArray()).toString())
+                        .put("session_id", session.id).put("student_id", draft.studentId)
+                        .put("status", "present").put("arrival_minutes_late", 0).put("recorded_by", owner)
+                    queued("POST_IF_ABSENT", "/rest/v1/attendance_records?on_conflict=session_id,student_id",
+                        row, dedupe, preserveExisting = true)
+                }
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                id
+            })
+        }
+    }
+
+    private fun prepareRecitation(draft: RecitationDraft): RecitationDraft {
+        val localSession = currentUserId()?.let { cachedSessions(it, null, true) }?.firstOrNull { it.id == draft.sessionId }
+        val program = localSession?.let { session ->
+            session.type in setOf("tajweed", "tilawah") || run {
+                smartPlanIneligibleHalaqaIds()
+                !isSmartPlanEligible(session.halaqaId)
+            }
+        } == true
+        val activity = draft.activityType.trim().lowercase()
+        if (program) require(activity in setOf("tilawah", "test")) { "جلسات البرامج تقبل التلاوة والاختبار فقط" }
+        val normalized = if (program || activity == "tilawah") {
+            draft.copy(activityType = activity, smartPlanId = null, smartPlanPhaseId = null, smartPlanType = null, smartPlanDate = null)
+        } else {
+            val previous = draft.clientId?.let { id -> recitationsForSession(draft.sessionId, allowNetwork = false)[draft.studentId].orEmpty().firstOrNull { it.id == id } }
+            // Existing rows retain their recorded activity and plan linkage across track transitions.
+            if (previous != null && previous.activityType == activity)
+                draft.copy(activityType = activity, smartPlanId = previous.smartPlanId,
+                    smartPlanPhaseId = previous.smartPlanPhaseId,
+                    smartPlanType = previous.smartPlanType, smartPlanDate = previous.smartPlanDate)
+            else draft.copy(activityType = TrackActivityPolicy.recitationActivityFor(studentTrackOf(draft.studentId), activity))
+        }
+        return normalized
+    }
+
+    private fun resolveRecitationPlanId(draft: RecitationDraft): String? =
+        draft.smartPlanId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
+            ?: draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { phaseId ->
+                planPhases(forceRefresh = false).firstOrNull { it.id == phaseId }?.planId
+            }
+
+    private fun saveRecitationNormalized(draft: RecitationDraft, resolvedSmartPlanId: String? = resolveRecitationPlanId(draft)): String {
         require(draft.activityType in setOf("new_hifz", "review_near", "review_far", "sard", "tilawah", "test", "tathbit")) {
             "نوع التسميع غير صالح"
-        }
-        // RC27.9: program sessions (courses, التلاوة والتجويد, qualifying) record tilawah/test only: never hifz/sard/review.
-        if (draft.activityType in setOf("new_hifz", "review_near", "review_far", "sard", "tathbit")) {
-            val sessionHalaqa = currentUserId()
-                ?.let { cachedSessions(it, null, true) }?.firstOrNull { it.id == draft.sessionId }?.halaqaId
-            if (sessionHalaqa != null) {
-                smartPlanIneligibleHalaqaIds()
-                require(isSmartPlanEligible(sessionHalaqa)) { "جلسات البرامج والدورات تقبل التلاوة والاختبار فقط، لا الحفظ ولا السرد ولا المراجعة" }
-            }
         }
         require(draft.pages >= 0) { "عدد الصفحات غير صالح" }
         require(draft.mistakes >= 0 && draft.prompts >= 0) { "عدد الأخطاء أو التلقين غير صالح" }
@@ -6024,7 +8937,7 @@ class HalaqatiRepository(
                 val parts = key.split(':')
                 val page = parts.getOrNull(0)?.toIntOrNull()
                 val line = parts.getOrNull(1)?.toIntOrNull()
-                require(parts.size == 2 && page in 1..604 && line in 1..15) { "مفتاح QCF4 غير صالح: $key" }
+                require(parts.size == 2 && page in 1..604 && line in 1..15 && key == "$page:$line") { "مفتاح QCF4 غير صالح: $key" }
             }
         }
         // QCF4 line keys are the authoritative unit for partial-page selections.
@@ -6054,10 +8967,6 @@ class HalaqatiRepository(
         } else SafetyScoring.points(actualPages, draft.mistakes, draft.prompts)
         val penaltyUnits = if (draft.activityType == "tilawah") draft.mistakes.toDouble() else SafetyScoring.penaltyUnits(draft.mistakes, draft.prompts)
         val penaltyPerPage = if (actualPages > 0.0) penaltyUnits / actualPages else 0.0
-        val resolvedSmartPlanId = draft.smartPlanId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
-            ?: draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }?.let { phaseId ->
-                planPhases(forceRefresh = false).firstOrNull { it.id == phaseId }?.planId
-            }
         val resolvedSmartPlanPhaseId = draft.smartPlanPhaseId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
 
         val selectionData = JSONObject()
@@ -6081,7 +8990,11 @@ class HalaqatiRepository(
         draft.traversalDirection?.takeIf { it.isNotBlank() }?.let { selectionData.put("quran_traversal_direction", it) }
         if (draft.quranSegments.isNotEmpty()) selectionData.put("quran_segments", JSONArray(draft.quranSegments))
         // pages that went over the per-page limit on the mushaf: kept so the server (V7) grades the same way and an edit does not lose them
-        if (draft.overLimitPages.isNotEmpty()) selectionData.put("over_limit_pages", JSONArray(draft.overLimitPages.distinct().sorted()))
+        if (draft.overLimitPages.isNotEmpty() || draft.mushafMarks != null) selectionData.put("over_limit_pages", JSONArray(draft.overLimitPages.distinct().sorted()))
+        draft.mushafMarks?.let {
+            require(draft.activityType != "tilawah" && com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(it) != null) { "علامات المصحف غير صالحة" }
+            selectionData.put("mushaf_marks_v1", JSONObject(it.toString()))
+        }
         if (draft.selectedSurahs.isNotEmpty()) selectionData.put("selected_surahs", JSONArray(draft.selectedSurahs))
         if (draft.selectedJuz.isNotEmpty()) selectionData.put("selected_juz", JSONArray(draft.selectedJuz))
         draft.tilawahAssessment?.takeIf { draft.activityType == "tilawah" }?.let {
@@ -6105,12 +9018,14 @@ class HalaqatiRepository(
             .put("penalty_units", penaltyUnits)
             .put("penalty_per_page", penaltyPerPage)
             .put("points", points)
-            .put("scoring_version", if (draft.activityType == "tilawah") "TILAWAH_V1" else "V7")
+            .put("scoring_version", if (draft.activityType == "tilawah") {
+                if (draft.tilawahAssessment?.optInt("version") == 2) "TILAWAH_V2" else "TILAWAH_V1"
+            } else "V7")
             .put("selection_data", selectionData)
         // RC15.2: tathbit recitations belong to the monthly plan, never to a phase. The server
         // trigger resolves plan_id from the session date, so no schema-dependent column is sent.
         if (draft.activityType != TrackActivityPolicy.TATHBIT) resolvedSmartPlanPhaseId?.let { obj.put("phase_id", it) }
-        if (draft.notes.isNotBlank()) obj.put("teacher_note", draft.notes)
+        if (draft.notes.isNotBlank() || draft.tilawahAssessment?.optInt("version") == 2) obj.put("teacher_note", draft.notes)
         draft.startSurah?.let { obj.put("start_surah", it) }
         draft.startAyah?.let { obj.put("start_ayah", it) }
         draft.endSurah?.let { obj.put("end_surah", it) }
@@ -6120,12 +9035,31 @@ class HalaqatiRepository(
         if (draft.selectedSurahs.isNotEmpty()) obj.put("selected_surahs", JSONArray(draft.selectedSurahs))
         store.load()?.userId?.let { obj.put("created_by", it) }
 
-        queued(
-            "POST",
-            "/rest/v1/recitation_entries?on_conflict=id",
-            obj,
-            "recitation:${draft.sessionId}:${draft.studentId}:$id",
-        )
+        val recitationDedupe = "recitation:${draft.sessionId}:${draft.studentId}:$id"
+        // If this exact entry has an unsent earlier edit, preserve its server base rather than
+        // replacing it with the optimistic local revision. A racing upload is rejected safely.
+        val assessment = obj.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
+        if (assessment?.optInt("version") == 2) {
+            val pending = queueSnapshot(2000).firstOrNull { it.dedupe == recitationDedupe }
+            if (pending != null) {
+                require(!pending.conflict && !pending.blocked) { "يوجد تعديل متعارض محفوظ؛ راجع مركز المزامنة أولًا" }
+                val prior = pending.body?.let { JSONObject(it) }?.optJSONObject("selection_data")?.optJSONObject("tilawah_assessment")
+                if (prior != null && prior.optString("revision") == assessment.optString("base_revision"))
+                    assessment.put("base_revision", prior.opt("base_revision") ?: JSONObject.NULL)
+            }
+        }
+        val mushaf = selectionData.optJSONObject("mushaf_marks_v1")
+        if (mushaf != null) {
+            val pending = queueSnapshot(2000).firstOrNull { it.dedupe == recitationDedupe }
+            if (pending != null) {
+                require(!pending.conflict && !pending.blocked) { "يوجد تعديل متعارض محفوظ؛ راجع مركز المزامنة أولًا" }
+                val prior = pending.body?.let { JSONObject(it) }?.optJSONObject("selection_data")?.optJSONObject("mushaf_marks_v1")
+                if (prior != null && prior.optString("revision") == mushaf.optString("base_revision"))
+                    mushaf.put("base_revision", prior.opt("base_revision") ?: JSONObject.NULL)
+            }
+        }
+        queued("POST", "/rest/v1/recitation_entries?on_conflict=id", obj, recitationDedupe,
+            entityTable = "recitation_entries", entityId = id)
         val cachedRow = JSONObject(obj.toString()).put("created_at", draft.createdAt?.takeIf { it.isNotBlank() } ?: java.time.Instant.now().toString())
         upsertSessionScopedCache(CACHE_SESSION_RECITATIONS_PREFIX, draft.sessionId, cachedRow)
         upsertPlanRecitationCacheRow(cachedRow, draft.sessionId)
@@ -6133,24 +9067,97 @@ class HalaqatiRepository(
         return id
     }
 
-    /**
-     * Immediate RC10 Undo. It only succeeds while every operation created by the quick-save
-     * is still pending in this account's durable Outbox. If sync already consumed any part,
-     * nothing is deleted locally; the caller can fall back to the full session editor.
-     */
-    fun undoPendingQuickSave(sessionId: String, studentId: String, recitationId: String? = null): Boolean {
+    internal data class QuickSaveReceipt(
+        val owner: String,
+        val sessionId: String,
+        val studentId: String,
+        val recitationId: String?,
+        val previousAttendance: String,
+        val writes: List<OutboxEntity>,
+        val previousWrites: List<OutboxEntity>,
+    )
+
+    /** Keep both optimistic rows and their durable outbox entries in one local transaction. */
+    internal fun saveQuickMemorization(sessionId: String, studentId: String, status: String, draft: RecitationDraft?): QuickSaveReceipt {
+        val owner = queueOwnerId()
+        require((status == "present") == (draft != null))
+        require(draft == null || (draft.sessionId == sessionId && draft.studentId == studentId &&
+            !draft.clientId.isNullOrBlank() && !draft.smartPlanId.isNullOrBlank()))
+        // Preparation can consult cached/network activity policy; never do it in a Room transaction.
+        val normalized = draft?.let(::prepareRecitation)
+        val planId = normalized?.let(::resolveRecitationPlanId)
+        val attendanceKey = "attendance:$sessionId:$studentId"
+        return synchronized(pushLock) {
+            offlineDb.runInTransaction(java.util.concurrent.Callable {
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val outbox = offlineDb.outbox()
+                val prior = outbox.byDedupe(owner, attendanceKey)
+                check(prior == null || (prior.state == OutboxState.PENDING && prior.attempts == 0)) {
+                    "توجد عملية حضور تحتاج مراجعة في مركز المزامنة"
+                }
+                val current = cache.get(owner, CACHE_SESSION_ATTENDANCE_PREFIX + sessionId)?.let(::JSONArray) ?: JSONArray()
+                val previousAttendance = JSONArray()
+                for (i in 0 until current.length()) {
+                    current.optJSONObject(i)?.takeIf { it.optString("student_id") == studentId }?.let { previousAttendance.put(it) }
+                }
+                val recitationKey = normalized?.clientId?.let { "recitation:$sessionId:$studentId:$it" }
+                check(recitationKey == null || outbox.byDedupe(owner, recitationKey) == null) { "سبق تسجيل هذه العملية" }
+                if (normalized != null) {
+                    val existing = recitationsForSession(sessionId, allowNetwork = false)[studentId].orEmpty()
+                    val sameDuty = existing.any { row ->
+                        row.smartPlanId == planId && row.smartPlanDate == normalized.smartPlanDate &&
+                            row.activityType == normalized.activityType &&
+                            if (normalized.qcfLineKeys.isNotEmpty()) row.qcfLineKeys.toSet() == normalized.qcfLineKeys.toSet()
+                            else row.startPage == normalized.startPage && row.endPage == normalized.endPage &&
+                                kotlin.math.abs(row.pages - normalized.pages) < .001
+                    }
+                    check(!sameDuty) { "هذا الورد مسجل بالفعل؛ استخدم نموذج التسميع الكامل للإضافة أو التعديل" }
+                }
+                saveAttendanceLocalFirst(sessionId, studentId, status, if (status == "excused") "غياب بعذر" else "")
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val recitationId = normalized?.let { saveRecitationNormalized(it, planId) }
+                check(currentUserId() == owner) { "تغير الحساب أثناء الحفظ" }
+                val writes = listOfNotNull(attendanceKey, recitationKey).map { key ->
+                    checkNotNull(outbox.byDedupe(owner, key)) { "تعذر تثبيت عملية الحفظ محليًا" }
+                }
+                QuickSaveReceipt(owner, sessionId, studentId, recitationId, previousAttendance.toString(), writes, listOfNotNull(prior))
+            })
+        }
+    }
+
+    /** Never remove another edit or a write whose upload may have started. */
+    internal fun undoPendingQuickSave(receipt: QuickSaveReceipt): Boolean {
         val owner = currentUserId() ?: return false
-        val dedupes = buildList {
-            add("attendance:$sessionId:$studentId")
-            recitationId?.takeIf { it.isNotBlank() }?.let { add("recitation:$sessionId:$studentId:$it") }
+        if (receipt.owner != owner) return false
+        return synchronized(pushLock) {
+            val restored = offlineDb.runInTransaction(java.util.concurrent.Callable {
+                if (currentUserId() != owner || !offlineDb.outbox().restoreQuickSave(owner, receipt.writes, receipt.previousWrites)) {
+                    return@Callable false
+                }
+                val key = CACHE_SESSION_ATTENDANCE_PREFIX + receipt.sessionId
+                cache.update(owner, key) { raw ->
+                    val current = raw?.let(::JSONArray) ?: JSONArray()
+                    val previous = JSONArray(receipt.previousAttendance)
+                    val merged = JSONArray()
+                    for (i in 0 until current.length()) {
+                        current.optJSONObject(i)?.takeUnless { it.optString("student_id") == receipt.studentId }?.let { merged.put(it) }
+                    }
+                    for (i in 0 until previous.length()) merged.put(previous.getJSONObject(i))
+                    merged.toString()
+                }
+                receipt.recitationId?.let {
+                    removeSessionScopedCacheRow(CACHE_SESSION_RECITATIONS_PREFIX, receipt.sessionId, it)
+                    removePlanRecitationCacheRow(it)
+                }
+                check(currentUserId() == owner) { "تغير الحساب أثناء التراجع" }
+                true
+            })
+            if (restored) {
+                invalidatePlanSnapshotMemory()
+                signalLocalMutation()
+            }
+            restored
         }
-        val discarded = queue.discardPendingDedupesIfComplete(owner, dedupes)
-        if (discarded && !recitationId.isNullOrBlank()) {
-            removeSessionScopedCacheRow(CACHE_SESSION_RECITATIONS_PREFIX, sessionId, recitationId)
-            removePlanRecitationCacheRow(recitationId)
-            invalidatePlanSnapshotMemory()
-        }
-        return discarded
     }
 
     /** RC9.3 historical recitation delete. The mutation is idempotent, removes the local
@@ -6185,7 +9192,7 @@ class HalaqatiRepository(
         return discarded
     }
 
-    fun currentUserId(): String? = store.load()?.userId?.takeIf { it.isNotBlank() }
+    fun currentUserId(): String? = if (signingOut) null else AccountAccessPolicy.visibleOwner(sessionAccountId(), _observedProfile.value)
 
     fun pendingQueueSize(): Int = currentUserId()?.let { queue.size(it) } ?: 0
     fun blockedQueueSize(): Int = currentUserId()?.let { queue.blockedSize(it) } ?: 0
@@ -6216,46 +9223,225 @@ class HalaqatiRepository(
     fun createSmartPlanBundle(plan: JSONObject, phases: JSONArray, states: JSONArray = JSONArray()): String {
         val clean = SyncErrorRules.sanitizeSmartPlan(plan) { studentTrackOf(it) }
         val planId = clean.optString("id").ifBlank { UUID.randomUUID().toString().also { clean.put("id", it) } }
-        rpcWrite(
-            "rc15_create_smart_plan_bundle",
-            JSONObject().put("p_plan", clean).put("p_phases", phases).put("p_states", states),
-            dedupe = "smart-plan-bundle:$planId",
-        )
-        upsertPlanCache(queueOwnerId(), planId, clean)
+        val owner = queueOwnerId()
+        val normalizedPhases = JSONArray()
+        val phaseIds = mutableSetOf<String>()
+        for (index in 0 until phases.length()) {
+            val phase = JSONObject(phases.getJSONObject(index).toString()).put("plan_id", planId)
+            val id = phase.optString("id")
+            require(id.isNotBlank() && phaseIds.add(id)) { "معرف مرحلة الخطة مفقود أو مكرر" }
+            normalizedPhases.put(phase)
+        }
+        val normalizedStates = JSONArray()
+        val stateKeys = mutableSetOf<Pair<String, String>>()
+        for (index in 0 until states.length()) {
+            val state = JSONObject(states.getJSONObject(index).toString())
+            val phaseId = state.optString("phase_id")
+            val studentId = state.optString("student_id")
+            require(phaseId in phaseIds && studentId.isNotBlank() && stateKeys.add(phaseId to studentId)) { "حالة مرحلة غير صالحة" }
+            normalizedStates.put(state)
+        }
+        val args = JSONObject().put("p_plan", clean).put("p_phases", normalizedPhases).put("p_states", normalizedStates)
+        // Preserve the same durable server RPC. No network I/O under a Room transaction.
+        // If a projection was never fetched, leave it missing rather than claiming complete evidence.
+        synchronized(pushLock) {
+            offlineDb.runInTransaction(Runnable {
+                check(currentUserId() == owner) { "تغير حساب المستخدم" }
+                val dedupe = "smart-plan-bundle:$planId"
+                val existing = queue.snapshot(owner, 1501)
+                check(existing.size <= 1500) { "توجد عمليات محلية كثيرة لم تكتمل" }
+                val pending = existing.firstOrNull { it.dedupe == dedupe }
+                if (pending != null) {
+                    check(!pending.blocked && !pending.conflict && pending.body == args.toString()) { "توجد عملية خطة محفوظة تتطلب المراجعة" }
+                } else queue.add(owner, "POST", "/rest/v1/rpc/rc15_create_smart_plan_bundle", args.toString(), dedupe)
+                if (cache.get(owner, CACHE_PLANS) != null) upsertPlanCache(owner, planId, clean)
+                if (cache.get(owner, CACHE_PLAN_PHASES) != null) {
+                    for (index in 0 until normalizedPhases.length()) upsertJsonArrayCache(owner, CACHE_PLAN_PHASES, normalizedPhases.getJSONObject(index))
+                }
+                if (cache.get(owner, CACHE_PLAN_PHASE_STATES) != null) {
+                    cache.update(owner, CACHE_PLAN_PHASE_STATES) { raw ->
+                        val merged = linkedMapOf<Pair<String, String>, JSONObject>()
+                        val current = JSONArray(requireNotNull(raw))
+                        for (index in 0 until current.length()) {
+                            val row = current.getJSONObject(index)
+                            merged[row.optString("phase_id") to row.optString("student_id")] = row
+                        }
+                        for (index in 0 until normalizedStates.length()) {
+                            val state = normalizedStates.getJSONObject(index)
+                            val key = state.optString("phase_id") to state.optString("student_id")
+                            if (key !in merged) merged[key] = state
+                        }
+                        JSONArray().apply { merged.values.forEach { put(it) } }.toString()
+                    }
+                }
+                check(currentUserId() == owner) { "تغير حساب المستخدم" }
+            })
+        }
+        invalidatePlanSnapshotMemory()
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
         return planId
+    }
+
+    /** Fail closed until the server explicitly advertises the exact approval contract.
+     * Keep the last successful check account-bound for offline use, not a permanent client flag. */
+    fun khatmApprovalAvailable(): Boolean {
+        val owner = currentUserId() ?: return false
+        if (cachedProfile()?.role !in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) return false
+        val key = "stability:khatm:v1:enabled"
+        if (!online()) return cache.get(owner, key, maxAge = Duration.ofHours(24)) == "true"
+        return api.withExpectedAccount(owner) {
+            val enabled = try {
+                val response = rpcObject(withAuthRetry { api.rpc("rc_stability_khatm_capabilities") })
+                response.optInt("version") == 1 && response.optBoolean("enabled")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { false }
+            requireVisibleOwner(owner)
+            cache.put(owner, key, enabled.toString())
+            enabled
+        }
+    }
+
+    /** Never change the local track before the server's idempotent approval is acknowledged. */
+    fun requestKhatmApproval(studentId: String, requestId: String, expectedTrack: String,
+        surah: Int, ayah: Int, route: String, pages: Double, continuous: Boolean,
+        reason: String, weekdays: Set<Int>) {
+        val owner = queueOwnerId()
+        require(khatmApprovalAvailable()) { "اعتماد الختم غير مفعّل على الخادم بعد" }
+        require(cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) { "صلاحية اعتماد الختم غير متاحة" }
+        require(expectedTrack in setOf("general_hifz", "tathbit") && studentTrackOf(studentId) == expectedTrack) { "تغير مسار الطالب؛ حدّث البيانات" }
+        require(UUID.fromString(requestId).toString() == requestId && UUID.fromString(studentId).toString() == studentId)
+        QuranMetadata.globalAyah(surah, ayah)
+        require(route in setOf("forward_surahs_forward_ayahs","reverse_surahs_forward_ayahs") && pages.isFinite() && pages > 0 && pages <= 604)
+        require(reason.isNotBlank() && reason.length <= 1000 && weekdays.isNotEmpty() && weekdays.all { it in 0..6 })
+        val args = JSONObject().put("p_student_id",studentId).put("p_request_id",requestId)
+            .put("p_expected_track",expectedTrack).put("p_start_surah",surah).put("p_start_ayah",ayah)
+            .put("p_route",route).put("p_target_pages",pages).put("p_continuous",continuous)
+            .put("p_reason",reason.trim()).put("p_schedule",JSONArray(weekdays.sorted()))
+        synchronized(pushLock) {
+            withOperationalQueue(owner) {
+                val dedupe = "khatm:$studentId"
+                val existing = offlineDb.outbox().byDedupe(owner,dedupe)
+                check(existing == null || existing.body == args.toString()) { "يوجد طلب ختم محفوظ؛ راجعه في مركز المزامنة" }
+                if (existing == null) queue.add(owner,"POST","/rest/v1/rpc/rc_stability_approve_khatm",args.toString(),dedupe,preserveExisting=true)
+            }
+        }
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
     }
 
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
 
-    fun retryBlockedQueueItem(id: Long) { currentUserId()?.let { queue.retryBlocked(id, it); signalLocalMutation() } }
-    fun discardQueueItem(id: Long) { currentUserId()?.let { queue.discard(id, it); signalLocalMutation() } }
+    internal data class BlockedRecitationPreview(
+        val sessionId: String, val studentId: String, val sessionLabel: String?, val studentName: String?,
+        val localRevision: String?, val baseRevision: String?, val serverRevision: String?, val reason: String,
+    )
+
+    /** Read-only review for the exact account and durable item; never rebase or discard it. */
+    internal fun blockedRecitationPreview(id: Long): BlockedRecitationPreview? {
+        val owner = currentUserId() ?: return null
+        val item = queue.item(id, owner) ?: return null
+        if (item.state != OutboxState.BLOCKED || item.entityTable != "recitation_entries" ||
+            !MushafRetryRules.requiresIndividualReview(item.body, item.lastError)) return null
+        val payload = runCatching { JSONObject(item.body.orEmpty()) }.getOrNull() ?: return null
+        val rid = payload.optString("id").ifBlank { item.entityId.orEmpty() }
+        val sessionId = payload.optString("session_id")
+        val studentId = payload.optString("student_id")
+        val session = cachedSessions(owner, includeArchived = true)?.firstOrNull { it.id == sessionId }
+        val studentName = offlineDb.students().all(owner).firstOrNull { it.id == studentId }?.fullName
+        val localSelection = payload.optJSONObject("selection_data")
+        val local = localSelection?.optJSONObject("mushaf_marks_v1") ?: localSelection?.optJSONObject("tilawah_assessment")
+        val server = if (online() && runCatching { UUID.fromString(rid) }.isSuccess && verifyOperationalSync(owner)) {
+            try {
+                api.withExpectedAccount(owner) {
+                    withAuthRetry { api.select("recitation_entries", "select=id,student_id,session_id,activity_type,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { null }
+        } else null
+        if (currentUserId() != owner || queue.item(id, owner) != item) return null
+        val sameScope = server?.optString("student_id") == studentId && server?.optString("session_id") == sessionId
+        val remoteSelection = server?.takeIf { sameScope }?.optJSONObject("selection_data")
+        val remote = remoteSelection?.optJSONObject("mushaf_marks_v1") ?: remoteSelection?.optJSONObject("tilawah_assessment")
+        fun rev(value: JSONObject?, key: String) = value?.optString(key)?.takeIf { it.isNotBlank() && it != "null" }
+        val reason = when {
+            !sameScope -> "تعذر التحقق من نفس السجل في الخادم؛ لا يمكن استبداله أو إعادة إنشائه بأمان."
+            MushafRetryRules.hasMarks(item.body) -> MushafRetryRules.refusal(payload, server, item.method)
+                ?: "تطابق أساس المراجعة؛ إعادة المحاولة اليدوية سترسل نفس البيانات دون تغيير. إذا رفض الخادم المحتوى فستبقى محفوظة."
+            else -> "يحتاج التقييم إلى مراجعة يدوية؛ لن يُعاد رفعه تلقائيًا."
+        }
+        val errorReason = when {
+            item.lastError.orEmpty().contains("22023") -> "رفض الخادم محتوى التسميع (22023). "
+            item.lastError.orEmpty().contains("PT409") -> "تعارض نسخة التسميع (PT409). "
+            else -> ""
+        }
+        return BlockedRecitationPreview(sessionId, studentId, session?.let { "${it.date} · ${it.title.ifBlank { it.type }}" },
+            studentName, rev(local, "revision"), rev(local, "base_revision"), rev(remote, "revision"), errorReason + reason)
+    }
+
+    /** Marked recitations must retry the identical revision, never synthesize a new base. */
+    fun retryBlockedQueueItem(id: Long): String? {
+        val owner = currentUserId() ?: return "الجلسة غير صالحة"
+        return synchronized(pushLock) {
+            val item = queue.item(id, owner) ?: return@synchronized "العملية لم تعد موجودة"
+            if (item.state != OutboxState.BLOCKED) return@synchronized "لم تعد العملية متوقفة؛ راجع حالتها الحالية"
+            if (item.entityTable == "recitation_entries" && MushafRetryRules.requiresIndividualReview(item.body, item.lastError)) {
+                if (!MushafRetryRules.hasMarks(item.body))
+                    return@synchronized "تحتاج نسخة التسميع أو التقييم إلى مراجعة يدوية؛ بقيت العملية الأصلية محفوظة"
+                if (!verifyOperationalSync(owner)) return@synchronized "تعذر التحقق من الحساب والاتصال؛ بقي التسميع محفوظًا"
+                val payload = runCatching { JSONObject(item.body.orEmpty()) }.getOrNull()
+                    ?: return@synchronized "بيانات التسميع غير قابلة للقراءة؛ بقيت محفوظة"
+                val rid = payload.optString("id").ifBlank { item.entityId.orEmpty() }
+                if (!runCatching { UUID.fromString(rid) }.isSuccess) return@synchronized "معرّف التسميع غير صالح؛ بقي محفوظًا"
+                val server = try {
+                    api.withExpectedAccount(owner) {
+                        withAuthRetry { api.select("recitation_entries", "select=id,student_id,session_id,activity_type,selection_data&id=eq.$rid&limit=1").optJSONObject(0) }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { return@synchronized "تعذر قراءة نسخة الخادم؛ بقي التسميع محفوظًا" }
+                val refusal = MushafRetryRules.refusal(payload, server, item.method)
+                if (refusal != null) return@synchronized refusal
+                if (queue.item(id, owner) != item) return@synchronized "تغيرت العملية المحلية؛ راجعها مجددًا"
+            }
+            withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() }
+            null
+        }
+    }
+    fun discardQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.discard(id, owner); signalLocalMutation() } } }
 
     fun retryAllBlockedQueueItems() {
         val owner = currentUserId() ?: return
-        queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict }.forEach { queue.retryBlocked(it.id, owner) }
+        withOperationalQueue(owner) {
+            queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict && !(it.entityTable == "recitation_entries" && MushafRetryRules.requiresIndividualReview(it.body, it.lastError)) }.forEach { queue.retryBlocked(it.id, owner) }
+        }
         signalLocalMutation()
         scheduleSync()
     }
 
     fun resolveConflictUseLocal(id: Long) {
         val owner = currentUserId() ?: return
-        queue.forceLocal(id, owner)
+        withOperationalQueue(owner) { queue.forceLocal(id, owner) }
         signalLocalMutation()
         scheduleSync()
     }
 
     fun resolveConflictUseServer(id: Long) {
         val owner = currentUserId() ?: return
+        withOperationalQueue(owner) {
         val item = queue.item(id, owner) ?: return
         val server = item.serverJson?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (item.entityTable == "students" && !item.entityId.isNullOrBlank()) {
+        val entityId = item.entityId
+        if (item.entityTable == "students" && !entityId.isNullOrBlank()) {
             if (server != null) upsertStudentLocal(owner, server, dirty = false)
-            else offlineDb.students().deleteAny(owner, item.entityId)
+            else offlineDb.students().deleteAny(owner, entityId)
             cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
         }
         queue.discard(id, owner)
         signalLocalMutation()
+        }
     }
 
     private fun fetchServerStudent(id: String): JSONObject? = withAuthRetry {
@@ -6267,11 +9453,13 @@ class HalaqatiRepository(
         val server = fetchServerStudent(item.entityId)
         val serverUpdated = server?.optString("updated_at")?.ifBlank { null }
         if (!ConflictRules.changedSinceBase(item.baseUpdatedAt, serverUpdated)) return false
-        queue.markConflict(
-            item.id, owner,
-            "تعارض: نسخة الخادم تغيّرت بعد بدء تعديلك. اختر اعتماد تعديلي أو اعتماد نسخة الخادم.",
-            server?.toString(),
-        )
+        withOperationalQueue(owner) {
+            queue.markConflict(
+                item.id, owner,
+                "تعارض: نسخة الخادم تغيّرت بعد بدء تعديلك. اختر اعتماد تعديلي أو اعتماد نسخة الخادم.",
+                server?.toString(),
+            )
+        }
         return true
     }
 
@@ -6380,51 +9568,58 @@ class HalaqatiRepository(
 
     private val sessionChildTables = listOf("recitation_entries", "attendance_records", "student_daily_notes")
 
-    /** RC25: recreate a session row (same id) that vanished on the server; returns true if recreated. */
-    private fun recreateMissingParentSession(owner: String, path: String, body: String?): Boolean {
-        if (sessionChildTables.none { path.contains("/rest/v1/$it") } || body.isNullOrBlank()) return false
-        val sid = runCatching {
-            val text = body.trim()
-            val obj = if (text.startsWith("[")) JSONArray(text).optJSONObject(0) else JSONObject(text)
-            obj?.optString("session_id")?.takeIf { it.isNotBlank() }
-        }.getOrNull() ?: return false
-        val local = cachedSessions(owner, maxAge = null, includeArchived = true)?.firstOrNull { it.id == sid } ?: return false
-        return runCatching {
-            serverGetOrCreateDailySession(local.halaqaId, local.date, local.type, local.title, local.id)
-            true
-        }.getOrDefault(false)
-    }
 
     fun flushQueue(): Int {
         if (!online()) return 0
-        val owner = currentUserId() ?: return 0
-        repairLegacyStudentSchemaQueue(owner)
-        repairLegacySmartPlanUuidQueue(owner)
-        compactLegacySessionDeletes(owner)
+        val owner = sessionAccountId() ?: return 0
+        if (!verifyOperationalSync(owner)) return 0
+        return api.withExpectedAccount(owner) { flushQueueForOwner(owner) }
+    }
+
+    private fun flushQueueForOwner(owner: String): Int {
+        withOperationalQueue(owner) {
+            repairLegacyStudentSchemaQueue(owner)
+            repairLegacySmartPlanUuidQueue(owner)
+            compactLegacySessionDeletes(owner)
+        }
         var pushed = 0
         // RC15 parent/child gating: a phase is never sent when its plan failed, and a phase
         // state is never sent when its phase failed. Blocked parents from earlier runs count too.
         val blockedSnapshot = queue.snapshot(owner, 2000).filter { it.blocked }
         val failedPlanIds = blockedSnapshot.filter { it.entityTable == "smart_plans" }.mapNotNull { it.entityId }.toMutableSet()
         val failedPhaseIds = blockedSnapshot.filter { it.entityTable == "smart_plan_phases" }.mapNotNull { it.entityId }.toMutableSet()
-        for (item in queue.all(owner)) {
+        val failedSessionIds = blockedSnapshot.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
+        val queuePage = queue.all(owner)
+        val pendingSessionCreates = queuePage.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
+        val processedCompetition = hashSetOf<Long>()
+        for (item in queuePage) {
+            if (item.id in processedCompetition) continue
+            if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
             val conflicted = try {
                 detectConflict(owner, item)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Offline / expired session: stop and retry later. Anything else: let the server judge the write itself.
+                requireVisibleOwner(owner)
                 if (shouldQueue(e) || (e as? SupabaseException)?.status == 401) throw e
                 false
             }
             if (conflicted) continue
             val parsed = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val parentSession = parsed?.optString("session_id")?.takeIf { it.isNotBlank() }
+                ?: parsed?.optString("p_session_id")?.takeIf { it.isNotBlank() }
+            if (parentSession != null && (parentSession in failedSessionIds || parentSession in pendingSessionCreates)) {
+                // Do not attach an offline child to an unconfirmed or conflicting session ID.
+                // Keep it durable and retry once its parent is resolved.
+                continue
+            }
             val parentPlan = parsed?.optString("plan_id")?.takeIf { it.isNotBlank() }
             val parentPhase = parsed?.optString("phase_id")?.takeIf { it.isNotBlank() }
             val orphan = (item.entityTable == "smart_plan_phases" && parentPlan != null && parentPlan in failedPlanIds) ||
                 (item.entityTable == "smart_plan_phase_states" && parentPhase != null && parentPhase in failedPhaseIds)
             if (orphan) {
-                queue.markBlocked(item.id, owner, SyncErrorRules.label(SyncErrorRules.Kind.PARENT_MISSING, null, "أصلح الخطة/المرحلة الأم أولًا ثم أعد المحاولة."))
+                withOperationalQueue(owner) { queue.markBlocked(item.id, owner, SyncErrorRules.label(SyncErrorRules.Kind.PARENT_MISSING, null, "أصلح الخطة/المرحلة الأم أولًا ثم أعد المحاولة.")) }
                 if (item.entityTable == "smart_plan_phases") item.entityId?.let { failedPhaseIds += it }
                 signalLocalMutation()
                 continue
@@ -6433,49 +9628,197 @@ class HalaqatiRepository(
                 SyncErrorRules.sanitizeSmartPlan(parsed) { studentTrackOf(it) }.toString()
             } else item.body
             try {
+                if (item.path == PrayerCompetitionSync.RECORD_PATH) {
+                    val contest = requireNotNull(parsed).getString("p_contest")
+                    val batch = queuePage.filter { candidate ->
+                        candidate.id !in processedCompetition && candidate.path == PrayerCompetitionSync.RECORD_PATH &&
+                            candidate.body?.let { runCatching { JSONObject(it).optString("p_contest") }.getOrNull() } == contest
+                    }.take(100)
+                    processedCompetition.addAll(batch.map { it.id })
+                    pushed += flushContestV2Records(owner, batch)
+                    continue
+                }
+                var recitationAck: JSONObject? = null
                 // RC24.4: a queued session DELETE must never wipe recitation/attendance that another
                 // device already uploaded. Daily session ids are deterministic, so two phones share one id.
-                if (item.method == "DELETE" && item.entityTable == "sessions") {
-                    val sid = SessionDeleteGuard.sessionIdFromPath(item.path)
-                    if (sid != null && withAuthRetry { serverSessionHasData(sid) }) {
-                        // Keep the refused delete visible in the sync centre instead of dropping it silently:
-                        // the user was told the session is gone, and it will come back on the next refresh.
-                        queue.markBlocked(item.id, owner, "لم تُحذف الجلسة من الخادم لأن فيها تسميعًا أو حضورًا أو ملاحظات محفوظة. أرشف الجلسة بدل حذفها، ثم تجاهل هذا العنصر.")
+                val sessionDeleteId = if (item.method == "DELETE" && item.entityTable == "sessions")
+                    SessionDeleteGuard.sessionIdFromPath(item.path) else null
+                if (sessionDeleteId != null) {
+                    if (withAuthRetry { serverSessionHasData(sessionDeleteId) }) {
+                        // Preserve the session and the reason in the sync centre.
+                        withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "لم تُحذف الجلسة من الخادم لأن فيها تسميعًا أو حضورًا أو ملاحظات محفوظة. أرشف الجلسة بدل حذفها، ثم تجاهل هذا العنصر.") }
                         signalLocalMutation()
                         continue
                     }
                 }
-                try {
+                if (item.entityTable == "sessions" && item.method == "POST" &&
+                    item.path.substringBefore('?') == "/rest/v1/sessions" && parsed != null) {
+                    // The idempotent creation RPC returns the existing server session without
+                    // overwriting its closed status (unlike a raw upsert).
+                    val proposed = parsed.getString("id")
+                    val actual = serverGetOrCreateDailySession(parsed.getString("halaqa_id"),
+                        parsed.getString("session_date"), parsed.getString("session_type"),
+                        parsed.optString("title").takeUnless { it == "null" }.orEmpty(), proposed)
+                    if (actual.id != proposed || actual.archived || actual.status == "cancelled") {
+                        failedSessionIds.add(proposed)
+                        withOperationalQueue(owner) {
+                            queue.markBlocked(item.id, owner,
+                                "تعارض جلسة اليوم مع سجل موجود على الخادم؛ بقيت الجلسة وعمليات الطلاب محليًا للمراجعة.")
+                        }
+                        signalLocalMutation()
+                        continue
+                    }
+                    pendingSessionCreates.remove(proposed)
+                } else if (sessionDeleteId != null) {
+                    val removed = withAuthRetry { api.delete("sessions", "id=eq.$sessionDeleteId&select=id") }
+                    if (removed.optJSONObject(0)?.optString("id") != sessionDeleteId) {
+                        throw SupabaseException("لم يؤكد الخادم حذف الجلسة", status = 403, sqlState = "42501")
+                    }
+                    removeSessionFromLocalCache(sessionDeleteId, owner)
+                    if (currentUserId() == owner) invalidateSessionDerivedCaches(owner = owner)
+                } else if (item.method == "POST_IF_ABSENT" && item.path == "/rest/v1/attendance_records?on_conflict=session_id,student_id" && parsed != null) {
+                    // An explicit attendance from another device wins. Read its actual row before
+                    // acknowledging the conditional outbox item; a lost response remains retryable.
+                    val sid = parsed.optString("session_id")
+                    val student = parsed.optString("student_id")
                     withAuthRetry { api.raw(item.method, item.path, body) }
-                } catch (fk: SupabaseException) {
-                    // RC25 self-healing: the parent session was removed on the server while this
-                    // device still holds its recitation/attendance/notes. Recreate the session with
-                    // the same id and retry once so offline work is never lost.
-                    if (fk.sqlState == "23503" && item.method != "DELETE" && recreateMissingParentSession(owner, item.path, body)) {
-                        withAuthRetry { api.raw(item.method, item.path, body) }
-                    } else throw fk
+                    val actual = withAuthRetry {
+                        api.select("attendance_records", "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=eq.$sid&student_id=eq.$student&limit=1")
+                    }.optJSONObject(0) ?: throw SupabaseException("لم يؤكد الخادم حالة الحضور", status = 403, sqlState = "42501")
+                    offlineDb.runInTransaction(Runnable {
+                        val key = "attendance:$sid:$student"
+                        if (currentUserId() == owner && offlineDb.outbox().byDedupe(owner, key)?.id == item.id) {
+                            cache.update(owner, CACHE_SESSION_ATTENDANCE_PREFIX + sid) { raw ->
+                                val previous = raw?.let(::JSONArray) ?: JSONArray()
+                                val merged = JSONArray()
+                                for (i in 0 until previous.length()) {
+                                    previous.optJSONObject(i)?.takeUnless { it.optString("student_id") == student }?.let { merged.put(it) }
+                                }
+                                merged.put(actual).toString()
+                            }
+                        }
+                    })
+                } else if (item.path == "/rest/v1/rpc/rc_stability_approve_khatm" && parsed != null) {
+                    val ack = rpcObject(withAuthRetry { api.raw(item.method,item.path,body) })
+                    val request = parsed.getString("p_request_id")
+                    check(ack.optBoolean("ok") && ack.optString("request_id")==request && ack.optString("plan_id")==request) { "لم يؤكد الخادم اعتماد الختم" }
+                    val sid = parsed.getString("p_student_id")
+                    val actual = fetchServerStudent(sid) ?: error("تعذر استلام مسار الطالب المعتمد")
+                    val actualPlans = withAuthRetry { api.select("smart_plans","select=*&student_id=eq.$sid&scope_type=eq.student&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") }
+                    check(actualPlans.length() < PLAN_ROWS_CEILING) { "تعذر تأكيد اكتمال خطط الطالب" }
+                    val plan = (0 until actualPlans.length()).mapNotNull { actualPlans.optJSONObject(it) }.firstOrNull { it.optString("id")==request }
+                        ?: error("تعذر استلام خطة التثبيت المعتمدة")
+                    check(actual.optString("track_code")=="tathbit" && plan.optString("student_id")==sid && plan.optString("plan_type")=="tathbit")
+                    withOperationalQueue(owner) {
+                        offlineDb.runInTransaction(Runnable {
+                            requireVisibleOwner(owner)
+                            upsertStudentLocal(owner,actual,dirty=false)
+                            cache.put(owner,CACHE_STUDENTS,localStudentsJson(owner).toString())
+                            // Retain other students' certified projection. Merge only this student's
+                            // returned plans, and do not overwrite newer unsent local plan edits.
+                            if (cache.get(owner,CACHE_PLANS) != null) {
+                                val pendingPlans = queue.snapshot(owner,1501)
+                                check(pendingPlans.size <= 1500) { "تعذر تأكيد التغييرات المحلية المعلقة" }
+                                for (index in 0 until actualPlans.length()) {
+                                    val p = actualPlans.getJSONObject(index)
+                                    val planId = p.getString("id")
+                                    val pending = pendingPlans.any { op ->
+                                        op.entityTable=="smart_plans" && op.entityId==planId ||
+                                            op.dedupe=="smart-plan-bundle:$planId"
+                                    }
+                                    if (!pending) upsertPlanCache(owner,planId,p)
+                                }
+                            }
+                            queue.done(item.id,owner)
+                        })
+                    }
+                    invalidatePlanSnapshotMemory()
+                    planEvidenceRefreshedOwner = null
+                    signalLocalMutation()
+                    pushed += 1
+                    continue
+                } else if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
+                    val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
+                    val actual = ack.optInt("score")
+                    check(ack.optBoolean("ok") && actual in 1..5) { "لم يؤكد الخادم حفظ التقييم" }
+                    val sid = parsed.optString("p_session_id")
+                    val student = parsed.optString("p_student_id")
+                    val metric = parsed.optString("p_metric")
+                    upsertSessionScopedCache(CACHE_EDUCATION_PREFIX, sid, JSONObject()
+                        .put("id", "$student:$metric").put("session_id", sid).put("student_id", student)
+                        .put("metric", metric).put("score", actual), owner = owner)
+                } else {
+                    val isRecitation = item.entityTable == "recitation_entries" &&
+                        item.path.substringBefore('?') == "/rest/v1/recitation_entries"
+                    val recitationId = if (isRecitation) parsed?.optString("id")?.takeIf { it.isNotBlank() }
+                        ?: Regex("(?:[?&])id=eq\\.([^&]+)").find(item.path)?.groupValues?.getOrNull(1) else null
+                    val expectedId = recitationId ?: MutationAcknowledgementRules.expectedPatchId(item.method,item.path)
+                    // Return only one authoritative recitation, never a full history pull.
+                    val writePath = if (recitationId != null && item.method != "DELETE") item.path +
+                        (if ('?' in item.path) "&" else "?") + "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,selection_data,created_at"
+                        else item.path
+                    val response = withAuthRetry { api.raw(item.method, writePath, body, confirmRow = expectedId != null) }
+                    if (expectedId != null && !MutationAcknowledgementRules.confirmed(expectedId,response)) {
+                        throw SupabaseException("لم يؤكد الخادم تعديل السجل؛ بقيت العملية محفوظة للمراجعة", status = 403, sqlState = "42501")
+                    }
+                    if (recitationId != null) {
+                        val row = JSONArray(response).getJSONObject(0)
+                        val prior = cache.get(owner, "mobile-delta:v1:plan_recitations:row:$recitationId")
+                            ?.let { runCatching { MobileDeltaJson.row(JSONObject(it)).value }.getOrNull() }
+                        val sid = row.optString("session_id").takeIf { it.isNotBlank() } ?: prior?.optString("session_id")
+                            ?: parsed?.optString("session_id").orEmpty()
+                        val date = cachedSessions(owner, maxAge = null, includeArchived = true).orEmpty().firstOrNull { it.id == sid }?.date
+                            ?: prior?.optJSONObject("sessions")?.optString("session_date").orEmpty()
+                        recitationAck = JSONObject().put("id", recitationId).put("deleted", item.method == "DELETE")
+                            .put("date", date).put("session_id", sid).put("row", row)
+                    }
                 }
+                requireVisibleOwner(owner)
                 if (item.entityTable == "students" && !item.entityId.isNullOrBlank()) {
-                    val server = runCatching { fetchServerStudent(item.entityId) }.getOrNull()
+                    val server = try { fetchServerStudent(item.entityId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+                    if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
                     if (server != null) upsertStudentLocal(owner, server, dirty = false)
                     else if (item.method == "DELETE") offlineDb.students().deleteClean(owner, item.entityId)
                     cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
                 }
-                queue.done(item.id, owner)
+                // Commit the acknowledgement and outbox retirement in a single Room transaction.
+                withOperationalQueue(owner) {
+                    offlineDb.runInTransaction(Runnable {
+                        requireVisibleOwner(owner)
+                        recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
+                        queue.done(item.id, owner)
+                    })
+                }
+                if (recitationAck != null) invalidatePlanSnapshotMemory()
                 signalLocalMutation()
                 pushed += 1
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                requireVisibleOwner(owner)
                 val status = (e as? SupabaseException)?.status ?: 0
                 val sqlState = (e as? SupabaseException)?.sqlState
                 val kind = if (e is SupabaseException) SyncErrorRules.classify(status, sqlState) else SyncErrorRules.Kind.TRANSIENT
+                // RLS denial can be an account freeze, not a bad write. Re-check own status
+                // before classifying or retiring any queued item; preserve it on uncertainty.
+                if (kind == SyncErrorRules.Kind.PERMISSION && !verifyOperationalSync(owner)) return pushed
+                if (sqlState == "PT409" && item.entityTable == "recitation_entries") {
+                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "[PT409] تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.") }
+                    signalLocalMutation()
+                    continue
+                }
+                if (sqlState == "23503" && item.entityTable in sessionChildTables) {
+                    withOperationalQueue(owner) { queue.markBlocked(item.id, owner, "تعذر العثور على جلسة السجل في الخادم. راجع الجلسة قبل إعادة المحاولة؛ بياناتك ما زالت محفوظة على الجهاز.") }
+                    signalLocalMutation()
+                    continue
+                }
                 val message = SyncErrorRules.label(kind, sqlState, e.message ?: e::class.java.simpleName)
+                if (item.entityTable == "sessions" && item.method == "POST") item.entityId?.let { failedSessionIds.add(it) }
                 signalLocalMutation()
                 when (kind) {
                     SyncErrorRules.Kind.INVALID_PAYLOAD, SyncErrorRules.Kind.PERMISSION, SyncErrorRules.Kind.OTHER -> {
                         // Deterministic failure: block once, do not replay the same body again and again.
-                        queue.markBlocked(item.id, owner, message)
+                        withOperationalQueue(owner) { queue.markBlocked(item.id, owner, message) }
                         if (item.entityTable == "smart_plans") item.entityId?.let { failedPlanIds += it }
                         if (item.entityTable == "smart_plan_phases") item.entityId?.let { failedPhaseIds += it }
                         continue
@@ -6485,10 +9828,10 @@ class HalaqatiRepository(
                         // must not freeze every later change. After 6 failed tries park it as blocked and go on.
                         val localFailure = e !is SupabaseException && e !is IOException
                         if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure) && item.attempts >= 6) {
-                            queue.markBlocked(item.id, owner, message)
+                            withOperationalQueue(owner) { queue.markBlocked(item.id, owner, message) }
                             continue
                         }
-                        queue.fail(item.id, owner, message)
+                        withOperationalQueue(owner) { queue.fail(item.id, owner, message) }
                         // RC31: only a lost connection or an expired session stops the whole flush. A server error on ONE
                         // request (HTTP 5xx / timeout) is retried later, while everything queued after it still goes up now.
                         if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure)) continue
@@ -6497,8 +9840,7 @@ class HalaqatiRepository(
                 }
             }
         }
-        markPushed(owner)
-        if (pushed > 0) invalidatePlanSnapshotMemory()
+        if (pushed > 0) { markPushed(owner); invalidatePlanSnapshotMemory() }
         return pushed
     }
 
@@ -6509,11 +9851,15 @@ class HalaqatiRepository(
      */
     fun syncNow() {
         if (!online()) return
-        val owner = currentUserId() ?: return
-        val pushed = synchronized(pushLock) { flushQueue() }
+        val owner = sessionAccountId() ?: return
+        if (!verifyOperationalSync(owner)) return
+        synchronized(pushLock) { api.withExpectedAccount(owner) { flushQueueForOwner(owner) } }
+        if (currentUserId() != owner) return
+        scheduleStudentPhotoBackfill()
         // Foreground/manual sync is an Outbox flush. A full account reconciliation is opportunistic
         // and throttled, never part of the user's spinner path.
         // RC27.34: pushes keep local caches up to date themselves; a full pull is scheduled at most every 30 minutes.
+        scheduleMobileCoreRefresh()
         if (backgroundRefreshDue(owner, FULL_REFRESH_MIN_GAP_MS)) scheduleBackgroundRefresh()
     }
 
@@ -6543,39 +9889,281 @@ class HalaqatiRepository(
         }
     }
 
+    private val coreDeltaRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastCoreDeltaScheduledAt = 0L
+    private val _remoteCoreEpoch = MutableStateFlow(0L)
+    val remoteCoreEpoch = _remoteCoreEpoch.asStateFlow()
+
+    private fun scheduleMobileCoreRefresh() {
+        if (!online() || !mobileDeltaAvailable()) return
+        val now = System.currentTimeMillis()
+        if (now - lastCoreDeltaScheduledAt < 60_000L) return
+        lastCoreDeltaScheduledAt = now
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "halaqati-mobile-core-delta",
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<MobileCoreDeltaWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+                .build(),
+        )
+    }
+
+    @Volatile private var mobileHeadMissingAt = 0L
+
+    /** This optional endpoint is never substituted with the unsafe legacy sequence head. */
+    private data class CoreHead(val scope: String, val day: String, val versions: Map<String, String>, val token: String)
+
+    private fun readMobileCoreHead(day: LocalDate): CoreHead? {
+        if (!RpcAvailability.shouldTry(mobileHeadMissingAt, System.currentTimeMillis())) return null
+        val result = try {
+            rpcObject(withAuthRetry { api.rpc("rc_sync_head_v1", JSONObject()) })
+        } catch (e: SupabaseException) {
+            if (!RpcAvailability.isMissing(e.status, e.sqlState, e.message)) throw e
+            mobileHeadMissingAt = System.currentTimeMillis()
+            return null
+        }
+        val versions = result.optJSONObject("versions") ?: return null
+        if (!result.has("fallback_required") || !MobileCoreHead.isSupportedProtocol(result.optInt("protocol", 0))) return null
+        val values = versions.keys().asSequence().associateWith { key -> versions.optString(key, "") }
+        val scope = result.optString("scope_hash")
+        val token = MobileCoreHead.token(scope, values, result.optBoolean("fallback_required", true), day.toString()) ?: return null
+        return CoreHead(scope, day.toString(), values, token)
+    }
+
+    /** Small metadata reads only; any missing projection requires normal reconciliation. */
+    private fun coreLocalStamp(owner: String): String? {
+        val keys = listOf(CACHE_STUDENTS, CACHE_SESSIONS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
+            CACHE_PLAN_EVENTS, CACHE_DASHBOARD_RECITATIONS, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE,
+            CACHE_PLAN_EVIDENCE_REPAIRED, "table:halaqas:${CORE_HALAQA_QUERY.hashCode()}",
+            "table:student_categories:${CORE_CATEGORY_QUERY.hashCode()}",
+            "table:student_halaqa_memberships:${CORE_MEMBERSHIP_QUERY.hashCode()}")
+        val projectionStamps = keys.map { (cache.savedAt(owner, it) ?: return null).toString() }
+        // A cleared or replaced raw cursor also invalidates the fast path, without reading any raw rows.
+        val cursors = MobileCoreHead.datasets.sorted().map { cache.activeDeltaCursorMetadata(owner, it) ?: return null }
+        val stamps = projectionStamps + cursors
+        return stamps.joinToString("") { "${it.length}:$it" }
+    }
+
+    private fun cacheTableProjection(owner: String, tableName: String, query: String, rows: List<JSONObject>, fields: List<String>) {
+        check(currentUserId() == owner) { "Sync account changed" }
+        val projected = JSONArray()
+        rows.forEach { row ->
+            projected.put(JSONObject().apply { fields.forEach { key -> if (row.has(key)) put(key, row.get(key)) } })
+        }
+        cache.putIfChanged(owner, "table:$tableName:${query.hashCode()}", projected.toString())
+    }
+
+    private data class CoreTable(val dataset: String, val table: String, val query: String)
+
+    private fun refreshSmallCoreTables(owner: String, selected: Set<String>) {
+        val specs = listOf(CoreTable("halaqas_summary", "halaqas", CORE_HALAQA_QUERY),
+            CoreTable("categories_summary", "student_categories", CORE_CATEGORY_QUERY),
+            CoreTable("memberships", "student_halaqa_memberships", CORE_MEMBERSHIP_QUERY)).filter { it.dataset in selected }
+        if (specs.isEmpty()) return
+        fun individually() = specs.forEach { table(it.table, it.query, forceRefresh = true, requireKnownResult = true) }
+        if (specs.size < 2 || mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()) ||
+            specs.any { cache.deltaCursor(owner, it.dataset, null, null, protocol = 3) != null } ||
+            !RpcAvailability.shouldTry(mobileBatchMissingAt, System.currentTimeMillis()) ||
+            !RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis())) {
+            individually()
+            return
+        }
+        // The same per-dataset locks are used by explicit screen refreshes. Always acquire them in fixed order.
+        fun locked(index: Int, action: () -> Unit) {
+            if (index == specs.size) action()
+            else synchronized(mobileDeltaLocks.getOrPut(specs[index].dataset) { Any() }) { locked(index + 1, action) }
+        }
+        val batchGeneration = mobileDeltaCoordinator.currentGeneration()
+        locked(0) {
+            withDeltaCommit(owner, batchGeneration) { Unit }
+            check(queueSnapshot(1).isEmpty()) { "Local edits arrived during core refresh" }
+            val requests = JSONObject()
+            specs.forEach { spec ->
+                requests.put(spec.dataset, JSONObject().put("cursor", cache.deltaCursor(owner, spec.dataset, null, null) ?: JSONObject.NULL))
+            }
+            val response = try {
+                rpcObject(withAuthRetry { api.rpc("rc_mobile_delta_batch_v2", JSONObject().put("p_requests", requests)) })
+            } catch (e: SupabaseException) {
+                if (!RpcAvailability.isMissing(e.status, e.sqlState, e.message)) throw e
+                mobileBatchMissingAt = System.currentTimeMillis()
+                individually()
+                return@locked
+            }
+            val pages = response.getJSONObject("datasets")
+            require(pages.keys().asSequence().toSet() == specs.map { it.dataset }.toSet())
+            specs.forEach { spec ->
+                val read = mobileDeltaRows(spec.dataset, v2FirstPage = pages.getJSONObject(spec.dataset), expectedGeneration = batchGeneration) {
+                    withAuthRetry { api.select(spec.table, spec.query) }
+                }
+                publishDeltaRead(read) { rows ->
+                    if (cache.putCoreProjection(owner, "table:${spec.table}:${spec.query.hashCode()}", rows.toString(), true, dataset = spec.dataset)) invalidatePlanSnapshotMemory()
+                }
+            }
+        }
+    }
+
+    fun refreshMobileCoreNow() {
+        val owner = sessionAccountId() ?: return
+        if (!online() || !mobileDeltaAvailable() || !verifyOperationalSync(owner)) return
+        if (_observedProfile.value?.role !in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)) return
+        synchronized(fullRefreshLock) {
+            if (fullRefreshRunning || !coreDeltaRunning.compareAndSet(false, true)) return
+        }
+        val generation = planSnapshotGeneration.get()
+        try {
+            // Push and pull are independent. Only the affected projection is guarded.
+            if (queueSnapshot(1).isNotEmpty()) scheduleSync()
+            val before = cache.savedAt(owner, "mobile-delta:core-verified-at") ?: 0L
+            if (System.currentTimeMillis() - before < 60_000L) return
+            val today = LocalDate.now()
+            val head = readMobileCoreHead(today)
+            check(currentUserId() == owner) { "Sync account changed" }
+            val savedHead = cache.get(owner, CACHE_CORE_HEAD)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val localBefore = coreLocalStamp(owner)
+            val scopeChanged = head != null && savedHead != null && head.scope != savedHead.optString("scope")
+            if (scopeChanged) {
+                synchronized(profileAccessLock) { mobileDeltaCoordinator.invalidateGeneration() }
+                MobileCoreHead.datasets.forEach { dataset ->
+                    synchronized(mobileDeltaLocks.getOrPut(dataset) { Any() }) { cache.clearDeltaCursor(owner, dataset) }
+                }
+                cache.invalidate(owner, PlanSnapshotCodec.PREFIX)
+                cache.invalidate(owner, LAST_GOOD_PLAN_MONTH)
+                cache.invalidate(owner, LocalCache.PLAN_ACK_PREFIX)
+                cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
+                cache.invalidate(owner, CACHE_PLAN_RECITATIONS_RANGE)
+                cache.invalidate(owner, CACHE_PLAN_EVIDENCE_REPAIRED)
+                cache.invalidate(owner, "mushaf:followup:")
+                cache.invalidate(owner, CACHE_SESSION_RECITATIONS_PREFIX)
+                _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to setOf("*")
+                cache.invalidate(owner, "reports:engine:v1:")
+                cache.invalidate(owner, "reports:preview:v2:")
+                reportSummaryMemo.clear()
+                invalidatePlanSnapshotMemory()
+            }
+            val coreAccessGeneration = mobileDeltaCoordinator.currentGeneration()
+            val v3UpgradePending = v3Eligible(owner) && mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()) &&
+                MobileCoreHead.datasets.any { cache.deltaCursorMetadata(owner, it, 3) == null && cache.deltaCursorMetadata(owner, it, 2) != null }
+            if (!scopeChanged && !v3UpgradePending && cache.savedAt(owner, PHOTO_STATE_KEY) != null &&
+                MobileCoreHead.canSkip(head?.token, savedHead?.optString("head"), localBefore, savedHead?.optString("local")) &&
+                queueSnapshot(1).isEmpty()) {
+                scheduleStudentPhotoBackfill()
+                withDeltaCommit(owner, coreAccessGeneration) { cache.put(owner, "mobile-delta:core-verified-at", "verified") }
+                return
+            }
+            val previousVersions = savedHead?.optJSONObject("versions")
+            val canReuse = !scopeChanged && head != null && savedHead != null && previousVersions != null && localBefore != null &&
+                localBefore == savedHead.optString("local") && head.scope == savedHead.optString("scope") &&
+                head.day == savedHead.optString("day")
+            fun needs(dataset: String) = !canReuse || previousVersions?.optString(dataset) != head?.versions?.get(dataset) ||
+                (v3Eligible(owner) && mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()) &&
+                    cache.deltaCursorMetadata(owner, dataset, 3) == null)
+            fun allowed(dataset: String) = !cache.hasBlockingCoreWrites(owner, dataset)
+            if (needs("students") || cache.savedAt(owner, PHOTO_STATE_KEY) == null) refreshStudents(requireRemote = true)
+            scheduleStudentPhotoBackfill()
+            // No one-minute full REST loop on old servers.
+            if (!mobileDeltaAvailable()) return
+            check(currentUserId() == owner)
+            if (needs("sessions") && allowed("sessions")) refreshSessions(includeArchived = false, requireRemote = true)
+            refreshSmallCoreTables(owner, setOf("halaqas_summary", "categories_summary", "memberships").filter { needs(it) && allowed(it) }.toSet())
+            val planDefinitionsAllowed = listOf("plans", "phases", "states", "events").all(::allowed)
+            val rolled = planDefinitionsAllowed && rollTathbitMonthsOncePerDay(today, requireRemote = head != null)
+            val plans = if ((rolled || needs("plans")) && allowed("plans")) refreshPlans(requireRemote = true)
+                else cachedPlans(owner).orEmpty()
+            val phases = if ((rolled || needs("phases")) && allowed("phases")) planPhases(forceRefresh = true, requireRemote = true)
+                else cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson).orEmpty()
+            val states = if ((rolled || needs("states")) && allowed("states")) planPhaseStates(forceRefresh = true, requireRemote = true)
+                else cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson).orEmpty()
+            if ((rolled || needs("events")) && allowed("events")) planEvents(forceRefresh = true, requireRemote = true)
+            val enginePlans = plans.mapNotNull { it.toEnginePlan() }
+            if (enginePlans.isNotEmpty()) {
+                val from = planEvidenceStart(today, enginePlans, phases, states)
+                val to = today.toString()
+                if (rolled || needs("plan_recitations") || needs("plans") || !evidenceCovers(owner, from, to)) {
+                    // Raw and projected evidence are published atomically inside the delta lock;
+                    // pending recitations and acknowledged writes are overlaid at read time.
+                    val read = mobileDeltaRows("plan_recitations", from, to) { error("Delta endpoint unavailable") }
+                    publishDeltaRead(read) { _ ->
+                    if (planDefinitionsAllowed && listOf(CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES, CACHE_PLAN_EVENTS)
+                            .all { cache.savedAt(owner, it) != null }) {
+                        cache.put(owner, CACHE_PLAN_EVIDENCE_REPAIRED, "verified")
+                        planEvidenceRefreshedOwner = owner
+                    }
+                    planRecDeltaAt = System.currentTimeMillis()
+                    }
+                }
+            }
+            if (needs("dashboard_recitations") && allowed("dashboard_recitations")) refreshDashboardRecitations(requireRemote = true)
+            check(currentUserId() == owner) { "Sync account changed" }
+            withDeltaCommit(owner, coreAccessGeneration) {
+            val localStamp = coreLocalStamp(owner)
+            val evidenceBounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|')
+            val v2Complete = head != null && MobileCoreHead.datasets.all { dataset ->
+                if (dataset == "plan_recitations") evidenceBounds != null && evidenceBounds.size == 2 &&
+                    cache.hasActiveDeltaCursor(owner, dataset, evidenceBounds[0], evidenceBounds[1])
+                else cache.hasActiveDeltaCursor(owner, dataset, null, null)
+            }
+            if (head != null && v2Complete && localStamp != null && LocalDate.now() == today && queueSnapshot(1).isEmpty() &&
+                planDefinitionsAllowed && (mobileDeltaCoordinator.shouldTryV3(System.currentTimeMillis()) ||
+                    RpcAvailability.shouldTry(mobileDeltaV2MissingAt, System.currentTimeMillis()))) {
+                cache.put(owner, CACHE_CORE_HEAD, JSONObject().put("head", head.token).put("local", localStamp)
+                    .put("scope", head.scope).put("day", head.day).put("versions", JSONObject(head.versions)).toString())
+            } else if (scopeChanged || savedHead == null) {
+                cache.invalidate(owner, CACHE_CORE_HEAD)
+            }
+            cache.put(owner, "mobile-delta:core-verified-at", "verified")
+            }
+        } finally {
+            if (currentUserId() == owner && planSnapshotGeneration.get() != generation) {
+                signalLocalMutation()
+                _remoteCoreEpoch.value += 1L
+            }
+            coreDeltaRunning.set(false)
+        }
+    }
+
     private val fullRefreshLock = Any()
     @Volatile private var fullRefreshRunning = false
 
     fun fullRefreshNow() {
         if (!online()) return
-        val owner = currentUserId() ?: return
-        synchronized(pushLock) { flushQueue() }
+        val owner = sessionAccountId() ?: return
+        if (!verifyOperationalSync(owner)) return
+        synchronized(pushLock) { api.withExpectedAccount(owner) { flushQueueForOwner(owner) } }
+        if (currentUserId() != owner) return
         // RC27.34 (data usage): a full account pull downloads thousands of rows. Do it at most every 30 minutes;
         // screens still refresh their own data when opened (90 s cache), so this only warms the offline copy.
         val lastFull = cache.get(owner, CACHE_FULL_REFRESH_AT, maxAge = null)?.toLongOrNull() ?: 0L
-        if (System.currentTimeMillis() - lastFull < FULL_REFRESH_MIN_GAP_MS) return
+        if (System.currentTimeMillis() - lastFull < FULL_REFRESH_MIN_GAP_MS) {
+            check(offlineDb.syncMeta().get(owner)?.lastError?.startsWith("refresh failed:") != true) { "Full refresh retry window" }
+            return
+        }
         // Two callers (foreground sync and the worker) must not run the pull twice; the "done" stamp is written AFTER the pull.
-        synchronized(fullRefreshLock) { if (fullRefreshRunning) return; fullRefreshRunning = true }
+        synchronized(fullRefreshLock) { if (fullRefreshRunning || coreDeltaRunning.get()) return; fullRefreshRunning = true }
         try {
-            invalidatePlanSnapshotMemory()
             val role = cachedProfile()?.role ?: UserRole.UNKNOWN
             val wanted = FullRefreshPolicy.stepsFor(role)
             val results = linkedMapOf<FullRefreshPolicy.Step, Boolean>()
             fun step(step: FullRefreshPolicy.Step, block: () -> Unit) {
                 if (step !in wanted) return
-                results[step] = runCatching(block).isSuccess
+                requireVisibleOwner(owner)
+                results[step] = runCatching(block).onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
             }
             val today = LocalDate.now()
             val monthStart = YearMonth.from(today).atDay(1).toString()
-            step(FullRefreshPolicy.Step.STUDENTS) { refreshStudents() }
-            step(FullRefreshPolicy.Step.SESSIONS) { refreshSessions() }
+            step(FullRefreshPolicy.Step.STUDENTS) { refreshStudents(requireRemote = true) }
+            step(FullRefreshPolicy.Step.SESSIONS) { refreshSessions(includeArchived = false, requireRemote = true) }
             step(FullRefreshPolicy.Step.SESSION_DETAILS) { warmRecentSessionDetails(owner, cachedSessions(owner, maxAge = null).orEmpty().map { it.id }) }
-            step(FullRefreshPolicy.Step.PLANS) { refreshPlans() }
+            step(FullRefreshPolicy.Step.PLANS) { refreshPlans(requireRemote = true) }
             step(FullRefreshPolicy.Step.ACCOUNTS) { accountProfiles(forceRefresh = true) }
             step(FullRefreshPolicy.Step.GUARDIAN_ACCOUNTS) { guardianAccounts(forceRefresh = true) }
+            var warmedHalaqas: List<JSONObject>? = null
             step(FullRefreshPolicy.Step.HALAQAS) {
-                table("halaqas", "select=id,name,active&order=name.asc&limit=200", forceRefresh = true)
-                table("halaqas", "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200", forceRefresh = true)
+                val canonical = table("halaqas", CORE_HALAQA_QUERY, forceRefresh = true, requireKnownResult = true)
+                val rows = (0 until canonical.length()).map { canonical.getJSONObject(it) }
+                check(rows.all { it.has("id") && it.has("name") && it.has("active") })
+                cacheTableProjection(owner, "halaqas", CORE_HALAQA_SHORT_QUERY, rows, listOf("id", "name", "active"))
+                warmedHalaqas = rows
             }
             step(FullRefreshPolicy.Step.CATEGORIES) { table("student_categories", "select=id,halaqa_id,name,active&order=name.asc&limit=500", forceRefresh = true) }
             step(FullRefreshPolicy.Step.RANKING) {
@@ -6585,24 +10173,43 @@ class HalaqatiRepository(
                 cache.put(owner, CACHE_RANKING_SOURCE, rankingSource.toString())
                 cache.put(owner, CACHE_RANKING_SOURCE_FROM, windowStart)
             }
-            step(FullRefreshPolicy.Step.PLAN_EVENTS) { planEvents(forceRefresh = true) }
+            step(FullRefreshPolicy.Step.PLAN_EVENTS) { planEvents(forceRefresh = true, requireRemote = true) }
             // Warm the screens that must remain useful after connectivity/DNS disappears.
-            step(FullRefreshPolicy.Step.PLAN_SNAPSHOTS) { planSnapshots(LocalDate.now(), forceRefresh = true) }
+            step(FullRefreshPolicy.Step.PLAN_SNAPSHOTS) {
+                planSnapshots(today, forceRefresh = true,
+                    baseInputsFresh = results[FullRefreshPolicy.Step.STUDENTS] == true && results[FullRefreshPolicy.Step.PLANS] == true,
+                    eventsFresh = results[FullRefreshPolicy.Step.PLAN_EVENTS] == true)
+            }
             step(FullRefreshPolicy.Step.REPORTS) {
                 reportRecitations(monthStart, today.toString(), "all", forceRefresh = true)
-                reportSummary(monthStart, today.toString(), "all", "all", "all", forceRefresh = true)
+                reportSummary(monthStart, today.toString(), "all", "all", "all", forceRefresh = true,
+                    reuseWarmedBase = results[FullRefreshPolicy.Step.PLANS] == true &&
+                        results[FullRefreshPolicy.Step.PLAN_SNAPSHOTS] == true &&
+                        cache.savedAt(owner, CACHE_PLAN_PHASES) != null && cache.savedAt(owner, CACHE_PLAN_PHASE_STATES) != null)
             }
             step(FullRefreshPolicy.Step.SUPERVISOR_VISITS) { table("supervisor_visits", "select=*&order=visit_date.desc&limit=300", forceRefresh = true) }
             step(FullRefreshPolicy.Step.GOALS) { table("student_goals", "select=*&period_start=lte.$today&period_end=gte.$today&limit=1000", forceRefresh = true) }
             // Supervision dashboard uses these exact projections; warm them so it can reopen fully offline.
             step(FullRefreshPolicy.Step.SUPERVISION) {
                 val supervisionSessions = table("sessions", "select=*&order=session_date.desc&limit=300", forceRefresh = true)
-                table(
-                    "smart_plans",
-                    "select=id,scope_type,halaqa_id,student_id,category_id,plan_type,start_date,end_date,status,settings&status=neq.archived&limit=1000",
-                    forceRefresh = true,
-                )
-                table("halaqas", "select=id,name&active=eq.true&order=name.asc&limit=100", forceRefresh = true)
+                val supervisionPlanQuery = "select=id,scope_type,halaqa_id,student_id,category_id,plan_type,start_date,end_date,status,settings&status=neq.archived&limit=1000"
+                val allPlans = if (results[FullRefreshPolicy.Step.PLANS] == true) cache.get(owner, CACHE_PLANS)?.let(::JSONArray) else null
+                val activePlans = allPlans?.let { rows -> (0 until rows.length()).map { rows.getJSONObject(it) }
+                    .filter { !it.isNull("status") && it.optString("status") != "archived" } }
+                // The old unordered limit is safe to derive only when the complete source fits in it.
+                if (allPlans != null && allPlans.length() < PLAN_ROWS_CEILING && activePlans != null && activePlans.size <= 1000) {
+                    cacheTableProjection(owner, "smart_plans", supervisionPlanQuery, activePlans,
+                        listOf("id", "scope_type", "halaqa_id", "student_id", "category_id", "plan_type", "start_date", "end_date", "status", "settings"))
+                } else {
+                    table("smart_plans", supervisionPlanQuery, forceRefresh = true)
+                }
+                val allHalaqas = warmedHalaqas
+                val activeHalaqas = allHalaqas?.filter { it.optBoolean("active", false) }.orEmpty()
+                if (allHalaqas != null && MobileCoreHead.activePrefixCovered(allHalaqas.size, activeHalaqas.size)) {
+                    cacheTableProjection(owner, "halaqas", CORE_HALAQA_ACTIVE_QUERY, activeHalaqas.take(100), listOf("id", "name"))
+                } else {
+                    table("halaqas", CORE_HALAQA_ACTIVE_QUERY, forceRefresh = true)
+                }
                 val todaySessionIds = (0 until supervisionSessions.length()).mapNotNull { index ->
                     supervisionSessions.optJSONObject(index)?.takeIf {
                         it.optString("session_date") == today.toString() && it.optString("status") != "cancelled"
@@ -6626,9 +10233,10 @@ class HalaqatiRepository(
             cache.put(owner, CACHE_FULL_REFRESH_AT, FullRefreshPolicy.lastStampToStore(now, success, FULL_REFRESH_MIN_GAP_MS).toString())
             val meta = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
             offlineDb.syncMeta().put(
-                if (success) meta.copy(lastPushAt = now, lastPullAt = now, lastError = FullRefreshPolicy.errorText(results)?.let { "partial:$it" })
+                if (success) meta.copy(lastPullAt = now, lastError = FullRefreshPolicy.errorText(results)?.let { "partial:$it" })
                 else meta.copy(lastError = "refresh failed:" + (FullRefreshPolicy.errorText(results) ?: "no result")),
             )
+            check(success) { "Critical remote refresh failed" }
         } finally {
             fullRefreshRunning = false
         }
@@ -6655,12 +10263,7 @@ class HalaqatiRepository(
 
     private fun markPushed(owner: String) {
         val old = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
-        offlineDb.syncMeta().put(old.copy(lastPushAt = System.currentTimeMillis(), lastError = null))
-    }
-
-    private fun markPulled(owner: String) {
-        val old = offlineDb.syncMeta().get(owner) ?: SyncMetaEntity(owner)
-        offlineDb.syncMeta().put(old.copy(lastPullAt = System.currentTimeMillis(), lastError = null))
+        offlineDb.syncMeta().put(old.copy(lastPushAt = System.currentTimeMillis()))
     }
 
     fun scheduleSync() {

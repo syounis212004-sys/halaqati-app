@@ -1,0 +1,14 @@
+metric,median,p95
+modelMs,47.750,58.668
+bridgeAndSetupMs,102.311,116.112
+webViewAndLayoutMs,270.891,295.572
+pdfWriteMs,154.113,280.260
+webViewDisposeMs,1.966,7.155
+verifyPagesMs,59.067,66.286
+readBytesMs,0.475,0.603
+firstPageMs,116.506,121.270
+modelToPreviewMs,738.628,906.819
+storageOnlyMs,21.008,24.561
+stylePrintMs,567.863,614.852
+pdfBytes,637311.000,637311.000
+usedHeapBytes,24659792.000,27123536.000

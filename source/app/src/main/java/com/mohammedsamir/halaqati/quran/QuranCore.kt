@@ -10,7 +10,8 @@ object QuranCore {
         synchronized(this) {
             if (engineRef == null) {
                 val bytes = context.applicationContext.assets.open("quran/qcf4-layout-v2.bin").use { it.readBytes() }
-                engineRef = QuranRangeEngine(PackedQcf4LineLayout(bytes))
+                val counts = context.applicationContext.assets.open("quran/mushaf-word-counts-v1.bin").use { it.readBytes() }
+                engineRef = QuranRangeEngine(PackedQcf4LineLayout(bytes), counts)
             }
         }
     }

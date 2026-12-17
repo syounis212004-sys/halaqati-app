@@ -1,0 +1,59 @@
+summary_compact-short NOT TESTED: no explicit IDs in DOM table cells
+summary_compact-medium NOT TESTED: no explicit IDs in DOM table cells
+summary_compact-long NOT TESTED: no explicit IDs in DOM table cells
+summary_analytic-short NOT TESTED: no explicit IDs in DOM table cells
+summary_analytic-medium NOT TESTED: no explicit IDs in DOM table cells
+summary_analytic-long NOT TESTED: no explicit IDs in DOM table cells
+recitation_matrix-short PASS: 24 ID occurrences; 4 unique
+recitation_matrix-medium PASS: 72 ID occurrences; 12 unique
+recitation_matrix-long PASS: 264 ID occurrences; 44 unique
+recitation_log-short PASS: 248 ID occurrences; 35 unique
+recitation_log-medium PASS: 744 ID occurrences; 43 unique
+recitation_log-long PASS: 2728 ID occurrences; 75 unique
+weekly-short NOT TESTED: no explicit IDs in DOM table cells
+weekly-medium NOT TESTED: no explicit IDs in DOM table cells
+weekly-long NOT TESTED: no explicit IDs in DOM table cells
+monthly-short NOT TESTED: no explicit IDs in DOM table cells
+monthly-medium NOT TESTED: no explicit IDs in DOM table cells
+monthly-long NOT TESTED: no explicit IDs in DOM table cells
+plans-short NOT TESTED: no explicit IDs in DOM table cells
+plans-medium NOT TESTED: no explicit IDs in DOM table cells
+plans-long NOT TESTED: no explicit IDs in DOM table cells
+individual-short NOT TESTED: PDF uses separate student-flex template
+individual-medium NOT TESTED: PDF uses separate student-flex template
+individual-long NOT TESTED: PDF uses separate student-flex template
+guardian-short PASS: 3 ID occurrences; 3 unique
+guardian-medium PASS: 18 ID occurrences; 18 unique
+guardian-long PASS: 70 ID occurrences; 70 unique
+student_trend-short PASS: 3 ID occurrences; 3 unique
+student_trend-medium PASS: 18 ID occurrences; 18 unique
+student_trend-long PASS: 70 ID occurrences; 70 unique
+attendance-short PASS: 3 ID occurrences; 3 unique
+attendance-medium PASS: 18 ID occurrences; 18 unique
+attendance-long PASS: 70 ID occurrences; 70 unique
+behavior_individual-short PASS: 3 ID occurrences; 3 unique
+behavior_individual-medium PASS: 18 ID occurrences; 18 unique
+behavior_individual-long PASS: 70 ID occurrences; 70 unique
+behavior_group-short PASS: 3 ID occurrences; 3 unique
+behavior_group-medium PASS: 18 ID occurrences; 18 unique
+behavior_group-long PASS: 70 ID occurrences; 70 unique
+points-short NOT TESTED: no explicit IDs in DOM table cells
+points-medium NOT TESTED: no explicit IDs in DOM table cells
+points-long NOT TESTED: no explicit IDs in DOM table cells
+leaders-short NOT TESTED: no explicit IDs in DOM table cells
+leaders-medium NOT TESTED: no explicit IDs in DOM table cells
+leaders-long NOT TESTED: no explicit IDs in DOM table cells
+awards-short NOT TESTED: no explicit IDs in DOM table cells
+awards-medium NOT TESTED: no explicit IDs in DOM table cells
+awards-long NOT TESTED: no explicit IDs in DOM table cells
+program-short NOT TESTED: no explicit IDs in DOM table cells
+program-medium NOT TESTED: no explicit IDs in DOM table cells
+program-long NOT TESTED: no explicit IDs in DOM table cells
+course_completion-short NOT TESTED: no explicit IDs in DOM table cells
+course_completion-medium NOT TESTED: no explicit IDs in DOM table cells
+course_completion-long NOT TESTED: no explicit IDs in DOM table cells
+competition-short NOT TESTED: no explicit IDs in DOM table cells
+competition-medium NOT TESTED: no explicit IDs in DOM table cells
+competition-long NOT TESTED: no explicit IDs in DOM table cells
+
+TOTAL pass=21 fail=0 not_tested=36; expected 57 cases.

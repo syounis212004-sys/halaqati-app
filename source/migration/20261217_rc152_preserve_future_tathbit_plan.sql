@@ -119,4 +119,3 @@ begin
   end loop;
   return jsonb_build_object('frozen', v_frozen, 'created', v_created);
 end $function$
-

@@ -42,6 +42,23 @@ class SmartPlanEngineTest {
         createdAt = "${date}T12:00:00Z",
     )
 
+    @Test fun fixedTathbitDatesAndQuotasSurviveCalendarBoundaries() {
+        val fixed = plan {
+            it.copy(planType = "tathbit", targetPages = 604.0, startDate = LocalDate.parse("2026-12-20"),
+                endDate = LocalDate.parse("2027-03-01"), autoExtend = false)
+        }
+        assertEquals(52, SmartPlanEngine.planDates(fixed).size)
+        val before = SmartPlanEngine.calculateProgress(fixed, "student-1", today = LocalDate.parse("2026-12-17"))
+        assertEquals(0.0, before.behindBy, 0.0)
+        assertEquals(0.0, before.assignment.pages, 0.0)
+        for ((day, elapsed) in listOf("2026-12-17" to 0, "2026-12-20" to 1,
+            "2027-01-01" to 10, "2027-02-01" to 32, "2027-03-01" to 52)) {
+            val progress = SmartPlanEngine.calculateProgress(fixed, "student-1", today = LocalDate.parse(day))
+            assertEquals(day, 604.0 * elapsed / 52, progress.plannedByToday, 0.04)
+            assertEquals(fixed.endDate, progress.suggestedEndDate)
+        }
+    }
+
     @Test fun deficitSpreadRespectsCap() {
         val p = SmartPlanEngine.calculateProgress(plan(), "student-1", today = LocalDate.parse("2026-09-01"))
         assertEquals(2.0, p.originalDaily, 0.001)
@@ -211,5 +228,64 @@ class SmartPlanEngineTest {
         )
         assertFalse(p.extensionNeeded)
         assertEquals(LocalDate.parse("2026-09-03"), p.suggestedEndDate)
+    }
+
+    @Test fun monthlySpanStartsAtFirstAcceptedRecitationAndDoesNotExpandBackward() {
+        val previousProvider = SmartPlanEngine.spanLineKeyProvider
+        val previousCounter = SmartPlanEngine.spanLineCounter
+        try {
+            // Deterministic synthetic line geometry: one key per ayah.
+            SmartPlanEngine.spanLineKeyProvider = { start, end, _ ->
+                if (start.surah != end.surah || end.ayah < start.ayah) null
+                else (start.ayah..end.ayah).map { "1:$it" }
+            }
+            SmartPlanEngine.spanLineCounter = null
+            for (activity in listOf("hifz", "sard")) {
+                val scoped = plan { it.copy(planType = activity, settings = it.settings.copy(routeDirection = "forward_surahs_forward_ayahs")) }
+                fun range(id: String, date: String, start: Int, end: Int, grade: String = "excellent") =
+                    rec(1, date = date, id = id, evaluation = grade).copy(
+                        activityType = if (activity == "hifz") "new_hifz" else "sard",
+                        startSurah = 2, startAyah = start, endSurah = 2, endAyah = end,
+                    )
+                val rows = listOf(
+                    range("failed", "2026-08-30", 1, 3, "repeat"),
+                    range("first", "2026-08-31", 5, 6),
+                    range("earlier", "2026-09-01", 1, 2),
+                    range("frontier", "2026-09-02", 10, 15),
+                    range("duplicate", "2026-09-03", 10, 15),
+                )
+                val result = SmartPlanEngine.calculateProgress(scoped, "student-1", rows, today = LocalDate.parse("2026-09-03"))
+                assertEquals(0.73, result.completed, 0.001)
+            }
+        } finally {
+            SmartPlanEngine.spanLineKeyProvider = previousProvider
+            SmartPlanEngine.spanLineCounter = previousCounter
+        }
+    }
+
+    @Test fun structuredForwardJuzUsesVerifiedReverseRouteSpan() {
+        val previousProvider = SmartPlanEngine.spanLineKeyProvider
+        val previousCounter = SmartPlanEngine.spanLineCounter
+        val stored = listOf("1:1", "1:2", "1:3", "1:4")
+        try {
+            SmartPlanEngine.spanLineKeyProvider = { start, end, route ->
+                when {
+                    route == "forward_surahs_forward_ayahs" && start.surah == 2 && start.ayah == 285 && end.surah == 3 && end.ayah == 2 -> stored
+                    route == "reverse_surahs_forward_ayahs" && start.surah == 3 && start.ayah == 1 && end.surah == 2 && end.ayah == 286 -> stored + listOf("1:5", "1:6")
+                    else -> null
+                }
+            }
+            SmartPlanEngine.spanLineCounter = null
+            val scoped = plan { it.copy(planType = "sard", settings = it.settings.copy(routeDirection = "reverse_surahs_forward_ayahs")) }
+            val range = rec(1, id = "structured").copy(
+                activityType = "sard", startSurah = 2, startAyah = 285, endSurah = 3, endAyah = 2,
+                qcfLineKeys = stored, inputMethod = "juz", traversal = "EXPLICIT_SEGMENTS",
+                quranSegments = listOf("2:285-3:2:ascending"),
+            )
+            assertEquals(0.4, SmartPlanEngine.recordedPages(scoped, "student-1", listOf(range, range.copy(id = "repeat"))), 0.001)
+        } finally {
+            SmartPlanEngine.spanLineKeyProvider = previousProvider
+            SmartPlanEngine.spanLineCounter = previousCounter
+        }
     }
 }

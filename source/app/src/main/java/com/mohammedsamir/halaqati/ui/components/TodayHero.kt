@@ -100,11 +100,11 @@ fun TodayHeroCard(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White, contentColor = Color(0xFF0B6E4F),
-                    disabledContainerColor = Color.White.copy(alpha = .92f), disabledContentColor = Color(0xFF42564D),
+                    containerColor = Color.White, contentColor = NourHeroColors.base(MaterialTheme.colorScheme.primary),
+                    disabledContainerColor = Color.White.copy(alpha = .92f), disabledContentColor = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant),
                 ),
             ) {
-                if (!loaded) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Color(0xFF42564D))
+                if (!loaded) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant))
                 else Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
