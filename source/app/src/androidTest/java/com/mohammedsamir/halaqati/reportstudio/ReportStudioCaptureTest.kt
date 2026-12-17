@@ -50,7 +50,7 @@ class ReportStudioCaptureTest {
                     Surface(Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                             StudioReportSetup(request, valid = { true }, read = { error("No live read in screenshot test") },
-                                build = { error("No generation in screenshot test") }) { _, _, _, _ -> }
+                                build = { _, _ -> error("No generation in screenshot test") }) { _, _, _, _ -> }
                         }
                     }
                     if (showExport.value) Dialog(onDismissRequest = { showExport.value = false }) {
