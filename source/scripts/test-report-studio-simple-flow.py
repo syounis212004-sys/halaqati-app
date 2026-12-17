@@ -21,7 +21,7 @@ class ReportSetupFlowTest(unittest.TestCase):
             self.assertIn(code, self.setup)
 
     def test_export_options_use_shared_cards_and_keep_the_authorized_routes(self):
-        preview, exports = self.preview.split("private fun StudioExportActions", 1)
+        preview, exports = self.preview.split("fun StudioExportActions", 1)
         self.assertEqual(self.preview.count('Text("حفظ PDF")'), 1)
         self.assertIn('testTag("StudioDirectPdfSave")', preview)
         self.assertIn('خيارات التصدير', preview)

@@ -360,7 +360,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
 }
 
 @Composable
-private fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, saving: Boolean,
+internal fun StudioExportActions(ready: Generation.Ready, settings: StudioSettings, saving: Boolean,
                                 saveMessage: String, saveMeasuredDraft: (Int?, Boolean) -> Unit,
                                 saveOffice: (ExportFormatV2, Boolean) -> Unit) {
     val compact = settings.compact

@@ -323,7 +323,12 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
-          script: bash source/scripts/run-live-premium-pdf-device.sh
+          script: |
+            set -e
+            bash source/scripts/run-live-premium-pdf-device.sh
+            if [ "$GITHUB_REF_NAME" = feat/report-studio-simple-flow ]; then
+              bash source/scripts/run-report-studio-captures.sh
+            fi
       - uses: actions/upload-artifact@v4
         if: always()
         id: device-output
