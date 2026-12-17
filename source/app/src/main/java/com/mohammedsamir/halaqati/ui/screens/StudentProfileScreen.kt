@@ -91,7 +91,7 @@ fun StudentProfileScreen(
                 val currentPlan = allPlans.filter { p ->
                     val ps = runCatching { LocalDate.parse(p.startDate) }.getOrNull()
                     val pe = runCatching { LocalDate.parse(p.endDate) }.getOrNull()
-                    ps != null && pe != null && ps <= today && pe >= monthStartDate && p.halaqaId == st.halaqaId &&
+                    ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == st.halaqaId &&
                         when (p.scopeType) {
                             "student" -> p.studentId == st.id
                             "category" -> !p.categoryId.isNullOrBlank() && p.categoryId == st.categoryId
