@@ -63,7 +63,15 @@ class ReportStudioGenerationTest {
             }
         }
         assertCounts(0)
-        compose.onNodeWithText("كثافة عالية").performClick()
+        compose.onNodeWithTag("StudioDesignOptions").assertExists()
+        compose.onNodeWithTag("StudioContentOptions").assertExists()
+        compose.onNodeWithText("كثافة عالية").assertDoesNotExist()
+        compose.onNodeWithTag("StudioPageOptions").performScrollTo().performClick()
+        assertCounts(0)
+        compose.onNodeWithText("كثافة عالية").performScrollTo().performClick()
+        assertCounts(0)
+        compose.onNodeWithTag("StudioPageOptions").performScrollTo().performClick()
+        compose.onNodeWithText("كثافة عالية").assertDoesNotExist()
         compose.runOnIdle { request.value = request.value.copy(from = "2026-12-02", type = ReportTypeV2.MONTHLY) }
         assertCounts(0)
         compose.onNodeWithTag("StudioGenerate").performScrollTo().performClick()
