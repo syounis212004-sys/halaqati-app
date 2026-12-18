@@ -370,8 +370,7 @@ jobs:
           docker cp source/migration/proposals/report_v2_atomic_revision_v2.sql "$PG_CONTAINER:/tmp/core/proposals/"
           docker cp source/migration/proposals/report_v2_atomic_revision_v2_hash.sql "$PG_CONTAINER:/tmp/core/proposals/"
           docker cp source/migration/tests/report_v2_core_revision_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
-          docker exec "$PG_CONTAINER" psql -X -U postgres -d core_revision_fixture -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_core_revision_fixture.sql
+          # The admin fixture includes the complete core fixture. Run both in one database once.
           docker cp source/migration/proposals/report_v2_named_admin_rehearsal.sql "$PG_CONTAINER:/tmp/core/proposals/"
           docker cp source/migration/tests/report_v2_admin_rehearsal_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
-          docker exec "$PG_CONTAINER" createdb -U postgres report_admin_rehearsal
-          docker exec "$PG_CONTAINER" psql -X -U postgres -d report_admin_rehearsal -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_admin_rehearsal_fixture.sql
+          docker exec "$PG_CONTAINER" psql -X -U postgres -d core_revision_fixture -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_admin_rehearsal_fixture.sql
