@@ -45,8 +45,50 @@ copy_device_catalog() {
 mapfile -t app < <(find out/cutover/device-apks -name app-debug.apk -type f)
 mapfile -t test < <(find out/cutover/device-apks -name '*-androidTest.apk' -type f)
 [[ ${#app[@]} -eq 1 && ${#test[@]} -eq 1 ]]
-adb install -r -t "${app[0]}"
-adb install -r -t "${test[0]}"
+# API 37 reported boot completed while system services were restarting.
+wait_for_package_service() {
+  local attempt stable=0
+  for attempt in {1..30}; do
+    if [[ $(timeout 8s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] &&
+      timeout 8s adb shell cmd package path android 2>/dev/null | grep -q '^package:' &&
+      timeout 8s adb shell cmd activity get-current-user 2>/dev/null | grep -q '^[0-9]'; then
+      stable=$((stable + 1))
+      if (( stable >= 4 )); then return 0; fi
+    else
+      stable=0
+    fi
+    sleep 5
+  done
+  echo "Android package/activity services did not stabilize" >&2
+  return 1
+}
+
+install_test_apk() {
+  local apk="$1" attempt output
+  if [[ "${EXPECTED_ANDROID_API:-}" != 37 ]]; then
+    adb install -r -t "$apk"
+    return
+  fi
+  for attempt in 1 2 3; do
+    if output=$(timeout 120s adb install -r -t "$apk" 2>&1); then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    printf '%s\n' "$output" >&2
+    if (( attempt == 3 )) || [[ "$output" != *"Broken pipe"* && "$output" != *"device offline"* ]]; then
+      return 1
+    fi
+    wait_for_package_service || return 1
+  done
+}
+
+if [[ "${EXPECTED_ANDROID_API:-}" == 37 ]]; then
+  trap 'timeout 20s adb logcat -b system -b crash -d -t 1500 > "$out/emulator-system-log.txt" || true' ERR
+  wait_for_package_service
+fi
+install_test_apk "${app[0]}"
+install_test_apk "${test[0]}"
+trap - ERR
 adb shell am instrument -w -r -e class com.mohammedsamir.halaqati.reportstudio.LivePremiumPdfDeviceTest com.mohammedsamir.halaqati.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentation.txt"
 python3 source/scripts/verify_report_studio_instrumentation.py "$out/instrumentation.txt" 8
 adb logcat -d -s HalaqatiReportPerf:I '*:S' > "$out/performance.txt"
