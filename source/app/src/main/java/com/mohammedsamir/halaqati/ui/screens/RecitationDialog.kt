@@ -251,7 +251,7 @@ internal fun RecitationDialog(
         tilawahScore >= 70.0 -> "good"
         else -> "repeat"
     } else evaluation
-    val prefillEndpoints = remember(existing?.id, effectiveQcfLineKeys, prefillExactRange, qcfLineKeys) {
+    val prefillEndpoints = remember(recordKey, effectiveQcfLineKeys, prefillExactRange, qcfLineKeys) {
         prefillExactRange?.takeIf { existing == null && effectiveQcfLineKeys == qcfLineKeys && qcfLineKeys.isNotEmpty() }
             ?: effectiveQcfLineKeys.takeIf { it.isNotEmpty() }?.let { keys ->
             runCatching { QuranCore.engine().endpointsForLineKeys(keys) }.getOrNull()
