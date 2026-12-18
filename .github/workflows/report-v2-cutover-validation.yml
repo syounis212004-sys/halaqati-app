@@ -280,6 +280,11 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(github.ref_name == 'fix/report-performance-ayah-20261218' && '[35,36,37]' || '[35]') }}
+    env:
+      EXPECTED_ANDROID_API: ${{ matrix.api }}
+      # API 37 is published as a major.minor SDK package, not android-37.
+      ANDROID_IMAGE_API: ${{ matrix.api == 37 && '37.0' || matrix.api }}
+      ANDROID_IMAGE_TARGET: ${{ matrix.api == 37 && 'google_apis_ps16k' || 'google_apis' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -300,10 +305,11 @@ jobs:
       - name: Provision verified emulator image
         run: |
           set -euo pipefail
-          api=${{ matrix.api }}
-          image_dir="$ANDROID_HOME/system-images/android-$api/google_apis/x86_64"
+          image_dir="$ANDROID_HOME/system-images/android-$ANDROID_IMAGE_API/$ANDROID_IMAGE_TARGET/x86_64"
+          image_package="system-images;android-$ANDROID_IMAGE_API;$ANDROID_IMAGE_TARGET;x86_64"
+          echo "Installing $image_package"
           for attempt in 1 2 3; do
-            if sdkmanager --install "system-images;android-$api;google_apis;x86_64" && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
+            if sdkmanager --install "$image_package" && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
             rm -rf "$image_dir"
           done
           exit 1
@@ -323,12 +329,15 @@ jobs:
       - name: Print PDF with actual Android WebView, using same-run APKs
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api }}
-          target: google_apis
+          api-level: ${{ env.ANDROID_IMAGE_API }}
+          system-image-api-level: ${{ env.ANDROID_IMAGE_API }}
+          target: ${{ env.ANDROID_IMAGE_TARGET }}
           arch: x86_64
           disable-animations: true
           emulator-options: -memory 4096 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
-          script: bash source/scripts/run-live-premium-pdf-device.sh && { [ "$GITHUB_REF_NAME" != feat/report-studio-simple-flow ] || bash source/scripts/run-report-studio-captures.sh; }
+          script: |
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$EXPECTED_ANDROID_API"
+            bash source/scripts/run-live-premium-pdf-device.sh && { [ "$GITHUB_REF_NAME" != feat/report-studio-simple-flow ] || bash source/scripts/run-report-studio-captures.sh; }
       - uses: actions/upload-artifact@v4
         if: always()
         id: device-output
