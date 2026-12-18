@@ -282,8 +282,8 @@ jobs:
         api: ${{ fromJSON(github.ref_name == 'fix/report-performance-ayah-20261218' && '[35,36,37]' || '[35]') }}
     env:
       EXPECTED_ANDROID_API: ${{ matrix.api }}
-      # API 37 is published as a major.minor SDK package, not android-37.
-      ANDROID_IMAGE_API: ${{ matrix.api == 37 && '37.0' || matrix.api }}
+      # Android 17 QPR2: the 37.0 image failed in system_server before test APK install.
+      ANDROID_IMAGE_API: ${{ matrix.api == 37 && '37.2' || matrix.api }}
       ANDROID_IMAGE_TARGET: ${{ matrix.api == 37 && 'google_apis_ps16k' || 'google_apis' }}
     steps:
       - uses: actions/checkout@v6
