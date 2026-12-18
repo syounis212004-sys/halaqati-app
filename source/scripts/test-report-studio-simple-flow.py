@@ -36,5 +36,14 @@ class ReportSetupFlowTest(unittest.TestCase):
         self.assertIn('LivePremiumImageV2.publish(', preview)
         self.assertIn('LiveDiagnosticDownloadV2.saveOffice(', preview)
 
+    def test_open_saved_pdf_does_not_regenerate_or_publish_again(self):
+        self.assertIn("if (imagePage == null) savedPdf = saved.uri", self.preview)
+        opening = self.preview.split("fun openSavedPdf()", 1)[1].split("fun saveOffice", 1)[0]
+        for token in ("Intent.ACTION_VIEW", "application/pdf", "FLAG_GRANT_READ_URI_PERMISSION"):
+            self.assertIn(token, opening)
+        for token in ("runExport(", "publish(", ".stage(", "revalidate("):
+            self.assertNotIn(token, opening)
+        self.assertIn('testTag("StudioOpenSavedPdf")', self.preview)
+
 if __name__ == "__main__":
     unittest.main()

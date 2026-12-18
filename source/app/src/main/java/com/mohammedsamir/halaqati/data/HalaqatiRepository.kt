@@ -105,6 +105,9 @@ data class PlanSnapshot(
     val coreState: SmartPlanCoreStateEngine.State,
     val recordedPhasePages: Map<String, Double> = emptyMap(),
     val evidenceState: PlanEvidenceState = PlanEvidenceState.Complete,
+    // Display-only canonical phase inputs, rebound even when a calculated snapshot is read from disk.
+    val displayPhases: List<SmartPlanPhaseRow> = emptyList(),
+    val displayPhaseStates: List<SmartPlanPhaseStateRow> = emptyList(),
 )
 
 data class PhaseTransitionRequest(
@@ -757,7 +760,7 @@ class HalaqatiRepository(
                     if (!SmartPlanAlertRules.shouldSendHomePrep(now.hour, next.plan.homePrepPush, assignment.startPage)) {
                         return@forEach
                     }
-                    val exact = assignment.lineKeys.takeIf { it.isNotEmpty() }
+                    val exact = assignment.exactRange ?: assignment.lineKeys.takeIf { it.isNotEmpty() }
                         ?.let { keys -> runCatching { QuranCore.engine().endpointsForLineKeys(keys) }.getOrNull() }
                     runCatching {
                         sendStudentEvent(
@@ -2423,17 +2426,19 @@ class HalaqatiRepository(
             ).qcfLineKeys
         }.getOrNull().orEmpty()
         val wantedLines = ceil(requestedPages * 15.0).toInt().coerceAtLeast(1)
-        var available = linesUpTo(terminal)
+        var effectiveTerminal = terminal
+        var available = linesUpTo(effectiveTerminal)
         // RC25: a plan carried into a new month keeps last month's absolute range end. A student who
         // already passed that end (while the month's page target is still open) used to get NO daily
         // hifz at all. Hifz continues along its route past the stale end; review and sard (other routes than the hifz
         // range) are likewise no longer cut off by the hifz range end. Only ever fills an empty result.
         if (available.isEmpty() && activity in setOf("hifz", "review", "sard") && configuredTerminal != null) {
-            available = linesUpTo(globalTerminal)
+            effectiveTerminal = globalTerminal
+            available = linesUpTo(effectiveTerminal)
         }
         val keys = available.take(wantedLines)
         if (keys.isEmpty()) return null
-        val endpoints = QuranCore.engine().endpointsForLineKeys(keys) ?: return null
+        val endpoints = QuranCore.engine().endpointsForLineKeys(keys, start, effectiveTerminal, reverse) ?: return null
         return SmartPlanEngine.Assignment(
             kind = activity,
             pages = keys.size / 15.0,
@@ -2442,6 +2447,7 @@ class HalaqatiRepository(
             isCatchUp = false,
             blockedByRetry = false,
             lineKeys = keys,
+            exactRange = start to endpoints.second,
         )
     }
 
@@ -2455,7 +2461,7 @@ class HalaqatiRepository(
         requestedPages: Double,
     ): PlanNextDuty? {
         val date = nextDate ?: return null
-        val projectedAnchor = todayAssignment?.lineKeys?.takeIf { it.isNotEmpty() }
+        val projectedAnchor = todayAssignment?.exactRange?.second ?: todayAssignment?.lineKeys?.takeIf { it.isNotEmpty() }
             ?.let { QuranCore.engine().endpointsForLineKeys(it)?.second }
         val assignment = activityAssignmentFromAnchor(
             row = row,
@@ -2951,7 +2957,8 @@ class HalaqatiRepository(
                         diskMemoKeys.add(diskKey)
                         val existing = previousMemo[memoId]
                         if (existing != null && existing.key == memoKey) {
-                            val qualified = existing.snapshot.copy(evidenceState = evidenceState)
+                            val qualified = existing.snapshot.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                             add(qualified)
                             nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
@@ -2963,7 +2970,8 @@ class HalaqatiRepository(
                             PlanSnapshotCodec.read(cache.get(owner, diskKey), inputHash, today, student, enginePlan.id, candidatePhaseRows, studentPhaseStates)
                         }.getOrNull() else null
                         if (disk != null) {
-                            val qualified = disk.copy(evidenceState = evidenceState)
+                            val qualified = disk.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                             add(qualified)
                             nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                             return@planLoop
@@ -3045,7 +3053,7 @@ class HalaqatiRepository(
                             phaseAwareEnginePlan.planType == "tathbit" && !rawProgress.assignment.blockedByRetry -> {
                                 val duty = tathbitActivity?.assignment
                                 if (duty != null) rawProgress.copy(assignment = duty, nextPage = duty.startPage)
-                                else rawProgress.copy(assignment = rawProgress.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                                else rawProgress.copy(assignment = rawProgress.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList(), exactRange = null), nextPage = null)
                             }
                             else -> rawProgress
                         }.let { p ->
@@ -3059,7 +3067,7 @@ class HalaqatiRepository(
                             if (phaseAwareEnginePlan.planType == "hifz" && p.assignment.kind == "hifz" &&
                                 !p.assignment.blockedByRetry && anchor != null &&
                                 SmartPlanActivityRules.reachedActivityEnd(anchor, "hifz", route)) {
-                                p.copy(assignment = p.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList()), nextPage = null)
+                                p.copy(assignment = p.assignment.copy(pages = 0.0, startPage = null, endPage = null, lineKeys = emptyList(), exactRange = null), nextPage = null)
                             } else p
                         }.let { p ->
                             // RC52: today's ward must never start at or before the last passing recitation's end
@@ -3118,7 +3126,8 @@ class HalaqatiRepository(
                                 phase.id to SmartPlanEngine.recordedPages(evidencePlan, student.id, records)
                             },
                         )
-                        val qualified = snapshot.copy(evidenceState = evidenceState)
+                        val qualified = snapshot.copy(evidenceState = evidenceState,
+                                displayPhases = candidatePhaseRows, displayPhaseStates = studentPhaseStates)
                         add(qualified)
                         nextMemo[memoId] = PlanMemoValue(memoKey, qualified)
                         if (inputHash != null) runCatching { PlanSnapshotCodec.write(inputHash, snapshot) }
@@ -3171,7 +3180,7 @@ class HalaqatiRepository(
             val passing = recitations.filter { it.date <= today && SmartPlanEngine.isPassing(it, plan) }
             val last = SmartPlanActivityRules.latestAnchor(passing, "hifz") ?: return@runCatching progress
             val lastEnd = QuranLocation(last.endSurah ?: return@runCatching progress, last.endAyah ?: return@runCatching progress)
-            val (start, _) = QuranCore.engine().endpointsForLineKeys(a.lineKeys) ?: return@runCatching progress
+            val (start, _) = a.exactRange ?: QuranCore.engine().endpointsForLineKeys(a.lineKeys) ?: return@runCatching progress
             val route = SmartPlanActivityRules.routeFor("hifz", row.type, row.settings.routeDirection, row.settings.sardRouteDirection)
             val reverse = route == "reverse_surahs_forward_ayahs"
             fun key(l: QuranLocation): Long = (if (reverse) (200 - l.surah) else l.surah).toLong() * 1000L + l.ayah
@@ -7742,7 +7751,7 @@ class HalaqatiRepository(
             val a = snap.progress.assignment
             if (a.pages <= 0.0 && a.lineKeys.isEmpty()) { json.put("ward", JSONObject().put("text", JSONObject.NULL)); return@runCatching }
             val kind = when (a.kind) { "hifz" -> "حفظ"; "review" -> "مراجعة"; "sard" -> "سرد"; "tathbit" -> "تثبيت"; else -> "مقرر" }
-            val exact = a.lineKeys.takeIf { it.isNotEmpty() }?.let { runCatching { QuranCore.engine().endpointsForLineKeys(it) }.getOrNull() }
+            val exact = a.exactRange ?: a.lineKeys.takeIf { it.isNotEmpty() }?.let { runCatching { QuranCore.engine().endpointsForLineKeys(it) }.getOrNull() }
             val range = exact?.let { (x, y) ->
                 com.mohammedsamir.halaqati.quran.RecitationParityRules.quranRangeLabel(x.surah, x.ayah, y.surah, y.ayah, a.startPage, a.endPage)
             }

@@ -178,7 +178,10 @@ internal object LivePremiumImageV2 {
             job.ensureActive()
         }
         verify()
-        check(LivePremiumModelV2.build(draft, reportStudioCatalog.getValue(draft.type), settings.request.name, settings.columns) == ready.model)
+        val title = reportStudioCatalog.getValue(draft.type)
+        val proof = ready.verifiedModel
+        if (proof != null) check(proof.matches(draft, title, settings.request.name, settings.columns, ready.model))
+        else check(LivePremiumModelV2.build(draft, title, settings.request.name, settings.columns) == ready.model)
         pdf.prepare(ready.model, settings.compact, settings.economic, settings.landscape, settings.style, native = true) {
             val result = NativeReportPdfV2.stage(context, ready.model, settings.style, settings.compact, settings.economic, settings.landscape)
             coroutineContext.ensureActive()
@@ -197,7 +200,7 @@ internal object LivePremiumImageV2 {
         prepared: PreviewPdf.Prepared? = null,
         verifiedModel:LivePremiumModelV2.Verified?=null,
         native: Boolean = false,
-    ): String = withContext(Dispatchers.IO) {
+    ): LiveDiagnosticDownloadV2.Published = withContext(Dispatchers.IO) {
         if (native) check(prepared != null && canUseNative(draft, paged = true, compact = compact,
             economic = economic, landscape = landscape, style = style))
         if (draft.type == com.mohammedsamir.halaqati.domain.report.v2.ReportTypeV2.GUARDIAN) {
@@ -250,6 +253,6 @@ internal object LivePremiumImageV2 {
                 }
             }
         }
-        saved.name
+        saved
     }
 }

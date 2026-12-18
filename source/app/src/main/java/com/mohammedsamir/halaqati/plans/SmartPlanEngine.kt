@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.plans
 
 import com.mohammedsamir.halaqati.quran.QuranMetadata
+import com.mohammedsamir.halaqati.quran.QuranLocation
 
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -133,6 +134,7 @@ object SmartPlanEngine {
         val retryRanges: List<PageRange> = emptyList(),
         val milestone: Milestone? = null,
         val lineKeys: List<String> = emptyList(),
+        val exactRange: Pair<QuranLocation, QuranLocation>? = null,
     )
 
     data class WeeklyProgress(

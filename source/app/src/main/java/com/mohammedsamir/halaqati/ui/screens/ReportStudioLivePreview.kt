@@ -266,6 +266,7 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
     val exportScope = rememberCoroutineScope()
     var saving by remember(ready, settings, native) { mutableStateOf(false) }
     var saveMessage by remember(ready, settings, native) { mutableStateOf("") }
+    var savedPdf by remember(ready, settings, native) { mutableStateOf<android.net.Uri?>(null) }
     fun runExport(operation: suspend () -> String) {
         if (saving || rendered != true) return
         saving = true
@@ -289,11 +290,26 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
     fun saveMeasuredDraft(imagePage: Int?, share: Boolean) {
         val artifact = prepared ?: return
         runExport {
-            LivePremiumImageV2.publish(
+            val saved = LivePremiumImageV2.publish(
                 context, AppGraph.repo, ready.draft, reportStudioCatalog.getValue(ready.draft.type),
                 settings.request.name, ready.model, settings.compact, settings.economic, settings.landscape,
                 imagePage, share, settings.style, settings.columns, pdf, artifact, ready.verifiedModel, native = native,
             )
+            if (imagePage == null) savedPdf = saved.uri
+            saved.name
+        }
+    }
+    fun openSavedPdf() {
+        val uri = savedPdf ?: return
+        if (AppGraph.repo.currentUserId() != ready.draft.accountId) return
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(android.content.Intent.createChooser(view, "فتح ملف PDF"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            saveMessage = "افتح الملف من مجلد التنزيلات بواسطة قارئ PDF."
         }
     }
     fun saveOffice(format: ExportFormatV2, raw: Boolean) = runExport {
@@ -335,6 +351,9 @@ private fun StudioPreviewScreen(ready: Generation.Ready, settings: StudioSetting
                     if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (saveMessage.isNotBlank()) Text(saveMessage, Modifier.padding(horizontal = 12.dp),
                         style = MaterialTheme.typography.bodySmall)
+                }
+                if (savedPdf != null) TextButton(::openSavedPdf, Modifier.testTag("StudioOpenSavedPdf")) {
+                    Text("فتح PDF المحفوظ للطباعة")
                 }
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (pdfMode) Button({ saveMeasuredDraft(null, false) },

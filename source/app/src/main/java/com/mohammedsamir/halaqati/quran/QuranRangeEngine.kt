@@ -229,17 +229,26 @@ class QuranRangeEngine(
         return (layout.firstLine(global)..layout.lastLine(global)).any { "$page:$it" in keys }
     }
 
-    fun endpointsForLineKeys(keys: List<String>): Pair<QuranLocation, QuranLocation>? {
+    fun endpointsForLineKeys(
+        keys: List<String>,
+        startBound: QuranLocation? = null,
+        endBound: QuranLocation? = null,
+        reverseSurahs: Boolean = false,
+    ): Pair<QuranLocation, QuranLocation>? {
         if (keys.isEmpty()) return null
+        fun order(loc: QuranLocation) = (if (reverseSurahs) -loc.surah else loc.surah) * 1000 + loc.ayah
+        val firstRank = startBound?.let(::order) ?: Int.MIN_VALUE
+        val lastRank = endBound?.let(::order) ?: Int.MAX_VALUE
         fun locationFor(key: String, preferLast: Boolean): QuranLocation? {
             val page = key.substringBefore(':').toIntOrNull() ?: return null
             val line = key.substringAfter(':', "").toIntOrNull() ?: return null
             if (page !in 1..QuranMetadata.PAGE_COUNT || line !in 1..layout.lineModel) return null
             val candidates = mutableListOf<Int>()
             for (g in QuranMetadata.pageStarts[page] until QuranMetadata.pageStarts[page + 1]) {
-                if (line in layout.firstLine(g)..layout.lastLine(g)) candidates += g
+                if (line in layout.firstLine(g)..layout.lastLine(g) && order(QuranMetadata.location(g)) in firstRank..lastRank) candidates += g
             }
-            val global = if (preferLast) candidates.lastOrNull() else candidates.firstOrNull()
+            val global = if (preferLast) candidates.maxByOrNull { order(QuranMetadata.location(it)) }
+                else candidates.minByOrNull { order(QuranMetadata.location(it)) }
             return global?.let(QuranMetadata::location)
         }
         val start = locationFor(keys.first(), preferLast = false) ?: return null

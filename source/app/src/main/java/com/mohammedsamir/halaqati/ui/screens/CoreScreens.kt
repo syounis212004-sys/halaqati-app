@@ -593,6 +593,7 @@ GoldenStudentCard(
             smartPlanType = snapshot?.plan?.type,
             smartPlanDate = snapshot?.let { LocalDate.now().toString() },
             qcfLineKeys = assignment?.lineKeys.orEmpty(),
+            prefillExactRange = assignment?.exactRange,
             activityTypeOverride = assignment?.kind?.let { kind ->
                 when (kind) {
                     "sard" -> "sard"
@@ -3421,6 +3422,7 @@ private fun SessionRosterScreen(
             smartPlanType = if (existing != null) existing.smartPlanType else if (target.activityType == "tilawah") null else snapshot?.plan?.type,
             smartPlanDate = if (existing != null) existing.smartPlanDate else session.date,
             qcfLineKeys = existing?.qcfLineKeys ?: assignment?.lineKeys.orEmpty(),
+            prefillExactRange = assignment?.exactRange.takeIf { existing == null },
             activityTypeOverride = existing?.activityType ?: target.activityType,
         )
     }
@@ -3569,7 +3571,7 @@ private fun planAssignmentText(assignment: SmartPlanEngine.Assignment): String {
         "tathbit" -> "إعادة / تثبيت"
         else -> "مقرر"
     }
-    val exact = assignment.lineKeys.takeIf { it.isNotEmpty() }?.let { keys ->
+    val exact = assignment.exactRange ?: assignment.lineKeys.takeIf { it.isNotEmpty() }?.let { keys ->
         runCatching { QuranCore.engine().endpointsForLineKeys(keys) }.getOrNull()
     }
     val range = exact?.let { (a, b) ->
@@ -3962,7 +3964,7 @@ private fun attendanceStatusAr(status: String?): String = when (status) {
 private data class QuickMemorizationEntry(val student: Student, val snapshot: PlanSnapshot?, val ambiguous: Boolean = false)
 private fun quickEntryKey(entry: QuickMemorizationEntry, date: String): String {
     val a = entry.snapshot?.progress?.assignment
-    return listOf(entry.student.id, entry.snapshot?.plan?.id, entry.snapshot?.phase?.id, date, a?.kind, a?.startPage, a?.endPage, a?.pages, a?.lineKeys).joinToString("|")
+    return listOf(entry.student.id, entry.snapshot?.plan?.id, entry.snapshot?.phase?.id, date, a?.kind, a?.startPage, a?.endPage, a?.pages, a?.lineKeys, a?.exactRange).joinToString("|")
 }
 
 private fun resolvePlanSession(student: Student, snapshot: PlanSnapshot?, date: String): SessionRow {
@@ -4173,6 +4175,8 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
                                                 smartPlanId = snap.plan.id, smartPlanPhaseId = snap.phase?.id,
                                                 smartPlanType = snap.plan.type, smartPlanDate = date,
                                                 qcfLineKeys = a.lineKeys,
+                                                startSurah = a.exactRange?.first?.surah, startAyah = a.exactRange?.first?.ayah,
+                                                endSurah = a.exactRange?.second?.surah, endAyah = a.exactRange?.second?.ayah,
                                             )
                                         } else null
                                         AppGraph.repo.saveQuickMemorization(session.id, entry.student.id, savedAttendance, draft)
@@ -4229,6 +4233,7 @@ fun QuickMemorizationScreen(pending: Int, onRefresh: () -> Unit) {
             smartPlanType = entry.snapshot?.plan?.type,
             smartPlanDate = LocalDate.now().toString(),
             qcfLineKeys = a?.lineKeys.orEmpty(),
+            prefillExactRange = a?.exactRange,
         )
     }
 }
@@ -4636,6 +4641,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             smartPlanType = snapshot.plan.type,
             smartPlanDate = LocalDate.now().toString(),
             qcfLineKeys = assignment.lineKeys,
+            prefillExactRange = assignment.exactRange,
             activityTypeOverride = when (assignment.kind) {
                 "sard" -> "sard"
                 "review" -> "review_near"
@@ -5964,7 +5970,7 @@ private fun planHealthColors(health: String): Pair<Color, Color> = com.mohammeds
     },
 )
 
-private fun planCurrentPhaseLabel(snapshot: PlanSnapshot, today: LocalDate = LocalDate.now()): String {
+private fun planCurrentPhaseLabel(snapshot: PlanSnapshot): String {
     if (snapshot.student.track == "tathbit" || snapshot.plan.type == "tathbit") return "التثبيت الآن"
     snapshot.phase?.let { phase ->
         return when (phase.phaseType) {
@@ -5972,10 +5978,6 @@ private fun planCurrentPhaseLabel(snapshot: PlanSnapshot, today: LocalDate = Loc
             "hifz" -> "الحفظ الآن"
             else -> "${phase.title} الآن"
         }
-    }
-    val month = runCatching { YearMonth.from(today) }.getOrNull()
-    if (month != null && today.dayOfMonth <= minOf(22, month.lengthOfMonth())) {
-        return if (snapshot.progress.remaining <= .001) "الحفظ مكتمل · السرد يبدأ 23" else "الحفظ الآن"
     }
     return "بانتظار المرحلة الحالية"
 }
@@ -6038,9 +6040,10 @@ private fun SmartPlanAccordionCard(
         requiredByToday = progress.plannedByToday,
         paused = snapshot.plan.status == "paused",
     )
-    val monthEndDay = runCatching { LocalDate.parse(snapshot.plan.endDate).dayOfMonth }.getOrDefault(YearMonth.now().lengthOfMonth())
     val currentPhase = planCurrentPhaseLabel(snapshot)
-    val hifzMonthlyTarget = snapshot.plan.settings.monthlyHifzTargetPages.takeIf { it > .001 } ?: snapshot.plan.target
+    val displayPhases = snapshot.displayPhases.filter {
+        it.status != "archived" && it.phaseType in setOf("hifz", "sard")
+    }.sortedBy { it.phaseOrder }
     val activeTarget = if (sardPhase) (phaseProgress?.targetPages ?: snapshot.plan.target) else snapshot.plan.target
     val monthlyProgress = if (activeTarget <= .001) 0f else (progress.completed / activeTarget).toFloat().coerceIn(0f, 1f)
     val assignment = progress.assignment
@@ -6102,9 +6105,23 @@ private fun SmartPlanAccordionCard(
                 if (snapshot.student.track == "tathbit" || snapshot.plan.type == "tathbit") {
                     MonthlyPhaseMiniCard("التثبيت", "${snapshot.plan.startDate} – ${snapshot.plan.endDate}", "الهدف ${plainNumber(snapshot.plan.target)} ص", true, Modifier.fillMaxWidth())
                 } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MonthlyPhaseMiniCard("الحفظ", "1–22", "${plainNumber(hifzMonthlyTarget)} ص", snapshot.phase?.phaseType == "hifz" || (snapshot.phase == null && LocalDate.now().dayOfMonth <= 22), Modifier.weight(1f))
-                        MonthlyPhaseMiniCard("السرد", "23–$monthEndDay", "25 ص", snapshot.phase?.phaseType == "sard", Modifier.weight(1f))
+                    if (displayPhases.isEmpty()) {
+                        Text("تواريخ المراحل غير متاحة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        displayPhases.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                pair.forEach { phase ->
+                                    val state = snapshot.displayPhaseStates.firstOrNull { it.phaseId == phase.id && it.studentId == snapshot.student.id }
+                                    val dates = PlanPhaseCardDisplay.dateLabel(phase.startDate, phase.endDate, state?.startDateOverride, state?.endDateOverride)
+                                    val target = PlanPhaseCardDisplay.targetPages(phase.targetPages, state?.targetPagesOverride, phase.goalMode, phase.targetUnits, state?.carryShortfallPages)
+                                    MonthlyPhaseMiniCard(
+                                        if (phase.phaseType == "hifz") "الحفظ" else "السرد",
+                                        dates, target?.let { "${plainNumber(it)} ص" } ?: "هدف غير محدد بالصفحات",
+                                        snapshot.phase?.id == phase.id, Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -6124,11 +6141,11 @@ private fun SmartPlanAccordionCard(
                     } ?: PlanInfoBlock("آخر تسميع", "لا يوجد تسميع مرتبط بالخطة بعد", Icons.Default.History)
 
                     if (health.code == SmartPlanHealthRules.RED || health.code == SmartPlanHealthRules.YELLOW) {
-                        val remainingDays = (22 - LocalDate.now().dayOfMonth).coerceAtLeast(1)
-                        val recovery = progress.behindBy / remainingDays
+                        val recovery = progress.recoveryShare
                         StateNotice(
                             if (health.code == SmartPlanHealthRules.RED)
-                                "يحتاج متابعة: متأخر أكثر من 25% عن المطلوب حتى اليوم. للعودة للمسار يحتاج تقريبًا ${plainNumber(recovery)} ص إضافية في كل يوم حفظ متبقٍ."
+                                "يحتاج متابعة: متأخر أكثر من 25% عن المطلوب حتى اليوم." +
+                                    if (recovery > .001) " الاستدراك المقترح اليوم: ${plainNumber(recovery)} ص إضافية." else ""
                             else "يحتاج انتباه: يوجد تأخر عن المسار المتوقع حتى اليوم.",
                             kind = if (health.code == SmartPlanHealthRules.RED) "error" else "warning",
                             modifier = Modifier.fillMaxWidth(),

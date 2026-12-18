@@ -1,7 +1,7 @@
 name: Report V2 cutover — independent validation (NO signing)
 on:
   push:
-    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts, feat/report-studio-simple-flow]
+    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts, feat/report-studio-simple-flow, fix/report-performance-ayah-20261218]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -275,7 +275,11 @@ jobs:
   live-premium-android-pdf:
     needs: package
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(github.ref_name == 'fix/report-performance-ayah-20261218' && '[35,36,37]' || '[35]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -296,9 +300,10 @@ jobs:
       - name: Provision verified emulator image
         run: |
           set -euo pipefail
-          image_dir="$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          api=${{ matrix.api }}
+          image_dir="$ANDROID_HOME/system-images/android-$api/google_apis/x86_64"
           for attempt in 1 2 3; do
-            if sdkmanager --install 'system-images;android-35;google_apis;x86_64' && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
+            if sdkmanager --install "system-images;android-$api;google_apis;x86_64" && test -s "$image_dir/system.img" && test -s "$image_dir/package.xml"; then exit 0; fi
             rm -rf "$image_dir"
           done
           exit 1
@@ -318,17 +323,17 @@ jobs:
       - name: Print PDF with actual Android WebView, using same-run APKs
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          emulator-options: -memory 4096 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
           script: bash source/scripts/run-live-premium-pdf-device.sh && { [ "$GITHUB_REF_NAME" != feat/report-studio-simple-flow ] || bash source/scripts/run-report-studio-captures.sh; }
       - uses: actions/upload-artifact@v4
         if: always()
         id: device-output
         with:
-          name: cutover-android-premium-pdf
+          name: ${{ matrix.api == 35 && 'cutover-android-premium-pdf' || format('cutover-android-premium-pdf-api{0}', matrix.api) }}
           path: out/cutover/device-result/
           if-no-files-found: error
       - name: Link the verified synthetic device output
@@ -366,3 +371,7 @@ jobs:
           docker cp source/migration/proposals/report_v2_atomic_revision_v2_hash.sql "$PG_CONTAINER:/tmp/core/proposals/"
           docker cp source/migration/tests/report_v2_core_revision_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
           docker exec "$PG_CONTAINER" psql -X -U postgres -d core_revision_fixture -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_core_revision_fixture.sql
+          docker cp source/migration/proposals/report_v2_named_admin_rehearsal.sql "$PG_CONTAINER:/tmp/core/proposals/"
+          docker cp source/migration/tests/report_v2_admin_rehearsal_fixture.sql "$PG_CONTAINER:/tmp/core/tests/"
+          docker exec "$PG_CONTAINER" createdb -U postgres report_admin_rehearsal
+          docker exec "$PG_CONTAINER" psql -X -U postgres -d report_admin_rehearsal -v ON_ERROR_STOP=1 -f /tmp/core/tests/report_v2_admin_rehearsal_fixture.sql

@@ -265,4 +265,32 @@ class StabilityP0RepositoryEvidenceTest {
         assertEquals(before.assignment?.lineKeys,after.assignment?.lineKeys)
         println("REGRESSION_PASS BUG-11 future recitation does not shift session duty")
     }
+    @Test fun actualWardPreservesNextAyahWhenQcfLineIsShared() = withRepo { repo, _, _, _ ->
+        QuranCore.init(RuntimeEnvironment.getApplication())
+        val raw = plan("shared-line-plan", "student-1")
+            .put("settings", JSONObject().put("route_direction", "forward_surahs_forward_ayahs"))
+        val row = PlanRow.from(raw)
+        val engine = call(repo, "toEnginePlan", row) as SmartPlanEngine.Plan
+        for ((surah, previousAyah, sharedLine) in listOf(Triple(12, 110, "248:13"), Triple(8, 53, "184:2"))) {
+            val previous = QuranLocation(surah, previousAyah)
+            val next = QuranLocation(surah, previousAyah + 1)
+            val duty = call(repo, "activityAssignmentFromAnchor", row, engine,
+                emptyList<SmartPlanEngine.Recitation>(), "hifz", .19, previous, null) as SmartPlanEngine.Assignment
+            assertEquals(sharedLine, duty.lineKeys.first())
+            assertEquals(previous, QuranCore.engine().endpointsForLineKeys(duty.lineKeys)?.first)
+            assertEquals(next to next, duty.exactRange)
+            assertEquals(.2, duty.pages, .0001)
+            val codec = PlanSnapshotCodec
+            val encode = codec.javaClass.getDeclaredMethod("encodeAssignment", SmartPlanEngine.Assignment::class.java)
+                .apply { isAccessible = true }
+            val decode = codec.javaClass.getDeclaredMethod("decodeAssignment", JSONObject::class.java)
+                .apply { isAccessible = true }
+            val json = JSONObject(encode.invoke(codec, duty).toString())
+            assertEquals(duty, decode.invoke(codec, json))
+            json.remove("exactRange")
+            val legacy = decode.invoke(codec, json) as SmartPlanEngine.Assignment
+            assertNull(legacy.exactRange)
+            assertEquals(duty.lineKeys, legacy.lineKeys)
+        }
+    }
 }

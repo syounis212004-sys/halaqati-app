@@ -1,5 +1,7 @@
 package com.mohammedsamir.halaqati.data
 
+import com.mohammedsamir.halaqati.quran.QuranLocation
+
 import com.mohammedsamir.halaqati.BuildConfig
 import com.mohammedsamir.halaqati.model.*
 import com.mohammedsamir.halaqati.plans.SmartPlanEngine
@@ -13,7 +15,7 @@ import java.security.MessageDigest
 /** A local-only, versioned, typed cache. A malformed/old result is a cache miss, never a plan mutation. */
 internal object PlanSnapshotCodec {
     const val PREFIX = "plan-memo:v1:"
-    private val version = "plan-memo-v1:${BuildConfig.VERSION_CODE}"
+    private val version = "plan-memo-v2:${BuildConfig.VERSION_CODE}"
 
     fun key(studentId: String, planId: String) = "$PREFIX${studentId.length}:$studentId:$planId"
 
@@ -395,6 +397,7 @@ internal object PlanSnapshotCodec {
         put("retryRanges", array(v.retryRanges) { item -> encodePageRange(item) })
         put("milestone", v.milestone?.let { value -> encodeMilestone(value) } ?: JSONObject.NULL)
         put("lineKeys", array(v.lineKeys) { item -> item })
+        put("exactRange", v.exactRange?.let { (a, b) -> JSONArray().put(a.surah).put(a.ayah).put(b.surah).put(b.ayah) } ?: JSONObject.NULL)
     }
 
     private fun decodeAssignment(o: JSONObject) = SmartPlanEngine.Assignment(
@@ -407,6 +410,7 @@ internal object PlanSnapshotCodec {
         retryRanges = list(o.getJSONArray("retryRanges")) { items, index -> decodePageRange(items.getJSONObject(index)) },
         milestone = nullable(o, "milestone") { decodeMilestone(o.getJSONObject("milestone")) },
         lineKeys = list(o.getJSONArray("lineKeys")) { items, index -> items.getString(index) },
+        exactRange = o.optJSONArray("exactRange")?.let { QuranLocation(it.getInt(0), it.getInt(1)) to QuranLocation(it.getInt(2), it.getInt(3)) },
     )
 
     private fun encodeWeeklyProgress(v: SmartPlanEngine.WeeklyProgress) = JSONObject().apply {
