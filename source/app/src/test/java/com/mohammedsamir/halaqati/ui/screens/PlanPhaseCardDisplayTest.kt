@@ -17,6 +17,18 @@ class PlanPhaseCardDisplayTest {
             PlanPhaseCardDisplay.dateLabel("2026-12-23", "2026-12-31", "2026-12-25", "2027-01-05"))
     }
 
+    @Test fun serializedNullOverridesUseTheConfiguredPhaseDates() {
+        assertEquals("من \u206601/12\u2069 إلى \u206622/12\u2069",
+            PlanPhaseCardDisplay.dateLabel("2026-12-01", "2026-12-22", "null", "null"))
+        assertEquals("من \u206623/12\u2069 إلى \u206631/12\u2069",
+            PlanPhaseCardDisplay.dateLabel("2026-12-23", "2026-12-31", "", "null"))
+    }
+
+    @Test fun oneValidOverrideRemainsEffective() {
+        assertEquals("من \u206625/12\u2069 إلى \u206631/12\u2069",
+            PlanPhaseCardDisplay.dateLabel("2026-12-23", "2026-12-31", "2026-12-25", "null"))
+    }
+
     @Test fun invalidDatesDoNotInventARange() {
         assertEquals("تواريخ غير متاحة", PlanPhaseCardDisplay.dateLabel("2026-12-23", "2026-12-22", null, null))
     }

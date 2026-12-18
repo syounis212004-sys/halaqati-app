@@ -8,13 +8,18 @@ import com.mohammedsamir.halaqati.plans.SmartPlanEngine
 /** Pure display rules; never derive the next phase from the calculated active-phase plan. */
 internal object PlanPhaseCardDisplay {
     fun dateLabel(start: String, end: String, startOverride: String?, endOverride: String?): String {
-        val from = runCatching { LocalDate.parse(startOverride ?: start) }.getOrNull()
-        val until = runCatching { LocalDate.parse(endOverride ?: end) }.getOrNull()
+        // A JSON null in a student override may arrive as the string "null".
+        // Match the planner: ignore unparseable overrides, never invent a base date.
+        val from = parseDate(startOverride) ?: parseDate(start)
+        val until = parseDate(endOverride) ?: parseDate(end)
         if (from == null || until == null || until < from) return "تواريخ غير متاحة"
         val format = DateTimeFormatter.ofPattern(if (from.year == until.year) "dd/MM" else "dd/MM/uuuu", Locale.ROOT)
         // LTR isolates protect numeric dates inside an RTL sentence.
         return "من \u2066${from.format(format)}\u2069 إلى \u2066${until.format(format)}\u2069"
     }
+
+    private fun parseDate(value: String?): LocalDate? =
+        value?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
     fun targetPages(target: Double?, targetOverride: Double?, goalMode: String, units: Double?, carry: Double?): Double? {
         val base = targetOverride?.takeIf { it > 0 } ?: target?.takeIf { it > 0 }

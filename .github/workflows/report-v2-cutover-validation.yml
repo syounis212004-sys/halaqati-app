@@ -1,7 +1,7 @@
 name: Report V2 cutover — independent validation (NO signing)
 on:
   push:
-    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts, feat/report-studio-simple-flow, fix/report-performance-ayah-20261218]
+    branches: [feat/report-v2-production-cutover-29146, feat/report-emerald-v43-android-integration, fix/emerald-report-performance-29149, feat/emerald-v43-canonical-family-layouts, feat/report-studio-simple-flow, fix/report-performance-ayah-20261218, fix/plan-phase-date-null-20261218]
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -279,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((github.ref_name == 'fix/report-performance-ayah-20261218' || github.ref_name == 'candidate/2.91.55-report-performance') && '[35,36,37]' || '[35]') }}
+        api: ${{ fromJSON((github.ref_name == 'fix/report-performance-ayah-20261218' || github.ref_name == 'candidate/2.91.55-report-performance' || github.ref_name == 'fix/plan-phase-date-null-20261218') && '[35,36,37]' || '[35]') }}
     env:
       EXPECTED_ANDROID_API: ${{ matrix.api }}
       # Android 17 QPR2: the 37.0 image failed in system_server before test APK install.
