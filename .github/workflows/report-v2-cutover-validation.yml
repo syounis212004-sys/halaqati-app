@@ -333,10 +333,13 @@ jobs:
           system-image-api-level: ${{ env.ANDROID_IMAGE_API }}
           target: ${{ env.ANDROID_IMAGE_TARGET }}
           arch: x86_64
+          # API 37's default userdata disk cannot fit the test APKs.
+          disk-size: ${{ matrix.api == 37 && '6144M' || '' }}
           disable-animations: true
           emulator-options: -memory 4096 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
           script: |
             test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$EXPECTED_ANDROID_API"
+            adb shell df -h /data
             bash source/scripts/run-live-premium-pdf-device.sh && { [ "$GITHUB_REF_NAME" != feat/report-studio-simple-flow ] || bash source/scripts/run-report-studio-captures.sh; }
       - uses: actions/upload-artifact@v4
         if: always()
