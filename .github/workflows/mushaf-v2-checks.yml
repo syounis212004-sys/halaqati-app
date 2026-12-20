@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: mushaf-v2-checks
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -23,4 +23,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Provide offline Firebase resource fixture for debug tests only
+        run: |
+          mkdir -p app/src/debug
+          cat > app/src/debug/google-services.json <<'EOF'
+          {"project_info":{"project_number":"123456789000","project_id":"demo-halaqati"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"test-only-not-a-key"}]}],"configuration_version":"1"}
+          EOF
       - run: gradle :app:testDebugUnitTest --tests '*Mushaf*' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
