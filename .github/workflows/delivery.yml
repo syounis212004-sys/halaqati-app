@@ -1,0 +1,24 @@
+name: Deliver signed Android 2.91.57
+on:
+  push:
+    branches: [delivery/android-29159]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed build and attach to matching source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=Halaqati-v2.91.57-release.apk
+          digest=c5e1f21cbde719079d19398db96d7b134577e765e8ff605b097119e9514cbf4a
+          echo "$digest  $apk" | sha256sum -c -
+          gh release create v2.91.57 "$apk" --target 97bc0d86a2f42dc56b7833c14756cd1697688cee --prerelease --latest=false --title "حلقاتي 2.91.57 — Android" --notes "نسخة أندرويد الموقّعة للتثبيت اليدوي. تحسين مصحف المتابعة وتحديد الحروف والحركات واحتساب التلقين بربع خطأ. رقم البناء 29159."
+          curl -fsSL --retry 3 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v2.91.57/$apk" -o /tmp/verified.apk
+          echo "$digest  /tmp/verified.apk" | sha256sum -c -
