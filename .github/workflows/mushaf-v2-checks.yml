@@ -21,4 +21,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash gradlew :app:testDebugUnitTest --tests '*Mushaf*' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
+        with:
+          gradle-version: '8.13'
+      - run: gradle :app:testDebugUnitTest --tests '*Mushaf*' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
