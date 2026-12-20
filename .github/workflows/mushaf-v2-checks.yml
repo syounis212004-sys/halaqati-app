@@ -35,4 +35,28 @@ jobs:
           cat > app/src/debug/google-services.json <<'EOF'
           {"project_info":{"project_number":"123456789000","project_id":"demo-halaqati"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"test-only-not-a-key"}]}],"configuration_version":"1"}
           EOF
-      - run: gradle :app:testDebugUnitTest --tests '*Mushaf*' --tests '*DkPackTest' --tests '*DkHitAccuracyTest' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
+      - name: Build offline test APKs and run focused checks
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --tests '*Mushaf*' --tests '*DkPackTest' --tests '*DkHitAccuracyTest' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check native rendering, cold reopen and account isolation without network
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot-load -no-snapshot-save
+          script: bash source/scripts/verify-mushaf-device.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: synthetic-mushaf-device
+          path: device-checks/
+          retention-days: 5

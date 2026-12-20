@@ -200,9 +200,21 @@ class MushafMarkRenderingTest {
             compose.onNodeWithText(label).performClick()
         }
         chooseKind("حركة")
-        expect(MushafEngine.MarkType.Prompt, 0, 0)
+        expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.Harakah, session.getMark(id)?.kind) }
         assertStroke(null, pixels(), red = false)
+        chooseKind("تحديد حرف أو حركة")
+        compose.onNodeWithText("الرمز التالي").performClick()
+        compose.onNodeWithText("حركة").performClick()
+        compose.waitForIdle()
+        val screenshot = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val preview = File(app.cacheDir, "mushaf-mark-regression").apply { mkdirs() }
+        File(preview, "word-lens.png").outputStream().use { stream ->
+            check(requireNotNull(screenshot).compress(Bitmap.CompressFormat.PNG, 100, stream))
+        }
+        compose.onNodeWithText("اعتماد التحديد").performClick()
+        expect(MushafEngine.MarkType.Prompt, 0, 1)
+        compose.runOnIdle { assertEquals(0, session.getMark(id)?.focus?.index) }
         chooseKind("بداية آية")
         expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(id)?.kind) }

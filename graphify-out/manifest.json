@@ -4416,9 +4416,9 @@
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/MushafMarkRenderingTest.kt": {
-    "mtime": 1797777877.8874981,
-    "seen": 1797777915.2694712,
-    "ast_hash": "84151a358ecfaebbadee653ab81bea83",
+    "mtime": 1797785469.3390043,
+    "seen": 1797785484.2357383,
+    "ast_hash": "6efae1d4f70889cc1dadb49fa258dc3f",
     "semantic_hash": ""
   },
   "source/RELEASE_2_91_15_RC115_AR.md": {
@@ -8757,6 +8757,12 @@
     "mtime": 1797784675.5048711,
     "seen": 1797784690.450098,
     "ast_hash": "a193de86dd495faf14e4836366021bdf",
+    "semantic_hash": ""
+  },
+  "source/scripts/verify-mushaf-device.sh": {
+    "mtime": 1797785469.3481476,
+    "seen": 1797785484.237204,
+    "ast_hash": "e9a4de4c507d9850f02a949e7cfe1c00",
     "semantic_hash": ""
   }
 }
