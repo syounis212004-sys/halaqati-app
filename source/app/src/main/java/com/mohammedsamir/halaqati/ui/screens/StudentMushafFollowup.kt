@@ -112,7 +112,7 @@ internal fun decodeHistory(result: JSONArray): MushafFollowupProjection {
                     val activity = when(row.optString("activity_type")) {
                         "new_hifz" -> "حفظ"; "sard" -> "سرد"; "tathbit","review_far" -> "تثبيت"; "review_near" -> "مراجعة"; else -> "تسميع"
                     }
-                    decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"} · ${mark.kind.labelAr()}" }
+                    decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"} · ${mark.labelAr()}" }
                 }
                 val grouped = all.groupBy { it.first.id }
                 MushafFollowupProjection(grouped.values.map { it.first().first }, grouped.mapValues { (_,value) ->
@@ -129,3 +129,6 @@ internal fun MushafEngine.MarkKind.labelAr(): String = when (this) {
     MushafEngine.MarkKind.Harakah -> "حركة"
     MushafEngine.MarkKind.AyahStart -> "بداية آية"
 }
+
+internal fun MushafEngine.Mark.labelAr(): String =
+    if (focus != null && kind == MushafEngine.MarkKind.Word) "حرف" else kind.labelAr()

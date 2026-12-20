@@ -17,13 +17,13 @@ public final class MushafV2Test {
         check(score(15,a,l,t).quarters==4 && score(15,a,l,t).prompts==0);
         check(score(15,t,t).prompts==1);
         check(score(15,m(1,ADDITION,0)).quarters==2);
-        check(score(15,t).safety==90 && score(15,t).points==0.88);
+        check(score(15,t).safety==95 && score(15,t).points==0.94);
         check(score(15,h).safety==95 && score(15,h).points==0.94);
-        check(!score(15,a,u,v).overLimit && score(15,a,u,v).safety==60);
+        check(!score(15,a,u,v).overLimit && score(15,a,u,v).safety==70);
         check(score(45,t,u,v).overLimit && score(45,t,u,v).safety==69.9);
         check(score(45,a,m(3,LETTER,1)).overLimit);
         check(score(15).safety==100);
-        check(score(7,t).safety==78.6);
+        check(score(7,t).safety==89.3);
         check(score(30,a,new Mark(2,6,1,3,WORD,0)).quarters==8);
         System.out.println("16 scoring checks passed");
     }

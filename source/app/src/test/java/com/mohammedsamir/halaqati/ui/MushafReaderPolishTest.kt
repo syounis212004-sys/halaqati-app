@@ -75,6 +75,34 @@ class MushafReaderPolishTest {
         }
     }
 
+    @Test fun teacherCanAttachFocusAndGuardianCanReadItWithoutEditing() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.junit.Assume.assumeTrue(DkPack.available(app))
+        val data = DkPack.data(app)
+        val page = DkPrepared(2, data, data.loadPage(2), DkPack.idsOf(app, 2))
+        val saved = androidx.compose.runtime.mutableStateOf<MushafEngine.InkFocus?>(null)
+        rule.setContent {
+            MaterialTheme(lightColorScheme()) {
+                if (saved.value == null) {
+                    MushafWordLens(page, "2:2:2", onApply = { kind, focus ->
+                        assertEquals(MushafEngine.MarkKind.Harakah, kind)
+                        saved.value = focus
+                    }) {}
+                } else {
+                    MushafWordLens(page, "2:2:2", saved = saved.value) {}
+                }
+            }
+        }
+        rule.onNodeWithText("اعتماد التحديد").assertIsNotEnabled()
+        rule.onNodeWithText("الرمز التالي").performClick()
+        rule.onNodeWithText("حركة").performClick()
+        rule.onNodeWithText("اعتماد التحديد").performClick()
+        rule.onNodeWithText("اعتماد التحديد").assertDoesNotExist()
+        val state = rule.onNodeWithContentDescription("الكلمة المكبّرة").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
+        assertTrue(state.startsWith("الرمز ١ من"))
+    }
+
     @Test fun wordLensCanSelectInkFromTheBundledPage() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         org.junit.Assume.assumeTrue(DkPack.available(app))

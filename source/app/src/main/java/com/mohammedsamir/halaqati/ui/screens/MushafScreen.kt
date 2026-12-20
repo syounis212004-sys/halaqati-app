@@ -484,7 +484,7 @@ internal fun MushafScreenContent(
                                                 }
                                             },
                                             kindMenuFor = kindMenu,
-                                            onKind = { id, kind, pg -> kindMenu = null; if (!readOnly) report(session.markWord(id, type, kind, pg), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
+                                            onKind = { id, kind, pg, focus -> kindMenu = null; if (!readOnly) report(session.markWord(id, type, kind, pg, focus), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
                                             onDismissKind = { kindMenu = null },
                                             onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
                                             tilawahById = tilawahById,
@@ -566,7 +566,7 @@ internal fun MushafScreenContent(
                                     Text(location?.let {
                                         com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.first) + " · آية " + digits(it.second)
                                     } ?: mark.ayahKey, style = MaterialTheme.typography.titleSmall)
-                                    Text("${mark.kind.labelAr()} · الكلمة ${digits(mark.word)}" + if (count > 1) " · ×${digits(count)}" else "",
+                                    Text("${mark.labelAr()} · الكلمة ${digits(mark.word)}" + if (count > 1) " · ×${digits(count)}" else "",
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                                 Text(if (mistake) "خطأ" else "تلقين",
@@ -658,7 +658,7 @@ private fun MushafPageSlot(
     p: Int, current: Boolean, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
     onTapWord: (String, Int) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
 ) {
     val context = LocalContext.current
@@ -675,7 +675,7 @@ private fun MushafPageSlot(
     MushafPage(
         state, p, pageW, pageH, pal, tick, tool, marksById, preview, inRange,
         onTapWord = { onTapWord(it, p) }, onLongWord = onLongWord, onPreview = onPreview, onSpan = { onSpan(it, p) },
-        kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k -> onKind(id, k, p) }, onDismissKind = onDismissKind,
+        kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k, focus -> onKind(id, k, p, focus) }, onDismissKind = onDismissKind,
         onRetry = { attempt++ }, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
     )
 }
@@ -685,7 +685,7 @@ private fun MushafPage(
     state: PageState, page: Int, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
     onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
 ) {

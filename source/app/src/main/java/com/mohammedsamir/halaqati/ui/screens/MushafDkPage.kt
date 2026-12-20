@@ -22,6 +22,9 @@ import androidx.compose.material.icons.filled.ShortText
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -90,13 +93,19 @@ internal class DkPrepared(val page: Int, val data: DkData, val dk: DkPage, val i
 internal fun DkReadyPage(
     p: DkPrepared, page: Int, pal: MushafPalette, tick: Int, tool: Tool, marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
     onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
 ) {
     val density = LocalDensity.current
     var lensId by remember(p) { mutableStateOf<String?>(null) }
-    if (isCurrent) lensId?.let { id -> MushafWordLens(p, id) { lensId = null } }
+    if (isCurrent) lensId?.let { id ->
+        MushafWordLens(
+            p = p, id = id, saved = marksById[id]?.focus,
+            onApply = if (onLongWord == null) null else { kind, focus -> onKind(id, kind, focus) },
+            close = { lensId = null },
+        )
+    }
     val latestTap by androidx.compose.runtime.rememberUpdatedState(onTapWord)
     val latestLong by androidx.compose.runtime.rememberUpdatedState(onLongWord)
     val latestSpan by androidx.compose.runtime.rememberUpdatedState(onSpan)
@@ -234,12 +243,17 @@ internal fun DkReadyPage(
                 }
                 kindMenuFor?.let { (id, at) ->
                     Box(Modifier.offset(with(density) { at.x.toDp() }, with(density) { at.y.toDp() - 56.dp })) {
-                        DropdownMenu(expanded = true, onDismissRequest = onDismissKind, offset = DpOffset(0.dp, 0.dp)) {
+                        DropdownMenu(expanded = true, onDismissRequest = onDismissKind, offset = DpOffset(0.dp, 0.dp),
+                            modifier = Modifier.widthIn(min = 224.dp), shape = MaterialTheme.shapes.large) {
+                            val colors = MaterialTheme.colorScheme
+                            Text("تحديد موضع العلامة", style = MaterialTheme.typography.labelLarge,
+                                color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                             DropdownMenuItem(
-                                text = { Text("تكبير الكلمة") },
-                                leadingIcon = { Icon(Icons.Default.ZoomIn, null) },
+                                text = { Text("تحديد حرف أو حركة", color = colors.primary, fontWeight = FontWeight.Bold) },
+                                leadingIcon = { Icon(Icons.Default.ZoomIn, null, tint = colors.primary) },
                                 onClick = { onDismissKind(); lensId = id },
                             )
+                            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                             MarkKind.values().forEach { kind ->
                                 val symbol = when (kind) {
                                     MarkKind.Word -> Icons.Default.ShortText
@@ -250,9 +264,9 @@ internal fun DkReadyPage(
                                     text = { Text(kind.labelAr()) },
                                     leadingIcon = { Icon(symbol, null) },
                                     trailingIcon = {
-                                        if (marksById[id]?.kind == kind) Icon(Icons.Default.Check, "النوع الحالي")
+                                        if (marksById[id]?.kind == kind) Icon(Icons.Default.Check, "النوع الحالي", tint = colors.primary)
                                     },
-                                    onClick = { onKind(id, kind) },
+                                    onClick = { onKind(id, kind, null) },
                                 )
                             }
                         }

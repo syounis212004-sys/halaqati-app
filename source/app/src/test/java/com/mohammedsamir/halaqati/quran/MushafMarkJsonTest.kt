@@ -10,6 +10,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class MushafMarkJsonTest {
+    @Test fun promptOnVowelCountsOnceAndKeepsItsVisualPosition() {
+        val session = MushafEngine.Session(2)
+        val focus = MushafEngine.InkFocus(2, 1614)
+        session.markWord("2:2:2", MushafEngine.MarkType.Prompt, MushafEngine.MarkKind.Harakah, 2, focus)
+        assertEquals(1, session.totals().prompts)
+        val payload = MushafMarkJson.encode(session.marksSnapshot(), null)
+        val restored = requireNotNull(MushafMarkJson.decode(payload))
+        assertEquals(session.marksSnapshot(), restored)
+        assertEquals(1, MushafEngine.tally(restored).prompts)
+        session.markWord("2:2:2", MushafEngine.MarkType.Prompt, MushafEngine.MarkKind.Harakah, 2, MushafEngine.InkFocus(3, 1616))
+        assertEquals(1, session.totals().prompts)
+        session.undo()
+        assertEquals(focus, session.marksSnapshot().single().focus)
+        val row = payload.getJSONArray("marks").getJSONObject(0)
+        row.remove("whole_prompt")
+        assertEquals(0.5, MushafEngine.tally(requireNotNull(MushafMarkJson.decode(payload))).promptsExact, 0.0)
+        row.put("dk_index", -1)
+        assertNull(MushafMarkJson.decode(payload))
+    }
+
     @Test fun roundTripRestoresBaselineAndSpanSequence() {
         val a = MushafEngine.Session(2)
         a.markSpan(listOf("2:1:1","2:1:2"), MushafEngine.MarkType.Mistake)

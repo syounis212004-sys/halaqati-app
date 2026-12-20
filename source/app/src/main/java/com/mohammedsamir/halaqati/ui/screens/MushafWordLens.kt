@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
+import com.mohammedsamir.halaqati.quran.MushafEngine
+import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,9 +60,13 @@ internal fun wordInk(page: DkPage, ids: List<String>, id: String): List<WordInk>
 }
 
 @Composable
-internal fun MushafWordLens(p: DkPrepared, id: String, close: () -> Unit) {
+internal fun MushafWordLens(
+    p: DkPrepared, id: String, saved: MushafEngine.InkFocus? = null,
+    onApply: ((MarkKind, MushafEngine.InkFocus) -> Unit)? = null,
+    close: () -> Unit,
+) {
+    val parts = remember(p, id) { wordInk(p.dk, p.ids, id) }
     val paths = remember(p, id) {
-        val parts = wordInk(p.dk, p.ids, id)
         parts.mapNotNull { part ->
             val g = part.glyph
             p.data.path(g.cp, g.lt, g.rt)?.let { original ->
@@ -83,16 +92,24 @@ internal fun MushafWordLens(p: DkPrepared, id: String, close: () -> Unit) {
             }
         }
     }
-    var selected by remember(p, id) { mutableIntStateOf(-1) }
+    val original = saved?.takeIf { parts.getOrNull(it.index)?.glyph?.cp == it.code }?.index ?: -1
+    var selected by remember(p, id, original) { mutableIntStateOf(original) }
+    var kind by remember(p, id) { mutableStateOf<MarkKind?>(null) }
     val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("تكبير الكلمة") },
+        title = { Text(if (onApply == null) "تكبير الكلمة" else "تحديد موضع العلامة") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (paths.isEmpty()) Text("تعذّر عرض الكلمة") else {
-                    Text("المس حرفًا أو حركة لتمييزها. المعاينة لا تغيّر التسميع.")
-                    Canvas(Modifier.fillMaxWidth().height(152.dp).onSizeChanged { size = it }
+                    Text(when {
+                        onApply != null -> "حدّد الرمز ثم اختر نوعه. يُحفظ موضع واحد لكل كلمة."
+                        saved != null && original < 0 -> "تعذّرت مطابقة الرمز المحفوظ مع نسخة المصحف."
+                        original >= 0 -> "يظهر الموضع الذي حدّده المعلّم عند فتح الكلمة."
+                        else -> "المس حرفًا أو حركة لتمييزها دون تغيير التسميع."
+                    })
+                    Surface(color = colors.surfaceVariant, shape = MaterialTheme.shapes.large) {
+                    Canvas(Modifier.fillMaxWidth().height(152.dp).padding(16.dp).onSizeChanged { size = it }
                         .semantics {
                             contentDescription = "الكلمة المكبّرة"
                             stateDescription = if (selected < 0) "دون تحديد" else "الرمز ${digits(selected + 1)} من ${digits(shapes.size)}"
@@ -104,12 +121,13 @@ internal fun MushafWordLens(p: DkPrepared, id: String, close: () -> Unit) {
                             }
                         }) {
                         shapes.forEachIndexed { i, shape ->
-                            drawPath(shape.first, if (selected == i) colors.error else colors.onSurface)
+                            drawPath(shape.first, if (selected == i) colors.error else colors.onSurfaceVariant)
                             if (selected == i) {
                                 val box = shape.first.getBounds()
                                 drawLine(colors.error, box.bottomLeft, box.bottomRight, 2.dp.toPx())
                             }
                         }
+                    }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(enabled = shapes.isNotEmpty(), onClick = {
@@ -119,9 +137,28 @@ internal fun MushafWordLens(p: DkPrepared, id: String, close: () -> Unit) {
                             selected = if (selected >= shapes.lastIndex) 0 else selected + 1
                         }) { Text("الرمز التالي") }
                     }
+                    if (onApply != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            listOf(MarkKind.Word, MarkKind.Harakah).forEach { option ->
+                                FilterChip(selected = kind == option, onClick = { kind = option },
+                                    label = { Text(if (option == MarkKind.Word) "حرف" else "حركة") })
+                            }
+                        }
+                    }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = close) { Text("إغلاق") } },
+        dismissButton = { if (onApply != null) TextButton(onClick = close) { Text("إلغاء") } },
+        confirmButton = {
+            if (onApply == null) TextButton(onClick = close) { Text("إغلاق") }
+            else Button(enabled = selected in shapes.indices && kind != null, onClick = {
+                val chosen = kind
+                val part = parts.getOrNull(selected)
+                if (chosen != null && part != null) {
+                    onApply(chosen, MushafEngine.InkFocus(selected, part.glyph.cp))
+                    close()
+                }
+            }) { Text("اعتماد التحديد") }
+        },
     )
 }

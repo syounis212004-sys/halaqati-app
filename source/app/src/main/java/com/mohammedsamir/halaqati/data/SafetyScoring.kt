@@ -6,7 +6,7 @@ import kotlin.math.max
 
 /**
  * V7: the circle's rule, the same on web, Android and the server (compute_recitation_scoring).
- * A mistake is a phrase (counted once however long); a prompt is one word, every two harakat are one prompt.
+ * A mistake is a phrase (counted once however long); a prompt is one word, only legacy vowel pairs retain their historical weighting.
  * The most allowed on one page is ONE mistake and TWO prompts (a started page has the full allowance, more pages allow
  * proportionally more). safety = 100 - (20 * mistakes + 5 * prompts) / pages. Going over the allowance is always "repeat":
  * the percentage is then capped at 69.9 so it never contradicts the grade. A single page marked over its own limit

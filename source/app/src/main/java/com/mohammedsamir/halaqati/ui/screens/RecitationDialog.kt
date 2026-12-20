@@ -578,12 +578,16 @@ internal fun RecitationDialog(
                                 enabled = !unsupportedMushaf,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = null)
-                                Spacer(Modifier.width(7.dp))
+                                Icon(Icons.Default.MenuBook, contentDescription = null)
+                                Spacer(Modifier.width(10.dp))
                                 Text("تعليم الأخطاء والتلقين على المصحف")
                             }
                             TextButton(onClick = { showStudentFollowup = true }, enabled = !saving,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("مراجعة مواضع أخطاء الطالب السابقة") }
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Icon(Icons.Default.History, contentDescription = null)
+                                Spacer(Modifier.width(10.dp))
+                                Text("مراجعة مواضع أخطاء الطالب السابقة")
+                            }
                         }
                     }
                 }
@@ -627,6 +631,14 @@ internal fun RecitationDialog(
                         }
                         Box(Modifier.weight(1f)) {
                             RecitationCounter("التلقين", promptValue, { prompts = (promptValue - 1).coerceAtLeast(mushafSession.totals().prompts).toString() }, { prompts = (promptValue + 1).toString() })
+                        }
+                    }
+                    if (promptValue > 0) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("كل تلقين بربع خطأ · مجموع الخصم بالأخطاء ${digits(SafetyScoring.penaltyUnits(mistakeValue, promptValue))}",
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

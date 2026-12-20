@@ -153,7 +153,12 @@ object MushafEngine {
     enum class MarkType { Mistake, Prompt }
     enum class MarkKind { Word, Harakah, AyahStart }
 
-    data class Mark(val id: String, val ayahKey: String, val word: Int, val type: MarkType, val kind: MarkKind, val page: Int, val span: Int = 0)
+    // Optional DigitalKhatt focus. Never infer a Unicode character from the glyph index.
+    data class InkFocus(val index: Int, val code: Int) {
+        init { require(index in 0..1023 && code in 1..0x10ffff) }
+    }
+    data class Mark(val id: String, val ayahKey: String, val word: Int, val type: MarkType, val kind: MarkKind, val page: Int, val span: Int = 0,
+        val focus: InkFocus? = null, val legacyHalfPrompt: Boolean = false)
 
     data class Tally(val mistakes: Int, val prompts: Int, val promptsExact: Double)
     data class Delta(val mist: Int, val prompt: Int)
@@ -164,7 +169,7 @@ object MushafEngine {
 
     /**
      * Counting rules of the circle: a mistake is a phrase (one highlighted span, or words that sit next to each other in an ayah) = 1;
-     * a prompt is one word, and every two harakat are one prompt.
+     * a prompt is one word, and only historical vowel prompts retain half weight.
      */
     fun tally(list: List<Mark>): Tally {
         val mist = list.filter { it.type == MarkType.Mistake }
@@ -192,7 +197,7 @@ object MushafEngine {
         val roots = HashSet<Int>()
         mist.indices.forEach { roots.add(find(it)) }
         var exact = 0.0
-        list.forEach { if (it.type == MarkType.Prompt) exact += if (it.kind == MarkKind.Harakah) 0.5 else 1.0 }
+        list.forEach { if (it.type == MarkType.Prompt) exact += if (it.legacyHalfPrompt) 0.5 else 1.0 }
         return Tally(roots.size, floor(exact + 1e-9).toInt(), exact)
     }
 
@@ -242,10 +247,11 @@ object MushafEngine {
             return Mark(id, "$s:$a", p, type, kind, clampPage(pageNo ?: page), span)
         }
 
-        fun markWord(id: String, type: MarkType, kind: MarkKind? = null, pageNo: Int? = null): Applied {
+        fun markWord(id: String, type: MarkType, kind: MarkKind? = null, pageNo: Int? = null, focus: InkFocus? = null): Applied {
             val existing = getMark(id)
-            val removing = existing != null && existing.type == type && (kind == null || kind == existing.kind)
-            val after = if (removing) null else build(id, type, kind ?: MarkKind.Word, pageNo, 0)
+            val removing = existing != null && focus == null && existing.type == type && (kind == null || kind == existing.kind)
+            val after = if (removing) null else build(id, type, kind ?: MarkKind.Word, pageNo, 0).copy(focus = focus)
+            if (existing == after) return Applied(Delta(0, 0), 0)
             return commit(listOf(Change(id, existing, after)))
         }
 

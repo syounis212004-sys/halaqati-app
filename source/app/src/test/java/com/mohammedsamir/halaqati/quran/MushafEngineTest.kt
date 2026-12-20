@@ -33,12 +33,14 @@ class MushafEngineTest {
         assertEquals(2, x.totals().mistakes)
     }
 
-    @Test fun everyWordIsAPromptAndTwoHarakatAreOne() {
+    @Test fun newVowelPromptsCountOnceAndHistoricalPairsStillCountOnce() {
         val x = s()
         x.markWord("2:5:1", MarkType.Prompt)
         x.markWord("2:5:6", MarkType.Prompt, MarkKind.Harakah)
-        assertEquals(1, x.totals().prompts)
+        assertEquals(2, x.totals().prompts)
         x.markWord("2:5:8", MarkType.Prompt, MarkKind.Harakah)
+        assertEquals(3, x.totals().prompts)
+        x.restore(x.marksSnapshot().map { it.copy(legacyHalfPrompt = it.kind == MarkKind.Harakah) })
         assertEquals(2, x.totals().prompts)
         assertEquals(2.0, x.totals().promptsExact, 0.0)
     }

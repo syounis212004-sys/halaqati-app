@@ -27,7 +27,7 @@ public final class MushafV2 {
         public final double safety, points;
         private Result(int lines, int quarters, int prompts, boolean overLimit) {
             this.quarters=quarters; this.prompts=prompts; this.overLimit=overLimit;
-            double units=quarters+2.0*prompts;
+            double units=quarters+(double) prompts;
             double raw=100.0-75.0*units/lines;
             safety=Math.round(Math.max(0,Math.min(raw,overLimit?69.9:100))*10+1e-9)/10.0;
             points=Math.round(Math.max(0,lines/15.0-units/16.0)*100+1e-9)/100.0;

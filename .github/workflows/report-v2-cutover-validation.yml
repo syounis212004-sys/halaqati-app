@@ -279,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((github.ref_name == 'fix/report-performance-ayah-20261218' || github.ref_name == 'candidate/2.91.55-report-performance' || github.ref_name == 'fix/plan-phase-date-null-20261218' || github.ref_name == 'candidate/2.91.56-phase-dates') && '[35,36,37]' || '[35]') }}
+        api: ${{ fromJSON((github.ref_name == 'fix/report-performance-ayah-20261218' || github.ref_name == 'candidate/2.91.55-report-performance' || github.ref_name == 'fix/plan-phase-date-null-20261218' || github.ref_name == 'candidate/2.91.56-phase-dates' || github.ref_name == 'candidate/2.91.57-mushaf') && '[35,36,37]' || '[35]') }}
     env:
       EXPECTED_ANDROID_API: ${{ matrix.api }}
       # Android 17 QPR2: the 37.0 image failed in system_server before test APK install.
