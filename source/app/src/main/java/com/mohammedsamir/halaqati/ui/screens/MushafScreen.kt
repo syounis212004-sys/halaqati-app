@@ -260,7 +260,7 @@ internal fun MushafScreenContent(
     var followupDetail by remember { mutableStateOf<String?>(null) }
     var showFollowupIndex by remember { mutableStateOf(false) }
     val followupMarks = remember(session) { session.marksSnapshot().sortedWith(compareBy<MushafEngine.Mark> { it.page }.thenBy { MushafEngine.parseWordId(it.id)?.first ?: 0 }.thenBy { MushafEngine.parseWordId(it.id)?.second ?: 0 }.thenBy { it.word }) }
-    var followupIndex by remember(session) { mutableIntStateOf(-1) }
+    var followupIndex by remember(session) { mutableIntStateOf(if (followupMarks.isEmpty()) -1 else 0) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
@@ -506,18 +506,62 @@ internal fun MushafScreenContent(
         }
     }
 
-    if (showFollowupIndex) AlertDialog(
-        onDismissRequest = { showFollowupIndex = false }, title = { Text("فهرس العلامات") },
-        text = { androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
-            items(followupMarks.size) { index ->
-                val mark = followupMarks[index]
-                TextButton(onClick = { page = mark.page; followupIndex = index; showFollowupIndex = false; followupDetail = followupDetails[mark.id] }) {
-                    Text("ص ${mark.page} · ${mark.ayahKey} · ${if (mark.type == MarkType.Mistake) "خطأ" else "تلقين"}" +
-                        (followupCounts[mark.id]?.takeIf { it > 1 }?.let { " · ×$it" } ?: ""))
+    if (showFollowupIndex) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = followupIndex.coerceAtLeast(0)
+        )
+        AlertDialog(
+            onDismissRequest = { showFollowupIndex = false },
+            title = { Text("فهرس المواضع") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    state = listState
+                ) {
+                    items(followupMarks.size, key = { followupMarks[it].id }) { index ->
+                        val mark = followupMarks[index]
+                        val location = MushafEngine.parseWordId(mark.id)
+                        val colors = MaterialTheme.colorScheme
+                        val selected = index == followupIndex
+                        val count = followupCounts[mark.id] ?: 1
+                        val mistake = mark.type == MarkType.Mistake
+                        if (followupMarks.getOrNull(index - 1)?.page != mark.page) {
+                            Text("صفحة ${mark.page}", color = colors.primary,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (selected) colors.secondaryContainer else colors.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    page = mark.page
+                                    followupIndex = index
+                                    showFollowupIndex = false
+                                }.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(location?.let {
+                                        com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.first) + " · آية " + it.second
+                                    } ?: mark.ayahKey, style = MaterialTheme.typography.titleSmall)
+                                    Text("الكلمة ${mark.word}" + if (count > 1) " · تكررت $count مرات" else "",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(if (mistake) "خطأ" else "تلقين",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (mistake) colors.error else colors.primary)
+                            }
+                        }
+                    }
                 }
-            }
-        } },
-        confirmButton = { TextButton(onClick = { showFollowupIndex = false }) { Text("إغلاق") } })
+            },
+            confirmButton = { TextButton(onClick = { showFollowupIndex = false }) { Text("إغلاق") } }
+        )
+    }
     followupDetail?.let { detail ->
         AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
             text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(detail) } }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })

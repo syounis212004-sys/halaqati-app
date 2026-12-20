@@ -250,7 +250,7 @@ private fun MainShell(
         val activity = value.substringAfter("?activityId=", "").takeIf { it.isNotBlank() }
         val route = "student/" + android.net.Uri.encode(id) +
             (activity?.let { "?activityId=" + android.net.Uri.encode(it) } ?: "")
-        nav.navigate(route) { launchSingleTop = true }
+        draftExit.request { nav.navigate(route) { launchSingleTop = true } }
     }
 
     fun navigateUnchecked(destination: AppDestination) {
@@ -303,21 +303,20 @@ private fun MainShell(
         }
         if (!staffMode || !RoleNavigationPolicy.canOpen(profile.role, target)) return
         if (what == "quick" && !RoleNavigationPolicy.canQuickMemorize(profile.role, workKind)) return
-        val bus = com.mohammedsamir.halaqati.ui.navigation.AddActionBus
-        when (what) {
-            "session" -> { bus.request("session"); if (current !in setOf(AppDestination.Sessions.route, AppDestination.SessionToday.route)) navigateTo(AppDestination.Sessions) }
-            "today" -> navigateTo(AppDestination.SessionToday)
-            "student" -> { bus.request("student"); if (current != AppDestination.Students.route) navigateTo(AppDestination.Students) }
-            "announcement" -> { bus.request("announcement"); if (current != AppDestination.Community.route) navigateTo(AppDestination.Community) }
-            "quick" -> navigateTo(AppDestination.QuickMemorization)
-            "visit" -> { bus.request("visit"); navigateTo(AppDestination.Visits) }
-            "alert" -> { bus.request("alert"); navigateTo(AppDestination.Supervision) }
+        draftExit.request {
+            if (what in setOf("session", "student", "announcement", "visit", "alert")) {
+                com.mohammedsamir.halaqati.ui.navigation.AddActionBus.request(what)
+            }
+            val route = nav.currentDestination?.route
+            if (route != target.route && !(what == "session" && route == AppDestination.SessionToday.route)) {
+                navigateUnchecked(target)
+            }
         }
     }
 
     fun drawerNavigate(destination: AppDestination) {
         if (destination != AppDestination.Home) scope.launch { drawerState.close() }
-        navigateTo(destination)
+        if (destination.route in bottomTabRoutes) selectTab(destination) else navigateTo(destination)
     }
 
     // RC60: tapping a chat push (deep_link = "chat:<thread id>") opens that conversation straight away.
@@ -348,19 +347,23 @@ private fun MainShell(
         val studentId = parsed.studentId
         if (studentId != null) {
             if (staffMode && AppDestination.Students.route in destinationRoutes) {
-                nav.navigate("student/$studentId") { launchSingleTop = true }
+                draftExit.request { nav.navigate("student/$studentId") { launchSingleTop = true } }
                 return true
             }
             if (guardianMode && AppDestination.GuardianProfile.route in destinationRoutes) {
-                navigateTo(AppDestination.GuardianProfile)
-                guardianFocus = studentId
+                draftExit.request {
+                    navigateUnchecked(AppDestination.GuardianProfile)
+                    guardianFocus = studentId
+                }
                 return true
             }
             return false
         }
         val dest = AppDestination.fromRoute(parsed.route)?.takeIf { it.route in destinationRoutes } ?: return false
-        navigateTo(dest)
-        if (dest.route == "contests") deepLinkedContestId = parsed.contestId
+        draftExit.request {
+            if (nav.currentDestination?.route != dest.route) navigateUnchecked(dest)
+            if (dest.route == "contests") deepLinkedContestId = parsed.contestId
+        }
         return true
     }
     LaunchedEffect(initialDeepLink, deepLinkEventId, profile.id) {
@@ -504,7 +507,7 @@ private fun MainShell(
                                             openStudentRoute(raw)
                                         }
                                         raw == "follow_up" -> {
-                                            if (staffMode && AppDestination.Students.route in destinationRoutes) nav.navigate("follow_up") { launchSingleTop = true }
+                                            if (staffMode && AppDestination.Students.route in destinationRoutes) draftExit.request { nav.navigate("follow_up") { launchSingleTop = true } }
                                         }
                                         guardianMode && raw.substringBefore(':') in setOf("guardian_profile", "guardian_achievements", "guardian_competition") && ':' in raw -> {
                                             AppDestination.fromRoute(raw.substringBefore(':'))?.takeIf { it.route in destinationRoutes }?.let {

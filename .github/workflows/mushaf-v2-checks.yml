@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: mushaf-v2-checks
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   checks:
     runs-on: ubuntu-latest

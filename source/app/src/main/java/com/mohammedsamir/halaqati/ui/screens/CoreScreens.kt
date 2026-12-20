@@ -4267,9 +4267,9 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var online by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageKind by remember { mutableStateOf("info") }
-    var query by remember { mutableStateOf("") }
-    var track by remember { mutableStateOf("all") }
-    var performanceFilter by remember { mutableStateOf("all") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("") }
+    var track by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("all") }
+    var performanceFilter by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("all") }
     var showFilters by remember { mutableStateOf(false) }
     var guardianStudentId by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<PlanSnapshot?>(null) }
