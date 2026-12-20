@@ -1,6 +1,12 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,11 +61,13 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
         }
     }
     val header: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf(0 to "آخر تسميع", 7 to "٧ أيام", 30 to "٣٠ يومًا").forEach { (value,label) ->
-                FilterChip(selected = days == value, onClick = { days = value }, label = { Text(label) })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "آخر تسميع", 7 to "٧ أيام", 30 to "٣٠ يومًا").forEach { (value,label) ->
+                    FilterChip(selected = days == value, onClick = { days = value }, label = { Text(label) })
+                }
             }
-            TextButton(onClick = { refresh++ }) { Text("تحديث") }
+            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "تحديث المتابعة") }
         }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -78,8 +86,8 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
                 MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, close,
                     readOnly = true, followupDetails = projection.details, followupCounts = projection.counts, followupHeader = {
                         header()
-                        Text("مصحف المتابعة · ${projection.marks.size} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
-                        Text("خطأ: ${projection.mistakes} · تلقين: ${projection.prompts} (علامات مسجلة)", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+                        Text("مصحف المتابعة · ${digits(projection.marks.size)} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
+                        Text("علامات الخطأ ${digits(projection.mistakes)} · التلقين ${digits(projection.prompts)}", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (result.length() == 0) Text("لا توجد تسميعات في هذه الفترة.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (projection.unknown > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
@@ -104,14 +112,20 @@ internal fun decodeHistory(result: JSONArray): MushafFollowupProjection {
                     val activity = when(row.optString("activity_type")) {
                         "new_hifz" -> "حفظ"; "sard" -> "سرد"; "tathbit","review_far" -> "تثبيت"; "review_near" -> "مراجعة"; else -> "تسميع"
                     }
-                    decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"}" }
+                    decoded.forEach { mark -> all += mark to "$date · $activity · ${if (mark.type == MushafEngine.MarkType.Mistake) "خطأ" else "تلقين"} · ${mark.kind.labelAr()}" }
                 }
                 val grouped = all.groupBy { it.first.id }
                 MushafFollowupProjection(grouped.values.map { it.first().first }, grouped.mapValues { (_,value) ->
-                    "عدد المواضع المسجلة: ×${value.size}\n" + value.map { it.second }.joinToString("\n")
+                    "عدد مرات التسجيل: ${digits(value.size)}\n" + value.map { it.second }.joinToString("\n")
                 }, unknown, grouped.mapValues { it.value.size },
                     all.count { it.first.type == MushafEngine.MarkType.Mistake },
                     all.count { it.first.type == MushafEngine.MarkType.Prompt })
             }
 
+}
+
+internal fun MushafEngine.MarkKind.labelAr(): String = when (this) {
+    MushafEngine.MarkKind.Word -> "كلمة"
+    MushafEngine.MarkKind.Harakah -> "حركة"
+    MushafEngine.MarkKind.AyahStart -> "بداية آية"
 }

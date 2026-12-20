@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.List
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -264,6 +266,17 @@ internal fun MushafScreenContent(
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
+    val focusedMark = followupMarks.getOrNull(followupIndex)?.takeIf { followupHeader != null && readOnly }
+    fun inspectWord(id: String) {
+        followupDetail = followupDetails[id]
+        val index = followupMarks.indexOfFirst { it.id == id }
+        if (index >= 0) followupIndex = index
+    }
+    LaunchedEffect(page, session) {
+        if (followupHeader != null && focusedMark?.page != page) {
+            followupIndex = followupMarks.indexOfFirst { it.page == page }
+        }
+    }
     val marksById = remember(session, tick) { session.marksSnapshot().associateBy { it.id } }
     var preview by remember { mutableStateOf<Set<String>>(emptySet()) }
     var kindMenu by remember { mutableStateOf<Pair<String, Offset>?>(null) }
@@ -344,7 +357,7 @@ internal fun MushafScreenContent(
         }
     }
     fun actOnWord(id: String, pg: Int) {
-        if (readOnly) { followupDetail = followupDetails[id]; return }
+        if (readOnly) { inspectWord(id); return }
         if (tilawah) {
             applyTilawah(listOf(id), pg)
             return
@@ -396,15 +409,21 @@ internal fun MushafScreenContent(
                     followupHeader?.invoke()
                     if (followupHeader != null && followupMarks.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                followupIndex = if (followupIndex <= 0) followupMarks.lastIndex else followupIndex - 1
+                            IconButton(onClick = {
+                                followupIndex = if (followupIndex > 0) followupIndex - 1 else followupMarks.indexOfLast { it.page < page }
+                                    .takeIf { it >= 0 } ?: followupMarks.lastIndex
                                 page = followupMarks[followupIndex].page
-                            }) { Text("السابقة") }
-                            TextButton(onClick = { showFollowupIndex = true }) { Text("الفهرس ${(followupIndex+1).coerceAtLeast(1)}/${followupMarks.size}") }
-                            TextButton(onClick = {
-                                followupIndex = (followupIndex + 1) % followupMarks.size
+                            }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "الموضع السابق") }
+                            TextButton(onClick = { showFollowupIndex = true }) {
+                                Icon(Icons.Filled.List, null, Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (followupIndex < 0) "فهرس المواضع" else "الفهرس ${digits(followupIndex + 1)} / ${digits(followupMarks.size)}")
+                            }
+                            IconButton(onClick = {
+                                followupIndex = if (followupIndex >= 0) (followupIndex + 1) % followupMarks.size
+                                    else followupMarks.indexOfFirst { it.page > page }.coerceAtLeast(0)
                                 page = followupMarks[followupIndex].page
-                            }) { Text("التالية") }
+                            }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "الموضع التالي") }
                         }
                     }
                     // ---- the official V7 estimate on one line (more only when a page is over its limit)
@@ -446,10 +465,10 @@ internal fun MushafScreenContent(
                                     ) {
                                         MushafPageSlot(
                                             p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = if (readOnly) Tool.Tap else tool,
-                                            marksById = marksById, preview = preview, inRange = inRange,
+                                            marksById = marksById, preview = focusedMark?.let { setOf(it.id) } ?: preview, inRange = inRange,
                                             onTapWord = { id, pg -> actOnWord(id, pg) },
                                             onLongWord = { id, at ->
-                                                if (readOnly) followupDetail = followupDetails[id]
+                                                if (readOnly) inspectWord(id)
                                                 else if (tilawah && !tilawahBusy) {
                                                     val allowed = selectTilawah(listOf(id), idx + 1)
                                                     if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
@@ -522,21 +541,21 @@ internal fun MushafScreenContent(
                         val mark = followupMarks[index]
                         val location = MushafEngine.parseWordId(mark.id)
                         val colors = MaterialTheme.colorScheme
-                        val selected = index == followupIndex
+                        val isCurrentMark = index == followupIndex
                         val count = followupCounts[mark.id] ?: 1
                         val mistake = mark.type == MarkType.Mistake
                         if (followupMarks.getOrNull(index - 1)?.page != mark.page) {
-                            Text("صفحة ${mark.page}", color = colors.primary,
+                            Text("صفحة ${digits(mark.page)}", color = colors.primary,
                                 style = MaterialTheme.typography.labelLarge,
                                 modifier = Modifier.padding(vertical = 8.dp))
                         }
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = if (selected) colors.secondaryContainer else colors.surface,
+                            color = if (isCurrentMark) colors.secondaryContainer else colors.surface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                Modifier.fillMaxWidth().clickable {
+                                Modifier.fillMaxWidth().semantics { selected = isCurrentMark }.clickable {
                                     page = mark.page
                                     followupIndex = index
                                     showFollowupIndex = false
@@ -546,9 +565,9 @@ internal fun MushafScreenContent(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(location?.let {
-                                        com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.first) + " · آية " + it.second
+                                        com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.first) + " · آية " + digits(it.second)
                                     } ?: mark.ayahKey, style = MaterialTheme.typography.titleSmall)
-                                    Text("الكلمة ${mark.word}" + if (count > 1) " · تكررت $count مرات" else "",
+                                    Text("${mark.kind.labelAr()} · الكلمة ${digits(mark.word)}" + if (count > 1) " · ×${digits(count)}" else "",
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                                 Text(if (mistake) "خطأ" else "تلقين",

@@ -72,6 +72,27 @@ class MushafReaderPolishTest {
         }
     }
 
+    @Test fun followupNavigatesBetweenWordsOnOnePageWithoutEditing() {
+        val session = MushafEngine.Session(2)
+        session.markWord("2:2:1", MushafEngine.MarkType.Mistake)
+        session.markWord("2:2:2", MushafEngine.MarkType.Prompt, MushafEngine.MarkKind.Harakah)
+        val original = session.marksSnapshot()
+        rule.setContent {
+            MaterialTheme(lightColorScheme()) {
+                MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false },
+                    { _, _ -> error("read only") }, {}, readOnly = true, followupHeader = {})
+            }
+        }
+        rule.onNodeWithText("الفهرس ١ / ٢").assertIsDisplayed()
+        rule.onNodeWithContentDescription("الموضع التالي").performClick()
+        rule.onNodeWithText("الفهرس ٢ / ٢").performClick()
+        rule.onNodeWithText("حركة · الكلمة ٢").assertIsDisplayed()
+        rule.onNodeWithText("إغلاق").performClick()
+        rule.onNodeWithContentDescription("الموضع التالي").performClick()
+        rule.onNodeWithText("الفهرس ١ / ٢").assertIsDisplayed()
+        assertEquals(original, session.marksSnapshot())
+    }
+
     @Test fun swipingTheFingerRightTurnsToTheNextPageAndLeftToThePreviousOne() {
         reader(readOnly = true)
         rule.waitForIdle()

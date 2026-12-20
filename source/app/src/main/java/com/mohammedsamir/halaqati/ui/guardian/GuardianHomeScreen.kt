@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import com.mohammedsamir.halaqati.ui.components.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -101,7 +102,12 @@ fun GuardianHomeScreen(
                         item(key = "today-detail", contentType = "today-detail") { TodayDetailGrid(overview) }
                         if (state.selectedId != null && state.selectedActivity != null) item(key = "student-mushaf") {
                             OutlinedButton(onClick = { showStudentMushaf = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Text("مصحف الابن · مواضع الأخطاء والتلقين")
+                                Icon(Icons.Default.MenuBook, null)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("مصحف المتابعة", style = MaterialTheme.typography.titleSmall)
+                                    Text("استعراض مواضع الخطأ والتلقين", style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                         if (overview.tilawahSummary.isNotEmpty()) item(key = "tilawah-summary", contentType = "tilawah-summary") {

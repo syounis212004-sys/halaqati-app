@@ -15,6 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.ShortText
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -220,8 +226,20 @@ internal fun DkReadyPage(
                 kindMenuFor?.let { (id, at) ->
                     Box(Modifier.offset(with(density) { at.x.toDp() }, with(density) { at.y.toDp() - 56.dp })) {
                         DropdownMenu(expanded = true, onDismissRequest = onDismissKind, offset = DpOffset(0.dp, 0.dp)) {
-                            listOf(MarkKind.Word to "كلمة", MarkKind.Harakah to "حركة", MarkKind.AyahStart to "بداية آية").forEach { (k, label) ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = { onKind(id, k) })
+                            MarkKind.values().forEach { kind ->
+                                val symbol = when (kind) {
+                                    MarkKind.Word -> Icons.Default.ShortText
+                                    MarkKind.Harakah -> Icons.Default.Tune
+                                    MarkKind.AyahStart -> Icons.Default.Flag
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(kind.labelAr()) },
+                                    leadingIcon = { Icon(symbol, null) },
+                                    trailingIcon = {
+                                        if (marksById[id]?.kind == kind) Icon(Icons.Default.Check, "النوع الحالي")
+                                    },
+                                    onClick = { onKind(id, kind) },
+                                )
                             }
                         }
                     }
