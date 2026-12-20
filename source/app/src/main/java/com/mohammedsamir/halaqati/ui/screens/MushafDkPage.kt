@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.ShortText
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,12 +89,14 @@ internal class DkPrepared(val page: Int, val data: DkData, val dk: DkPage, val i
 @Composable
 internal fun DkReadyPage(
     p: DkPrepared, page: Int, pal: MushafPalette, tick: Int, tool: Tool, marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
+    onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
 ) {
     val density = LocalDensity.current
+    var lensId by remember(p) { mutableStateOf<String?>(null) }
+    if (isCurrent) lensId?.let { id -> MushafWordLens(p, id) { lensId = null } }
     val latestTap by androidx.compose.runtime.rememberUpdatedState(onTapWord)
     val latestLong by androidx.compose.runtime.rememberUpdatedState(onLongWord)
     val latestSpan by androidx.compose.runtime.rememberUpdatedState(onSpan)
@@ -194,7 +197,13 @@ internal fun DkReadyPage(
                             while (!finished) {
                                 val waitForLong = tool == Tool.Tap && !moved && !long
                                 val ev = if (waitForLong) withTimeoutOrNull(450L) { awaitPointerEvent() } else awaitPointerEvent()
-                                if (ev == null) { long = true; latestLong(anchor, down.position); continue }
+                                if (ev == null) {
+                                    long = true
+                                    val handler = latestLong
+                                    if (handler == null) lensId = anchor else handler(anchor, down.position)
+                                    continue
+                                }
+                                if (ev.changes.size > 1) break
                                 val ch = ev.changes.firstOrNull() ?: break
                                 if (!ch.pressed) {
                                     finished = true
@@ -226,6 +235,11 @@ internal fun DkReadyPage(
                 kindMenuFor?.let { (id, at) ->
                     Box(Modifier.offset(with(density) { at.x.toDp() }, with(density) { at.y.toDp() - 56.dp })) {
                         DropdownMenu(expanded = true, onDismissRequest = onDismissKind, offset = DpOffset(0.dp, 0.dp)) {
+                            DropdownMenuItem(
+                                text = { Text("تكبير الكلمة") },
+                                leadingIcon = { Icon(Icons.Default.ZoomIn, null) },
+                                onClick = { onDismissKind(); lensId = id },
+                            )
                             MarkKind.values().forEach { kind ->
                                 val symbol = when (kind) {
                                     MarkKind.Word -> Icons.Default.ShortText

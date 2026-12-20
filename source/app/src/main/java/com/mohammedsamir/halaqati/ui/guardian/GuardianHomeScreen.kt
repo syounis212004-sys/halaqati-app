@@ -106,7 +106,7 @@ fun GuardianHomeScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text("مصحف المتابعة", style = MaterialTheme.typography.titleSmall)
-                                    Text("استعراض مواضع الخطأ والتلقين", style = MaterialTheme.typography.bodySmall)
+                                    Text("المس العلامة للتفاصيل واضغط مطوّلًا للتكبير", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }

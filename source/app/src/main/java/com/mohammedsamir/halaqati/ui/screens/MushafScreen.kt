@@ -467,9 +467,8 @@ internal fun MushafScreenContent(
                                             p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = if (readOnly) Tool.Tap else tool,
                                             marksById = marksById, preview = focusedMark?.let { setOf(it.id) } ?: preview, inRange = inRange,
                                             onTapWord = { id, pg -> actOnWord(id, pg) },
-                                            onLongWord = { id, at ->
-                                                if (readOnly) inspectWord(id)
-                                                else if (tilawah && !tilawahBusy) {
+                                            onLongWord = if (readOnly) null else { id, at ->
+                                                if (tilawah && !tilawahBusy) {
                                                     val allowed = selectTilawah(listOf(id), idx + 1)
                                                     if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
                                                 } else if (!tilawah && !readOnly) kindMenu = id to at
@@ -658,7 +657,7 @@ internal fun MarkBadge(mistake: Boolean, color: Color, size: androidx.compose.ui
 private fun MushafPageSlot(
     p: Int, current: Boolean, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String, Int) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
+    onTapWord: (String, Int) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
 ) {
@@ -685,7 +684,7 @@ private fun MushafPageSlot(
 private fun MushafPage(
     state: PageState, page: Int, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
+    onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),

@@ -36,6 +36,9 @@ import com.mohammedsamir.halaqati.ui.screens.SettingsCollapsible
 import com.mohammedsamir.halaqati.ui.screens.Tool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.mohammedsamir.halaqati.quran.dk.DkPack
+import com.mohammedsamir.halaqati.ui.screens.DkPrepared
+import com.mohammedsamir.halaqati.ui.screens.MushafWordLens
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -70,6 +73,22 @@ class MushafReaderPolishTest {
                 MushafEngine.Session(start), null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, {}, readOnly = readOnly,
             )
         }
+    }
+
+    @Test fun wordLensCanSelectInkFromTheBundledPage() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.junit.Assume.assumeTrue(DkPack.available(app))
+        val data = DkPack.data(app)
+        val page = DkPrepared(2, data, data.loadPage(2), DkPack.idsOf(app, 2))
+        rule.setContent {
+            MaterialTheme(lightColorScheme()) {
+                MushafWordLens(page, "2:2:2") {}
+            }
+        }
+        rule.onNodeWithText("الرمز التالي").performClick()
+        val state = rule.onNodeWithContentDescription("الكلمة المكبّرة").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
+        assertTrue(state.startsWith("الرمز ١ من"))
     }
 
     @Test fun followupNavigatesBetweenWordsOnOnePageWithoutEditing() {

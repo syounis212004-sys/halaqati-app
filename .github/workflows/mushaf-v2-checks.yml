@@ -23,10 +23,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Generate and verify the pinned Mushaf pack for rendering tests
+        run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" app/src/main/assets/dk
+          python3 -I scripts/dk/verify_pack.py app/src/main/assets/dk
       - name: Provide offline Firebase resource fixture for debug tests only
         run: |
           mkdir -p app/src/debug
           cat > app/src/debug/google-services.json <<'EOF'
           {"project_info":{"project_number":"123456789000","project_id":"demo-halaqati"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789000:android:0000000000000000","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"test-only-not-a-key"}]}],"configuration_version":"1"}
           EOF
-      - run: gradle :app:testDebugUnitTest --tests '*Mushaf*' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
+      - run: gradle :app:testDebugUnitTest --tests '*Mushaf*' --tests '*DkPackTest' --tests '*DkHitAccuracyTest' --tests '*SafetyScoring*' --tests '*QuickSaveOutbox*' --tests '*NavigationContract*' --stacktrace
