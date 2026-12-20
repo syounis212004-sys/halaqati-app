@@ -34,6 +34,10 @@ import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.dk.DkPack
 import com.mohammedsamir.halaqati.quran.dk.DkRender
 import com.mohammedsamir.halaqati.ui.screens.MushafScreenContent
+import com.mohammedsamir.halaqati.ui.screens.MushafWordLens
+import com.mohammedsamir.halaqati.ui.screens.DkPrepared
+import com.mohammedsamir.halaqati.ui.screens.wordInk
+import com.mohammedsamir.halaqati.quran.MushafMarkJson
 import com.mohammedsamir.halaqati.ui.screens.digits
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiTheme
 import org.junit.Assert.assertEquals
@@ -66,8 +70,12 @@ class MushafMarkRenderingTest {
         val counts = mutableStateOf(0 to 0)
         val theme = mutableStateOf(initialTheme)
         val open = mutableStateOf(true)
+        val review = mutableStateOf<MushafEngine.Mark?>(null)
         compose.setContent {
             HalaqatiTheme(UiPreferences.defaults().copy(themeMode = theme.value, motion = MotionLevel.REDUCED)) {
+                review.value?.let { mark ->
+                    MushafWordLens(DkPrepared(page, DkPack.data(app), layout, ids), mark.id, mark.focus) { review.value = null }
+                }
                 if (open.value) MushafScreenContent(
                     session, page, { counts.value }, { null }, { _, _, _ -> true },
                     { errors, prompts -> counts.value = counts.value.let { it.first + errors to it.second + prompts } },
@@ -189,6 +197,16 @@ class MushafMarkRenderingTest {
 
         compose.onNodeWithContentDescription("تلقين، العدد 0").performClick()
         compose.onNodeWithContentDescription("لمس").performClick()
+        fun snapshot(name: String) {
+            compose.waitForIdle()
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.let { automation ->
+                val screenshot = requireNotNull(automation.takeScreenshot())
+                val preview = File(app.cacheDir, "mushaf-mark-regression").apply { mkdirs() }
+                File(preview, "$name.png").outputStream().use { stream ->
+                    check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                }
+            }
+        }
         fun chooseKind(label: String) {
             // The gesture coroutine uses a real timeout. Do not dispatch down/up in one batch.
             node.performTouchInput { down(center) }
@@ -197,6 +215,7 @@ class MushafMarkRenderingTest {
             } finally {
                 node.performTouchInput { up() }
             }
+            if (label == "تحديد حرف أو حركة") snapshot("mark-menu")
             compose.onNodeWithText(label).performClick()
         }
         chooseKind("حركة")
@@ -204,17 +223,24 @@ class MushafMarkRenderingTest {
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.Harakah, session.getMark(id)?.kind) }
         assertStroke(null, pixels(), red = false)
         chooseKind("تحديد حرف أو حركة")
-        compose.onNodeWithText("الرمز التالي").performClick()
+        val parts = wordInk(layout, ids, id)
+        val vowel = parts.indexOfFirst { it.glyph.cp in 1611..1616 }
+        assertTrue("test word needs a vowel", vowel >= 0)
+        repeat(vowel+1) { compose.onNodeWithText("الرمز التالي").performClick() }
         compose.onNodeWithText("حركة").performClick()
-        compose.waitForIdle()
-        val screenshot = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-        val preview = File(app.cacheDir, "mushaf-mark-regression").apply { mkdirs() }
-        File(preview, "word-lens.png").outputStream().use { stream ->
-            check(requireNotNull(screenshot).compress(Bitmap.CompressFormat.PNG, 100, stream))
-        }
+        snapshot("word-lens")
         compose.onNodeWithText("اعتماد التحديد").performClick()
         expect(MushafEngine.MarkType.Prompt, 0, 1)
-        compose.runOnIdle { assertEquals(0, session.getMark(id)?.focus?.index) }
+        compose.runOnIdle {
+            val data = MushafMarkJson.encode(session.marksSnapshot(), null)
+            val restored = requireNotNull(MushafMarkJson.decode(data)).single { it.id == id }
+            assertEquals(MushafEngine.InkFocus(vowel, parts[vowel].glyph.cp), restored.focus)
+            review.value = restored
+        }
+        compose.onNodeWithText("اعتماد التحديد").assertDoesNotExist()
+        compose.onNodeWithText("تكبير الكلمة").fetchSemanticsNode()
+        snapshot("guardian-lens")
+        compose.onNodeWithText("إغلاق").performClick()
         chooseKind("بداية آية")
         expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(id)?.kind) }
