@@ -320,8 +320,8 @@ internal fun DkReadyPage(
             }
             if (isCurrent && bitmap != null) activeId?.let { selectedId -> rects[selectedId]?.let { r ->
                 var measured by remember(activeId) { mutableStateOf(IntSize.Zero) }
-                val h = constraints.maxHeight
-                val w = constraints.maxWidth
+                val h = this@BoxWithConstraints.constraints.maxHeight
+                val w = this@BoxWithConstraints.constraints.maxWidth
                 val middle = h/2f + pan.y + (r.center.y-pageHpx/2)*zoom
                 val half = pitch*zoom/2 + 4*density.density
                 val above = middle-half

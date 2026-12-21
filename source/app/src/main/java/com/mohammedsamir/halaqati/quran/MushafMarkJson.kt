@@ -6,6 +6,9 @@ import java.util.UUID
 
 /** Missing payload means legacy counters only; explicit empty marks means deliberately cleared. */
 object MushafMarkJson {
+    fun draftKey(session: String, student: String, activity: String, recitation: String?): String =
+        "mushaf-draft:${session}:${student}:${activity}:${recitation ?: "new"}:".replace("_","-")
+
     const val KEY = "mushaf_marks_v1"
     const val SCHEME = "qcf_v2_saw"
     fun decode(payload: JSONObject?): List<MushafEngine.Mark>? {
@@ -28,6 +31,8 @@ object MushafMarkJson {
                         if (row.has("dk_version")) row.get("dk_version") as String else MushafEngine.DK_VERSION) else null
                 require(focus == null || (kind != MushafEngine.MarkKind.AyahStart && focus.version.isNotBlank()))
                 require(!row.has("whole_prompt") || row.get("whole_prompt") is Boolean)
+                require(!row.has("dk_version") || focus != null)
+                require(!row.has("whole_prompt") || (type == MushafEngine.MarkType.Prompt && kind == MushafEngine.MarkKind.Harakah))
                 val legacy = type == MushafEngine.MarkType.Prompt && kind == MushafEngine.MarkKind.Harakah &&
                     !row.optBoolean("whole_prompt", false)
                 MushafEngine.Mark(id = id, ayahKey = "$s:$a", word = n, type = type, kind = kind,

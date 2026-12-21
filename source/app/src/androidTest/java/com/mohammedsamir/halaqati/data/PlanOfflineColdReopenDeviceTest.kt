@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.data
 
 import androidx.room.Room
+import com.mohammedsamir.halaqati.quran.MushafMarkJson
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
@@ -44,14 +45,32 @@ class PlanOfflineColdReopenDeviceTest {
         context.deleteDatabase(dbName)
         val store = SecureSessionStore(context, prefsName)
         try {
+            val key = MushafMarkJson.draftKey("session","student","new_hifz",null)
+            val review = MushafMarkJson.draftKey("session","student","review_near",null)
+            val edit = MushafMarkJson.draftKey("session","student","new_hifz",recitationId)
+            withDatabase { db ->
+                val cache = LocalCache(db)
+                cache.put(owner,key,"draft")
+                cache.put(owner,review,"review")
+                cache.put(owner,edit,"edit")
+                assertEquals(0,OfflineQueue(db).size(owner))
+            }
             val originalId = withDatabase { db ->
                 val cache = LocalCache(db)
+                assertEquals("draft",cache.get(owner,key))
+                assertNull(cache.get(other,key))
+                assertEquals(0,OfflineQueue(db).size(owner))
                 cache.put(owner, "plans", JSONArray().put(local).toString())
                 cache.put(other, "plans", JSONArray().toString())
                 val queue = OfflineQueue(db)
                 queue.add(owner, "POST", "/rest/v1/recitation_entries", body, "fixture-recitation",
                     baseUpdatedAt = "2026-12-20T08:00:00Z",
                     entityTable = "recitation_entries", entityId = recitationId)
+                check(queue.size(owner) == 1)
+                cache.invalidate(owner,key)
+                assertNull(cache.get(owner,key))
+                assertEquals("review",cache.get(owner,review))
+                assertEquals("edit",cache.get(owner,edit))
                 queue.all(owner).single().id
             }
 

@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt": {
-    "mtime": 1797777877.9343903,
-    "seen": 1797777915.269518,
-    "ast_hash": "9e5f92df427a1f497bd7ab0d00fcc41e",
+    "mtime": 1797833320.6024287,
+    "seen": 1797833483.6498156,
+    "ast_hash": "567db2317b1190be3365d69f4dd483ba",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/ImportRules.kt": {
@@ -510,9 +510,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafEngine.kt": {
-    "mtime": 1797833118.8167791,
-    "seen": 1797833234.3338416,
-    "ast_hash": "c744de9c5be0eff499bd6394f25d997c",
+    "mtime": 1797833446.2620957,
+    "seen": 1797833483.6499941,
+    "ast_hash": "90c3754736b41a92fccd7f1827928331",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafOfflinePlan.kt": {
@@ -1092,9 +1092,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDkPage.kt": {
-    "mtime": 1797833199.3227687,
-    "seen": 1797833234.3339782,
-    "ast_hash": "8b950843399b35bcf612a65f895fdcff",
+    "mtime": 1797833462.3500118,
+    "seen": 1797833483.6502206,
+    "ast_hash": "f207f721424e032cee3033c5530373f5",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDock.kt": {
@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1797784675.5482538,
-    "seen": 1797784690.4501317,
-    "ast_hash": "3aa30d4e5bd02f4e053c8250588ff8c0",
+    "mtime": 1797833471.6137087,
+    "seen": 1797833483.6518233,
+    "ast_hash": "fe5b4e501e23f6d94c699bba13efb620",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -4416,9 +4416,9 @@
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/ui/MushafMarkRenderingTest.kt": {
-    "mtime": 1797833221.577963,
-    "seen": 1797833234.3336444,
-    "ast_hash": "07defa5b435d5cc417e0d66fd3c40533",
+    "mtime": 1797833471.618554,
+    "seen": 1797833483.6497717,
+    "ast_hash": "53c57390c03faa5273b9616e7596d55d",
     "semantic_hash": ""
   },
   "source/RELEASE_2_91_15_RC115_AR.md": {
@@ -4776,9 +4776,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RecitationDialog.kt": {
-    "mtime": 1797833118.818402,
-    "seen": 1797833234.3340025,
-    "ast_hash": "56579dabfa066ba74502ee54b205ae66",
+    "mtime": 1797833320.599517,
+    "seen": 1797833483.650248,
+    "ast_hash": "54a4af95a578b943ef57a677aba14c13",
     "semantic_hash": ""
   },
   "source/migration/tests/seven_points_contracts.sql": {
@@ -5502,9 +5502,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/quran/MushafMarkJson.kt": {
-    "mtime": 1797833118.8172615,
-    "seen": 1797833234.3338432,
-    "ast_hash": "20f3a35fec0b3f10929f7615b58888cd",
+    "mtime": 1797833446.2650802,
+    "seen": 1797833483.6499958,
+    "ast_hash": "08e78bc05423323d0e5b077893eb40a2",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentMushafFollowup.kt": {
@@ -5514,9 +5514,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/quran/MushafMarkJsonTest.kt": {
-    "mtime": 1797784530.6527805,
-    "seen": 1797784690.4492395,
-    "ast_hash": "5fec722e7c4505ed1ce2600417fbc0c0",
+    "mtime": 1797833446.2595801,
+    "seen": 1797833483.6503954,
+    "ast_hash": "852157b1cd4eef169e4a19067352f109",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/StudentMushafFollowupTest.kt": {
@@ -8436,9 +8436,9 @@
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/data/PlanOfflineColdReopenDeviceTest.kt": {
-    "mtime": 1797777877.8846579,
-    "seen": 1797777915.2694538,
-    "ast_hash": "31c06896d30cf576ca9cfa1625ede3bc",
+    "mtime": 1797833446.2549627,
+    "seen": 1797833483.6497538,
+    "ast_hash": "ef8554b545fd0e9e28fc66adaa9bd18c",
     "semantic_hash": ""
   },
   "source/app/src/androidTest/java/com/mohammedsamir/halaqati/reports/experiment/NativeReportComparisonTest.kt": {
@@ -8748,9 +8748,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/MushafWordLensTest.kt": {
-    "mtime": 1797778172.8788126,
-    "seen": 1797778371.2466645,
-    "ast_hash": "bbd2075948dbdebd2e18a748d87e73f9",
+    "mtime": 1797833446.2489545,
+    "seen": 1797833483.6504123,
+    "ast_hash": "163b98fd66896e5ca75703dd562f6d56",
     "semantic_hash": ""
   },
   "source/scripts/verify-v29157-signed-upgrade.sh": {
@@ -8763,6 +8763,18 @@
     "mtime": 1797833221.547561,
     "seen": 1797833234.334805,
     "ast_hash": "2f4a9d1a58c78f78af7688d3a13ed0b2",
+    "semantic_hash": ""
+  },
+  "source/migration/manual/103_mushaf_scoped_marking.sql": {
+    "mtime": 1797833379.9119043,
+    "seen": 1797833483.650542,
+    "ast_hash": "16652241799555732083cead3c439c1e",
+    "semantic_hash": ""
+  },
+  "source/migration/tests/103_mushaf_scoped_marking.sql": {
+    "mtime": 1797833379.913284,
+    "seen": 1797833483.6506553,
+    "ast_hash": "d336accafc124129f7f09714d9d5d084",
     "semantic_hash": ""
   }
 }

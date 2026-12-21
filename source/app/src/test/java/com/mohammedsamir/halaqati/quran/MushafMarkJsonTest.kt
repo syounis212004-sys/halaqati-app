@@ -30,6 +30,19 @@ class MushafMarkJsonTest {
         assertNull(MushafMarkJson.decode(payload))
     }
 
+    @Test fun preserveDifferentDrawingVersionAndRejectInvalidMetadata() {
+        val session = MushafEngine.Session(2)
+        session.markWord("2:2:1", MushafEngine.MarkType.Prompt, MushafEngine.MarkKind.Harakah, 2,
+            MushafEngine.InkFocus(0,1614,"previous-map"))
+        val payload = MushafMarkJson.encode(session.marksSnapshot(), null)
+        val decoded = requireNotNull(MushafMarkJson.decode(payload)).single()
+        assertEquals("previous-map", decoded.focus?.version)
+        val row = payload.getJSONArray("marks").getJSONObject(0)
+        row.put("whole_prompt","true")
+        assertNull(MushafMarkJson.decode(payload))
+        row.put("whole_prompt",true).put("kind","AyahStart")
+        assertNull(MushafMarkJson.decode(payload))
+    }
     @Test fun roundTripRestoresBaselineAndSpanSequence() {
         val a = MushafEngine.Session(2)
         a.markSpan(listOf("2:1:1","2:1:2"), MushafEngine.MarkType.Mistake)

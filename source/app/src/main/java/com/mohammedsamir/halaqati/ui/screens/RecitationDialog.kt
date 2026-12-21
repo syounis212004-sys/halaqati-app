@@ -61,6 +61,7 @@ import com.mohammedsamir.halaqati.quran.TilawahMark
 import com.mohammedsamir.halaqati.quran.TilawahMarks
 import com.mohammedsamir.halaqati.quran.TilawahMarkJson
 import com.mohammedsamir.halaqati.quran.TilawahDraftJson
+import com.mohammedsamir.halaqati.quran.MushafMarkJson
 import kotlinx.coroutines.sync.withLock
 import com.mohammedsamir.halaqati.quran.QuranRangeRequest
 import com.mohammedsamir.halaqati.quran.QuranRangeResult
@@ -413,12 +414,76 @@ internal fun RecitationDialog(
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { draftWriteError = e.message ?: "تعذر حفظ المسودة محليًا" }
     }
+    val memoryKey = if (isTilawah) null else MushafMarkJson.draftKey(session.id, student.id, resolvedActivityType, recordKey)
+    var memoryReady by remember(draftOwner, memoryKey) { mutableStateOf(memoryKey == null) }
+    var memoryClient by remember(memoryKey) { mutableStateOf(recordKey ?: java.util.UUID.randomUUID().toString()) }
+    var memoryRevision by remember(memoryKey) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
+    var memoryClosed by remember(memoryKey) { mutableStateOf(false) }
+    var memoryRestored by remember(memoryKey) { mutableStateOf(false) }
+    LaunchedEffect(draftOwner, memoryKey) {
+        val key = memoryKey ?: return@LaunchedEffect
+        try {
+            val owner = requireNotNull(draftOwner)
+            val saved = draftMutex.withLock { withContext(Dispatchers.IO) {
+                check(AppGraph.repo.currentUserId() == owner)
+                AppGraph.cache.get(owner, key)?.let { JSONObject(it) }
+            } }
+            if (saved != null) {
+                val payload = saved.getJSONObject("payload")
+                val base = payload.optString("base_revision").takeUnless { it == "null" || it.isBlank() }
+                require(base == originalMushafPayload?.optString("revision")) { "تغيّرت نسخة التسميع؛ المسودة محفوظة للمراجعة قبل الاستبدال" }
+                val marks = requireNotNull(MushafMarkJson.decode(payload))
+                val range = saved.optJSONObject("range")?.let(TilawahDraftJson::decodeRange)
+                val client = java.util.UUID.fromString(saved.getString("client")).toString()
+                require(recordKey == null || recordKey == client)
+                memoryClient = client
+                memoryRevision = java.util.UUID.fromString(payload.getString("revision")).toString()
+                selectedQuranRange = range
+                effectiveQcfLineKeys = TilawahDraftJson.strings(saved.optJSONArray("lines"))
+                start = saved.getString("start"); end = saved.getString("end"); pages = saved.getString("pages")
+                mistakes = saved.getString("mistakes"); prompts = saved.getString("prompts"); note = saved.getString("note")
+                mushafSession.restore(marks)
+                marksTouched = marks != initialMarks
+                memoryRestored = true
+                mushafTick++
+            }
+            memoryReady = true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "تعذّر فتح مسودة المصحف" }
+    }
+    fun writeMemoryDraft(discard: Boolean = false, exit: Boolean = false) {
+        val key = memoryKey ?: return
+        val owner = draftOwner ?: return
+        if (!memoryReady || memoryClosed) return
+        val marks = mushafSession.marksSnapshot()
+        val revision = memoryRevision
+        val body = JSONObject().put("client",memoryClient).put("start",start).put("end",end).put("pages",pages)
+            .put("lines",org.json.JSONArray(effectiveQcfLineKeys)).put("range",selectedQuranRange?.let(TilawahDraftJson::encodeRange))
+            .put("mistakes",mistakes).put("prompts",prompts).put("note",note)
+        if (exit) saving = true
+        scope.launch(NonCancellable, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                draftMutex.withLock {
+                    if (!memoryClosed) withContext(Dispatchers.IO) {
+                        check(AppGraph.repo.currentUserId() == owner)
+                        if (discard) AppGraph.cache.invalidate(owner,key)
+                        else AppGraph.cache.put(owner,key,body.put("payload",MushafMarkJson.encode(marks,originalMushafPayload,revision)).toString())
+                    }
+                    if (exit) memoryClosed = true
+                }
+                if (exit) close()
+            } catch (e: Exception) { error = "تعذّر حفظ مسودة المصحف على الجهاز" }
+            finally { if (exit) saving = false }
+        }
+    }
     fun formSignature(): List<Any?> = listOf(start, end, pages, mistakes, prompts, note,
         resolvedActivityType, effectiveQcfLineKeys, selectedQuranRange, tilawahRiwayah,
         lahnJali, lahnKhafi, makharijRating, tajweedRating, waqfRating, fluencyRating, tilawahIssues)
     val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
     val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks ||
         (!isTilawah && overLimitPages != initialOverLimitPages)
+    val onlyNote = existing != null && !isTilawah && !marksTouched && mushafSession.marksSnapshot() == initialMarks &&
+        initialForm.filterIndexed { index, _ -> index != 5 } == formSignature().filterIndexed { index, _ -> index != 5 }
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
     val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
@@ -575,7 +640,7 @@ internal fun RecitationDialog(
                             if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error)
                             OutlinedButton(
                                 onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
-                                enabled = !unsupportedMushaf,
+                                enabled = memoryReady && !saving && !unsupportedMushaf,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                             ) {
                                 Icon(Icons.Default.MenuBook, contentDescription = null)
@@ -678,6 +743,7 @@ internal fun RecitationDialog(
                 )
             }
 
+            if (memoryRestored) Text("استُعيدت مسودة المصحف من هذا الجهاز", style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { closeKeepingDraft() },
@@ -686,13 +752,26 @@ internal fun RecitationDialog(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
                 Button(
-                    enabled = !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
+                    enabled = memoryReady && !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
                     modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
                     onClick = {
                         saving = true
                         error = null
                         scope.launch {
                             try {
+                                if (onlyNote && existing != null) {
+                                    draftMutex.withLock {
+                                        withContext(Dispatchers.IO) {
+                                            val owner = requireNotNull(draftOwner)
+                                            if (note != existing.teacherNote.orEmpty())
+                                                AppGraph.repo.saveMushafNote(owner,session.id,student.id,existing.id,note.trim())
+                                            memoryKey?.let { AppGraph.cache.invalidate(owner,it) }
+                                        }
+                                        memoryClosed = true
+                                    }
+                                    onSaved(existing.id)
+                                    return@launch
+                                }
                                 require(!unsupportedMushaf) { "حدّث التطبيق لقراءة صيغة علامات المصحف الجديدة" }
                                 if (!isTilawah) {
                                     val tally = mushafSession.totals()
@@ -728,6 +807,7 @@ internal fun RecitationDialog(
                                         check(draftReady && AppGraph.repo.currentUserId() == draftOwner) { "تعذر تأكيد الحساب أو المسودة" }
                                         require(tilawahMarks.all { mark -> (retainingOriginalScope && mark in initialTilawahMarks) || insideMarkedWord(mark.wordId, mark.page) }) { "توجد علامات خارج المقرر" }
                                     }
+                                    check(draftOwner != null && AppGraph.repo.currentUserId() == draftOwner) { "تغيّر الحساب" }
                                     val id = AppGraph.repo.saveRecitationForSession(
                                         RecitationDraft(
                                             studentId = student.id,
@@ -746,7 +826,7 @@ internal fun RecitationDialog(
                                             smartPlanDate = smartPlanDate,
                                             qcfLineKeys = authoritativeQuranRange?.qcfLineKeys ?: effectiveQcfLineKeys,
                                             inputMethod = authoritativeQuranRange?.inputMethod ?: existing?.inputMethod ?: "pages",
-                                            clientId = if (isTilawah && !legacyTilawah) tilawahClientId else existing?.id,
+                                            clientId = if (isTilawah && !legacyTilawah) tilawahClientId else if (!isTilawah) memoryClient else existing?.id,
                                             startSurah = authoritativeQuranRange?.start?.surah ?: existing?.startSurah?.takeIf { preservingOriginal } ?: prefillEndpoints?.first?.surah,
                                             startAyah = authoritativeQuranRange?.start?.ayah ?: existing?.startAyah?.takeIf { preservingOriginal } ?: prefillEndpoints?.first?.ayah,
                                             endSurah = authoritativeQuranRange?.end?.surah ?: existing?.endSurah?.takeIf { preservingOriginal } ?: prefillEndpoints?.second?.surah,
@@ -801,12 +881,16 @@ internal fun RecitationDialog(
                                             overLimitPages = if (isTilawah) emptyList() else overLimitPages,
                                             createdAt = existing?.createdAt,
                                             mushafMarks = if (!isTilawah && (originalMushafPayload != null || marksTouched || !mushafSession.isEmpty))
-                                                com.mohammedsamir.halaqati.quran.MushafMarkJson.encode(mushafSession.marksSnapshot(), originalMushafPayload)
+                                                com.mohammedsamir.halaqati.quran.MushafMarkJson.encode(mushafSession.marksSnapshot(), originalMushafPayload, memoryRevision)
                                             else null,
                                         ),
                                         session = session,
                                         isNew = existing == null,
                                     )
+                                    if (memoryKey != null) {
+                                        memoryClosed = true
+                                        AppGraph.cache.invalidate(draftOwner,memoryKey)
+                                    }
                                     // The durable existing outbox owns the complete record now. Clearing a
                                     // local draft is best effort; the stable client id makes retry idempotent.
                                     if (isTilawah && !legacyTilawah && draftOwner != null && tilawahDraftKey != null)
@@ -878,8 +962,10 @@ internal fun RecitationDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("تجاهل التعديلات غير المحفوظة؟") },
             text = { Text("ستفقد المدخلات التي لم تُحفظ بعد.") },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; close() }) { Text("خروج دون حفظ") } },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("متابعة الرصد") } },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; if (memoryKey != null && memoryReady) writeMemoryDraft(discard = true, exit = true) else close() }) { Text("خروج دون حفظ") } },
+            dismissButton = { Row {
+                if (memoryReady && memoryKey != null) TextButton(onClick = { confirmDiscard = false; writeMemoryDraft(exit=true) }) { Text("حفظ مسودة") }
+                TextButton(onClick = { confirmDiscard = false }) { Text("متابعة الرصد") } } },
         )
     }
     if (showStudentFollowup) StudentMushafFollowup(student.id, session.halaqaId) { showStudentFollowup = false }
@@ -898,6 +984,11 @@ internal fun RecitationDialog(
                 mistakes = ((mistakes.toIntOrNull() ?: 0) + dm).coerceAtLeast(0).toString()
                 prompts = ((prompts.toIntOrNull() ?: 0) + dp).coerceAtLeast(0).toString()
                 mushafTick++
+                if (!isTilawah) {
+                    marksTouched = true
+                    memoryRevision = java.util.UUID.randomUUID().toString()
+                    writeMemoryDraft()
+                }
             },
             onDismiss = {
                 if (!isTilawah && mushafSession.marksSnapshot() != initialMarks) marksTouched = true

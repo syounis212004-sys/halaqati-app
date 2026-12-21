@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.mohammedsamir.halaqati.data.MotionLevel
@@ -220,10 +221,10 @@ class MushafMarkRenderingTest {
         val parts = wordInk(layout, ids, id)
         val vowel = parts.indexOfFirst { it.glyph.cp in 1611..1616 }
         assertTrue("test word needs a vowel", vowel >= 0)
-        repeat(vowel+1) { compose.onNodeWithText("الرمز التالي").performClick() }
-        compose.onNodeWithText("حركة").performClick()
+        repeat(vowel+1) { compose.onNodeWithText("الرمز التالي").performScrollTo().performClick() }
+        compose.onNodeWithText("حركة").performScrollTo().performClick()
         snapshot("word-lens")
-        compose.onNodeWithText("اعتماد التحديد").performClick()
+        compose.onNodeWithText("اعتماد التحديد").performScrollTo().performClick()
         expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle {
             val data = MushafMarkJson.encode(session.marksSnapshot(), null)
@@ -236,8 +237,8 @@ class MushafMarkRenderingTest {
         snapshot("guardian-lens")
         compose.onNodeWithText("إغلاق").performClick()
         openLens()
-        compose.onNodeWithText("رأس آية").performClick()
-        compose.onNodeWithText("اعتماد التحديد").performClick()
+        compose.onNodeWithText("رأس آية").performScrollTo().performClick()
+        compose.onNodeWithText("اعتماد التحديد").performScrollTo().performClick()
         expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(id)?.kind) }
         compose.runOnIdle { assertEquals(null, session.getMark(id)?.focus) }

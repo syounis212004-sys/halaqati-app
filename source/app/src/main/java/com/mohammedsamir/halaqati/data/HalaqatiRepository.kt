@@ -8846,6 +8846,31 @@ class HalaqatiRepository(
         upsertSessionScopedCache(CACHE_SESSION_NOTES_PREFIX, sessionId, obj)
     }
 
+    internal fun saveMushafNote(owner: String, sessionId: String, studentId: String, id: String, note: String) {
+        require(UUID.fromString(id).toString() == id)
+        requireVisibleOwner(owner)
+        synchronized(pushLock) {
+            offlineDb.runInTransaction(Runnable {
+                check(currentUserId() == owner)
+                val dedupe = "recitation:$sessionId:$studentId:$id"
+                check(offlineDb.outbox().byDedupe(owner,dedupe) == null) { "زامن التعديل السابق قبل تغيير الملاحظة" }
+                queued("PATCH", "/rest/v1/recitation_entries?id=eq.$id", JSONObject().put("teacher_note",note),
+                    dedupe, entityTable = "recitation_entries", entityId = id)
+                cache.update(owner,CACHE_SESSION_RECITATIONS_PREFIX + sessionId) { raw ->
+                    raw?.let {
+                        val rows = JSONArray(it)
+                        for (i in 0 until rows.length()) {
+                            val row = rows.getJSONObject(i)
+                            if (row.optString("id") == id) row.put("teacher_note",note)
+                        }
+                        rows.toString()
+                    }
+                }
+                check(currentUserId() == owner)
+            })
+        }
+    }
+
     fun saveRecitation(draft: RecitationDraft) = saveRecitationLocalFirst(draft)
 
     /** RC15: local track lookup used by the tathbit/general activity policy. */

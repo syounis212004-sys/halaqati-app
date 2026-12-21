@@ -5,9 +5,38 @@ import com.mohammedsamir.halaqati.quran.dk.DkLine
 import com.mohammedsamir.halaqati.quran.dk.DkPage
 import com.mohammedsamir.halaqati.ui.screens.wordInk
 import org.junit.Assert.*
+import com.mohammedsamir.halaqati.ui.screens.GesturePhase
+import com.mohammedsamir.halaqati.ui.screens.GestureStateMachine
+import com.mohammedsamir.halaqati.ui.screens.nearestInk
+import androidx.compose.ui.geometry.Offset
 import org.junit.Test
 
 class MushafWordLensTest {
+    @Test fun pinchLocksEveryPhaseUntilTheNextGesture() {
+        GesturePhase.values().forEach { initial ->
+            val gesture = GestureStateMachine()
+            gesture.state = initial
+            gesture.pinch()
+            gesture.drag(true, false)
+            assertTrue(gesture.blocked)
+            gesture.begin()
+            assertFalse(gesture.blocked)
+        }
+    }
+    @Test fun separateDragPanAndNavigation() {
+        val gesture = GestureStateMachine()
+        gesture.drag(true, false)
+        assertEquals(GesturePhase.DRAG_RANGE_MARK, gesture.state)
+        gesture.drag(false, true)
+        assertEquals(GesturePhase.PAN_ZOOMED, gesture.state)
+        gesture.drag(false, false)
+        assertEquals(GesturePhase.PAGE_NAV, gesture.state)
+    }
+    @Test fun doNotGuessAtMidpoint() {
+        val centres = listOf(Offset.Zero, Offset(10f,0f))
+        assertEquals(-1,nearestInk(Offset(5f,0f),centres))
+        assertEquals(1,nearestInk(Offset(9f,1f),centres))
+    }
     private fun glyph(cp: Int, advance: Float = 10f) = DkGlyph(cp, advance, 0f, 0f, 0f, 0f)
     private val space = glyph(32)
     private val page = DkPage(listOf(
