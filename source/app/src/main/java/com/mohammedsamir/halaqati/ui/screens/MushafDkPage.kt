@@ -104,6 +104,7 @@ internal fun DkReadyPage(
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
     lensType: MarkType = MarkType.Mistake,
+    dockBottomInsetPx: Int = 0,
 ) {
     val density = LocalDensity.current
     val shared = LocalMushafGestures.current
@@ -324,16 +325,22 @@ internal fun DkReadyPage(
                 var measured by remember(activeId) { mutableStateOf(IntSize.Zero) }
                 val h = this@BoxWithConstraints.constraints.maxHeight
                 val w = this@BoxWithConstraints.constraints.maxWidth
-                val middle = h/2f + pan.y + (r.center.y-pageHpx/2)*zoom
-                val half = pitch*zoom/2 + 4*density.density
-                val above = middle-half
-                val below = middle+half
-                val available = max(above,h-below).coerceIn(h*.42f,h.toFloat())
+                val middle = h / 2f + pan.y + (r.center.y - pageHpx / 2) * zoom
+                val half = pitch * zoom / 2 + 4 * density.density
+                val vertical = computeLensVerticalLayout(
+                    containerHeightPx = h,
+                    dockBottomInsetPx = dockBottomInsetPx,
+                    wordCenterYPx = middle,
+                    wordHalfHeightPx = half,
+                    lensMeasuredHeightPx = measured.height,
+                )
                 Box(Modifier.align(Alignment.TopCenter).absoluteOffset {
-                    val x = w/2f + pan.x + (r.center.x-wPx/2)*zoom - measured.width/2
-                    val y = if (above >= measured.height || above > h-below) above-measured.height else below
-                    IntOffset(x.toInt().coerceIn(0,max(0,w-measured.width)) - (w-measured.width)/2,y.toInt().coerceIn(0,max(0,h-measured.height)))
-                }.heightIn(max = with(density) { available.toDp() }).onSizeChanged { measured = it }) {
+                    val x = w / 2f + pan.x + (r.center.x - wPx / 2) * zoom - measured.width / 2
+                    IntOffset(
+                        x.toInt().coerceIn(0, max(0, w - measured.width)) - (w - measured.width) / 2,
+                        vertical.yPx,
+                    )
+                }.heightIn(max = with(density) { vertical.availableHeightPx.toDp() }).onSizeChanged { measured = it }) {
                     MushafWordLens(p, selectedId, marksById[selectedId]?.focus,
                         markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
                         palette = pal,
