@@ -35,8 +35,6 @@ import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.dk.DkPack
 import com.mohammedsamir.halaqati.quran.dk.DkRender
 import com.mohammedsamir.halaqati.ui.screens.MushafScreenContent
-import com.mohammedsamir.halaqati.ui.screens.MushafWordLens
-import com.mohammedsamir.halaqati.ui.screens.DkPrepared
 import com.mohammedsamir.halaqati.ui.screens.wordInk
 import com.mohammedsamir.halaqati.quran.MushafMarkJson
 import com.mohammedsamir.halaqati.ui.screens.digits
@@ -74,13 +72,10 @@ class MushafMarkRenderingTest {
         val review = mutableStateOf<MushafEngine.Mark?>(null)
         compose.setContent {
             HalaqatiTheme(UiPreferences.defaults().copy(themeMode = theme.value, motion = MotionLevel.REDUCED)) {
-                review.value?.let { mark ->
-                    MushafWordLens(DkPrepared(page, DkPack.data(app), layout, ids), mark.id, mark.focus) { review.value = null }
-                }
                 if (open.value) MushafScreenContent(
                     session, page, { counts.value }, { null }, { _, _, _ -> true },
                     { errors, prompts -> counts.value = counts.value.let { it.first + errors to it.second + prompts } },
-                    { open.value = false },
+                    { open.value = false }, readOnly = review.value != null,
                 )
             }
         }
@@ -127,12 +122,12 @@ class MushafMarkRenderingTest {
             }
             return bitmap.asImageBitmap().toPixelMap()
         }
-        fun strokePixels(before: PixelMap?, after: PixelMap, red: Boolean): Int {
+        fun strokePixels(before: PixelMap?, after: PixelMap, red: Boolean, target: android.graphics.RectF = box): Int {
             var colored = 0
-            val lineY = box.bottom - box.height() * 0.08f
-            val margin = (box.height() * 0.04f).coerceAtLeast(2f)
+            val lineY = target.bottom - target.height() * 0.08f
+            val margin = (target.height() * 0.04f).coerceAtLeast(2f)
             for (y in (lineY - margin).toInt().coerceAtLeast(0)..(lineY + margin).toInt().coerceAtMost(after.height - 1)) {
-                for (x in box.left.toInt().coerceAtLeast(0) until box.right.toInt().coerceAtMost(after.width)) {
+                for (x in target.left.toInt().coerceAtLeast(0) until target.right.toInt().coerceAtMost(after.width)) {
                     val old = before?.get(x, y)
                     val now = after[x, y]
                     val contrast = if (red) now.red - maxOf(now.green, now.blue) else now.blue - maxOf(now.red, now.green)
@@ -217,6 +212,12 @@ class MushafMarkRenderingTest {
                 node.performTouchInput { up() }
             }
         }
+        node.performTouchInput { down(center) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("اعتماد التحديد").fetchSemanticsNodes().size == 1 }
+        node.performTouchInput { down(1, center + Offset(20f, 0f)); up(1) }
+        compose.onNodeWithText("اعتماد التحديد").assertDoesNotExist()
+        node.performTouchInput { up(0) }
+        expect(null, 0, 0)
         openLens()
         val parts = wordInk(layout, ids, id)
         val vowel = parts.indexOfFirst { it.glyph.cp in 1611..1616 }
@@ -233,23 +234,43 @@ class MushafMarkRenderingTest {
             review.value = restored
         }
         compose.onNodeWithText("اعتماد التحديد").assertDoesNotExist()
-        compose.onNodeWithText("تكبير الكلمة").fetchSemanticsNode()
+        waitForPage(page)
+        val readBounds = node.fetchSemanticsNode().boundsInRoot
+        val readBox = DkRender.rectsById(ids, DkRender.wordRects(layout, readBounds.width, readBounds.height / layout.lines.size)).getValue(id)
+        val readPoint = Offset(readBox.centerX(), readBox.centerY())
+        node.performTouchInput { click(readPoint) }
+        expect(MushafEngine.MarkType.Prompt, 0, 1)
+        node.performTouchInput { down(readPoint) }
+        try {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("تكبير الكلمة").fetchSemanticsNodes().size == 1 }
+        } finally {
+            node.performTouchInput { up() }
+        }
+        compose.onNodeWithText("اعتماد التحديد").assertDoesNotExist()
         snapshot("guardian-lens")
-        compose.onNodeWithText("إغلاق").performClick()
+        compose.onNodeWithText("إغلاق").performScrollTo().performClick()
+        compose.runOnIdle { review.value = null }
+        waitForPage(page)
         openLens()
         compose.onNodeWithText("رأس آية").performScrollTo().performClick()
         compose.onNodeWithText("اعتماد التحديد").performScrollTo().performClick()
-        expect(MushafEngine.MarkType.Prompt, 0, 1)
-        compose.runOnIdle { assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(id)?.kind) }
-        compose.runOnIdle { assertEquals(null, session.getMark(id)?.focus) }
+        val first = id.substringBeforeLast(':') + ":1"
+        expect(MushafEngine.MarkType.Prompt, 0, if (first == id) 1 else 2)
+        compose.runOnIdle {
+            assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(first)?.kind)
+            assertEquals(null, session.getMark(first)?.focus)
+            if (first != id) assertEquals(vowel, session.getMark(id)?.focus?.index)
+        }
 
-        val neighbour = boxes.entries.first { it.key != id && it.value.top == box.top }
+        val neighbour = boxes.entries.filter { it.key != id && it.key != first && it.value.top == box.top }.maxBy { it.value.width() }
         compose.onNodeWithContentDescription("تظليل").performClick()
         node.performTouchInput { swipe(center, Offset(neighbour.value.centerX(), neighbour.value.centerY())) }
         compose.runOnIdle {
             assertEquals(MushafEngine.MarkType.Prompt, session.getMark(neighbour.key)?.type)
+            assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(first)?.kind)
+            if (first != id) assertEquals(vowel, session.getMark(id)?.focus?.index)
             assertTrue(counts.value.second >= 2)
         }
-        assertStroke(null, pixels(), red = false)
+        assertTrue(strokePixels(null, pixels(), false, neighbour.value) >= 12)
     }
 }

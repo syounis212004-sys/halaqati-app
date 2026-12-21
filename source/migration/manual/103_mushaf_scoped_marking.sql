@@ -11,6 +11,7 @@ declare
   if (mark ? 'whole_prompt' and
         (jsonb_typeof(mark->'whole_prompt') is distinct from 'boolean'
          or mark->>'type'<>'Prompt' or mark->>'kind'<>'Harakah'))
+    or (mark->>'kind'='AyahStart' and split_part(mark->>'id',':',3)<>'1')
     or (mark ? 'dk_index') <> (mark ? 'dk_code')
     or (mark ? 'dk_version' and (not (mark ? 'dk_index')
         or jsonb_typeof(mark->'dk_version') is distinct from 'string'

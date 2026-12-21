@@ -267,7 +267,7 @@ object MushafEngine {
             ids.forEach { id ->
                 if (!seen.add(id)) return@forEach
                 val existing = getMark(id)
-                if (existing != null && existing.type == type && existing.kind == kind) return@forEach
+                if (existing != null && existing.type == type && (kind == MarkKind.Word || existing.kind == kind)) return@forEach
                 val next = if (existing != null && kind == MarkKind.Word)
                     existing.copy(type = type, span = span, legacyHalfPrompt = false)
                 else build(id, type, kind, pageNo, span)

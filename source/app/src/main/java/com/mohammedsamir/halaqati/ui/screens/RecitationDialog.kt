@@ -416,6 +416,7 @@ internal fun RecitationDialog(
     }
     val memoryKey = if (isTilawah) null else MushafMarkJson.draftKey(session.id, student.id, resolvedActivityType, recordKey)
     var memoryReady by remember(draftOwner, memoryKey) { mutableStateOf(memoryKey == null) }
+    var memoryConflict by remember(memoryKey) { mutableStateOf(false) }
     var memoryClient by remember(memoryKey) { mutableStateOf(recordKey ?: java.util.UUID.randomUUID().toString()) }
     var memoryRevision by remember(memoryKey) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var memoryClosed by remember(memoryKey) { mutableStateOf(false) }
@@ -449,12 +450,12 @@ internal fun RecitationDialog(
             }
             memoryReady = true
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "تعذّر فتح مسودة المصحف" }
+        catch (e: Exception) { memoryConflict = true; error = e.message ?: "تعذّر فتح مسودة المصحف" }
     }
     fun writeMemoryDraft(discard: Boolean = false, exit: Boolean = false) {
         val key = memoryKey ?: return
         val owner = draftOwner ?: return
-        if (!memoryReady || memoryClosed) return
+        if ((!memoryReady && !discard) || memoryClosed) return
         val marks = mushafSession.marksSnapshot()
         val revision = memoryRevision
         val body = JSONObject().put("client",memoryClient).put("start",start).put("end",end).put("pages",pages)
@@ -482,7 +483,7 @@ internal fun RecitationDialog(
     val initialForm = remember(student.id, session.id, recordKey) { formSignature() }
     val formDirty = initialForm != formSignature() || mushafSession.marksSnapshot() != initialMarks ||
         (!isTilawah && overLimitPages != initialOverLimitPages)
-    val onlyNote = existing != null && !isTilawah && !marksTouched && mushafSession.marksSnapshot() == initialMarks &&
+    val onlyNote = existing != null && !isTilawah && mushafSession.marksSnapshot() == initialMarks &&
         initialForm.filterIndexed { index, _ -> index != 5 } == formSignature().filterIndexed { index, _ -> index != 5 }
     val dirtyNow by rememberUpdatedState(formDirty)
     val savingNow by rememberUpdatedState(saving)
@@ -552,6 +553,7 @@ internal fun RecitationDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 error?.let { StateNotice(it, kind = "error") }
+                if (memoryConflict) TextButton(onClick = { confirmDiscard = true }) { Text("تجاهل المسودة المحلية المتعارضة") }
                 draftWriteError?.let { StateNotice(it, kind = "error") }
                 draftReadError?.let { StateNotice(it, kind = "error"); TextButton(onClick = { draftRetry++ }) { Text("إعادة محاولة استعادة المسودة") } }
                 if (restoredDraft) Text("تمت استعادة نموذج التقييم المحلي ونطاق القراءة.", style = MaterialTheme.typography.bodySmall)
@@ -943,6 +945,7 @@ internal fun RecitationDialog(
                     start = selected.startPage?.toString().orEmpty()
                     end = selected.endPage?.toString().orEmpty()
                     pages = plainNumber(selected.exactPages)
+                    if (!same && !isTilawah) writeMemoryDraft(discard = true)
                 }
                 if (!same) changeRange(apply) else apply()
             },
@@ -962,7 +965,7 @@ internal fun RecitationDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("تجاهل التعديلات غير المحفوظة؟") },
             text = { Text("ستفقد المدخلات التي لم تُحفظ بعد.") },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; if (memoryKey != null && memoryReady) writeMemoryDraft(discard = true, exit = true) else close() }) { Text("خروج دون حفظ") } },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; if (memoryKey != null && (memoryReady || memoryConflict)) writeMemoryDraft(discard = true, exit = true) else close() }) { Text("خروج دون حفظ") } },
             dismissButton = { Row {
                 if (memoryReady && memoryKey != null) TextButton(onClick = { confirmDiscard = false; writeMemoryDraft(exit=true) }) { Text("حفظ مسودة") }
                 TextButton(onClick = { confirmDiscard = false }) { Text("متابعة الرصد") } } },
@@ -976,7 +979,7 @@ internal fun RecitationDialog(
             rangeEndPage = selectedQuranRange?.endPage ?: end.toIntOrNull(),
             counters = { if (isTilawah) majorErrors to markedMinorCount else mistakeValue to promptValue },
             score = { MushafScore(effectiveSafety, recitationEvaluationAr(effectiveEvaluation), pageValue) },
-            wordAllowed = if (isTilawah) null else ::insideMarkedWord,
+            wordAllowed = ::insideMarkedWord,
             inRange = { s, a, pg ->
                 insideMushafRange(s, a, pg)
             },

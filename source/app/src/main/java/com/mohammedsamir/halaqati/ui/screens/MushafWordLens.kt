@@ -64,6 +64,7 @@ internal fun wordInk(page: DkPage, ids: List<String>, id: String): List<WordInk>
 internal fun MushafWordLens(
     p: DkPrepared, id: String, saved: MushafEngine.InkFocus? = null,
     onApply: ((MarkKind, MushafEngine.InkFocus?) -> Unit)? = null,
+    allowAyahStart: Boolean = true,
     close: () -> Unit,
 ) {
     val parts = remember(p, id) { wordInk(p.dk, p.ids, id) }
@@ -136,7 +137,7 @@ internal fun MushafWordLens(
                     if (onApply != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             listOf(MarkKind.Word, MarkKind.Harakah, MarkKind.AyahStart).forEach { option ->
-                                FilterChip(modifier = Modifier.heightIn(min = 48.dp), selected = kind == option, onClick = { kind = option },
+                                FilterChip(enabled = option != MarkKind.AyahStart || allowAyahStart, modifier = Modifier.heightIn(min = 48.dp), selected = kind == option, onClick = { kind = option },
                                     label = { Text(if (option == MarkKind.Word) "حرف" else if (option == MarkKind.AyahStart) "رأس آية" else option.labelAr()) })
                             }
                         }

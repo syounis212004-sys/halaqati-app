@@ -43,6 +43,20 @@ class MushafMarkJsonTest {
         row.put("whole_prompt",true).put("kind","AyahStart")
         assertNull(MushafMarkJson.decode(payload))
     }
+    @Test fun editingAnotherWordPreservesExactLegacyRow() {
+        val s = MushafEngine.Session(2)
+        s.markWord("2:2:1",MushafEngine.MarkType.Prompt,MushafEngine.MarkKind.Harakah,2,MushafEngine.InkFocus(1,1614))
+        val old = MushafMarkJson.encode(s.marksSnapshot(),null)
+        val row = old.getJSONArray("marks").getJSONObject(0)
+        row.remove("dk_version")
+        row.remove("whole_prompt")
+        s.restore(requireNotNull(MushafMarkJson.decode(old)))
+        s.markSpan(listOf("2:2:1","2:2:2"),MushafEngine.MarkType.Prompt)
+        assertEquals(1.5,s.totals().promptsExact,0.0)
+        val next = MushafMarkJson.encode(s.marksSnapshot(),old)
+        assertEquals(row.toString(),next.getJSONArray("marks").getJSONObject(0).toString())
+    }
+
     @Test fun roundTripRestoresBaselineAndSpanSequence() {
         val a = MushafEngine.Session(2)
         a.markSpan(listOf("2:1:1","2:1:2"), MushafEngine.MarkType.Mistake)

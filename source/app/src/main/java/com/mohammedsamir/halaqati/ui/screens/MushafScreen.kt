@@ -293,7 +293,9 @@ internal fun MushafScreenContent(
     var tilawahError by remember { mutableStateOf<String?>(null) }
 
     fun selectTilawah(ids: List<String>, pg: Int): List<String> {
-        val allowed = ids.distinct().filter { id -> MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, pg) } == true }
+        val allowed = if (tool == Tool.Erase && ids.size == 1) ids else MushafEngine.clipped(ids.distinct()) { id ->
+            wordAllowed?.invoke(id, pg) ?: (MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, pg) } == true)
+        }
         if (allowed.isEmpty()) tilawahError = "اختر كلمة ضمن نطاق القراءة"
         return allowed
     }
@@ -362,7 +364,7 @@ internal fun MushafScreenContent(
     fun outside() {
         android.widget.Toast.makeText(context, "الموضع خارج المقرر", android.widget.Toast.LENGTH_SHORT).show()
     }
-    LaunchedEffect(tool, type) { kindMenu = null; preview = emptySet() }
+    LaunchedEffect(tool, type, androidx.compose.ui.platform.LocalConfiguration.current.orientation) { kindMenu = null; preview = emptySet() }
     fun actOnWord(id: String, pg: Int) {
         if (readOnly) { inspectWord(id); return }
         if (tilawah) {
@@ -386,8 +388,24 @@ internal fun MushafScreenContent(
         r.page?.takeIf { it != page }?.let { page = it }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val gestures = remember(session, type, tool, page, androidx.compose.ui.platform.LocalConfiguration.current.orientation) { GestureStateMachine() }
+    Box(Modifier.fillMaxSize().pointerInput(gestures) {
+        awaitEachGesture {
+            awaitFirstDown(false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            gestures.begin()
+            do {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (event.changes.size > 1) {
+                    gestures.pinch()
+                    kindMenu = null
+                    preview = emptySet()
+                }
+                if (gestures.blocked) event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+            gestures.state = GesturePhase.IDLE
+        }
+    }) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalMushafGestures provides gestures) {
             Surface(Modifier.fillMaxSize(), color = pal.chromeBg, contentColor = pal.chromeInk) {
                 Column(Modifier.systemBarsPadding().fillMaxSize()) {
                     // ---- one slim bar: close, previous / page / next, jump to the assigned range
@@ -489,7 +507,10 @@ internal fun MushafScreenContent(
                                                 if (!readOnly && tilawah) {
                                                     applyTilawah(ids, pg)
                                                 } else if (!readOnly && ids.isNotEmpty()) {
-                                                    if (tool == Tool.Erase) report(session.eraseWords(ids), "مُسحت العلامات")
+                                                    if (tool == Tool.Erase) {
+                                                        val erase = if (ids.size == 1) ids else MushafEngine.clipped(ids) { allowed(it, pg) }
+                                                        if (erase.isEmpty()) outside() else report(session.eraseWords(erase), "مُسحت العلامات")
+                                                    }
                                                     else {
                                                         val valid = MushafEngine.clipped(ids) { allowed(it, pg) }
                                                         if (valid.isEmpty()) outside()

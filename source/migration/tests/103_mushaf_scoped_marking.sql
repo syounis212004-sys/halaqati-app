@@ -11,7 +11,23 @@ declare
  bad jsonb;
 begin
  insert into scoped_fixture values('new_hifz','pages',jsonb_set(selection,'{mushaf_marks_v1,marks}',jsonb_build_array(mark)),2,2,1,'{}',0,1);
+ begin
+   insert into scoped_fixture values('new_hifz','pages',jsonb_set(selection,'{mushaf_marks_v1,marks}','[{"id":"2:2:2","page":2,"type":"Mistake","kind":"AyahStart","span":0}]'),2,2,1,'{}',1,0);
+   raise exception 'non-initial ayah marker';
+ exception when invalid_parameter_value then null; end;
  update scoped_fixture set teacher_note='fixture';
+ update scoped_fixture set selection_data=selection_data;
+ begin
+   update scoped_fixture set selection_data=jsonb_set(selection_data,'{mushaf_marks_v1,marks,0,dk_index}','1');
+   raise exception 'revision reused';
+ exception when sqlstate 'PT409' then null; end;
+ begin
+   update scoped_fixture set selection_data=jsonb_set(selection_data,'{mushaf_marks_v1,revision}','"12345678-1234-1234-1234-123456789013"');
+   raise exception 'stale device write';
+ exception when sqlstate 'PT409' then null; end;
+ if (select selection_data#>'{mushaf_marks_v1,marks,0}' from scoped_fixture) is distinct from mark then
+   raise exception 'conflict altered the mark';
+ end if;
  foreach bad in array array['{"dk_index":-1}'::jsonb,'{"dk_index":0.5}','{"dk_code":null}','{"dk_version":false}','{"whole_prompt":"true"}','{"kind":"AyahStart"}'] loop
    begin
      insert into scoped_fixture values('new_hifz','pages',jsonb_set(selection,'{mushaf_marks_v1,marks}',jsonb_build_array(mark||bad)),2,2,1,'{}',0,1);

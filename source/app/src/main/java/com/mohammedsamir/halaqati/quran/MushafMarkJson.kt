@@ -43,7 +43,13 @@ object MushafMarkJson {
 
     fun encode(marks: List<MushafEngine.Mark>, base: JSONObject?, revision: String = UUID.randomUUID().toString()): JSONObject {
         val rows = JSONArray()
+        val previous = decode(base).orEmpty().withIndex().associate { it.value.id to it }
         marks.forEach { mark ->
+            val original = previous[mark.id]
+            if (original?.value == mark) {
+                rows.put(JSONObject(requireNotNull(base).getJSONArray("marks").getJSONObject(original.index).toString()))
+                return@forEach
+            }
             val row = JSONObject().put("id", mark.id).put("type", mark.type.name)
             .put("kind", mark.kind.name).put("page", mark.page).put("span", mark.span)
             mark.focus?.let { row.put("dk_index", it.index).put("dk_code", it.code).put("dk_version", it.version) }

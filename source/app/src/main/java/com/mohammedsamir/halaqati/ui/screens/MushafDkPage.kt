@@ -105,7 +105,8 @@ internal fun DkReadyPage(
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
 ) {
     val density = LocalDensity.current
-    var lensId by remember(p) { mutableStateOf<String?>(null) }
+    val shared = LocalMushafGestures.current
+    var lensId by remember(p,shared) { mutableStateOf<String?>(null) }
     val activeId by androidx.compose.runtime.rememberUpdatedState(kindMenuFor?.first ?: lensId)
     val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismissKind)
     fun cancelLens() { lensId = null; dismiss() }
@@ -165,11 +166,11 @@ internal fun DkReadyPage(
             val permitted = remember(p, inRange) { rects.keys.filter { id ->
                 MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, page) } == true
             }.toSet() }
-            val multi = remember(p) { GestureStateMachine() }
-            Box(Modifier.fillMaxSize().clipToBounds().pointerInput(p, tool, isCurrent) {
+            val multi = shared ?: remember(p) { GestureStateMachine() }
+            Box(Modifier.fillMaxSize().clipToBounds().pointerInput(p, tool, isCurrent, multi) {
                 awaitEachGesture {
                     awaitFirstDown(false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    multi.begin()
+                    if (shared == null) multi.begin()
                     do {
                         val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         if (e.changes.size > 1) {
@@ -210,7 +211,7 @@ internal fun DkReadyPage(
                             }
                         }
                     }
-                    .pointerInput(p, tool, rects, isCurrent, bitmap != null) {
+                    .pointerInput(p, tool, rects, isCurrent, bitmap != null, multi) {
                         if (!isCurrent || bitmap == null) return@pointerInput
                         val slop = viewConfiguration.touchSlop
                         awaitEachGesture {
@@ -237,8 +238,8 @@ internal fun DkReadyPage(
                                 if (ev.changes.size > 1) break
                                 val ch = ev.changes.firstOrNull() ?: break
                                 if (!ch.pressed) {
+                                    if (ch.isConsumed) { cancelLens(); break }
                                     finished = true
-                                    if (ch.isConsumed) break
                                     when {
                                         long -> Unit
                                         tool == Tool.Tap -> if (!moved) latestTap(anchor)
@@ -333,7 +334,11 @@ internal fun DkReadyPage(
                     IntOffset(x.toInt().coerceIn(0,max(0,w-measured.width)) - (w-measured.width)/2,y.toInt().coerceIn(0,max(0,h-measured.height)))
                 }.heightIn(max = with(density) { available.toDp() }).onSizeChanged { measured = it }) {
                     MushafWordLens(p, selectedId, marksById[selectedId]?.focus,
-                        onApply = if (onLongWord == null) null else { kind, focus -> onKind(selectedId,kind,focus) },
+                        onApply = if (onLongWord == null) null else { kind, focus ->
+                            val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                            if (target in rects && !multi.blocked) onKind(target,kind,focus)
+                        },
+                        allowAyahStart = selectedId.substringBeforeLast(':') + ":1" in rects,
                         close = { cancelLens() })
                 }
             }
@@ -382,6 +387,7 @@ internal fun Modifier.zoomPinch(
 }
 
 
+internal val LocalMushafGestures = androidx.compose.runtime.staticCompositionLocalOf<GestureStateMachine?> { null }
 internal const val LONG_PRESS_MS = 320L
 internal enum class GesturePhase { IDLE, LONG_PRESS_PENDING, LENS_ACTIVE, DRAG_RANGE_MARK, PINCH_ZOOM, PAN_ZOOMED, PAGE_NAV }
 internal class GestureStateMachine {
