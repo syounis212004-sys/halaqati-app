@@ -9,7 +9,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Surface
@@ -62,7 +63,7 @@ internal fun wordInk(page: DkPage, ids: List<String>, id: String): List<WordInk>
 @Composable
 internal fun MushafWordLens(
     p: DkPrepared, id: String, saved: MushafEngine.InkFocus? = null,
-    onApply: ((MarkKind, MushafEngine.InkFocus) -> Unit)? = null,
+    onApply: ((MarkKind, MushafEngine.InkFocus?) -> Unit)? = null,
     close: () -> Unit,
 ) {
     val parts = remember(p, id) { wordInk(p.dk, p.ids, id) }
@@ -92,31 +93,26 @@ internal fun MushafWordLens(
             }
         }
     }
-    val original = saved?.takeIf { parts.getOrNull(it.index)?.glyph?.cp == it.code }?.index ?: -1
+    val original = saved?.takeIf { it.version == MushafEngine.DK_VERSION && parts.getOrNull(it.index)?.glyph?.cp == it.code }?.index ?: -1
     var selected by remember(p, id, original) { mutableIntStateOf(original) }
     var kind by remember(p, id) { mutableStateOf<MarkKind?>(null) }
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(if (onApply == null) "تكبير الكلمة" else "تحديد موضع العلامة") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (paths.isEmpty()) Text("تعذّر عرض الكلمة") else {
-                    Text(when {
-                        onApply != null -> "حدّد الرمز ثم اختر نوعه. يُحفظ موضع واحد لكل كلمة."
-                        saved != null && original < 0 -> "تعذّرت مطابقة الرمز المحفوظ مع نسخة المصحف."
-                        original >= 0 -> "يظهر الموضع الذي حدّده المعلّم عند فتح الكلمة."
-                        else -> "المس حرفًا أو حركة لتمييزها دون تغيير التسميع."
-                    })
+    BackHandler(onBack = close)
+    Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp, tonalElevation = 4.dp) {
+        Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            if (onApply == null) Text("تكبير الكلمة", style = MaterialTheme.typography.titleSmall)
+            if (saved != null && original < 0) Text("تعذّرت مطابقة الرمز المحفوظ")
+            if (paths.isEmpty()) Text("تعذّر عرض الكلمة") else {
                     Surface(color = colors.surfaceVariant, shape = MaterialTheme.shapes.large) {
-                    Canvas(Modifier.fillMaxWidth().height(152.dp).padding(16.dp).onSizeChanged { size = it }
+                    Canvas(Modifier.fillMaxWidth().height(88.dp).padding(8.dp).onSizeChanged { size = it }
                         .semantics {
                             contentDescription = "الكلمة المكبّرة"
                             stateDescription = if (selected < 0) "دون تحديد" else "الرمز ${digits(selected + 1)} من ${digits(shapes.size)}"
                         }
                         .pointerInput(shapes) {
                             detectTapGestures { point ->
-                                val hit = shapes.indexOfLast { it.second.contains(point.x.toInt(), point.y.toInt()) }
+                                val exact = shapes.indexOfLast { it.second.contains(point.x.toInt(), point.y.toInt()) }
+                                val hit = if (exact >= 0) exact else nearestInk(point, shapes.map { it.first.getBounds().center })
                                 selected = if (hit == selected) -1 else hit
                             }
                         }) {
@@ -139,26 +135,33 @@ internal fun MushafWordLens(
                     }
                     if (onApply != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            listOf(MarkKind.Word, MarkKind.Harakah).forEach { option ->
-                                FilterChip(selected = kind == option, onClick = { kind = option },
-                                    label = { Text(if (option == MarkKind.Word) "حرف" else "حركة") })
+                            listOf(MarkKind.Word, MarkKind.Harakah, MarkKind.AyahStart).forEach { option ->
+                                FilterChip(modifier = Modifier.heightIn(min = 48.dp), selected = kind == option, onClick = { kind = option },
+                                    label = { Text(if (option == MarkKind.Word) "حرف" else if (option == MarkKind.AyahStart) "رأس آية" else option.labelAr()) })
                             }
                         }
                     }
                 }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = close) { Text(if (onApply == null) "إغلاق" else "إلغاء") }
+                if (onApply != null) Button(
+                    enabled = kind == MarkKind.AyahStart || (selected in shapes.indices && kind != null),
+                    onClick = {
+                        val chosen = kind
+                        if (chosen != null) {
+                            val focus = if (chosen == MarkKind.AyahStart) null
+                                else MushafEngine.InkFocus(selected, parts[selected].glyph.cp)
+                            onApply(chosen, focus)
+                            close()
+                        }
+                    }) { Text("اعتماد التحديد") }
             }
-        },
-        dismissButton = { if (onApply != null) TextButton(onClick = close) { Text("إلغاء") } },
-        confirmButton = {
-            if (onApply == null) TextButton(onClick = close) { Text("إغلاق") }
-            else Button(enabled = selected in shapes.indices && kind != null, onClick = {
-                val chosen = kind
-                val part = parts.getOrNull(selected)
-                if (chosen != null && part != null) {
-                    onApply(chosen, MushafEngine.InkFocus(selected, part.glyph.cp))
-                    close()
-                }
-            }) { Text("اعتماد التحديد") }
-        },
-    )
+        }
+    }
+}
+
+internal fun nearestInk(point: Offset, centres: List<Offset>): Int {
+    val i = centres.indices.minByOrNull { (centres[it] - point).getDistance() } ?: return -1
+    val separation = centres.indices.filter { it != i }.minOfOrNull { (centres[it] - centres[i]).getDistance() } ?: return -1
+    return if ((centres[i] - point).getDistance() < separation * .48f) i else -1
 }

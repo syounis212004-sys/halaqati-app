@@ -189,12 +189,13 @@ fun MushafMarkingDialog(
     rangeEndPage: Int? = null,
     tilawahMarks: List<TilawahMark>? = null,
     previousTilawahRefs: Map<String, String> = emptyMap(),
+    wordAllowed: ((String, Int) -> Boolean)? = null,
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = tilawahMarks == null, dismissOnClickOutside = tilawahMarks == null)) {
         MushafScreenContent(session, rangeStartPage, counters, score, inRange, onMark, onDismiss, rangeEndPage = rangeEndPage,
-            tilawahMarks = tilawahMarks, previousTilawahRefs = previousTilawahRefs, onTilawahMarksChange = onTilawahMarksChange)
+            wordAllowed = wordAllowed, tilawahMarks = tilawahMarks, previousTilawahRefs = previousTilawahRefs, onTilawahMarksChange = onTilawahMarksChange)
     }
 }
 
@@ -242,6 +243,7 @@ internal fun MushafScreenContent(
     tilawahMarks: List<TilawahMark>? = null,
     previousTilawahRefs: Map<String, String> = emptyMap(),
     demoMode: Boolean = false,
+    wordAllowed: ((String, Int) -> Boolean)? = null,
     onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
     persistReaderPage: Boolean = false,
     followupDetails: Map<String, String> = emptyMap(),
@@ -348,7 +350,7 @@ internal fun MushafScreenContent(
     LaunchedEffect(pagerState) { androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { if (it + 1 != page) page = it + 1 } }
 
     fun report(applied: MushafEngine.Applied, what: String) {
-        if (applied.delta.mist != 0 || applied.delta.prompt != 0) onMark(applied.delta.mist, applied.delta.prompt)
+        if (applied.changed > 0) onMark(applied.delta.mist, applied.delta.prompt)
         if (applied.changed > 0) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         tick++
         if (applied.changed > 0) {
@@ -356,11 +358,19 @@ internal fun MushafScreenContent(
             announce = "$what. أخطاء ${c.first}، تلقين ${c.second}"
         }
     }
+    fun allowed(id: String, pg: Int) = wordAllowed?.invoke(id, pg) ?: true
+    fun outside() {
+        android.widget.Toast.makeText(context, "الموضع خارج المقرر", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    LaunchedEffect(tool, type) { kindMenu = null; preview = emptySet() }
     fun actOnWord(id: String, pg: Int) {
         if (readOnly) { inspectWord(id); return }
         if (tilawah) {
             applyTilawah(listOf(id), pg)
             return
+        }
+        if (!allowed(id, pg) && !(tool == Tool.Erase || (tool == Tool.Tap && session.getMark(id)?.type == type))) {
+            outside(); return
         }
         val name = if (type == MarkType.Mistake) "خطأ" else "تلقين"
         when (tool) {
@@ -471,20 +481,24 @@ internal fun MushafScreenContent(
                                                 if (tilawah && !tilawahBusy) {
                                                     val allowed = selectTilawah(listOf(id), idx + 1)
                                                     if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
-                                                } else if (!tilawah && !readOnly) kindMenu = id to at
+                                                } else if (!tilawah && !readOnly) { if (allowed(id, idx+1)) kindMenu = id to at else outside() }
                                             },
-                                            onPreview = { preview = it },
+                                            onPreview = { preview = if (tool == Tool.Erase) it else it.takeWhile { id -> allowed(id, idx+1) }.toSet() },
                                             onSpan = { ids, pg ->
                                                 preview = emptySet()
                                                 if (!readOnly && tilawah) {
                                                     applyTilawah(ids, pg)
                                                 } else if (!readOnly && ids.isNotEmpty()) {
                                                     if (tool == Tool.Erase) report(session.eraseWords(ids), "مُسحت العلامات")
-                                                    else report(session.markSpan(ids, type, pageNo = pg), "تم تظليل ${ids.size} كلمة")
+                                                    else {
+                                                        val valid = MushafEngine.clipped(ids) { allowed(it, pg) }
+                                                        if (valid.isEmpty()) outside()
+                                                        else report(session.markSpan(valid, type, pageNo = pg), "تم تظليل ${valid.size} كلمة")
+                                                    }
                                                 }
                                             },
                                             kindMenuFor = kindMenu,
-                                            onKind = { id, kind, pg, focus -> kindMenu = null; if (!readOnly) report(session.markWord(id, type, kind, pg, focus), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
+                                            onKind = { id, kind, pg, focus -> kindMenu = null; if (!allowed(id, pg)) outside() else if (!readOnly) report(session.markWord(id, type, kind, pg, focus), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
                                             onDismissKind = { kindMenu = null },
                                             onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
                                             tilawahById = tilawahById,

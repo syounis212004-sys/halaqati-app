@@ -207,22 +207,16 @@ class MushafMarkRenderingTest {
                 }
             }
         }
-        fun chooseKind(label: String) {
+        fun openLens() {
             // The gesture coroutine uses a real timeout. Do not dispatch down/up in one batch.
             node.performTouchInput { down(center) }
             try {
-                compose.waitUntil(5_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().size == 1 }
+                compose.waitUntil(5_000) { compose.onAllNodesWithText("اعتماد التحديد").fetchSemanticsNodes().size == 1 }
             } finally {
                 node.performTouchInput { up() }
             }
-            if (label == "تحديد حرف أو حركة") snapshot("mark-menu")
-            compose.onNodeWithText(label).performClick()
         }
-        chooseKind("حركة")
-        expect(MushafEngine.MarkType.Prompt, 0, 1)
-        compose.runOnIdle { assertEquals(MushafEngine.MarkKind.Harakah, session.getMark(id)?.kind) }
-        assertStroke(null, pixels(), red = false)
-        chooseKind("تحديد حرف أو حركة")
+        openLens()
         val parts = wordInk(layout, ids, id)
         val vowel = parts.indexOfFirst { it.glyph.cp in 1611..1616 }
         assertTrue("test word needs a vowel", vowel >= 0)
@@ -241,10 +235,12 @@ class MushafMarkRenderingTest {
         compose.onNodeWithText("تكبير الكلمة").fetchSemanticsNode()
         snapshot("guardian-lens")
         compose.onNodeWithText("إغلاق").performClick()
-        chooseKind("بداية آية")
+        openLens()
+        compose.onNodeWithText("رأس آية").performClick()
+        compose.onNodeWithText("اعتماد التحديد").performClick()
         expect(MushafEngine.MarkType.Prompt, 0, 1)
         compose.runOnIdle { assertEquals(MushafEngine.MarkKind.AyahStart, session.getMark(id)?.kind) }
-        assertStroke(null, pixels(), red = false)
+        compose.runOnIdle { assertEquals(null, session.getMark(id)?.focus) }
 
         val neighbour = boxes.entries.first { it.key != id && it.value.top == box.top }
         compose.onNodeWithContentDescription("تظليل").performClick()

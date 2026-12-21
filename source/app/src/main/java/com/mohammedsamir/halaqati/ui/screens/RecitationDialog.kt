@@ -890,6 +890,7 @@ internal fun RecitationDialog(
             rangeEndPage = selectedQuranRange?.endPage ?: end.toIntOrNull(),
             counters = { if (isTilawah) majorErrors to markedMinorCount else mistakeValue to promptValue },
             score = { MushafScore(effectiveSafety, recitationEvaluationAr(effectiveEvaluation), pageValue) },
+            wordAllowed = if (isTilawah) null else ::insideMarkedWord,
             inRange = { s, a, pg ->
                 insideMushafRange(s, a, pg)
             },

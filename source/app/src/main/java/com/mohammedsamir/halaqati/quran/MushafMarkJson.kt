@@ -24,7 +24,10 @@ object MushafMarkJson {
                 val type = MushafEngine.MarkType.valueOf(row.getString("type"))
                 val kind = MushafEngine.MarkKind.valueOf(row.getString("kind"))
                 val focus = if (row.has("dk_index") || row.has("dk_code"))
-                    MushafEngine.InkFocus(row.get("dk_index") as Int, row.get("dk_code") as Int) else null
+                    MushafEngine.InkFocus(row.get("dk_index") as Int, row.get("dk_code") as Int,
+                        if (row.has("dk_version")) row.get("dk_version") as String else MushafEngine.DK_VERSION) else null
+                require(focus == null || (kind != MushafEngine.MarkKind.AyahStart && focus.version.isNotBlank()))
+                require(!row.has("whole_prompt") || row.get("whole_prompt") is Boolean)
                 val legacy = type == MushafEngine.MarkType.Prompt && kind == MushafEngine.MarkKind.Harakah &&
                     !row.optBoolean("whole_prompt", false)
                 MushafEngine.Mark(id = id, ayahKey = "$s:$a", word = n, type = type, kind = kind,
@@ -38,7 +41,7 @@ object MushafMarkJson {
         marks.forEach { mark ->
             val row = JSONObject().put("id", mark.id).put("type", mark.type.name)
             .put("kind", mark.kind.name).put("page", mark.page).put("span", mark.span)
-            mark.focus?.let { row.put("dk_index", it.index).put("dk_code", it.code) }
+            mark.focus?.let { row.put("dk_index", it.index).put("dk_code", it.code).put("dk_version", it.version) }
             if (mark.type == MushafEngine.MarkType.Prompt && mark.kind == MushafEngine.MarkKind.Harakah && !mark.legacyHalfPrompt)
                 row.put("whole_prompt", true)
             rows.put(row)

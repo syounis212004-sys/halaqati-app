@@ -8,6 +8,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MushafEngineTest {
+    @Test fun switchPreservesFocusAndKind() {
+        val x = s()
+        x.markWord("2:2:1", MarkType.Mistake, MarkKind.Harakah, 2, MushafEngine.InkFocus(1,1614))
+        val mark = x.marksSnapshot().single()
+        x.markWord(mark.id, MarkType.Prompt)
+        assertEquals(mark.copy(type = MarkType.Prompt), x.getMark(mark.id))
+        x.markWord(mark.id, MarkType.Prompt)
+        assertTrue(x.isEmpty)
+    }
+    @Test fun clampInGestureOrderStopsAtFirstGap() {
+        val words = listOf("2:2:2","2:2:1","2:1:1","1:7:9")
+        assertEquals(words.take(2), MushafEngine.clipped(words) { it != "2:1:1" })
+        assertTrue(MushafEngine.clipped(words) { it != words.first() }.isEmpty())
+    }
+    @Test fun ayahStartSurvivesTypeChangeAndRemainsUnfocused() {
+        val session = s()
+        session.markWord("2:2:1",MarkType.Mistake,MarkKind.AyahStart)
+        session.markWord("2:2:1",MarkType.Prompt)
+        assertEquals(MarkKind.AyahStart,session.marksSnapshot().single().kind)
+        assertEquals(null,session.marksSnapshot().single().focus)
+    }
+
     private fun s() = MushafEngine.Session(2)
 
     @Test fun oneTapIsOneMistakeAndSecondTapRemovesIt() {

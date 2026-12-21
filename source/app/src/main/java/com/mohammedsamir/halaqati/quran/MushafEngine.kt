@@ -154,7 +154,8 @@ object MushafEngine {
     enum class MarkKind { Word, Harakah, AyahStart }
 
     // Optional DigitalKhatt focus. Never infer a Unicode character from the glyph index.
-    data class InkFocus(val index: Int, val code: Int) {
+    const val DK_VERSION = "madina-5de6e0c60d8a402b"
+    data class InkFocus(val index: Int, val code: Int, val version: String = DK_VERSION) {
         init { require(index in 0..1023 && code in 1..0x10ffff) }
     }
     data class Mark(val id: String, val ayahKey: String, val word: Int, val type: MarkType, val kind: MarkKind, val page: Int, val span: Int = 0,
@@ -200,6 +201,8 @@ object MushafEngine {
         list.forEach { if (it.type == MarkType.Prompt) exact += if (it.legacyHalfPrompt) 0.5 else 1.0 }
         return Tally(roots.size, floor(exact + 1e-9).toInt(), exact)
     }
+
+    fun clipped(ids: List<String>, allowed: (String) -> Boolean): List<String> = ids.takeWhile(allowed)
 
     class Session(initialPage: Int = 1) {
         var page: Int = clampPage(initialPage)
@@ -250,7 +253,11 @@ object MushafEngine {
         fun markWord(id: String, type: MarkType, kind: MarkKind? = null, pageNo: Int? = null, focus: InkFocus? = null): Applied {
             val existing = getMark(id)
             val removing = existing != null && focus == null && existing.type == type && (kind == null || kind == existing.kind)
-            val after = if (removing) null else build(id, type, kind ?: MarkKind.Word, pageNo, 0).copy(focus = focus)
+            require(kind != MarkKind.AyahStart || focus == null)
+            val after = if (removing) null
+            else if (existing != null && kind == null && focus == null)
+                existing.copy(type = type, legacyHalfPrompt = false)
+            else build(id, type, kind ?: MarkKind.Word, pageNo, 0).copy(focus = focus)
             if (existing == after) return Applied(Delta(0, 0), 0)
             return commit(listOf(Change(id, existing, after)))
         }
@@ -261,7 +268,10 @@ object MushafEngine {
                 if (!seen.add(id)) return@forEach
                 val existing = getMark(id)
                 if (existing != null && existing.type == type && existing.kind == kind) return@forEach
-                changes += Change(id, existing, build(id, type, kind, pageNo, span))
+                val next = if (existing != null && kind == MarkKind.Word)
+                    existing.copy(type = type, span = span, legacyHalfPrompt = false)
+                else build(id, type, kind, pageNo, span)
+                if (existing != next) changes += Change(id, existing, next)
             }
             return commit(changes)
         }
