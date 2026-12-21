@@ -1,14 +1,16 @@
 package com.mohammedsamir.halaqati.ui
 
+import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.dk.DkGlyph
 import com.mohammedsamir.halaqati.quran.dk.DkLine
 import com.mohammedsamir.halaqati.quran.dk.DkPage
-import com.mohammedsamir.halaqati.ui.screens.wordInk
-import org.junit.Assert.*
 import com.mohammedsamir.halaqati.ui.screens.GesturePhase
 import com.mohammedsamir.halaqati.ui.screens.GestureStateMachine
 import com.mohammedsamir.halaqati.ui.screens.nearestInk
+import com.mohammedsamir.halaqati.ui.screens.suggestMarkKindForCodePoint
+import com.mohammedsamir.halaqati.ui.screens.wordInk
 import androidx.compose.ui.geometry.Offset
+import org.junit.Assert.*
 import org.junit.Test
 
 class MushafWordLensTest {
@@ -33,9 +35,16 @@ class MushafWordLensTest {
         assertEquals(GesturePhase.PAGE_NAV, gesture.state)
     }
     @Test fun doNotGuessAtMidpoint() {
-        val centres = listOf(Offset.Zero, Offset(10f,0f))
-        assertEquals(-1,nearestInk(Offset(5f,0f),centres))
-        assertEquals(1,nearestInk(Offset(9f,1f),centres))
+        val centres = listOf(Offset.Zero, Offset(10f, 0f))
+        assertEquals(-1, nearestInk(Offset(5f, 0f), centres))
+        assertEquals(1, nearestInk(Offset(9f, 1f), centres))
+    }
+    @Test fun suggestsHarakahForArabicDiacriticsAndWordForLetters() {
+        assertEquals(MarkKind.Harakah, suggestMarkKindForCodePoint(0x064E)) // Fatha
+        assertEquals(MarkKind.Harakah, suggestMarkKindForCodePoint(0x0651)) // Shadda
+        assertEquals(MarkKind.Harakah, suggestMarkKindForCodePoint(0x0670)) // Superscript Alef
+        assertEquals(MarkKind.Word, suggestMarkKindForCodePoint(0x0628)) // Ba
+        assertEquals(MarkKind.Word, suggestMarkKindForCodePoint(0x0645)) // Meem
     }
     private fun glyph(cp: Int, advance: Float = 10f) = DkGlyph(cp, advance, 0f, 0f, 0f, 0f)
     private val space = glyph(32)
