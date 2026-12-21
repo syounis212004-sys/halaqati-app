@@ -156,6 +156,7 @@ object MushafEngine {
     // Optional DigitalKhatt focus. Never infer a Unicode character from the glyph index.
     const val DK_VERSION = "madina-5de6e0c60d8a402b"
     data class InkFocus(val index: Int, val code: Int, val version: String = DK_VERSION) {
+        fun matchesGlyph(actualCode: Int?): Boolean = version == DK_VERSION && code == actualCode
         init { require(index in 0..1023 && code in 1..0x10ffff && version.matches(Regex("[A-Za-z0-9._-]{1,96}"))) }
     }
     data class Mark(val id: String, val ayahKey: String, val word: Int, val type: MarkType, val kind: MarkKind, val page: Int, val span: Int = 0,

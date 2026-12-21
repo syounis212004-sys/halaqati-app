@@ -21,6 +21,7 @@ jobs:
           sudo systemctl start postgresql
           {
             sed -n '/^CREATE OR REPLACE FUNCTION public.aa_mushaf_marks_guard_v1()/,/^end \$function\$;/p' migration/proposals/v29141_stability_install_candidate.sql
+            sed -n '/^CREATE OR REPLACE FUNCTION public.compute_recitation_scoring()/,/^end \$function\$;/p' migration/tests/v29137_mushaf_marks_guard.sql
             cat migration/manual/103_mushaf_scoped_marking.sql migration/tests/103_mushaf_scoped_marking.sql
           } | sudo -u postgres psql -X -v ON_ERROR_STOP=1
       - uses: actions/setup-java@v4

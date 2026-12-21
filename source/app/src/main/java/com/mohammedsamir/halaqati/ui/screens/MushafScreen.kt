@@ -518,7 +518,7 @@ internal fun MushafScreenContent(
                                                     }
                                                 }
                                             },
-                                            kindMenuFor = kindMenu,
+                                            kindMenuFor = kindMenu, lensType = type,
                                             onKind = { id, kind, pg, focus -> kindMenu = null; if (!allowed(id, pg)) outside() else if (!readOnly) report(session.markWord(id, type, kind, pg, focus), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
                                             onDismissKind = { kindMenu = null },
                                             onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
@@ -695,6 +695,7 @@ private fun MushafPageSlot(
     onTapWord: (String, Int) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
+    lensType: MarkType,
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -711,7 +712,7 @@ private fun MushafPageSlot(
         state, p, pageW, pageH, pal, tick, tool, marksById, preview, inRange,
         onTapWord = { onTapWord(it, p) }, onLongWord = onLongWord, onPreview = onPreview, onSpan = { onSpan(it, p) },
         kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k, focus -> onKind(id, k, p, focus) }, onDismissKind = onDismissKind,
-        onRetry = { attempt++ }, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
+        onRetry = { attempt++ }, lensType = lensType, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
     )
 }
 
@@ -723,6 +724,7 @@ private fun MushafPage(
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
+    lensType: MarkType,
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
@@ -735,7 +737,7 @@ private fun MushafPage(
                 Text(state.message + " يمكنك متابعة التسميع بالعدّادات اليدوية دون المصحف.", color = pal.pageInk, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text("إعادة المحاولة") }
             }
-            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById)
+            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType)
         }
     }
 }

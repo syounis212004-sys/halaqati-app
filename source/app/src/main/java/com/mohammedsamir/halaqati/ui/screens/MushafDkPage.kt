@@ -103,6 +103,7 @@ internal fun DkReadyPage(
     kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
+    lensType: MarkType = MarkType.Mistake,
 ) {
     val density = LocalDensity.current
     val shared = LocalMushafGestures.current
@@ -272,7 +273,7 @@ internal fun DkReadyPage(
                             val r = rects[mark.id]
                             val part = wordInk(p.dk,p.ids,mark.id).getOrNull(focus.index)
                             val g = part?.glyph
-                            val path = if (r != null && part != null && g != null && g.cp == focus.code && focus.version == MushafEngine.DK_VERSION)
+                            val path = if (r != null && part != null && g != null && focus.matchesGlyph(g.cp))
                                 p.data.path(g.cp,g.lt,g.rt)?.let { src ->
                                     val matrix = android.graphics.Matrix().apply {
                                         setScale(scale * part.scale, -scale)
@@ -334,6 +335,8 @@ internal fun DkReadyPage(
                     IntOffset(x.toInt().coerceIn(0,max(0,w-measured.width)) - (w-measured.width)/2,y.toInt().coerceIn(0,max(0,h-measured.height)))
                 }.heightIn(max = with(density) { available.toDp() }).onSizeChanged { measured = it }) {
                     MushafWordLens(p, selectedId, marksById[selectedId]?.focus,
+                        markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
+                        palette = pal,
                         onApply = if (onLongWord == null) null else { kind, focus ->
                             val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
                             if (target in rects && !multi.blocked) onKind(target,kind,focus)

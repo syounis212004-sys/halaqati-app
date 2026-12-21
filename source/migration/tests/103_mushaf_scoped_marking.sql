@@ -35,4 +35,19 @@ begin
    exception when invalid_parameter_value then null; end;
  end loop;
 end $$;
+-- Historical rows predate today's triggers. A teacher note must leave every scoring field intact.
+create temp table score_fixture(activity_type text, selection_data jsonb, teacher_note text,mistakes int,prompts int,pages_count numeric,scoring_version text,penalty_units numeric,penalty_per_page numeric,evaluation text,safety_percentage numeric,points numeric);
+insert into score_fixture values('new_hifz','{}','',1,1,1,'v4',9,8,'repeat',65,2),('new_hifz','{}','',0,1,1,'v7',0.25,0.25,'excellent',95,0.94);
+create temp table baseline as select to_jsonb(t)-'teacher_note' record from score_fixture t;
+CREATE TRIGGER recitation_mushaf_scoring_trigger BEFORE UPDATE OF selection_data ON score_fixture FOR EACH ROW WHEN ((((new.activity_type)::text <> 'tilawah'::text) AND ((old.selection_data ? 'mushaf_marks_v1'::text) OR (new.selection_data ? 'mushaf_marks_v1'::text)) AND (((old.selection_data -> 'over_limit_pages'::text) IS DISTINCT FROM (new.selection_data -> 'over_limit_pages'::text)) OR ((old.selection_data -> 'qcf_line_keys'::text) IS DISTINCT FROM (new.selection_data -> 'qcf_line_keys'::text))))) EXECUTE FUNCTION compute_recitation_scoring();
+CREATE TRIGGER recitation_scoring_trigger BEFORE INSERT OR UPDATE OF pages_count, mistakes, prompts ON score_fixture FOR EACH ROW EXECUTE FUNCTION compute_recitation_scoring();
+update score_fixture set teacher_note='changed';
+do $$begin
+ if exists(select record from baseline except select to_jsonb(t)-'teacher_note' from score_fixture t) then raise exception 'rescored'; end if;
+end$$;
+insert into score_fixture values('new_hifz','{}','new',0,1,1),('new_hifz','{}','new',1,1,1);
+do $$begin
+ if (select count(*) from score_fixture where teacher_note='new' and scoring_version='v7'
+     and safety_percentage=95-20*mistakes)<>2 then raise exception 'unexpected V7 penalty'; end if;
+end$$;
 rollback;

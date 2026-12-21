@@ -65,6 +65,8 @@ internal fun MushafWordLens(
     p: DkPrepared, id: String, saved: MushafEngine.InkFocus? = null,
     onApply: ((MarkKind, MushafEngine.InkFocus?) -> Unit)? = null,
     allowAyahStart: Boolean = true,
+    markType: MushafEngine.MarkType? = null,
+    palette: MushafPalette? = null,
     close: () -> Unit,
 ) {
     val parts = remember(p, id) { wordInk(p.dk, p.ids, id) }
@@ -94,10 +96,16 @@ internal fun MushafWordLens(
             }
         }
     }
-    val original = saved?.takeIf { it.version == MushafEngine.DK_VERSION && parts.getOrNull(it.index)?.glyph?.cp == it.code }?.index ?: -1
+    val original = saved?.takeIf { it.matchesGlyph(parts.getOrNull(it.index)?.glyph?.cp) }?.index ?: -1
     var selected by remember(p, id, original) { mutableIntStateOf(original) }
     var kind by remember(p, id) { mutableStateOf<MarkKind?>(null) }
     val colors = MaterialTheme.colorScheme
+    val prompt = markType == MushafEngine.MarkType.Prompt
+    val inkColor = when (markType) {
+        MushafEngine.MarkType.Prompt -> palette?.prompt ?: colors.primary
+        MushafEngine.MarkType.Mistake -> palette?.mistake ?: colors.error
+        null -> colors.primary
+    }
     BackHandler(onBack = close)
     Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp, tonalElevation = 4.dp) {
         Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -118,10 +126,12 @@ internal fun MushafWordLens(
                             }
                         }) {
                         shapes.forEachIndexed { i, shape ->
-                            drawPath(shape.first, if (selected == i) colors.error else colors.onSurfaceVariant)
+                            drawPath(shape.first, if (selected == i) inkColor else colors.onSurfaceVariant)
                             if (selected == i) {
                                 val box = shape.first.getBounds()
-                                drawLine(colors.error, box.bottomLeft, box.bottomRight, 2.dp.toPx())
+                                val stroke = 2.dp.toPx()
+                                val dash = if (prompt) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(stroke * 2, stroke)) else null
+                                drawLine(inkColor, box.bottomLeft, box.bottomRight, stroke, pathEffect = dash)
                             }
                         }
                     }
