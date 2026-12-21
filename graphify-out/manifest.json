@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "source/app/build.gradle.kts": {
-    "mtime": 1797784675.5100162,
-    "seen": 1797784690.4482882,
-    "ast_hash": "fadd0e7c1a39deaf080a4fe6aba42584",
+    "mtime": 1797837280.2606633,
+    "seen": 1797837288.9609265,
+    "ast_hash": "87b72ad6e8205664c4eed5e302add64d",
     "semantic_hash": ""
   },
   "source/app/schemas/com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase/1.json": {
