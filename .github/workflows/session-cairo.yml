@@ -2,7 +2,10 @@ name: Session UI screenshots
 on:
   push:
     branches: [codex/session-steps-cairo-20261222]
-    paths: ['source/**']
+    paths: ['source/**', '.github/workflows/session-cairo.yml']
+  pull_request:
+    branches: [candidate/2.91.59-mushaf]
+    types: [opened, reopened]
   workflow_dispatch:
 permissions:
   contents: read
