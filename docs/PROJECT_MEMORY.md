@@ -1,5 +1,5 @@
 # Halaqati Android — project memory
-Keep this short; use Graphify for symbols/relationships and verify actual source.
+Keep this short; use Graphify for symbols/relationships and verify actual source. Session design-only review: docs/session-design-v2/README.md, exact branch feature mapping, Cairo/official-icon PNGs; no native UI or behavior changes before approval.
 Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source/`.
 ## Decisions to preserve
 - Native Kotlin/Compose + Arabic RTL; preserve application identity and signing.
