@@ -20,9 +20,27 @@ class SessionCaptureTest {
         compose.waitForIdle()
         Thread.sleep(500)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        automation.executeShellCommand("mkdir -p /sdcard/Download/session-cairo && screencap -p /sdcard/Download/session-cairo/$name.png && echo ok").let {
-            check(android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText() }.trim() == "ok")
+        // UiAutomationConnection starts a process directly (Runtime.exec), not a shell.
+        // Chained operators therefore never execute the screencap command on API 34.
+        fun commandBytes(command: String): ByteArray =
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand(command)
+            ).use { it.readBytes() }
+        val directory = "/sdcard/Download/session-cairo"
+        val path = "$directory/$name.png"
+        commandBytes("mkdir -p $directory")
+        commandBytes("rm -f $path")
+        commandBytes("screencap -p $path")
+        val png = commandBytes("cat $path")
+        val signature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+        check(png.size > signature.size && png.copyOfRange(0, signature.size).contentEquals(signature)) {
+            "Screenshot $name was not written as a PNG (${png.size} bytes)"
         }
+        val decoded = checkNotNull(android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)) {
+            "Screenshot $name could not be decoded"
+        }
+        check(decoded.width > 0 && decoded.height > 0) { "Empty screenshot $name" }
+        decoded.recycle()
     }
     @Test fun rosterAndStudent() {
         val names = listOf("أحمد سالم عبد الله", "إبراهيم سامي محمد", "باسم حسن علي", "تامر سمير أحمد", "جمال أحمد خالد", "حسام محمود سالم", "خالد محمود عبد الرحمن الشافعي", "سامي محمد حسن", "علي يوسف سالم", "محمد عادل حسن")
