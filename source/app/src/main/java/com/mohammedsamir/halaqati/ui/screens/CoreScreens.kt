@@ -3099,10 +3099,17 @@ internal fun SessionRosterScreen(
                                                 },
                                                 modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
                                             ) { Icon(Icons.Default.Edit, contentDescription = "تعديل التسميع") }
-                                            if (editable && !transitioning) IconButton(
-                                                onClick = { deleteRecitationTarget = student to rec },
+                                            val deleteHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                                            if (editable && !transitioning) FilledTonalIconButton(
+                                                onClick = {
+                                                    deleteHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
+                                                    deleteRecitationTarget = student to rec
+                                                },
                                                 modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
-                                            ) { Icon(Icons.Default.DeleteOutline, contentDescription = "حذف التسميع", tint = MaterialTheme.colorScheme.error) }
+                                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                                            ) { Icon(Icons.Default.DeleteOutline, contentDescription = "حذف التسميع") }
                                         }
                                     }
                                 }
@@ -3116,10 +3123,14 @@ internal fun SessionRosterScreen(
                                     Text("إجراءات الطالب السريعة")
                                 }
                                 if (quickActionsOpen && editable && !transitioning) {
-                                    QuickActionSheet(onDismissRequest = { quickActionsOpen = false }) {
+                                    androidx.compose.ui.window.Dialog(
+                                        onDismissRequest = { quickActionsOpen = false },
+                                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+                                    ) {
+                                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                                         Column(
-                                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                                                .padding(horizontal = 16.dp).navigationBarsPadding(),
+                                            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                                                .padding(16.dp).navigationBarsPadding(),
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Text("إجراءات الطالب السريعة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -3163,6 +3174,7 @@ internal fun SessionRosterScreen(
 
                                             TextButton(onClick = { quickActionsOpen = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إغلاق") }
                                             Spacer(Modifier.height(16.dp))
+                                        }
                                         }
                                     }
                                 }

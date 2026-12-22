@@ -5,7 +5,6 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
-import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -248,12 +247,16 @@ fun QuranRangePickerDialog(
     val range = attempt.getOrNull()
     val rangeError = attempt.exceptionOrNull()?.message
 
-    HalaqatiAlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("اختيار المقرر من المصحف", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) },
-        text = {
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("اختيار المقرر من المصحف", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                HorizontalDivider()
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 660.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -425,8 +428,12 @@ fun QuranRangePickerDialog(
                     color = if (rangeError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        },
-        confirmButton = { Button(onClick = { range?.let(onConfirm) }, enabled = range != null) { Text("اعتماد الاختيار") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
-    )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("إلغاء") }
+                    Button(onClick = { range?.let(onConfirm) }, enabled = range != null,
+                        modifier = Modifier.weight(2f).heightIn(min = 52.dp)) { Text("اعتماد الاختيار") }
+                }
+            }
+        }
+    }
 }

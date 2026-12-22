@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -51,10 +52,11 @@ class SessionCaptureTest {
     }
     @Test fun spatialCountersRespectFloorAndCaptureMotion() {
         val errors = mutableIntStateOf(1)
+        val themeMode = mutableStateOf(com.mohammedsamir.halaqati.data.ThemeMode.LIGHT)
         var increments = 0
         var decrements = 0
         compose.setContent {
-            HalaqatiTheme {
+            HalaqatiTheme(com.mohammedsamir.halaqati.data.UiPreferences.defaults().copy(themeMode = themeMode.value)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Column(Modifier.padding(16.dp)) {
                         RecitationCounter("الأخطاء", errors.intValue,
@@ -81,6 +83,8 @@ class SessionCaptureTest {
             }
             android.os.ParcelFileDescriptor.AutoCloseInputStream(video).use { it.readBytes() }
         } finally { runCatching { video.close() } }
+        compose.runOnIdle { themeMode.value = com.mohammedsamir.halaqati.data.ThemeMode.DARK }
+        capture("counter-dark")
     }
 
     @Test fun rosterAndStudent() {
