@@ -1,9 +1,8 @@
 # Halaqati Android — project memory
-Keep this short; use Graphify for symbols/relationships and verify actual source.
+Keep this short; use Graphify for symbols/relationships and verify actual source. Session design-only review: docs/session-design-v2/README.md, exact branch feature mapping, Cairo/official-icon PNGs; no native UI or behavior changes before approval.
 Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source/`.
 ## Decisions to preserve
-- Native Kotlin/Compose + Arabic RTL; preserve application identity and signing.
-- Room/account-scoped durable outbox is local-first; Supabase is cloud authority.
+- Native Kotlin/Compose + Arabic RTL; preserve application identity and signing. Room/account-scoped durable outbox is local-first; Supabase is cloud authority.
   Keep pending writes across restarts/signout, explicit `updated_at` conflict
   resolution, and old databases during migrations. See RC7 offline foundation.
 - Phase records are authoritative; `smart_plans` is compatibility storage. Keep
@@ -28,8 +27,7 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - RC114 documents scoped guardian sponsorship, admin-approved staff contests,
   contributions and local WorkManager reminders. Contest writes need connectivity;
   cached lists can remain readable offline.
-- These are repository facts, not independent verification of production rollout.
-- Execution v1.2 candidate separates guardian account review from verified links,
+- These are repository facts, not independent verification of production rollout. Execution v1.2 candidate separates guardian account review from verified links,
   and scopes guardian summaries and program recitation independently of memorization.
   See [staging and rollback](EXECUTION_V12.md). Production ledger copies are historical.
 - Exiting the Android session editor leaves unobserved attendance unchanged.
@@ -98,3 +96,4 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - Stability integration 2.91.41 R3: exact word/page metadata, per-student offline evidence, safe recovery preview and date/circle-bound historical reads; guarded unified SQL and HTTP JWT fixtures. Release regression/signing pending; Supabase preview branching unavailable, legacy unknown history not invented. See completion ledger; no deployment.
 - 2.91.51 reports. Verified staff role reused only within one read. ReportArabicV2 and installed special RPC localize structured fields. Emerald omits hidden print artwork. Teacher canary enabled for one hash bucket. V2 proofs still cost 2.66 s median. Scoped counters remain isolated and Room lacks a complete freshness proof. See docs/report-studio-r2/ATOMIC-29151-VERIFY.md.
 - 2.91.57 candidate. MushafMarkJson stores optional DK glyph index/code for word focus. A new vowel prompt counts once (¼ mistake), missing whole_prompt retains legacy half prompts. Never infer a Unicode letter from glyphs. Preserve revision guards and integer counters until fractional mistakes have server support. Scoped marking preserves V7. Room draft cache is owner-scoped. Migration 103 rehearsed on PostgreSQL 17 only (baseline V4 1708, V7 403, RLS 14).
+- Session Spatial: focused student view, step-based full-screen recitation and picker, and shared motion-aware counters in production source; capture workflow requires real PNG/video in offline emulator. V7 scoring and existing persisted data left unchanged; fractional scoring specification still requires coordinated server support. CI acceptance pending.

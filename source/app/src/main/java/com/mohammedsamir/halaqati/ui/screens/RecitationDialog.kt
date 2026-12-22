@@ -485,9 +485,6 @@ internal fun RecitationDialog(
         (!isTilawah && overLimitPages != initialOverLimitPages)
     val onlyNote = existing != null && !isTilawah && mushafSession.marksSnapshot() == initialMarks &&
         initialForm.filterIndexed { index, _ -> index != 5 } == formSignature().filterIndexed { index, _ -> index != 5 }
-    val dirtyNow by rememberUpdatedState(formDirty)
-    val savingNow by rememberUpdatedState(saving)
-    val draftManagedNow by rememberUpdatedState(isTilawah && !legacyTilawah)
     fun resetRangeMarks(clearManual: Boolean) {
         val tally = mushafSession.totals()
         mistakes = (if (clearManual) 0 else (mistakeValue - tally.mistakes).coerceAtLeast(0)).toString()
@@ -520,22 +517,18 @@ internal fun RecitationDialog(
         }
     }
 
-    val recitationSheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { value ->
-            if (value != SheetValue.Hidden) true
-            else if (savingNow) false
-            else if (!draftManagedNow && dirtyNow) { confirmDiscard = true; false }
-            else true
-        },
-    )
-    ModalBottomSheet(
-        onDismissRequest = { closeKeepingDraft() },
-        sheetState = recitationSheetState,
-        modifier = Modifier.fillMaxHeight(0.97f),
+    var currentStep by rememberSaveable(student.id, session.id, recordKey) { mutableIntStateOf(0) }
+    val formScroll = rememberScrollState()
+    LaunchedEffect(currentStep) { formScroll.scrollTo(0) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { if (!saving && currentStep > 0) currentStep-- else closeKeepingDraft() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false, dismissOnClickOutside = false,
+        ),
     ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -548,8 +541,22 @@ internal fun RecitationDialog(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (currentStep > 0) TextButton(onClick = { currentStep-- }, enabled = !saving) { Text("السابق") }
+                    Text(listOf("المقرر", "التقييم", "اعتماد التسميع")[currentStep],
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text("${currentStep + 1}/3", style = MaterialTheme.typography.labelLarge)
+                }
+                val reduced = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
+                val progress by androidx.compose.animation.core.animateFloatAsState(
+                    (currentStep + 1) / 3f,
+                    animationSpec = if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(),
+                    label = "recitation step progress")
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp))
+            }
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                Modifier.weight(1f).verticalScroll(formScroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 error?.let { StateNotice(it, kind = "error") }
@@ -557,6 +564,7 @@ internal fun RecitationDialog(
                 draftWriteError?.let { StateNotice(it, kind = "error") }
                 draftReadError?.let { StateNotice(it, kind = "error"); TextButton(onClick = { draftRetry++ }) { Text("إعادة محاولة استعادة المسودة") } }
                 if (restoredDraft) Text("تمت استعادة نموذج التقييم المحلي ونطاق القراءة.", style = MaterialTheme.typography.bodySmall)
+                if (currentStep == 0) {
                 Text("نوع التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
 
                 val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, recordedActivityLabel(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
@@ -590,6 +598,8 @@ internal fun RecitationDialog(
                     )
                 }
 
+                }
+                if (currentStep <= 1) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .42f)),
                     shape = RoundedCornerShape(18.dp),
@@ -659,6 +669,8 @@ internal fun RecitationDialog(
                     }
                 }
 
+                }
+                if (currentStep == 1) {
                 if (isTilawah) {
                     TilawahAssessmentCard(
                         legacyTilawah = legacyTilawah,
@@ -694,10 +706,10 @@ internal fun RecitationDialog(
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) {
-                            RecitationCounter("الأخطاء", mistakeValue, { mistakes = (mistakeValue - 1).coerceAtLeast(mushafSession.totals().mistakes).toString() }, { mistakes = (mistakeValue + 1).toString() })
+                            RecitationCounter("الأخطاء", mistakeValue, { mistakes = (mistakeValue - 1).coerceAtLeast(mushafSession.totals().mistakes).toString() }, { mistakes = (mistakeValue + 1).toString() }, canDecrease = mistakeValue > mushafSession.totals().mistakes)
                         }
                         Box(Modifier.weight(1f)) {
-                            RecitationCounter("التلقين", promptValue, { prompts = (promptValue - 1).coerceAtLeast(mushafSession.totals().prompts).toString() }, { prompts = (promptValue + 1).toString() })
+                            RecitationCounter("التلقين", promptValue, { prompts = (promptValue - 1).coerceAtLeast(mushafSession.totals().prompts).toString() }, { prompts = (promptValue + 1).toString() }, canDecrease = promptValue > mushafSession.totals().prompts)
                         }
                     }
                     if (promptValue > 0) {
@@ -710,6 +722,8 @@ internal fun RecitationDialog(
                     }
                 }
 
+                }
+                if (currentStep >= 1) {
                 Surface(
                     color = if (effectiveEvaluation == "repeat") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(16.dp),
@@ -724,17 +738,18 @@ internal fun RecitationDialog(
                             Icon(if (effectiveEvaluation == "repeat") Icons.Default.WarningAmber else Icons.Default.Verified, contentDescription = null)
                             Column {
                                 Text(if (isTilawah) "التقييم العام للتلاوة" else "تقييم تلقائي", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(recitationEvaluationAr(effectiveEvaluation), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                com.mohammedsamir.halaqati.ui.components.SpatialScoreText(recitationEvaluationAr(effectiveEvaluation))
                             }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(if (isTilawah) "النتيجة" else "السلامة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${plainNumber(effectiveSafety)}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            com.mohammedsamir.halaqati.ui.components.SpatialScoreText("${plainNumber(effectiveSafety)}%")
                         }
                     }
                 }
 
-                OutlinedTextField(
+                }
+                if (currentStep == 2) OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text("ملاحظة المحفظ (اختياري)") },
@@ -753,7 +768,11 @@ internal fun RecitationDialog(
                     modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else .8f).heightIn(min = 52.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
-                Button(
+                if (currentStep < 2) Button(
+                    onClick = { currentStep++ },
+                    enabled = !saving,
+                    modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
+                ) { Text("التالي") } else Button(
                     enabled = memoryReady && !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
                     modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
                     onClick = {
@@ -914,6 +933,8 @@ internal fun RecitationDialog(
                 }
             }
         }
+    }
+
     }
 
     if (showQuranPicker) {
@@ -1198,20 +1219,7 @@ private fun initialTilawahRating(assessment: JSONObject?, key: String): Int =
 
 @Composable
 internal fun CompactTilawahCounter(label: String, value: Int, canDecrease: Boolean, decrement: () -> Unit, increment: () -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-            Text(value.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = decrement, enabled = canDecrease, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Icon(Icons.Default.Remove, contentDescription = "إنقاص $label", tint = if (canDecrease) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f))
-                }
-                FilledTonalIconButton(onClick = increment, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Icon(Icons.Default.Add, contentDescription = "زيادة $label")
-                }
-            }
-        }
-    }
+    com.mohammedsamir.halaqati.ui.components.SpatialCounter(label, value, canDecrease, decrement, increment)
 }
 
 private fun recordedActivityLabel(value: String): String = when (value) {
