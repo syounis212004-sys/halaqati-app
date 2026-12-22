@@ -2,8 +2,7 @@
 Keep this short; use Graphify for symbols/relationships and verify actual source. Session design-only review: docs/session-design-v2/README.md, exact branch feature mapping, Cairo/official-icon PNGs; no native UI or behavior changes before approval.
 Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source/`.
 ## Decisions to preserve
-- Native Kotlin/Compose + Arabic RTL; preserve application identity and signing.
-- Room/account-scoped durable outbox is local-first; Supabase is cloud authority.
+- Native Kotlin/Compose + Arabic RTL; preserve application identity and signing. Room/account-scoped durable outbox is local-first; Supabase is cloud authority.
   Keep pending writes across restarts/signout, explicit `updated_at` conflict
   resolution, and old databases during migrations. See RC7 offline foundation.
 - Phase records are authoritative; `smart_plans` is compatibility storage. Keep
@@ -28,8 +27,7 @@ Source base for knowledge setup: `e900ccb` (RC114 / 2.91.14); code is in `source
 - RC114 documents scoped guardian sponsorship, admin-approved staff contests,
   contributions and local WorkManager reminders. Contest writes need connectivity;
   cached lists can remain readable offline.
-- These are repository facts, not independent verification of production rollout.
-- Execution v1.2 candidate separates guardian account review from verified links,
+- These are repository facts, not independent verification of production rollout. Execution v1.2 candidate separates guardian account review from verified links,
   and scopes guardian summaries and program recitation independently of memorization.
   See [staging and rollback](EXECUTION_V12.md). Production ledger copies are historical.
 - Exiting the Android session editor leaves unobserved attendance unchanged.
