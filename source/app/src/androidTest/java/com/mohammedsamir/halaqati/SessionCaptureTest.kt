@@ -53,11 +53,26 @@ class SessionCaptureTest {
                 }
             }
         }
-        val name = hasText("أحمد", substring = true)
-        compose.waitUntil(30000) { compose.onAllNodes(name).fetchSemanticsNodes().isNotEmpty() }
+        // Several fixture names contain أحمد. Match the intended pupil's actual text,
+        // not the center of an arbitrary merged Card that includes attendance buttons.
+        val name = hasText("أحمد", substring = true) and hasText("سالم", substring = true)
+        compose.waitUntil(30000) { compose.onAllNodes(name, useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        val studentName = compose.onNode(name, useUnmergedTree = true).assertIsDisplayed()
         capture("roster")
-        compose.onAllNodes(name).onFirst().performClick()
-        compose.waitUntil(15000) { compose.onAllNodes(hasText("السلوك", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        capture("student")
+        // Tap the name itself, as a teacher would. Do not bypass the current Card handler.
+        studentName.performTouchInput { click(center) }
+        try {
+            // Verify the original behavior control and the real expanded state.
+            compose.waitUntil(15000) {
+                compose.onAllNodes(hasContentDescription("طي تفاصيل الطالب"), useUnmergedTree = true).fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodes(hasText("السلوك", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("السلوك", useUnmergedTree = true).assertIsDisplayed()
+            capture("student")
+        } catch (e: Throwable) {
+            // Preserve failure, with synthetic-fixture semantics for root-cause diagnosis.
+            throw AssertionError("Student name tap did not expose the baseline controls:\n" +
+                compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 12), e)
+        }
     }
 }
