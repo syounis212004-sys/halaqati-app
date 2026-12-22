@@ -2342,7 +2342,7 @@ private data class SessionRosterLoad(
 )
 
 @Composable
-private fun SessionRosterScreen(
+internal fun SessionRosterScreen(
     session: SessionRow,
     students: List<Student>,
     programSession: Boolean = false,
@@ -2391,8 +2391,16 @@ private fun SessionRosterScreen(
     var closeConfirm by remember { mutableStateOf(false) }
     var transitionTarget by remember(session.id) { mutableStateOf<String?>(null) }
     var transitioning by remember(session.id) { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler { if (!transitioning) close() }
     var expandedStudentId by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf<String?>(null) }
+    val rosterListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val studentListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val studentPage = students.firstOrNull { it.id == expandedStudentId }
+    LaunchedEffect(expandedStudentId) { if (expandedStudentId != null) studentListState.scrollToItem(0) }
+    val headerExpanded by remember { derivedStateOf { rosterListState.firstVisibleItemIndex == 0 } }
+    androidx.activity.compose.BackHandler { if (!transitioning) {
+        if (studentPage != null) expandedStudentId = null else close()
+    } }
+
     var sessionFiltersOpen by remember { mutableStateOf(false) }
     var deleteRecitationTarget by remember { mutableStateOf<Pair<Student, RecitationRow>?>(null) }
     var hiddenRecitationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -2733,14 +2741,14 @@ private fun SessionRosterScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    IconButton(onClick = close, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                    IconButton(onClick = { if (studentPage != null) expandedStudentId = null else close() }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${session.date} · ${sessionTypeAr(session.type)} · $displayStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (studentPage != null) "جلسة الطالب" else session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (headerExpanded || studentPage != null) Text("${session.date} · ${sessionTypeAr(session.type)} · $displayStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { onEditSession(session) }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                    if (studentPage == null) IconButton(onClick = { onEditSession(session) }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                         Icon(Icons.Default.Edit, contentDescription = "تعديل بيانات الجلسة")
                     }
                 }
@@ -2749,6 +2757,13 @@ private fun SessionRosterScreen(
             if (refreshing || transitioning) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             if (!editable) StateNotice("هذه الجلسة للعرض فقط حاليًا.", "info", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
 
+            if (studentPage == null && !headerExpanded) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                IconButton(onClick = { scope.launch { rosterListState.scrollToItem(0) } }) { Icon(Icons.Default.Search, "إظهار البحث") }
+                IconButton(onClick = { sessionFiltersOpen = true }) { Icon(Icons.Default.Tune, "تصفية وترتيب") }
+            }
+            AnimatedVisibility(studentPage == null && headerExpanded,
+                enter = motionEnter(fadeIn() + expandVertically()), exit = motionExit(fadeOut() + shrinkVertically())) {
+            Column {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -2780,6 +2795,9 @@ private fun SessionRosterScreen(
                         Icon(Icons.Default.Tune, contentDescription = "تصفية وترتيب")
                     }
                 }
+            }
+
+            }
             }
 
             if (sessionFiltersOpen) {
@@ -2825,7 +2843,7 @@ private fun SessionRosterScreen(
                 }
             }
 
-            if (educational && editable && educationReady && !transitioning) {
+            if (studentPage == null && educational && editable && educationReady && !transitioning) {
                 val candidates = EducationScoreRules.bulkCandidates(attendance.mapValues { it.value.status }, educationScores)
                     .intersect(filtered.map { it.id }.toSet())
                 if (candidates.isNotEmpty()) {
@@ -2858,16 +2876,17 @@ private fun SessionRosterScreen(
                 },
                 modifier = Modifier.weight(1f),
             ) {
-            if (filtered.isEmpty()) {
+            val visibleStudents = studentPage?.let { listOf(it) } ?: filtered
+            if (visibleStudents.isEmpty()) {
                 EmptyState("لا يوجد طلاب يطابقون البحث أو الفلتر")
             } else {
                 LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
+        state = if (studentPage == null) rosterListState else studentListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    items(filtered, key = { it.id }, contentType = { "session_student_rc92" }) { student ->
+                    items(visibleStudents, key = { it.id }, contentType = { "session_student_rc92" }) { student ->
                         var quickActionsOpen by remember(student.id) { mutableStateOf(false) }
                         val status = attendance[student.id]?.status
                         val behavior = notes[student.id]?.behavior ?: "normal"
@@ -2888,14 +2907,14 @@ private fun SessionRosterScreen(
                         }
                         val cardColor = cardAccent.copy(alpha = .08f).compositeOver(MaterialTheme.colorScheme.surface)
                         Card(
-                            onClick = { expandedStudentId = if (expandedStudentId == student.id) null else student.id },
+                            onClick = { if (studentPage == null) expandedStudentId = student.id },
                             modifier = Modifier.fillMaxWidth().calmContentSize(),
                             colors = CardDefaults.cardColors(containerColor = cardColor),
-                            shape = RoundedCornerShape(16.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, cardAccent.copy(alpha = .75f)),
+                            shape = RoundedCornerShape(20.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardAccent.copy(alpha = .35f)),
                         ) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 38.dp)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         OneLineName(student.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2921,15 +2940,35 @@ private fun SessionRosterScreen(
                                         contentDescription = syncLabel,
                                         tint = if (student.id in blockedStudents) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                     )
-                                    if (editable && rosterReady && !transitioning && student.id !in savingAttendance && expandedStudentId != student.id && status == null) {
-                                        IconButton(onClick = { saveStatus(student, "present") }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                                            Icon(Icons.Default.Check, contentDescription = "تسجيل حاضر", tint = MaterialTheme.colorScheme.primary)
+                                    if (studentPage == null) {
+                                        val canMark = editable && rosterReady && !transitioning && student.id !in savingAttendance
+                                        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                                        FilledTonalIconButton(onClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+                                            saveStatus(student, "present")
+                                        }, enabled = canMark && status != "present",
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = if (status == "present") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.primary,
+                                                disabledContainerColor = if (status == "present") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                disabledContentColor = if (status == "present") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f)),
+                                            modifier = Modifier.size(48.dp)) {
+                                            Icon(Icons.Default.CheckCircle, contentDescription = "تسجيل حاضر")
                                         }
-                                        IconButton(onClick = { saveStatus(student, "absent") }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                                            Icon(Icons.Default.Close, contentDescription = "تسجيل غائب", tint = MaterialTheme.colorScheme.error)
+                                        FilledTonalIconButton(onClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick)
+                                            saveStatus(student, "absent")
+                                        }, enabled = canMark && status != "absent",
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = if (status == "absent") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.error,
+                                                disabledContainerColor = if (status == "absent") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                disabledContentColor = if (status == "absent") MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f)),
+                                            modifier = Modifier.size(48.dp)) {
+                                            Icon(Icons.Default.Cancel, contentDescription = "تسجيل غائب")
                                         }
                                     }
-                                    IconButton(
+                                    if (studentPage != null) IconButton(
                                         onClick = { expandedStudentId = if (expandedStudentId == student.id) null else student.id },
                                         modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
                                     ) {
@@ -3136,7 +3175,7 @@ private fun SessionRosterScreen(
             }
             }
 
-            Surface(shadowElevation = 2.dp, tonalElevation = 1.dp) {
+            if (studentPage == null) Surface(shadowElevation = 2.dp, tonalElevation = 1.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if ((session.status == "open" && editable) || (session.status == "planned" && session.date == today.toString() && !session.archived)) {
                         Button(onClick = { transitionTarget = if (session.status == "open") "closed" else "open" },
@@ -3821,17 +3860,9 @@ internal fun RecitationCounter(
     value: Int,
     decrement: () -> Unit,
     increment: () -> Unit,
+    canDecrease: Boolean = value > 0,
 ) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledTonalIconButton(onClick = decrement, enabled = value > 0) { Icon(Icons.Default.Remove, contentDescription = "إنقاص") }
-                Text(value.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.Bold)
-                FilledTonalIconButton(onClick = increment) { Icon(Icons.Default.Add, contentDescription = "زيادة") }
-            }
-        }
-    }
+    com.mohammedsamir.halaqati.ui.components.SpatialCounter(label, value, canDecrease, decrement, increment)
 }
 
 @Composable
@@ -3839,7 +3870,7 @@ internal fun TilawahRatingRow(label: String, value: Int, minValue: Int = 1, onVa
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$value/5", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
+            com.mohammedsamir.halaqati.ui.components.SpatialScoreText("$value/5", com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
         }
         Slider(
             value = value.toFloat(),

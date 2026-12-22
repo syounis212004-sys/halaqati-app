@@ -19,16 +19,22 @@ fun EducationRatingSlider(label: String, score: Int?, enabled: Boolean, onCommit
     var draft by remember(score) { mutableFloatStateOf((score ?: 3).toFloat()) }
     var touched by remember(score) { mutableStateOf(false) }
     val visibleScore = if (touched) draft.roundToInt() else score
-    Column(modifier.fillMaxWidth()) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Surface(modifier = modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-            Text(visibleScore?.let { "$it/5 · ${EducationScoreRules.label(it)}" } ?: "غير مقيّم",
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            SpatialScoreText(visibleScore?.let { "$it/5 · ${EducationScoreRules.label(it)}" } ?: "غير مقيّم",
+                color = MaterialTheme.colorScheme.primary)
         }
         Slider(
             value = draft,
             onValueChange = { draft = it; touched = true },
-            onValueChangeFinished = { if (touched) onCommit(draft.roundToInt().coerceIn(1,5)) },
+            onValueChangeFinished = { if (touched) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+                onCommit(draft.roundToInt().coerceIn(1,5))
+            } },
             enabled = enabled,
             valueRange = 1f..5f,
             steps = 3,
@@ -38,4 +44,5 @@ fun EducationRatingSlider(label: String, score: Int?, enabled: Boolean, onCommit
             },
         )
     }
+}
 }
