@@ -20,6 +20,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Prepare isolated debug checkout
+        run: |
+          sed -i 's/^private fun SessionRosterScreen(/internal fun SessionRosterScreen(/' source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt
+          if [ ! -f source/app/google-services.json ]; then
+            echo '{"project_info":{"project_number":"123456789","project_id":"demo-session"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789:android:123456789abcdef0","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"demo-only"}]}],"configuration_version":"1"}' > source/app/google-services.json
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
@@ -34,6 +40,8 @@ jobs:
           target: google_apis
           disable-animations: false
           script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
             gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest
             adb pull /sdcard/Download/session-cairo captures
             test -s captures/roster.png && test -s captures/student.png
