@@ -210,7 +210,6 @@ class HalaqatiRepository(
     @Volatile private var planSnapshotMemoryAt = 0L
     @Volatile private var planSnapshotMemoryGeneration = -1L
     @Volatile private var planRecDeltaAt = 0L
-    @Volatile private var planEvidenceRefreshedOwner: String? = null
     @Volatile private var rankingTailAt = 0L
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
     private fun planMemoryValid(today: LocalDate) =
@@ -322,7 +321,6 @@ class HalaqatiRepository(
         reportSummaryMemo.clear()
         // RC18 privacy: never keep role-specific in-memory plan snapshots across an account switch.
         invalidatePlanSnapshotMemory()
-        planEvidenceRefreshedOwner = null
         planSnapshotMemoryOwner = null
         planMemo = emptyMap()
         lastCoreDeltaScheduledAt = 0L
@@ -2876,10 +2874,11 @@ class HalaqatiRepository(
         val mutationAtStart = localMutationEpoch.value
         val planGenerationAtStart = localGeneration ?: planSnapshotGeneration.get()
         // A server-side repair can change historical associations without changing created_at.
-        val refreshEvidence = local == null && online() && owner != null && owner != planEvidenceRefreshedOwner &&
+        // The durable verification marker is authoritative; invalidation must re-arm
+        // the full repair even when the current account has not changed.
+        val refreshEvidence = local == null && online() && owner != null &&
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
-        if (local == null && !refreshEvidence && owner != null && online()) planEvidenceRefreshedOwner = owner
         if (!forceRefresh && !refreshEvidence && local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
             if (local == null && online()) scheduleSync()
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
@@ -3328,7 +3327,6 @@ class HalaqatiRepository(
                         (cache.savedAt(owner, it) ?: 0L) >= evidenceRefreshStarted
                     }) {
                     cache.put(owner, CACHE_PLAN_EVIDENCE_REPAIRED, "verified")
-                    planEvidenceRefreshedOwner = owner
                 }
             }
         }
@@ -9790,7 +9788,6 @@ class HalaqatiRepository(
                         })
                     }
                     invalidatePlanSnapshotMemory()
-                    planEvidenceRefreshedOwner = null
                     signalLocalMutation()
                     pushed += 1
                     continue
@@ -10144,7 +10141,6 @@ class HalaqatiRepository(
                     if (planDefinitionsAllowed && listOf(CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES, CACHE_PLAN_EVENTS)
                             .all { cache.savedAt(owner, it) != null }) {
                         cache.put(owner, CACHE_PLAN_EVIDENCE_REPAIRED, "verified")
-                        planEvidenceRefreshedOwner = owner
                     }
                     planRecDeltaAt = System.currentTimeMillis()
                     }

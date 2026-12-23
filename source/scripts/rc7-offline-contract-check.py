@@ -32,3 +32,13 @@ checks = {
 failed=[k for k,v in checks.items() if not v]
 if failed: raise SystemExit('RC7 offline contract failed:\n- '+'\n- '.join(failed))
 print(f'RC7 offline contract: {len(checks)}/{len(checks)} PASS')
+
+# A completed sync can be invalidated later in the same process. The disk
+# marker, not a remembered account ID, must control the next evidence repair.
+import re
+repair = re.search(r'val refreshEvidence = ([\s\S]*?)\n        val evidenceRefreshStarted', repo)
+assert repair is not None, 'Smart Plan offline repair guard missing'
+expected = 'local == null && online() && owner != null && cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"'
+assert ' '.join(repair.group(1).split()) == expected, 'Same-account evidence invalidation must force online re-certification'
+assert 'planEvidenceRefreshedOwner' not in repo, 'Process-local owner latch must not suppress durable repair'
+print('Smart Plan same-account offline evidence repair contract: PASS')
