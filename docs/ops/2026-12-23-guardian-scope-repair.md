@@ -1,21 +1,26 @@
-# Guardian registration: association mismatch (review only)
+# Guardian registration for independent circles — SQL-only fix
 
-## Verified on the deployed database (read-only)
-- The reported student's national ID and DOB match exactly one active student. No identifying values are retained here.
-- `rc_complete_signup` delegates to `rc_create_link_request`; matching requires active student and exact association equality. The student and its circle are unscoped; the new pending guardian has an association, so SQL equality with NULL never matches.
-- 67/68 students, 2/3 circles and 39 approved profiles have NULL association. There are no center records. The assigned teacher also has NULL association, so simply fixing the student would not restore the approval queue.
-- The sole existing association is suspended. There are zero active eligible associations. Do not reassign legacy records to this association or activate it without platform-owner confirmation.
-- `stamp_association` uses `my_association()` or `default_association()`; the latter picks the earliest association without status filtering. The existing circle/student association triggers propagate unscoped parent data. Historical cause of the NULL rows has not been established from logs.
-- RLS is enabled on students, profiles and link requests. The internal link helper is restricted to postgres/service_role. The client correctly sends ID and normalized birth date and displays the RPC's error.
-- Recent edge log aggregation showed 11 calls to completion; the matching account has a recorded failed link attempt. No identifying payloads are retained.
-- Read-only query reproduced the match failure before scope alignment and a match after hypothetical alignment; wrong DOB, wrong ID and different association stayed rejected. The teacher's scope also matched in the hypothetical mapping.
-- A synthetic SQL predicate check passed active/same, suspended, expired, different scope and missing scope cases. Current eligible-association check returned zero.
-- These are predicate/data checks, NOT a staging end-to-end test or executed repair.
+## Product decision, confirmed by owner
+Association membership is optional. A NULL scope on a student, circle, teacher or guardian can be legitimate. Do not transfer independent records to the retired association or reactivate it. The earlier mass-backfill proposal is superseded.
 
-## Safe next step
-1. Platform owner determines whether the suspended association is the real legacy tenant, or selects/creates a correct active association. Confirm exact circle, reviewer, guardian and affected pending-account ownership. Never infer ownership from the sole existing association.
-2. In a staging database using synthetic fixtures, execute the review-only transaction with explicit mapping. Default ROLLBACK remains. Test correct/wrong credentials, inactive student, duplicate link, rate limit, cross-association denial, teacher queue, admin authorization, and approved guardian visibility. Verify protected existing accounts and offline sync behavior. The existing admin review RPC permits direct approval of pending requests; a strict mandatory teacher-first policy is a separate change and not modified here.
-3. After explicit authorization, prepare an approved production migration from verified mapping and backup; do not apply this review script automatically. Recheck scope consistency, association writability, RLS and approval state.
-4. Separately review signup association selection so suspended or arbitrary default scopes are not assigned to new accounts.
+## Verified cause
+- The case had one exact active national-ID/date-of-birth match; student and circle were independent.
+- The pending guardian was automatically stamped with the retired suspended association by stamp_association -> default_association.
+- rc_create_link_request rejected NULL scopes and compared scope with ordinary equality; rc_pending_requests and rc_review_request also excluded an independent teacher.
+- Android sends the correct parameters and renders the RPC response. No new APK necessary for this defect.
+- Database snapshot includes one scoped active student; leave it unchanged (owner may review its mapping separately). Do not infer ownership or migrate students.
 
-No client changes, role changes, policy changes, production DB writes, APK, or production deploy performed. Full Graphify bootstrap/refresh could not be executed because git clone authentication was unavailable, so this draft remains review-only.
+## Migration
+`source/migration/20261223_independent_guardian_registration.sql` replaces four functions while preserving signatures and ACLs.
+- Stamp an explicit association or the trusted actor's association; no arbitrary default fallback (trigger is attached to profiles, centers, circles, students).
+- Require exact NULL-safe scope equality including independent-to-independent; reject cross-scope and ambiguous matching, preserve active status and rate limit. Serialize same-account attempts by locking the profile. No direct student data exposure.
+- Independent teacher can list/review only a linked student's request; non-owner independent admin is not granted access to all standalone students. Guardian/student scope equality is required (including for the platform owner); existing review stages are unchanged.
+- Notifications to assigned teachers require approved active teacher with matching scope.
+- Narrow repair for pending, unonboarded, unlinked guardian accounts stamped to the explicitly retired suspended association (two eligible at read-only preflight). No students, circles, approved profiles, role or approval changes. No RLS policy changes, no association activation/deletion.
+- Scoped new accounts need explicit trusted assignment; do not use student national ID or user-editable metadata to choose a tenant.
+
+## Read-only test results
+`source/scripts/independent-guardian-scope-regression.sql`: 12/12 predicate cases passed in production PostgreSQL without writes: same NULL scope, invalid ID/date, inactive student, nonassigned teacher, standalone non-owner admin, owner, same association, other-scope reviewer, cross-scope guardians. Exact reported case: old lookup 0, projected lookup 1, eligible independent assigned teacher exists. No PII committed.
+
+## Staging and release gates
+The migration has not run; no end-to-end RPC/notification or Android device test yet. Run the full migration on an isolated staging schema/database, then test signup with synthetic independent guardian and student, teacher queue/action, admin confirmation, already linked/duplicate/wrong data, rate limit, scoped existing same-association flow and cross-association attempts. Verify ACL and RLS unchanged; confirm no unrelated scope/role changes. Verify all four trigger tables for independent and scoped insertions. Only deploy after explicit approval. Preserve original function definitions and snapshot affected profile scopes as rollback material. Graphify bootstrap/refresh could not run due to unavailable git clone authentication; refresh before merging. No merge, production SQL write, APK, or deployment.
