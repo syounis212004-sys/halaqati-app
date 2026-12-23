@@ -44,7 +44,9 @@ jobs:
           script: |
             adb shell svc wifi disable
             adb shell svc data disable
-            gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest
+            adb shell wm size 720x1440
+            adb shell wm density 320
+            gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest
             adb pull /sdcard/Download/session-cairo captures
             test -s captures/guardian-light.png && test -s captures/guardian-dark.png && test -s captures/mushaf-light.png && test -s captures/mushaf-dark.png && test -s captures/reader.mp4
             test -s captures/roster.png && test -s captures/student.png && test -s captures/counter-floor.png && test -s captures/counter-increased.png && test -s captures/counters.mp4 && test -s captures/counter-dark.png
@@ -54,3 +56,19 @@ jobs:
           path: captures
           if-no-files-found: error
           retention-days: 7
+  guardian-postgres:
+    if: github.ref == 'refs/heads/codex/guardian-mushaf-stability-handoff-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disposable PostgreSQL 17 regression
+        run: |
+          docker run -d --name guardian-test --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD/source/migration:/fixture:ro" postgres:17
+          for attempt in {1..30}; do
+            if docker exec guardian-test pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec guardian-test psql -U postgres -f /fixture/tests/guardian_draft.psql

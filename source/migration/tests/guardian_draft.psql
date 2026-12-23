@@ -1,0 +1,14 @@
+-- Run only in an EMPTY temporary PostgreSQL cluster. Creates synthetic roles and tables.
+\set ON_ERROR_STOP on
+do $$begin
+ if to_regnamespace('auth') is not null or to_regclass('public.students') is not null
+    or to_regrole('authenticator') is not null then raise exception 'requires empty cluster'; end if;
+end$$;
+\ir guardian_access_stage.sql
+\ir guardian_khatm_stage.sql
+\ir ../proposals/guardian_access.sql
+\ir ../proposals/guardian_history_v14.sql
+\ir ../proposals/guardian_khatm.sql
+\ir ../proposals/guardian_khatm.sql
+\ir guardian_khatm_checks.sql
+\ir guardian_access_checks.sql

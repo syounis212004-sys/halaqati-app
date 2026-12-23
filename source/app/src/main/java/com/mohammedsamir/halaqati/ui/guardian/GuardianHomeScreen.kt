@@ -4,10 +4,14 @@ import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import com.mohammedsamir.halaqati.ui.components.halaqatiPressable
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.sp
@@ -96,7 +100,7 @@ fun GuardianHomeScreen(
                         item(key = "empty", contentType = "empty") { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
                     overview != null -> {
                         item(key = "today", contentType = "today") {
-                            TodayCard(overview) {
+                            TodayCard(overview, activityListed = state.activities.isNotEmpty()) {
                                 GuardianHomeSelectors(state, vm::select, vm::selectActivity, androidx.compose.ui.graphics.Color.White)
                             }
                         }
@@ -200,7 +204,7 @@ fun GuardianHomeScreen(
         val child = state.selectedId
         val activity = state.selectedActivity
         if (child != null && activity != null)
-            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity) { showStudentMushaf = false }
+            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity, overview.lastActual?.entryId?.takeUnless { overview.program }) { showStudentMushaf = false }
     }
 }
 
@@ -273,7 +277,7 @@ internal fun GuardianHomeSelector(
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
+internal fun TodayCard(o: GuardianOverview, activityListed: Boolean = false, selectors: @Composable () -> Unit) {
     val attendance = when (o.todayAttendance) {
         "present" -> "حضر اليوم"
         "late" -> "حضر اليوم (متأخر)"
@@ -303,7 +307,7 @@ internal fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("$greeting · ${o.trackLabel}".trimEnd(' ', '·'), style = MaterialTheme.typography.labelLarge)
                         Text(o.childName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                        if (o.subtitle.isNotBlank()) Text(o.subtitle, style = MaterialTheme.typography.labelMedium)
+                        if (!activityListed && o.subtitle.isNotBlank()) Text(o.subtitle, style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 selectors()
@@ -326,8 +330,15 @@ internal fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
                 if (!o.program) Surface(shape = RoundedCornerShape(16.dp), color = onP.copy(alpha = .14f), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         var expanded by remember(o) { mutableStateOf(false) }
+                        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                        val reduced = LocalReducedMotion.current
                         Text("مقرر اليوم · ${o.todayWard ?: "لا يوجد مقرر اليوم"}",
-                            Modifier.fillMaxWidth().calmContentSize().clickable(onClickLabel = if (expanded) "طي المقرر" else "تفاصيل المقرر") { expanded = !expanded }
+                            Modifier.fillMaxWidth().calmContentSize()
+                                .semantics { stateDescription = if (expanded) "مفتوح" else "مطوي" }
+                                .halaqatiPressable(enabled = o.todayWard != null) {
+                                    expanded = !expanded
+                                    if (!reduced) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                }
                                 .heightIn(min = 48.dp).padding(vertical = 10.dp),
                             maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -382,7 +393,14 @@ private fun DetailTile(label: String, value: String, tone: String, modifier: Mod
     }
     Surface(modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(value, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium, color = color, maxLines = 1)
+            val emphasis = remember { androidx.compose.animation.core.Animatable(1f) }
+            val reduced = LocalReducedMotion.current
+            LaunchedEffect(value, reduced) {
+                emphasis.snapTo(if (reduced) 1f else .94f)
+                if (!reduced) emphasis.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = .78f))
+            }
+            Text(value, Modifier.graphicsLayer { scaleX = emphasis.value; scaleY = emphasis.value },
+                fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium, color = color, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }

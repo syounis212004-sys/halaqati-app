@@ -68,17 +68,23 @@ class SessionCaptureTest {
         capture("guardian-dark")
         compose.runOnIdle { reader.value = true }
         compose.onNodeWithText("مصحف الطالب").assertIsDisplayed()
-        Thread.sleep(2000)
+        fun awaitPage(digit: String) {
+            compose.waitUntil(25_000) {
+                compose.onAllNodesWithContentDescription("صفحة $digit").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodesWithText("جارٍ رسم الصفحة…").fetchSemanticsNodes().isEmpty()
+            }
+        }
+        awaitPage("٢")
         capture("mushaf-dark")
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val video = automation.executeShellCommand("screenrecord --time-limit 10 /sdcard/Download/session-cairo/reader.mp4")
         android.os.ParcelFileDescriptor.AutoCloseInputStream(video).use {
             Thread.sleep(1000)
             compose.onNodeWithContentDescription("الموضع التالي").performClick()
-            compose.waitForIdle()
+            awaitPage("٣")
             Thread.sleep(1200)
             compose.onNodeWithContentDescription("الصفحة السابقة").performClick()
-            compose.waitForIdle()
+            awaitPage("٢")
             Thread.sleep(1200)
             compose.runOnIdle { dark.value = false }
             it.readBytes()

@@ -26,19 +26,19 @@ import com.mohammedsamir.halaqati.data.PerfLog
 
 /** Reuse the bundled mushaf reader. Follow-up marks never change the saved recitation. */
 @Composable
-internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: () -> Unit) {
+internal fun StudentMushafFollowup(studentId: String, halaqaId: String, entryId: String? = null, close: () -> Unit) {
     val owner = remember(studentId, halaqaId) { AppGraph.repo.currentUserId() }
     var days by remember(studentId, halaqaId) { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
-    var rows by remember(studentId, halaqaId, days, refresh) { mutableStateOf<JSONArray?>(null) }
-    var decoded by remember(studentId, halaqaId, days, refresh) { mutableStateOf<MushafFollowupProjection?>(null) }
-    var offlinePreview by remember { mutableStateOf(false) }
-    var error by remember(studentId, halaqaId, days, refresh) { mutableStateOf<String?>(null) }
-    var verifiedAt by remember(studentId, halaqaId, days, refresh) { mutableStateOf(0L) }
-    LaunchedEffect(studentId, halaqaId, days, refresh) {
+    var rows by remember(studentId, halaqaId, entryId, days, refresh) { mutableStateOf<JSONArray?>(null) }
+    var decoded by remember(studentId, halaqaId, entryId, days, refresh) { mutableStateOf<MushafFollowupProjection?>(null) }
+    var offlinePreview by remember(studentId, halaqaId, entryId, days, refresh) { mutableStateOf(false) }
+    var error by remember(studentId, halaqaId, entryId, days, refresh) { mutableStateOf<String?>(null) }
+    var verifiedAt by remember(studentId, halaqaId, entryId, days, refresh) { mutableStateOf(0L) }
+    LaunchedEffect(studentId, halaqaId, entryId, days, refresh) {
         try {
             val (data, projection) = withContext(Dispatchers.IO) {
-                val history = AppGraph.repo.studentMushafHistory(studentId,halaqaId,days)
+                val history = AppGraph.repo.studentMushafHistory(studentId,halaqaId,days,entryId)
                 history to decodeHistory(history.rows)
             }
             if (AppGraph.repo.currentUserId() != owner) { close(); return@LaunchedEffect }

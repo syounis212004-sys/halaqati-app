@@ -61,10 +61,9 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     internal val revokedOwner = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal var onRevoked: (String) -> Unit = {}
 
-    private fun revoke(expected: UserSession) = synchronized(authStateLock) {
-        if (sessionStore.load() == expected) {
+    internal fun revoke(expected: UserSession) = synchronized(authStateLock) {
+        if (sessionStore.clearIfCurrent(expected)) {
             sessionDead = true
-            sessionStore.clear()
             revokedOwner.value = expected.userId
             onRevoked(expected.userId)
         }

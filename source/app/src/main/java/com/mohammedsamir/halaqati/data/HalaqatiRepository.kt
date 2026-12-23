@@ -7567,14 +7567,15 @@ class HalaqatiRepository(
      * Offline authorization lease is deliberately short; online failures never silently fall back.
      */
     data class MushafHistory(val rows: JSONArray, val expiresAt: Long, val cached: Boolean)
-    fun studentMushafHistory(studentId: String, halaqaId: String, days: Int): MushafHistory {
+    fun studentMushafHistory(studentId: String, halaqaId: String, days: Int, entryId: String? = null): MushafHistory {
         require(java.util.UUID.fromString(studentId).toString().equals(studentId, true))
         require(java.util.UUID.fromString(halaqaId).toString().equals(halaqaId, true))
         require(days in setOf(0, 7, 30))
         val owner = currentUserId() ?: error("يرجى تسجيل الدخول")
         val prefix = "mushaf:followup:$studentId:"
-        val today = LocalDate.now()
-        val key = "$prefix$halaqaId:$days:$today"
+        val today = LocalDate.now(java.time.ZoneId.of("Asia/Gaza"))
+        val target = entryId?.takeIf { days == 0 }?.let { UUID.fromString(it).toString() }
+        val key = "$prefix$halaqaId:$days:$today" + (target?.let { ":$it" } ?: "")
         try {
             val profile = cachedProfile() ?: error("تعذر التحقق من الحساب")
             require(profile.active && !profile.frozen && profile.approvalStatus == "approved") { "الحساب غير مصرح له" }
@@ -7591,18 +7592,20 @@ class HalaqatiRepository(
                 require(guardianChildren(forceRefresh = true, requireFresh = true).any { it.id == studentId }) { "الطالب غير مرتبط بهذا الحساب" }
             }
             check(currentUserId() == owner)
-            val range = if (days == 0) "" else "&sessions.session_date=gte.${today.minusDays(days.toLong()-1)}&sessions.session_date=lte.$today"
+            val range = if (days == 0) "&sessions.session_date=lte.$today" + (target?.let { "&id=eq.$it" } ?: "")
+                else "&sessions.session_date=gte.${today.minusDays(days.toLong()-1)}&sessions.session_date=lte.$today"
             val limit = if (days == 0) 1 else 100
             val rows = PerfLog.time("mushafFollowup (fetch)") {
                 withAuthRetry {
                     api.select("recitation_entries",
                         "select=id,student_id,activity_type,start_page,end_page,mistakes,prompts,created_at,mushaf_marks:selection_data->mushaf_marks_v1,sessions!inner(session_date,halaqa_id,status)" +
-                            "&student_id=eq.$studentId&sessions.halaqa_id=eq.$halaqaId&sessions.status=neq.cancelled" +
+                            "&student_id=eq.$studentId&sessions.halaqa_id=eq.$halaqaId&sessions.status=in.(open,closed)&pages_count=gt.0" +
                             "&activity_type=neq.tilawah$range&order=sessions(session_date).desc,created_at.desc,id.desc&limit=$limit")
                 }
             }
             check(currentUserId() == owner)
             require((0 until rows.length()).all { rows.getJSONObject(it).optString("student_id") == studentId &&
+                (target == null || rows.getJSONObject(it).optString("id") == target) &&
                 rows.getJSONObject(it).optJSONObject("sessions")?.optString("halaqa_id") == halaqaId }) { "نطاق المتابعة غير مطابق" }
             if (rows.length() == 0) cache.invalidate(owner, prefix)
             cache.putBoundedReport(owner, prefix, key, rows.toString(), maxEntries = 10)

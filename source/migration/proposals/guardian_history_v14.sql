@@ -25,7 +25,7 @@ begin
  on a.session_id=s.id and a.student_id=p_student_id
  where s.halaqa_id=p_halaqa_id and s.status='closed' and s.session_date<=day_gaza
  order by s.session_date desc,s.start_time desc nulls last,s.created_at desc,s.id desc limit 1;
- select jsonb_build_object('date',s.session_date,'activity',
+ select jsonb_build_object('entry_id',r.id,'date',s.session_date,'activity',
      case when r.activity_type::text='tilawah' and s.session_type::text='tajweed' then 'tajweed' else r.activity_type::text end,
      'start_surah',r.start_surah,'start_ayah',r.start_ayah,'end_surah',r.end_surah,'end_ayah',r.end_ayah,
      'start_page',r.start_page,'end_page',r.end_page,'pages',r.pages_count,

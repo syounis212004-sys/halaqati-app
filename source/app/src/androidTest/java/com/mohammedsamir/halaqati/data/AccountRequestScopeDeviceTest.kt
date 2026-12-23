@@ -41,6 +41,17 @@ class AccountRequestScopeDeviceTest {
                 val next = b.copy(accessToken = "refreshed-b")
                 assertTrue(store.saveIfCurrent(b, next))
                 assertEquals(next, store.load())
+                val cleared = mutableListOf<String>()
+                api.onRevoked = { cleared.add(it) }
+                api.revoke(a)
+                api.revoke(b)
+                assertEquals(next, store.load())
+                assertTrue(cleared.isEmpty())
+                api.revoke(next)
+                api.revoke(next)
+                assertEquals(listOf(next.userId), cleared)
+                assertEquals(null, store.load())
+                assertFalse(store.saveIfCurrent(next, b))
             }
         } finally {
             store.clear()

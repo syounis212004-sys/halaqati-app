@@ -27,4 +27,29 @@ class GuardianMistakesTest {
         val o = GuardianOverview.parse(JSONObject("""{"student":{"full_name":"طالب"},"today":{},"month":{}}"""))
         assertNotNull(o); assertEquals(null, o!!.lastDay)
     }
+
+    @Test fun attendanceIsIndependentOfOlderRecitationAndTodaysWard() {
+        val data = json(8, 9).put("ward", JSONObject().put("text","سرد"))
+            .put("last_actual", JSONObject("""{"date":"2026-12-01","activity":"new_hifz","pages":2,
+                "start_page":10,"end_page":11,"mistakes":0.75,"prompts":2,"quality":86}"""))
+        for ((status, recited, label) in listOf(
+            Triple("present",true,"حضر وسمّع"), Triple("late",false,"حضر ولم يسمّع"),
+            Triple("absent",false,"غائب"), Triple("excused",false,"غائب بعذر"),
+            Triple("",false,"لم يُسجّل الحضور بعد")
+        )) {
+            data.put("last_session", JSONObject().put("date","2026-12-03").put("attendance",status).put("recited",recited))
+            val overview = checkNotNull(GuardianOverview.parse(data))
+            assertEquals("$label · 2026-12-03",overview.lastSession)
+            val actual = checkNotNull(overview.lastActual)
+            assertEquals("2026-12-01",actual.date)
+            assertEquals("حفظ",actual.activityLabel)
+            assertEquals("ص 10–11",actual.pageRange)
+            assertEquals(0.75,checkNotNull(actual.mistakes),0.001)
+            assertEquals(2.0,checkNotNull(actual.prompts),0.001)
+        }
+        data.put("last_actual",JSONObject.NULL).put("last_session",JSONObject.NULL)
+        val empty = checkNotNull(GuardianOverview.parse(data))
+        assertEquals(null,empty.lastActual)
+        assertEquals(null,empty.lastSession)
+    }
 }

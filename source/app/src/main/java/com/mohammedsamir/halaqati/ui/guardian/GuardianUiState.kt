@@ -16,6 +16,7 @@ import org.json.JSONObject
     val mistakes: Double? = null,
     val prompts: Double? = null,
     val pageRange: String? = null,
+    val entryId: String? = null,
 )
 
 /** One explicit component of the monthly plan. Hifz and Sard are never merged into one ambiguous number. */
@@ -158,6 +159,7 @@ import org.json.JSONObject
                 quality = r.doubleOrNull("quality"),
                 mistakes = r.doubleOrNull("mistakes"),
                 prompts = r.doubleOrNull("prompts"),
+                entryId = r.text("entry_id"),
                 pageRange = r.intOrNull("start_page")?.let { first ->
                     r.intOrNull("end_page")?.let { end -> if (first == end) "ص $first" else "ص $first–$end" }
                 },
