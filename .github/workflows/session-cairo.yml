@@ -1,7 +1,7 @@
 name: Session UI screenshots
 on:
   push:
-    branches: [codex/session-steps-cairo-20261222]
+    branches: [codex/session-steps-cairo-20261222, codex/guardian-mushaf-stability-handoff-20261223]
     paths: ['source/**', '.github/workflows/session-cairo.yml']
   pull_request:
     branches: [candidate/2.91.59-mushaf]
