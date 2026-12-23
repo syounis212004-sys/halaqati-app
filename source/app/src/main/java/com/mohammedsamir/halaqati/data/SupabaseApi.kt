@@ -58,6 +58,17 @@ internal object ReportNetworkStats {
 
 class SupabaseApi(private val sessionStore: SecureSessionStore) {
     private val requestScope = AccountRequestScope()
+    internal val revokedOwner = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    internal var onRevoked: (String) -> Unit = {}
+
+    internal fun revoke(expected: UserSession) = synchronized(authStateLock) {
+        if (sessionStore.clearIfCurrent(expected)) {
+            sessionDead = true
+            revokedOwner.value = expected.userId
+            onRevoked(expected.userId)
+        }
+    }
+
     private val authStateLock = Any()
 
     internal fun <T> withExpectedAccount(owner: String, block: () -> T): T =
@@ -104,7 +115,8 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         responseRange: ((String?) -> Unit)? = null,
     ): String {
         if (auth && bearerOverride == null && sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
-        val connection = connection(url, method, auth, prefer, bearerOverride)
+        val sent = if (auth && bearerOverride == null) checkedSession() else null
+        val connection = connection(url, method, auth, prefer, sent?.accessToken ?: bearerOverride)
         val started = ReportNetworkStats.requestStarted()
         val code: Int
         val text: String
@@ -136,6 +148,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
                 .ifBlank { text }
             val sqlState = json?.optString("code")?.takeIf { it.isNotBlank() }
             val errorCode = json?.optString("error_code")?.takeIf { it.isNotBlank() }
+            if (sent != null && AuthFailureRules.revoked(code, sqlState)) revoke(sent)
             throw SupabaseException(detail.ifBlank { "HTTP $code" }, code, sqlState, errorCode)
         }
         responseRange?.invoke(connection.getHeaderField("Content-Range"))
@@ -145,6 +158,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     /** Every successful sign-in lifts the "session gone" state; refresh success does the same below. */
     private fun saved(session: UserSession): UserSession = synchronized(authStateLock) {
         sessionStore.save(session)
+        revokedOwner.value = null
         sessionDead = false
         refreshBlockedUntil = 0L
         refreshBlockedError = null
@@ -239,6 +253,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
      */
     fun refresh(staleAccessToken: String? = null): UserSession? = synchronized(refreshLock) {
         val old = checkedSession() ?: return null
+        if (sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
         if (old.refreshToken.isBlank()) return null
         // Another caller refreshed while we waited for the lock: use its fresh session.
         if (staleAccessToken != null && old.accessToken != staleAccessToken) return old
@@ -274,7 +289,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
                 sessionDead = true
                 refreshBlockedError = gone
                 refreshBlockedUntil = Long.MAX_VALUE
-                SessionExpiry.expired.value = true
+                revoke(old)
                 throw gone
             }
             val limited = e.status == 429

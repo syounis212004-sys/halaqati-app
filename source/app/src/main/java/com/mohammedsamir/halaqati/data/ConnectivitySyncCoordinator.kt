@@ -131,13 +131,25 @@ class ConnectivitySyncCoordinator(
         // keeping process startup light; the foreground Activity arms immediate synchronization.
     }
 
+    private var accessMonitor: Job? = null
+
     fun onForegroundReady() {
         foregroundReady.set(true)
+        accessMonitor?.cancel()
+        accessMonitor = scope.launch(Dispatchers.IO) {
+            while (foregroundReady.get()) {
+                delay(60_000)
+                if (foregroundReady.get() && validated() && AppGraph.repo.loggedIn()) {
+                    runCatching { AppGraph.repo.profileStrictRefresh() }
+                }
+            }
+        }
         updateAndMaybeSync(force = true)
     }
 
     fun onForegroundStopped() {
         foregroundReady.set(false)
+        accessMonitor?.cancel()
     }
 
     fun stop() { runCatching { cm.unregisterNetworkCallback(callback) } }

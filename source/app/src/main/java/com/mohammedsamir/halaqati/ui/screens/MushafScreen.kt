@@ -452,29 +452,35 @@ internal fun MushafScreenContent(
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة التالية", tint = if (page < MushafEngine.TOTAL_PAGES) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
                             }
                             Spacer(Modifier.weight(1f))
-                            if (rangeStartPage != null && rangeStartPage != page) {
+                            if (rangeStartPage != null && rangeStartPage != page && followupHeader == null) {
                                 TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            } else if (followupHeader != null && rangeStartPage != null) {
+                                IconButton(onClick = { if (!gestures.blocked) page = rangeStartPage }) {
+                                    Icon(Icons.Default.BookmarkBorder, "بداية التسميع", tint = pal.chromeAccent)
+                                }
                             } else Spacer(Modifier.width(48.dp))
                         }
                         if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
                         followupHeader?.invoke()
                         if (followupHeader != null && followupMarks.isNotEmpty()) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
+                                TextButton(onClick = {
+                                    if (gestures.blocked) return@TextButton
                                     followupIndex = if (followupIndex > 0) followupIndex - 1 else followupMarks.indexOfLast { it.page < page }
                                         .takeIf { it >= 0 } ?: followupMarks.lastIndex
                                     page = followupMarks[followupIndex].page
-                                }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "الموضع السابق") }
+                                }) { Text("السابق", Modifier.semantics { contentDescription = "الموضع السابق" }) }
                                 TextButton(onClick = { showFollowupIndex = true }) {
                                     Icon(Icons.Filled.List, null, Modifier.size(20.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (followupIndex < 0) "فهرس المواضع" else "الفهرس ${digits(followupIndex + 1)} / ${digits(followupMarks.size)}")
                                 }
-                                IconButton(onClick = {
+                                TextButton(onClick = {
+                                    if (gestures.blocked) return@TextButton
                                     followupIndex = if (followupIndex >= 0) (followupIndex + 1) % followupMarks.size
                                         else followupMarks.indexOfFirst { it.page > page }.coerceAtLeast(0)
                                     page = followupMarks[followupIndex].page
-                                }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "الموضع التالي") }
+                                }) { Text("التالي", Modifier.semantics { contentDescription = "الموضع التالي" }) }
                             }
                         }
                         // ---- the official V7 estimate on one line (more only when a page is over its limit)

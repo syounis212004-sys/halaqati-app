@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AuthFailureRulesTest {
+    @Test fun onlyExplicitServerRevocationTerminatesAccess() {
+        assertTrue(AuthFailureRules.revoked(400, "HA401"))
+        assertFalse(AuthFailureRules.revoked(503, "HA401"))
+        assertFalse(AuthFailureRules.revoked(403, "42501"))
+        assertFalse(AuthFailureRules.revoked(401, null))
+    }
     @Test fun missingRefreshTokenIsDefinitive() {
         assertTrue(AuthFailureRules.isSessionGone(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found"))
         assertTrue(AuthFailureRules.isSessionGone(400, null, "Invalid Refresh Token: Refresh Token Not Found"))

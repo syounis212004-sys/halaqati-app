@@ -1,7 +1,7 @@
 name: Session UI screenshots
 on:
   push:
-    branches: [codex/session-steps-cairo-20261222]
+    branches: [codex/session-steps-cairo-20261222, codex/guardian-mushaf-stability-handoff-20261223]
     paths: ['source/**', '.github/workflows/session-cairo.yml']
   pull_request:
     branches: [candidate/2.91.59-mushaf]
@@ -25,6 +25,11 @@ jobs:
           java-version: '17'
       - name: Prepare isolated debug checkout
         run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
           if [ ! -f source/app/google-services.json ]; then
             echo '{"project_info":{"project_number":"123456789","project_id":"demo-session"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789:android:123456789abcdef0","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"demo-only"}]}],"configuration_version":"1"}' > source/app/google-services.json
           fi
@@ -44,8 +49,11 @@ jobs:
           script: |
             adb shell svc wifi disable
             adb shell svc data disable
-            gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest
+            adb shell wm size 720x1440
+            adb shell wm density 320
+            gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest,com.mohammedsamir.halaqati.ui.MushafMarkRenderingTest
             adb pull /sdcard/Download/session-cairo captures
+            test -s captures/guardian-light.png && test -s captures/guardian-dark.png && test -s captures/mushaf-light.png && test -s captures/mushaf-dark.png && test -s captures/reader.mp4
             test -s captures/roster.png && test -s captures/student.png && test -s captures/counter-floor.png && test -s captures/counter-increased.png && test -s captures/counters.mp4 && test -s captures/counter-dark.png
       - uses: actions/upload-artifact@v4
         with:
@@ -53,3 +61,19 @@ jobs:
           path: captures
           if-no-files-found: error
           retention-days: 7
+  guardian-postgres:
+    if: github.ref == 'refs/heads/codex/guardian-mushaf-stability-handoff-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disposable PostgreSQL 17 regression
+        run: |
+          docker run -d --name guardian-test --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD/source/migration:/fixture:ro" postgres:17
+          for attempt in {1..30}; do
+            if docker exec guardian-test pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec guardian-test psql -U postgres -f /fixture/tests/guardian_draft.psql

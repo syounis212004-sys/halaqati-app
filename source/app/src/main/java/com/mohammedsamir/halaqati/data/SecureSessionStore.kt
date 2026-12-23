@@ -70,6 +70,13 @@ class SecureSessionStore(ctx: Context, preferenceName: String = "halaqati_secure
         prefs.edit().remove("push_token").apply()
     }
 
+    @Synchronized
+    internal fun clearIfCurrent(expected: UserSession): Boolean {
+        if (load() != expected) return false
+        clear()
+        return true
+    }
+
     /** Clear only auth material; device registration is cleaned up explicitly during logout. */
     @Synchronized
     fun clear() {

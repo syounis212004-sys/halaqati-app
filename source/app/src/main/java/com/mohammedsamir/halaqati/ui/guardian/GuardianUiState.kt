@@ -13,6 +13,10 @@ import org.json.JSONObject
     val range: String,
     val pages: Double,
     val quality: Double?,
+    val mistakes: Double? = null,
+    val prompts: Double? = null,
+    val pageRange: String? = null,
+    val entryId: String? = null,
 )
 
 /** One explicit component of the monthly plan. Hifz and Sard are never merged into one ambiguous number. */
@@ -67,6 +71,9 @@ import org.json.JSONObject
     val updatedAt: String?,
     val todayWard: String? = null,
     val lastDay: GuardianLastDay? = null,
+    val lastSession: String? = null,
+    val lastActual: GuardianRecitationLine? = null,
+    val historyAvailable: Boolean = false,
     val childPhoto: String? = null,
     val program: Boolean = false,
     val education: List<GuardianEducationAssessment> = emptyList(),
@@ -144,15 +151,20 @@ import org.json.JSONObject
             val todayRange = (0 until (todayRanges?.length() ?: 0)).mapNotNull { todayRanges?.optJSONObject(it)?.let { o -> range(o) } }
                 .distinct().joinToString(" · ").ifBlank { null }
             val latestArr = json.optJSONArray("latest")
-            val latest = (0 until (latestArr?.length() ?: 0)).mapNotNull { latestArr?.optJSONObject(it) }.map { r ->
-                GuardianRecitationLine(
-                    date = r.optString("date"),
-                    activityLabel = activityLabel(r.optString("activity"), tathbit),
-                    range = range(r) ?: "—",
-                    pages = r.optDouble("pages", 0.0),
-                    quality = r.doubleOrNull("quality"),
-                )
-            }
+            fun line(r: JSONObject) = GuardianRecitationLine(
+                date = r.optString("date"),
+                activityLabel = activityLabel(r.optString("activity"), tathbit),
+                range = range(r) ?: "—",
+                pages = r.optDouble("pages", 0.0),
+                quality = r.doubleOrNull("quality"),
+                mistakes = r.doubleOrNull("mistakes"),
+                prompts = r.doubleOrNull("prompts"),
+                entryId = r.text("entry_id"),
+                pageRange = r.intOrNull("start_page")?.let { first ->
+                    r.intOrNull("end_page")?.let { end -> if (first == end) "ص $first" else "ص $first–$end" }
+                },
+            )
+            val latest = (0 until (latestArr?.length() ?: 0)).mapNotNull { latestArr?.optJSONObject(it)?.let(::line) }
             val educationArray = json.optJSONArray("educational_assessments")
             val education = (0 until (educationArray?.length() ?: 0)).mapNotNull { educationArray?.optJSONObject(it) }
                 .filter { it.optString("session_id").isNotBlank() }
@@ -198,6 +210,22 @@ import org.json.JSONObject
                 monthSessions = month.optInt("sessions", 0),
                 quality = month.doubleOrNull("quality"),
                 latest = latest,
+                historyAvailable = json.has("last_session") && json.has("last_actual"),
+                lastActual = if (json.has("last_actual")) json.optJSONObject("last_actual")?.let(::line)
+                    else latest.firstOrNull { it.pages > 0 },
+                lastSession = json.optJSONObject("last_session")?.let { row ->
+                    val label = when (row.text("attendance")) {
+                        "absent" -> "غائب"
+                        "excused" -> "غائب بعذر"
+                        "present", "late" -> when (row.opt("recited")) {
+                            true -> "حضر وسمّع"
+                            false -> "حضر ولم يسمّع"
+                            else -> "حضر"
+                        }
+                        else -> "لم يُسجّل الحضور بعد"
+                    }
+                    "$label · ${row.optString("date")}"
+                },
                 updatedAt = json.text("updated_at"),
                 todayWard = json.optJSONObject("ward")?.text("text"),
                 lastDay = json.optJSONObject("last_day")?.let { d ->

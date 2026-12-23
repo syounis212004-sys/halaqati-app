@@ -4,6 +4,15 @@ import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import com.mohammedsamir.halaqati.ui.components.halaqatiPressable
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
@@ -91,7 +100,7 @@ fun GuardianHomeScreen(
                         item(key = "empty", contentType = "empty") { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
                     overview != null -> {
                         item(key = "today", contentType = "today") {
-                            TodayCard(overview) {
+                            TodayCard(overview, activityListed = state.activities.isNotEmpty()) {
                                 GuardianHomeSelectors(state, vm::select, vm::selectActivity, androidx.compose.ui.graphics.Color.White)
                             }
                         }
@@ -105,7 +114,7 @@ fun GuardianHomeScreen(
                                 Icon(Icons.Default.MenuBook, null)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text("مصحف المتابعة", style = MaterialTheme.typography.titleSmall)
+                                    Text("مصحف الطالب", style = MaterialTheme.typography.titleSmall)
                                     Text("المس العلامة للتفاصيل واضغط مطوّلًا للتكبير", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -195,7 +204,7 @@ fun GuardianHomeScreen(
         val child = state.selectedId
         val activity = state.selectedActivity
         if (child != null && activity != null)
-            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity) { showStudentMushaf = false }
+            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity, overview.lastActual?.entryId?.takeUnless { overview.program }) { showStudentMushaf = false }
     }
 }
 
@@ -215,7 +224,9 @@ private fun GuardianHomeSelectors(
             ink = ink,
         )
     }
-    if (state.activities.isNotEmpty()) {
+    if (state.activities.size == 1) {
+        Text(state.activities.single().name, color = ink, style = MaterialTheme.typography.labelLarge)
+    } else if (state.activities.size > 1) {
         GuardianHomeSelector(
             label = "النشاط",
             options = state.activities.map { it.id to it.name },
@@ -266,7 +277,7 @@ internal fun GuardianHomeSelector(
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
+internal fun TodayCard(o: GuardianOverview, activityListed: Boolean = false, selectors: @Composable () -> Unit) {
     val attendance = when (o.todayAttendance) {
         "present" -> "حضر اليوم"
         "late" -> "حضر اليوم (متأخر)"
@@ -280,7 +291,7 @@ private fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
         else -> "الحضور: ${o.todayAttendance}"
     }
     val onP = androidx.compose.ui.graphics.Color.White   // the hero fill is always dark (NourHeroColors), so its text is white in both themes
-    val phrase = remember { com.mohammedsamir.halaqati.ui.dashboard.RolePhrases.forRole(com.mohammedsamir.halaqati.model.UserRole.GUARDIAN.name, java.time.LocalDate.now().toEpochDay()) }
+    val phrase = com.mohammedsamir.halaqati.ui.dashboard.RolePhrases.guardianVerse
     val greeting = remember { com.mohammedsamir.halaqati.ui.dashboard.RolePhrases.greeting(java.time.LocalTime.now().hour) }
     Card(
         Modifier.fillMaxWidth().calmContentSize(),
@@ -288,26 +299,19 @@ private fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = onP),
     ) {
         Box(Modifier.nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // RC83: greeting + verse (one card with the child, not two)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(greeting, style = MaterialTheme.typography.labelLarge, color = onP.copy(alpha = .92f))
-                    Text(phrase.text, style = MaterialTheme.typography.titleMedium, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    Text(phrase.source, style = MaterialTheme.typography.labelMedium, color = onP.copy(alpha = .92f))
-                }
-                Spacer(Modifier.fillMaxWidth().height(1.dp).background(onP.copy(alpha = .25f)))
-                // The child: big photo, name, track and halaqa, today's state as two chips
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    com.mohammedsamir.halaqati.ui.components.StudentAvatar(o.childPhoto, o.childName, 72.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(o.childName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOf(o.trackLabel, o.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.labelLarge, color = onP.copy(alpha = .92f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                        }
+                    Box(Modifier.studentMedallion().padding(4.dp)) {
+                        com.mohammedsamir.halaqati.ui.components.StudentAvatar(o.childPhoto, o.childName, 54.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("$greeting · ${o.trackLabel}".trimEnd(' ', '·'), style = MaterialTheme.typography.labelLarge)
+                        Text(o.childName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        if (!activityListed && o.subtitle.isNotBlank()) Text(o.subtitle, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
                 selectors()
+                Text(phrase.text, style = MaterialTheme.typography.bodyMedium, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
                 val activity = if (o.program) "التلاوة" else if (o.tathbit) "التثبيت" else "التسميع"
                 // RC104: today's two states sit side by side under the child (they used to wrap into two tall rows beside the photo).
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -325,8 +329,19 @@ private fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
                 // Today's ward in a clear inset panel
                 if (!o.program) Surface(shape = RoundedCornerShape(16.dp), color = onP.copy(alpha = .14f), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("مقرر اليوم", style = MaterialTheme.typography.labelMedium, color = onP.copy(alpha = .92f))
-                        Text(o.todayWard ?: "لا يوجد مقرر اليوم", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        var expanded by remember(o) { mutableStateOf(false) }
+                        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                        val reduced = LocalReducedMotion.current
+                        Text("مقرر اليوم · ${o.todayWard ?: "لا يوجد مقرر اليوم"}",
+                            Modifier.fillMaxWidth().calmContentSize()
+                                .semantics { stateDescription = if (expanded) "مفتوح" else "مطوي" }
+                                .halaqatiPressable(enabled = o.todayWard != null) {
+                                    expanded = !expanded
+                                    if (!reduced) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                }
+                                .heightIn(min = 48.dp).padding(vertical = 10.dp),
+                            maxLines = if (expanded) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         if (o.todayRecited) {
                             o.todayRange?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = onP.copy(alpha = .92f)) }
                             Text("${if (o.tathbit) "تثبيت" else "تسميع"} اليوم: ${num(o.todayPages)} صفحة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -340,13 +355,8 @@ private fun TodayCard(o: GuardianOverview, selectors: @Composable () -> Unit) {
 
 /** RC52: "اطمئن على رحلته" at a glance: today's ward, recited?, attendance, mistakes and quality of the same day. */
 @Composable
-private fun TodayDetailGrid(o: GuardianOverview) {
-    val last = o.lastDay
-    val dayLabel = when {
-        last == null -> "آخر يوم تسميع"
-        last.isToday -> "اليوم"
-        else -> "آخر يوم تسميع · ${last.date}"
-    }
+internal fun TodayDetailGrid(o: GuardianOverview) {
+    val last = o.lastActual
     Card(
         Modifier.fillMaxWidth().calmContentSize(),
         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
@@ -354,12 +364,20 @@ private fun TodayDetailGrid(o: GuardianOverview) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("جودة آخر تسميع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(dayLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("حالة آخر جلسة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(o.lastSession ?: if (o.historyAvailable) "لا توجد جلسة مكتملة" else "حالة الجلسة غير متاحة")
+            HorizontalDivider()
+            Text("آخر تسميع فعلي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (last == null) {
+                Text(if (o.historyAvailable) "لم يُسجّل تسميع بعد" else "لا تتوفر بيانات التسميع")
+                return@Column
+            }
+            Text("${last.activityLabel} · ${last.date}", color = MaterialTheme.colorScheme.primary)
+            Text(listOfNotNull(last.range, last.pageRange, "${num(last.pages)} صفحة").joinToString(" · "))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailTile("الأخطاء", last?.mistakes?.toString() ?: "—", if ((last?.mistakes ?: 0) > 3) "warn" else "ok", Modifier.weight(1f))
-                DetailTile("التنبيهات", last?.prompts?.toString() ?: "—", "ok", Modifier.weight(1f))
-                DetailTile("الجودة", last?.quality?.let { "${num(it)}٪" } ?: "—", "ok", Modifier.weight(1f))
+                DetailTile("الأخطاء", last.mistakes?.let(::num) ?: "—", if ((last.mistakes ?: 0.0) > 3) "warn" else "ok", Modifier.weight(1f))
+                DetailTile("التلقين", last.prompts?.let(::num) ?: "—", "ok", Modifier.weight(1f))
+                DetailTile("الجودة", last.quality?.let { "${num(it)}٪" } ?: "—", "ok", Modifier.weight(1f))
             }
         }
     }
@@ -375,7 +393,14 @@ private fun DetailTile(label: String, value: String, tone: String, modifier: Mod
     }
     Surface(modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(value, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium, color = color, maxLines = 1)
+            val emphasis = remember { androidx.compose.animation.core.Animatable(1f) }
+            val reduced = LocalReducedMotion.current
+            LaunchedEffect(value, reduced) {
+                emphasis.snapTo(if (reduced) 1f else .94f)
+                if (!reduced) emphasis.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = .78f))
+            }
+            Text(value, Modifier.graphicsLayer { scaleX = emphasis.value; scaleY = emphasis.value },
+                fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium, color = color, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
@@ -524,3 +549,9 @@ private fun GuardianEducationCard(a: GuardianEducationAssessment) {
         }
     }
 }
+
+internal fun Modifier.studentMedallion(): Modifier = shadow(6.dp, CircleShape)
+    .background(Brush.radialGradient(
+        listOf(Color(0xFFFFF1B8), Color(0xFFE9C170), Color(0xFF986632)),
+        center = androidx.compose.ui.geometry.Offset.Zero, radius = 160f
+    ), CircleShape)

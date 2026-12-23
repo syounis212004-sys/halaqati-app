@@ -1,4 +1,8 @@
 package com.mohammedsamir.halaqati
+import com.mohammedsamir.halaqati.ui.guardian.*
+import com.mohammedsamir.halaqati.ui.screens.MushafScreenContent
+import com.mohammedsamir.halaqati.ui.screens.StudentFollowupHeader
+import com.mohammedsamir.halaqati.quran.MushafEngine
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +27,71 @@ import org.junit.Test
 import java.time.LocalDate
 
 class SessionCaptureTest {
+    @Test fun guardianAndReader() {
+        val dark = mutableStateOf(false)
+        val reader = mutableStateOf(false)
+        val data = checkNotNull(GuardianOverview.parse(org.json.JSONObject("""
+            {"student":{"full_name":"طالب تجريبي","name":"طالب تجريبي","halaqa_name":"حلقة النور"},
+             "today":{"session_exists":false},"ward":{"text":"سرد · الزخرف (٢٩–٦٧)"},
+             "last_session":{"date":"2026-12-22","attendance":"excused","recited":false},
+             "last_actual":{"date":"2026-12-20","activity":"new_hifz","start_surah":2,"start_ayah":1,
+               "end_surah":2,"end_ayah":5,"pages":1,"mistakes":0,"prompts":1,"quality":95}}
+        """)))
+        val session = MushafEngine.Session(2).apply {
+            restore(listOf(2,3).map { page ->
+                val verse = if (page == 2) 1 else 6
+                MushafEngine.Mark(id="2:$verse:1", ayahKey="2:$verse", word=1,
+                    type=MushafEngine.MarkType.Prompt, kind=MushafEngine.MarkKind.Word, page=page)
+            })
+        }
+        compose.setContent {
+            HalaqatiTheme(com.mohammedsamir.halaqati.data.UiPreferences.defaults().copy(
+                themeMode = if (dark.value) com.mohammedsamir.halaqati.data.ThemeMode.DARK else com.mohammedsamir.halaqati.data.ThemeMode.LIGHT
+            )) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    if (reader.value) MushafScreenContent(session, 2, { 0 to 0 }, { null },
+                        { _,_,_ -> false }, { _,_ -> error("read only") }, {}, readOnly=true,
+                        followupHeader={ StudentFollowupHeader(0, {}, {}, false, 0, 2) })
+                    else androidx.compose.material3.Surface {
+                        Column(Modifier.padding(12.dp)) {
+                            TodayCard(data) {}
+                            TodayDetailGrid(data)
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("غائب بعذر", substring=true).assertIsDisplayed()
+        compose.onNodeWithText("2026-12-20", substring=true).assertIsDisplayed()
+        capture("guardian-light")
+        compose.runOnIdle { dark.value = true }
+        capture("guardian-dark")
+        compose.runOnIdle { reader.value = true }
+        compose.onNodeWithText("مصحف الطالب").assertIsDisplayed()
+        fun awaitPage(digit: String) {
+            compose.waitUntil(25_000) {
+                compose.onAllNodesWithContentDescription("صفحة $digit").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodesWithText("جارٍ رسم الصفحة…").fetchSemanticsNodes().isEmpty()
+            }
+        }
+        awaitPage("٢")
+        capture("mushaf-dark")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val video = automation.executeShellCommand("screenrecord --time-limit 10 /sdcard/Download/session-cairo/reader.mp4")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(video).use {
+            Thread.sleep(1000)
+            compose.onNodeWithContentDescription("الموضع التالي").performClick()
+            awaitPage("٣")
+            Thread.sleep(1200)
+            compose.onNodeWithContentDescription("الصفحة السابقة").performClick()
+            awaitPage("٢")
+            Thread.sleep(1200)
+            compose.runOnIdle { dark.value = false }
+            it.readBytes()
+        }
+        capture("mushaf-light")
+        check(session.marksSnapshot().size == 2)
+    }
     @get:Rule val compose = createComposeRule()
     private fun capture(name: String) {
         compose.waitForIdle()
