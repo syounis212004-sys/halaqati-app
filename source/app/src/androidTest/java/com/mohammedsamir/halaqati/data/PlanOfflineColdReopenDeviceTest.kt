@@ -122,4 +122,71 @@ class PlanOfflineColdReopenDeviceTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test fun verifiedPlansReopenFromDiskWithoutNetworkAndContinueNextDay() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val dbName = "plan-display-cold-reopen-fixture.db"
+        val prefsName = "plan-display-cold-reopen-fixture-auth"
+        val owner = "teacher-offline-fixture"
+        val circle = "circle-offline-fixture"
+        val student = "student-offline-fixture"
+        val plan = "plan-offline-fixture"
+        val day = java.time.LocalDate.parse("2026-12-23")
+        val marker = "plan-evidence:nov-dec-2026:v1"
+        val halaqaQuery = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
+        val store = SecureSessionStore(context, prefsName)
+        fun <T> withDatabase(block: (HalaqatiOfflineDatabase, HalaqatiRepository) -> T): T {
+            val db = Room.databaseBuilder(context, HalaqatiOfflineDatabase::class.java, dbName).build()
+            val cache = LocalCache(db)
+            val repository = HalaqatiRepository(context, SupabaseApi(store), store, OfflineQueue(db), cache, db)
+            return try { block(db, repository) } finally { db.close() }
+        }
+        context.deleteDatabase(dbName)
+        try {
+            store.save(com.mohammedsamir.halaqati.model.UserSession("fixture-token", "fixture-refresh", owner))
+            withDatabase { db, repository ->
+                assertFalse("CI must disable Wi-Fi and cellular", repository.online())
+                val cache = repository.cache
+                cache.put(owner, "profile:self", JSONObject().put("id", owner).put("role", "teacher")
+                    .put("approval_status", "approved").put("active", true).put("onboarded", true).toString())
+                val learner = JSONObject().put("id", student).put("full_name", "طالب تجريبي")
+                    .put("halaqa_id", circle).put("track_code", "general_hifz")
+                db.students().upsert(StudentLocalEntity(ownerUserId = owner, id = student, fullName = "طالب تجريبي",
+                    halaqaId = circle, rawJson = learner.toString()))
+                cache.put(owner, "students", JSONArray().put(learner).toString())
+                val row = JSONObject().put("id", plan).put("halaqa_id", circle).put("student_id", student)
+                    .put("scope_type", "student").put("plan_type", "hifz").put("title", "خطة تجريبية")
+                    .put("status", "active").put("target_pages", 10).put("start_date", "2026-12-01")
+                    .put("end_date", "2026-12-31").put("range_start_page", 580).put("range_end_page", 571)
+                cache.put(owner, "plans", JSONArray().put(row).toString())
+                cache.put(owner, "plans:phases", "[]")
+                cache.put(owner, "plans:phase-states", "[]")
+                cache.put(owner, "plans:events", "[]")
+                cache.storeEvidenceWindow(owner, "plans:recitations", "[]", "plans:evidence-range:v1", "2026-06-01|2026-12-23")
+                cache.put(owner, "table:halaqas:${halaqaQuery.hashCode()}", JSONArray().put(JSONObject()
+                    .put("id", circle).put("name", "حلقة تجريبية").put("active", true)).toString())
+                // A complete download writes this certificate last; missing evidence must not
+                // manufacture a zero-progress assignment.
+                cache.invalidate(owner, marker)
+                assertNotNull(repository.cachedProfile())
+                assertNull(repository.cachedPlanSnapshots(day))
+                cache.put(owner, marker, "verified")
+            }
+            withDatabase { _, repository ->
+                assertFalse(repository.online())
+                assertNotNull(repository.cachedProfile())
+                val downloaded = repository.planSnapshotsForDisplay(day)
+                assertEquals(listOf(plan), downloaded.snapshots.map { it.plan.id })
+                assertTrue(downloaded.unavailableStudentIds.isEmpty())
+                val tomorrow = repository.planSnapshotsForDisplay(day.plusDays(1))
+                assertEquals(listOf(plan), tomorrow.snapshots.map { it.plan.id })
+                assertEquals(PlanEvidenceState.LocalContinuation, tomorrow.snapshots.single().evidenceState)
+                assertEquals("2026-06-01|2026-12-23", repository.cache.get(owner, "plans:evidence-range:v1"))
+            }
+        } finally {
+            store.clear()
+            context.deleteSharedPreferences(prefsName)
+            context.deleteDatabase(dbName)
+        }
+    }
 }
