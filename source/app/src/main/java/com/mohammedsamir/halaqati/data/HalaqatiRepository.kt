@@ -298,6 +298,21 @@ class HalaqatiRepository(
 
     fun loggedIn() = store.load() != null
 
+    internal fun clearRevokedOwner(owner: String) = synchronized(profileAccessLock) {
+        if (isCurrentSession(owner)) return@synchronized
+        if (_observedProfile.value?.id == owner) {
+            _observedProfile.value = null
+            mobileDeltaCoordinator.reset()
+            invalidatePlanSnapshotMemory()
+            reportSummaryMemo.clear()
+        }
+        runCatching { cache.clearOwner(owner) }
+        runCatching { offlineDb.students().clearClean(owner) }
+        if (!loggedIn()) {
+            com.mohammedsamir.halaqati.reminders.ReminderScheduler.cancel(context)
+        }
+    }
+
     fun signOut() {
         synchronized(profileAccessLock) {
             signingOut = true
@@ -7663,10 +7678,15 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: return null
         val args = JSONObject().put("p_student_id",studentId).put("p_halaqa_id",halaqaId)
         val result = try {
-            JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v13",args) })
-        } catch (e: SupabaseException) {
-            if (!missingProjection(e)) throw e
-            JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v12",args) })
+            JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v14",args) })
+        } catch (missing: SupabaseException) {
+            if (!missingProjection(missing)) throw missing
+            try {
+                JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v13",args) })
+            } catch (e: SupabaseException) {
+                if (!missingProjection(e)) throw e
+                JSONObject(withAuthRetry { api.rpc("rc_guardian_activity_overview_v12",args) })
+            }
         }
         require(result.optJSONObject("student")?.optString("id") == studentId && result.optJSONObject("student")?.optString("halaqa_id") == halaqaId) { "نطاق البيانات غير مطابق" }
         localizeGuardianOverview(studentId,result)

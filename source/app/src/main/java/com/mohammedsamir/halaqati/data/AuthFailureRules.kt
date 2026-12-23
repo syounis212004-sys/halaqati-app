@@ -11,6 +11,8 @@ package com.mohammedsamir.halaqati.data
  * Queued offline work is untouched (sign-out never clears the local database).
  */
 object AuthFailureRules {
+    fun revoked(status: Int, sqlState: String?) = status == 400 && sqlState == "HA401"
+
     private val goneCodes = setOf("refresh_token_not_found", "session_not_found", "session_expired")
 
     fun isSessionGone(status: Int, errorCode: String?, message: String?): Boolean {

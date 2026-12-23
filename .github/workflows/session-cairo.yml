@@ -46,6 +46,7 @@ jobs:
             adb shell svc data disable
             gradle -p source :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mohammedsamir.halaqati.SessionCaptureTest
             adb pull /sdcard/Download/session-cairo captures
+            test -s captures/guardian-light.png && test -s captures/guardian-dark.png && test -s captures/mushaf-light.png && test -s captures/mushaf-dark.png && test -s captures/reader.mp4
             test -s captures/roster.png && test -s captures/student.png && test -s captures/counter-floor.png && test -s captures/counter-increased.png && test -s captures/counters.mp4 && test -s captures/counter-dark.png
       - uses: actions/upload-artifact@v4
         with:

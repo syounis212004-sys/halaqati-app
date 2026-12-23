@@ -64,6 +64,8 @@ object RolePhrases {
         RolePhrase("المراجعة اليومية القصيرة أثبتُ من الحفظ الطويل المتقطع.", "كلمة طيبة"),
     )
 
+    val guardianVerse get() = guardian[2]
+
     /** role is the lower-case role name: admin, supervisor, teacher, guardian, observer. */
     fun forRole(role: String, daySeed: Long): RolePhrase {
         val list = when (role.lowercase()) {

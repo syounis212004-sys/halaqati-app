@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.layout.*
+import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -61,14 +62,7 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
         }
     }
     val header: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0 to "آخر تسميع", 7 to "٧ أيام", 30 to "٣٠ يومًا").forEach { (value,label) ->
-                    FilterChip(selected = days == value, onClick = { days = value }, label = { Text(label) })
-                }
-            }
-            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "تحديث المتابعة") }
-        }
+        StudentFollowupHeader(days, { days = it }, { refresh++ }, offlinePreview, decoded?.mistakes, decoded?.prompts)
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val result = rows
@@ -86,8 +80,6 @@ internal fun StudentMushafFollowup(studentId: String, halaqaId: String, close: (
                 MushafScreenContent(session, start, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, close,
                     readOnly = true, followupDetails = projection.details, followupCounts = projection.counts, followupHeader = {
                         header()
-                        Text("مصحف المتابعة · ${digits(projection.marks.size)} موضعًا" + if (offlinePreview) " · محفوظ محليًا" else "", Modifier.padding(horizontal = 12.dp))
-                        Text("علامات الخطأ ${digits(projection.mistakes)} · التلقين ${digits(projection.prompts)}", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (result.length() == 0) Text("لا توجد تسميعات في هذه الفترة.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (projection.unknown > 0) Text("بعض التسميعات القديمة لا تحتوي على مواقع محفوظة للعلامات.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
                         if (days > 0 && result.length() >= 100) Text("تم عرض أحدث ١٠٠ تسميع فقط.", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
@@ -132,3 +124,28 @@ internal fun MushafEngine.MarkKind.labelAr(): String = when (this) {
 
 internal fun MushafEngine.Mark.labelAr(): String =
     if (focus != null && kind == MushafEngine.MarkKind.Word) "حرف" else kind.labelAr()
+
+@Composable
+internal fun StudentFollowupHeader(days: Int, select: (Int) -> Unit, refresh: () -> Unit,
+                                   offline: Boolean, mistakes: Int?, prompts: Int?) {
+    var expanded by remember { mutableStateOf(true) }
+    Column(Modifier.fillMaxWidth().calmContentSize().padding(horizontal = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text("مصحف الطالب", style = MaterialTheme.typography.titleSmall)
+                Text(if (expanded) " −" else " ＋")
+            }
+            if (mistakes != null && prompts != null) {
+                Text("أخطاء ${digits(mistakes)} · تلقين ${digits(prompts)}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium)
+            } else Spacer(Modifier.weight(1f))
+            IconButton(onClick = refresh) { Icon(Icons.Default.Refresh, "تحديث المتابعة") }
+        }
+        if (offline) Text("محفوظ محليًا", style = MaterialTheme.typography.labelSmall)
+        if (expanded) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "آخر تسميع", 7 to "٧ أيام", 30 to "٣٠ يومًا").forEach { (value,label) ->
+                FilterChip(selected = days == value, onClick = { select(value) }, label = { Text(label) })
+            }
+        }
+    }
+}

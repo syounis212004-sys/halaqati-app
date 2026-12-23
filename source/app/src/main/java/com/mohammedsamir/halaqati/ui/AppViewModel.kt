@@ -39,6 +39,15 @@ class AppViewModel : ViewModel() {
     private var syncReadJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            repo.api.revokedOwner.collectLatest { owner ->
+                if (owner != null && !repo.loggedIn()) {
+                    _auth.value = AuthState.SignedOut
+                    com.mohammedsamir.halaqati.data.WorkModeHolder.bindOwner(null)
+                    com.mohammedsamir.halaqati.ui.navigation.AddActionBus.bindOwner(null)
+                }
+            }
+        }
         bootstrap()
         viewModelScope.launch {
             AppGraph.connectivity.running.collectLatest { running ->
@@ -102,7 +111,7 @@ class AppViewModel : ViewModel() {
 
     private fun authStateFor(observed: Profile): AuthState {
         val profile = repo.observedProfile.value?.takeIf { it.id == observed.id } ?: observed
-        if (!repo.isCurrentSession(profile.id)) return AuthState.Loading
+        if (!repo.isCurrentSession(profile.id)) return if (repo.loggedIn()) AuthState.Loading else AuthState.SignedOut
         return if (com.mohammedsamir.halaqati.data.AccountAccessPolicy.frozen(profile)) AuthState.Frozen(profile)
         else if (profile.approvalStatus == "approved" && profile.active &&
             !com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy.hasOperationalHome(profile.role))

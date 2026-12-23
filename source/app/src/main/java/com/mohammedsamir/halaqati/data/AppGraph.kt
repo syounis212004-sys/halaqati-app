@@ -50,6 +50,7 @@ object AppGraph {
         cache = LocalCache(offlineDb)
         api = SupabaseApi(store)
         repo = HalaqatiRepository(appContext, api, store, queue, cache, offlineDb)
+        api.onRevoked = { owner -> appScope.launch { repo.clearRevokedOwner(owner) } }
         connectivity = ConnectivitySyncCoordinator(appContext, appScope) { repo.syncNow() }.also { it.start() }
 
         // Never block first frame on migration; the old SQLite files remain untouched for rollback.
