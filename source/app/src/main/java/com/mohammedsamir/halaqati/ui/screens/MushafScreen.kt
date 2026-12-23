@@ -473,7 +473,7 @@ internal fun MushafScreenContent(
                                 TextButton(onClick = { showFollowupIndex = true }) {
                                     Icon(Icons.Filled.List, null, Modifier.size(20.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (followupIndex < 0) "فهرس المواضع" else "موضع ${digits(followupIndex + 1)} / ${digits(followupMarks.size)}")
+                                    Text(if (followupIndex < 0) "فهرس المواضع" else "الفهرس ${digits(followupIndex + 1)} / ${digits(followupMarks.size)}")
                                 }
                                 TextButton(onClick = {
                                     if (gestures.blocked) return@TextButton

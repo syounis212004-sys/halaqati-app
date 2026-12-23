@@ -1116,9 +1116,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafScreen.kt": {
-    "mtime": 1798006966.660554,
-    "seen": 1798007024.1868014,
-    "ast_hash": "81a9d906ae181b48a792d19791354bcc",
+    "mtime": 1798007689.005202,
+    "seen": 1798007702.232262,
+    "ast_hash": "1ee66eb87bdd95fef686d8495f06dcda",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/NativeReportExport.kt": {
