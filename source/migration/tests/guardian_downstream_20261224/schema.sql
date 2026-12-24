@@ -1908,7 +1908,7 @@ CREATE POLICY "rc66_assoc_write_del" ON public."attendance_records" AS RESTRICTI
 CREATE POLICY "rc66_assoc_write_ins" ON public."attendance_records" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK (assoc_writable(COALESCE(assoc_of_student(student_id), assoc_of_session(session_id))));
 CREATE POLICY "rc66_assoc_write_upd" ON public."attendance_records" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING (assoc_writable(COALESCE(assoc_of_student(student_id), assoc_of_session(session_id)))) WITH CHECK (assoc_writable(COALESCE(assoc_of_student(student_id), assoc_of_session(session_id))));
 CREATE POLICY "centers_admin_write" ON public."centers" AS PERMISSIVE FOR ALL TO "authenticated" USING ((( SELECT is_admin() AS is_admin) AND ((association_id = ( SELECT my_association() AS my_association)) OR ( SELECT is_platform_owner() AS is_platform_owner)))) WITH CHECK ((( SELECT is_admin() AS is_admin) AND ((association_id = ( SELECT my_association() AS my_association)) OR ( SELECT is_platform_owner() AS is_platform_owner))));
-CREATE POLICY "centers_read" ON public."centers" AS PERMISSIVE FOR SELECT TO "public" USING ((( SELECT is_platform_owner() AS is_platform_owner) OR ((association_id IS NOT NULL) AND (association_id = ( SELECT my_association() AS my_association))) OR (manager_id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1
+CREATE POLICY "centers_read" ON public."centers" AS PERMISSIVE FOR SELECT TO PUBLIC USING ((( SELECT is_platform_owner() AS is_platform_owner) OR ((association_id IS NOT NULL) AND (association_id = ( SELECT my_association() AS my_association))) OR (manager_id = ( SELECT auth.uid() AS uid)) OR (EXISTS ( SELECT 1
    FROM halaqas h
   WHERE ((h.center_id = centers.id) AND can_access_halaqa(h.id))))));
 CREATE POLICY "rc66_assoc_isolation" ON public."centers" AS RESTRICTIVE FOR ALL TO "authenticated" USING (assoc_ok(association_id)) WITH CHECK (assoc_ok(association_id));
@@ -2148,10 +2148,10 @@ CREATE POLICY "rc66_assoc_isolation" ON public."student_categories" AS RESTRICTI
 CREATE POLICY "rc66_assoc_write_del" ON public."student_categories" AS RESTRICTIVE FOR DELETE TO "authenticated" USING (assoc_writable(COALESCE(assoc_of_halaqa(halaqa_id), assoc_of_profile(created_by))));
 CREATE POLICY "rc66_assoc_write_ins" ON public."student_categories" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK (assoc_writable(COALESCE(assoc_of_halaqa(halaqa_id), assoc_of_profile(created_by))));
 CREATE POLICY "rc66_assoc_write_upd" ON public."student_categories" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING (assoc_writable(COALESCE(assoc_of_halaqa(halaqa_id), assoc_of_profile(created_by)))) WITH CHECK (assoc_writable(COALESCE(assoc_of_halaqa(halaqa_id), assoc_of_profile(created_by))));
-CREATE POLICY "student_categories_delete" ON public."student_categories" AS PERMISSIVE FOR DELETE TO "public" USING (can_manage_halaqa(halaqa_id));
-CREATE POLICY "student_categories_insert" ON public."student_categories" AS PERMISSIVE FOR INSERT TO "public" WITH CHECK (can_manage_halaqa(halaqa_id));
-CREATE POLICY "student_categories_select" ON public."student_categories" AS PERMISSIVE FOR SELECT TO "public" USING (can_access_halaqa(halaqa_id));
-CREATE POLICY "student_categories_update" ON public."student_categories" AS PERMISSIVE FOR UPDATE TO "public" USING (can_manage_halaqa(halaqa_id)) WITH CHECK (can_manage_halaqa(halaqa_id));
+CREATE POLICY "student_categories_delete" ON public."student_categories" AS PERMISSIVE FOR DELETE TO PUBLIC USING (can_manage_halaqa(halaqa_id));
+CREATE POLICY "student_categories_insert" ON public."student_categories" AS PERMISSIVE FOR INSERT TO PUBLIC WITH CHECK (can_manage_halaqa(halaqa_id));
+CREATE POLICY "student_categories_select" ON public."student_categories" AS PERMISSIVE FOR SELECT TO PUBLIC USING (can_access_halaqa(halaqa_id));
+CREATE POLICY "student_categories_update" ON public."student_categories" AS PERMISSIVE FOR UPDATE TO PUBLIC USING (can_manage_halaqa(halaqa_id)) WITH CHECK (can_manage_halaqa(halaqa_id));
 CREATE POLICY "notes_delete" ON public."student_daily_notes" AS PERMISSIVE FOR DELETE TO "authenticated" USING ((EXISTS ( SELECT 1
    FROM sessions s
   WHERE ((s.id = student_daily_notes.session_id) AND can_manage_halaqa(s.halaqa_id)))));
