@@ -66,3 +66,35 @@ jobs:
               assert definition in fixture, file
           PY
           psql -X -v ON_ERROR_STOP=1 -d guardian_competition_fixture -f source/migration/tests/guardian_competition_20261224.sql
+  downstream-rls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: guardian_downstream_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d guardian_downstream_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Actual RLS and association trigger definitions, synthetic rows only
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -d guardian_downstream_fixture \
+            -f source/migration/tests/guardian_downstream_20261224/schema.sql \
+            -f source/migration/tests/guardian_downstream_20261224/seed.sql \
+            -f source/migration/tests/guardian_downstream_20261224/red.sql \
+            -f source/migration/proposals/20261224_guardian_downstream_candidate.sql \
+            -f source/migration/tests/guardian_downstream_20261224/green.sql \
+            -f docs/audits/20261224-guardian-tathbit/downstream-rollback.sql \
+            -f source/migration/tests/guardian_downstream_20261224/red.sql
