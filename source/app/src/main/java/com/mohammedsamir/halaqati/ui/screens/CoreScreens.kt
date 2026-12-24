@@ -4346,7 +4346,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             rows = if (profile.role == UserRole.GUARDIAN) {
                 // RC18 privacy: the UI is filtered by the authoritative guardian_children RPC even
                 // when the database migration has not yet been applied. Server RLS is a second layer.
-                val allowed = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = force).map { it.id }.toSet() }
+                val allowed = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online).map { it.id }.toSet() }
                 loadedSnapshots.filter { it.student.id in allowed }
             } else loadedSnapshots
             val missing = batch.unavailableStudentIds

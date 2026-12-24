@@ -3226,7 +3226,8 @@ fun RankingsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             val to = if (periodMode == "day") selectedDay else if (selectedMonth == YearMonth.from(today)) today else selectedMonth.atEndOfMonth()
             rows = withContext(Dispatchers.IO) {
                 if (profile.role == UserRole.GUARDIAN) {
-                    val children = AppGraph.repo.guardianChildren().filter { it.status == "active" }
+                    val connected = AppGraph.repo.online()
+                    val children = AppGraph.repo.guardianChildren(forceRefresh = connected, requireFresh = connected).filter { it.status == "active" }
                     buildList {
                         children.forEach { child ->
                             val dashboard = AppGraph.repo.guardianDashboard(child.id, from.toString(), to.toString())
@@ -3257,8 +3258,13 @@ fun RankingsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 }
             }
             message = null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
-            message = "تعذر تحديث البيانات من الخادم. ستبقى آخر بيانات محلية متاحة ظاهرة."
+            if (profile.role == UserRole.GUARDIAN) {
+                rows = emptyList()
+                message = "تعذر التحقق من ارتباط الطالب."
+            } else message = "تعذر تحديث البيانات من الخادم. ستبقى آخر بيانات محلية متاحة ظاهرة."
         } finally {
             loading = false
         }

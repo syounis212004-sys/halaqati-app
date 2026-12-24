@@ -826,7 +826,9 @@ class HalaqatiRepository(
     // ---- RC27.42: multi-level account approval (see migration/20261020_v2642_rc27_42_approval_hierarchy.sql) ----
 
     private fun rpcObject(name: String, args: JSONObject): JSONObject {
-        val raw = withAuthRetry(allowRestricted = name == "rc_complete_signup") { api.rpc(name, args) }
+        val allowRestricted = name == "rc_complete_signup" ||
+            (!signingOut && AccountAccessPolicy.allowsPendingGuardianLinkRpc(name, sessionAccountId(), _observedProfile.value))
+        val raw = withAuthRetry(allowRestricted = allowRestricted) { api.rpc(name, args) }
         return runCatching { JSONObject(raw) }.getOrElse { JSONObject().put("ok", false).put("error", "رد غير متوقع من الخادم") }
     }
 
@@ -853,11 +855,15 @@ class HalaqatiRepository(
         } catch (e: SupabaseException) { friendlyRpcError(e) }
     }
 
-    /** An approved guardian asks to link another child. Returns null on success, otherwise a message. */
+    /** A pending or approved guardian requests a link for the authenticated account. */
     fun requestGuardianLink(nationalId: String, birthDate: String): String? {
         require(online()) { "الطلب يحتاج اتصالًا بالإنترنت" }
+        val owner = sessionAccountId() ?: error("الجلسة غير صالحة")
         return try {
-            val res = rpcObject("rc_request_guardian_link", JSONObject().put("p_national_id", nationalId).put("p_birth_date", birthDate))
+            val res = api.withExpectedAccount(owner) {
+                check(!signingOut && isCurrentSession(owner)) { "تغير حساب المستخدم" }
+                rpcObject("rc_request_guardian_link", JSONObject().put("p_national_id", nationalId).put("p_birth_date", birthDate))
+            }
             if (res.optBoolean("ok", false)) null else res.optString("error").ifBlank { "تعذر إرسال الطلب" }
         } catch (e: SupabaseException) { friendlyRpcError(e) }
     }
@@ -1012,7 +1018,7 @@ class HalaqatiRepository(
             val arr = runCatching {
                 JSONArray(withAuthRetry { api.rpc("guardian_children", JSONObject()) })
             }.getOrElse { error ->
-                if (requireFresh) throw error
+                if (requireFresh || error !is SupabaseException || !missingProjection(error)) throw error
                 // Upgrade-safe fallback before the RC18 migration is applied: query only rows
                 // explicitly linked to auth.uid(), never the broad students endpoint.
                 val links = withAuthRetry {
@@ -1027,11 +1033,15 @@ class HalaqatiRepository(
             val freshChildren = studentsFromJson(arr.toString())
             check(currentUserId() == owner)
             val allowedIds = freshChildren.filter { it.status == "active" }.map { it.id }.toSet()
-            cached.orEmpty().filter { it.id !in allowedIds }.forEach { cache.invalidate(owner, "mushaf:followup:${it.id}:") }
+            cached.orEmpty().filter { it.id !in allowedIds }.forEach { purgeGuardianChildCaches(owner, it.id) }
             cache.put(owner, CACHE_GUARDIAN_CHILDREN, arr.toString())
             freshChildren
         }.getOrElse { error ->
-            if (requireFresh) throw error
+            if (AccountAccessPolicy.guardianReadAccessDenied(error) && currentUserId() == owner) {
+                cached.orEmpty().forEach { purgeGuardianChildCaches(owner, it.id) }
+                cache.invalidate(owner, CACHE_GUARDIAN_CHILDREN)
+            }
+            if (requireFresh || !AccountAccessPolicy.temporaryGuardianReadFailure(error) || currentUserId() != owner) throw error
             cached.orEmpty()
         }
         return fresh.filter { it.status == "active" }.sortedBy { it.fullName }
@@ -1039,6 +1049,42 @@ class HalaqatiRepository(
 
     private fun guardianOwnsCachedChild(studentId: String): Boolean =
         studentId.isNotBlank() && guardianChildren(forceRefresh = false).any { it.id == studentId }
+
+    private fun purgeGuardianChildCaches(owner: String, studentId: String) {
+        listOf(
+            "mushaf:followup:$studentId:",
+            "$CACHE_GUARDIAN_DASHBOARD_PREFIX$studentId:",
+            "$CACHE_GUARDIAN_OVERVIEW_PREFIX$studentId",
+            "$CACHE_GUARDIAN_COMPETITION_PREFIX$studentId:",
+            "guardian:activities:$studentId",
+            "guardian-photo:$studentId",
+            "guardian:plan-history:$studentId",
+            "guardian:badges:$studentId:",
+        ).forEach { cache.invalidate(owner, it) }
+    }
+
+    /** On a connected request failure, only a temporary failure plus a fresh approved link may use old bytes. */
+    private fun requireFreshGuardianFallback(owner: String?, studentId: String, error: Throwable) {
+        if (owner != null && currentUserId() == owner && AccountAccessPolicy.guardianReadAccessDenied(error)) {
+            purgeGuardianChildCaches(owner, studentId)
+            cache.invalidate(owner, CACHE_GUARDIAN_CHILDREN)
+        }
+        if (!AccountAccessPolicy.temporaryGuardianReadFailure(error) || owner == null || currentUserId() != owner) {
+            throw error
+        }
+        require(guardianChildren(forceRefresh = true, requireFresh = true).any { it.id == studentId }) {
+            "الطالب غير مرتبط بهذا الحساب"
+        }
+        check(currentUserId() == owner)
+    }
+
+    /** Old cached versions of the competition endpoint included peers, so never display those rows. */
+    private fun ownGuardianCompetitionRows(studentId: String, rows: JSONArray): JSONArray = JSONArray().apply {
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            if (row.optString("student_id") == studentId && row.optBoolean("is_my_child")) put(row)
+        }
+    }
 
     /** Lightweight category metadata used by RC13 certificate grouping/filtering. */
     fun studentCategories(forceRefresh: Boolean = false): JSONArray =
@@ -7544,7 +7590,10 @@ class HalaqatiRepository(
                 )
             }
             JSONObject(raw)
-        }.getOrElse { cached ?: JSONObject() }
+        }.getOrElse { error ->
+            requireFreshGuardianFallback(owner, studentId, error)
+            cached ?: JSONObject()
+        }
         if (result.length() > 0) owner?.let { cache.put(it, key, result.toString()) }
         return result
     }
@@ -7709,11 +7758,14 @@ class HalaqatiRepository(
         require(guardianOwnsCachedChild(studentId)) { "هذا الطالب غير مرتبط بحساب ولي الأمر" }
         val cached = cachedGuardianChildOverview(studentId)
         if (!online()) return cached?.also { localizeGuardianOverview(studentId, it) }
-        val owner = currentUserId() ?: return cached
+        val owner = currentUserId() ?: return null
         val fresh = runCatching {
             JSONObject(withAuthRetry { api.rpc("guardian_child_overview", JSONObject().put("p_student_id", studentId)) })
-        }.getOrNull()
-        if (fresh != null && fresh.length() > 0) {
+        }.getOrElse { error ->
+            requireFreshGuardianFallback(owner, studentId, error)
+            return cached?.also { localizeGuardianOverview(studentId, it) }
+        }
+        if (fresh.length() > 0) {
             localizeGuardianOverview(studentId, fresh)
             // RLS restricts grades to the linked child; never include private teacher notes.
             val education = runCatching {
@@ -7724,7 +7776,7 @@ class HalaqatiRepository(
             cache.put(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX + studentId, fresh.toString())
             return fresh
         }
-        return cached?.also { localizeGuardianOverview(studentId, it) }
+        return null
     }
 
     /**
@@ -7882,6 +7934,7 @@ class HalaqatiRepository(
         val owner = currentUserId()
         val key = "$CACHE_GUARDIAN_COMPETITION_PREFIX$studentId:$track:$scope:$from:$to"
         val cached = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
+            ?.let { ownGuardianCompetitionRows(studentId, it) }
         if (!online()) return cached ?: JSONArray()
         val result = runCatching {
             val raw = withAuthRetry {
@@ -7895,9 +7948,12 @@ class HalaqatiRepository(
                         .put("p_to", end.toString()),
                 )
             }
-            JSONArray(raw)
-        }.getOrElse { cached ?: JSONArray() }
-        if (result.length() > 0) owner?.let { cache.put(it, key, result.toString()) }
+            ownGuardianCompetitionRows(studentId, JSONArray(raw))
+        }.getOrElse { error ->
+            requireFreshGuardianFallback(owner, studentId, error)
+            cached ?: JSONArray()
+        }
+        owner?.let { cache.put(it, key, result.toString()) }
         return result
     }
 
@@ -7981,6 +8037,8 @@ class HalaqatiRepository(
     fun studentPlanMonthHistoryResult(studentId: String): PlanMonthHistoryResult {
         require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
         val owner = currentUserId() ?: return PlanMonthHistoryResult(null, false, notice = "يلزم تسجيل الدخول لعرض الأرشيف")
+        val guardian = cachedProfile()?.role == UserRole.GUARDIAN
+        if (guardian && !guardianOwnsCachedChild(studentId)) return PlanMonthHistoryResult(null, false, notice = "الطالب غير مرتبط بهذا الحساب")
         val key = "guardian:plan-history:$studentId"
         val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         val verifiedAt = cache.get(owner, "$key:verified-at", null)
@@ -8007,9 +8065,16 @@ class HalaqatiRepository(
                 is IOException -> true
                 else -> false
             }
+            val safeFallback = if (guardian && temporary) {
+                try {
+                    requireFreshGuardianFallback(owner, studentId, e)
+                    true
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { false }
+            } else temporary
             unavailable(
-                if (temporary && cached != null) "تعذرت المزامنة؛ تُعرض آخر نسخة محفوظة محليًا" else "تعذر التحقق من أرشيف الخطط. أعد المحاولة.",
-                temporary,
+                if (safeFallback && cached != null) "تعذرت المزامنة؛ تُعرض آخر نسخة محفوظة محليًا" else "تعذر التحقق من أرشيف الخطط. أعد المحاولة.",
+                safeFallback,
             )
         }
     }
@@ -8022,6 +8087,8 @@ class HalaqatiRepository(
     fun studentAchievementBadges(studentId: String, month: LocalDate = LocalDate.now().withDayOfMonth(1)): JSONArray {
         require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
         val owner = currentUserId() ?: return JSONArray()
+        val guardian = cachedProfile()?.role == UserRole.GUARDIAN
+        if (guardian) require(guardianOwnsCachedChild(studentId)) { "الطالب غير مرتبط بهذا الحساب" }
         val key = "guardian:badges:$studentId:${month.withDayOfMonth(1)}"
         val cached = cache.get(owner, key, null)?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (!online()) return cached ?: JSONArray()
@@ -8033,7 +8100,11 @@ class HalaqatiRepository(
                 )
             })
         }.onSuccess { cache.put(owner, key, it.toString()) }
-            .getOrElse { cached ?: JSONArray() }
+            .getOrElse { error ->
+                if (guardian) requireFreshGuardianFallback(owner, studentId, error)
+                else if (error is kotlinx.coroutines.CancellationException) throw error
+                cached ?: JSONArray()
+            }
     }
 
     /** RC19: verified monthly create/repair. Hifz stays individualized; Sard is fixed at 25 pages. */

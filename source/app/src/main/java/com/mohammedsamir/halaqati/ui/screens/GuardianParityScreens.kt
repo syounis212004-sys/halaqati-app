@@ -30,7 +30,10 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
     GuardianCompetitionContent(
         pending = pending,
         onRefresh = onRefresh,
-        fetchChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
+        fetchChildren = { force ->
+            val online = AppGraph.repo.online()
+            AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online).filter { it.status == "active" }
+        },
         loadBoard = { id, track, boardScope, from, to -> AppGraph.repo.guardianCompetition(id, track, boardScope, from, to) },
         initialStudentId = initialStudentId,
     )
@@ -73,11 +76,17 @@ internal fun GuardianCompetitionContent(
         val loaded = withContext(Dispatchers.IO) { fetchChildren(force) }
         students = loaded
         if (selectedId.isBlank() || loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull { it.id == initialStudentId }?.id ?: loaded.firstOrNull()?.id.orEmpty()
-        if (loaded.isEmpty()) loading = false
+        if (loaded.isEmpty()) { board = JSONArray(); loading = false }
     }
 
     suspend fun reload(force: Boolean = false) {
-        if (force) loadChildren(true)
+        if (force) {
+            try { loadChildren(true) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                board = JSONArray(); students = emptyList(); selectedId = ""; loading = false; message = e.message
+                return
+            }
+        }
         val id = selectedId
         if (id.isBlank()) { board = JSONArray(); loading = false; return }
         loading = board.length() == 0
@@ -88,11 +97,11 @@ internal fun GuardianCompetitionContent(
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) { message = e.message ?: "تعذر تحميل المنافسة" }
+        } catch (e: Exception) { board = JSONArray(); message = e.message ?: "تعذر تحميل المنافسة" }
         finally { loading = false }
     }
 
-    LaunchedEffect(initialStudentId) { try { loadChildren() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { message = e.message; loading = false } }
+    LaunchedEffect(initialStudentId) { try { loadChildren() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { board = JSONArray(); students = emptyList(); selectedId = ""; message = e.message; loading = false } }
     LaunchedEffect(selectedId, effectiveTrack, boardScope, period) { if (selectedId.isNotBlank()) reload() }
 
     Column(Modifier.fillMaxSize()) {
@@ -181,7 +190,10 @@ fun GuardianAchievementsNativeScreen(profile: Profile, pending: Int, onRefresh: 
     GuardianAchievementsContent(
         pending = pending,
         onRefresh = onRefresh,
-        loadChildren = { force -> AppGraph.repo.guardianChildren(forceRefresh = force).filter { it.status == "active" } },
+        loadChildren = { force ->
+            val online = AppGraph.repo.online()
+            AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online).filter { it.status == "active" }
+        },
         loadAchievements = { id, from, to ->
             AppGraph.repo.guardianDashboard(id, from, to) to AppGraph.repo.studentAchievementBadges(id)
         },
@@ -235,7 +247,7 @@ internal fun GuardianAchievementsContent(
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: Exception) { message = e.message ?: "تعذر تحميل الإنجازات" }
+        } catch (e: Exception) { dashboard = JSONObject(); badges = JSONArray(); message = e.message ?: "تعذر تحميل الإنجازات" }
         finally { loading = false }
     }
     LaunchedEffect(initialStudentId, selectedId, periodMode, monthOffset, daysIdx) { reload() }
