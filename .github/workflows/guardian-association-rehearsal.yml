@@ -32,7 +32,7 @@ jobs:
       - name: Red then green actual guardian linking RPCs and scope
         run: |
           set -euo pipefail
-          psql -X -v ON_ERROR_STOP=1 -v rpc_before="$GITHUB_WORKSPACE/docs/audits/20261224-guardian-tathbit/rpc-rollback.sql" -v rpc_after="$GITHUB_WORKSPACE/source/migration/proposals/20261224_guardian_link_rpc_candidate.sql" -d guardian_rpc_fixture -f source/migration/tests/guardian_link_rpc_20261224.sql
+          psql -X -v ON_ERROR_STOP=1 -v rpc_before="$GITHUB_WORKSPACE/docs/audits/20261224-guardian-tathbit/rpc-rollback.sql" -v rpc_partial="$GITHUB_WORKSPACE/docs/audits/20261224-guardian-tathbit/rpc-partial-rollback.sql" -v rpc_after="$GITHUB_WORKSPACE/source/migration/proposals/20261224_guardian_link_rpc_candidate.sql" -d guardian_rpc_fixture -f source/migration/tests/guardian_link_rpc_20261224.sql
   competition-privacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -94,10 +94,11 @@ jobs:
             -f source/migration/tests/guardian_downstream_20261224/schema.sql \
             -f source/migration/tests/guardian_downstream_20261224/seed.sql \
             -f source/migration/tests/guardian_downstream_20261224/red.sql \
-            -f source/migration/proposals/20261224_guardian_downstream_candidate.sql \
-            -f source/migration/tests/guardian_downstream_20261224/green.sql \
-            -f docs/audits/20261224-guardian-tathbit/downstream-rollback.sql \
-            -f source/migration/tests/guardian_downstream_20261224/red.sql
+            -f source/migration/tests/guardian_downstream_20261224/live-baseline.sql \
+            -f source/migration/proposals/20261224_guardian_downstream_rebased_candidate.sql \
+            -f source/migration/tests/guardian_downstream_20261224/green-rebased.sql \
+            -f docs/audits/20261224-guardian-tathbit/downstream-partial-rollback.sql \
+            -f source/migration/tests/guardian_downstream_20261224/rollback-check.sql
   android-pending-guardian:
     runs-on: ubuntu-latest
     timeout-minutes: 40

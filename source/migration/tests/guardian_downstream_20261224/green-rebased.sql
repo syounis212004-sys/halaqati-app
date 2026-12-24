@@ -1,0 +1,97 @@
+-- Run after candidate has been applied. All synthetic changes rolled back at end.
+BEGIN;
+SELECT public.fixture_assert((SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename IN ('monthly_awards','reward_requests') AND policyname='rc66_assoc_isolation_read')=2,'unrelated drift policies preserved');
+SELECT public.fixture_assert(NOT has_function_privilege('anon','halaqati_scope_private.is_guardian_account()','EXECUTE'),'anon may not call guardian account helper');
+SELECT public.fixture_assert(has_function_privilege('authenticated','halaqati_scope_private.is_guardian_account()','EXECUTE'),'authorized helper execution for RLS');
+SELECT public.fixture_assert(NOT has_schema_privilege('authenticated','competition_v2_private','USAGE'),'contest private schema remains non-exposed');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+SELECT public.fixture_assert((SELECT count(*) FROM public.students)=3,'guardian sees exactly own children across two associations and independent circle');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_guardians)=3,'guardian sees only own relation rows, not co-guardian');
+SELECT public.fixture_assert((SELECT count(*) FROM public.profiles)=1,'guardian cannot view raw peer profiles');
+SELECT public.fixture_assert((SELECT count(*) FROM public.halaqas)=3,'guardian sees exactly child circles');
+SELECT public.fixture_assert(public.rc_guardian_owns_halaqa('10000000-0000-0000-0000-000000000021'), 'associated child circle helper true');
+SELECT public.fixture_assert(NOT public.rc_guardian_owns_halaqa('10000000-0000-0000-0000-000000000024'), 'unlinked circle helper false');
+SELECT public.fixture_assert((SELECT count(*) FROM public.sessions)=3,'guardian sees exactly child sessions');
+SELECT public.fixture_assert((SELECT count(*) FROM public.attendance_records)=3,'linked attendance visible, peer hidden');
+SELECT public.fixture_assert((SELECT count(*) FROM public.recitation_entries)=3,'linked recitations visible, peer hidden');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_daily_notes)=1,'unlinked and non-parent-visible notes hidden');
+SELECT public.fixture_assert((SELECT count(*) FROM public.smart_plans)=3,'linked plans visible only');
+SELECT public.fixture_assert((SELECT count(*) FROM public.smart_plan_phases)=3,'linked plan phases visible only');
+SELECT public.fixture_assert((SELECT count(*) FROM public.smart_plan_phase_states)=3,'linked plan phase states visible only');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_goals)=3,'linked goals only');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_points)=3,'linked points only');
+SELECT public.fixture_assert((SELECT count(*) FROM public.notifications)=1,'own associated notification visible, others hidden');
+SELECT public.fixture_assert((SELECT count(*) FROM public.guardian_link_requests)=3,'approved own requests visible');
+SELECT public.fixture_assert(jsonb_array_length(public.guardian_children())=3,'guardian_children exact relationship across both associations');
+SELECT public.fixture_assert((SELECT count(*) FROM public.guardian_student_directory())=3,'directory does not leak same-circle peer');
+SELECT public.fixture_assert(public.guardian_child_photo('10000000-0000-0000-0000-000000000031')='photo-a','own photo accessible');
+SELECT public.fixture_assert(public.guardian_child_overview('10000000-0000-0000-0000-000000000031',current_date)#>>'{student,id}'='10000000-0000-0000-0000-000000000031'::text,'child overview accessible');
+SELECT public.fixture_assert(jsonb_array_length(public.guardian_student_dashboard_range('10000000-0000-0000-0000-000000000031',current_date,current_date)->'daily')=1,'date range report accessible');
+SELECT public.fixture_assert((public.report_v2_atomic_session_candidate('10000000-0000-0000-0000-000000000021',current_date,current_date,'all','all','10000000-0000-0000-0000-000000000031','guardian')->>'status')='diagnostic','guardian atomic report cross-association passes');
+SELECT public.fixture_assert(jsonb_array_length(public.report_v2_atomic_session_candidate('10000000-0000-0000-0000-000000000021',current_date,current_date,'all','all','10000000-0000-0000-0000-000000000031','guardian')->'recitations')=1,'atomic report exact child record only');
+SELECT public.fixture_assert((public.report_v2_atomic_session_candidate('10000000-0000-0000-0000-000000000021',current_date,current_date,'all','all','10000000-0000-0000-0000-000000000034','guardian')->>'status')='denied','report denies unlinked child in same circle');
+DO $$ BEGIN BEGIN PERFORM public.guardian_child_photo('10000000-0000-0000-0000-000000000034'); RAISE EXCEPTION 'unexpected unrelated photo'; EXCEPTION WHEN OTHERS THEN IF SQLERRM='unexpected unrelated photo' THEN RAISE; END IF; END; END $$;
+DO $$ BEGIN BEGIN PERFORM public.guardian_child_overview('10000000-0000-0000-0000-000000000034',current_date); RAISE EXCEPTION 'unexpected unrelated overview'; EXCEPTION WHEN OTHERS THEN IF SQLERRM='unexpected unrelated overview' THEN RAISE; END IF; END; END $$;
+DO $$ BEGIN BEGIN PERFORM public.guardian_student_dashboard_range('10000000-0000-0000-0000-000000000034',current_date,current_date); RAISE EXCEPTION 'unexpected unrelated range'; EXCEPTION WHEN insufficient_privilege THEN NULL; END; END $$;
+DO $$ DECLARE n integer; BEGIN UPDATE public.students SET full_name='unauthorized' WHERE id='10000000-0000-0000-0000-000000000031'; GET DIAGNOSTICS n=ROW_COUNT; IF n<>0 THEN RAISE EXCEPTION 'guardian write allowed'; END IF; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+SELECT public.fixture_assert((SELECT count(*) FROM public.profiles)=1,'pending guardian own profile remains accessible');
+SELECT public.fixture_assert((SELECT count(*) FROM public.students)=0,'pending guardian has no students');
+SELECT public.fixture_assert((SELECT count(*) FROM public.guardian_link_requests)=0,'pending raw request does not reveal student UUID');
+SELECT public.fixture_assert((SELECT count(*) FROM public.recitation_entries)=0,'pending guardian has no data');
+DO $$ BEGIN BEGIN PERFORM public.guardian_children(); RAISE EXCEPTION 'unexpected pending children'; EXCEPTION WHEN OTHERS THEN IF SQLERRM='unexpected pending children' THEN RAISE; END IF; END; END $$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000003',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+SELECT public.fixture_assert((SELECT count(*) FROM public.students)=0,'frozen same-association guardian sees no historical link');
+SELECT public.fixture_assert(NOT public.rc_guardian_owns_halaqa('10000000-0000-0000-0000-000000000021'), 'frozen guardian loses public circle helper');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_guardians)=0,'frozen guardian relationship rows denied');
+SELECT public.fixture_assert((SELECT count(*) FROM public.recitation_entries)=0,'frozen guardian recitations denied');
+SELECT public.fixture_assert((SELECT count(*) FROM public.student_goals)=0,'frozen guardian goals denied');
+SELECT public.fixture_assert((SELECT count(*) FROM public.smart_plans)=0,'frozen guardian plans denied');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000004',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+SELECT public.fixture_assert((SELECT count(*) FROM public.students WHERE id='10000000-0000-0000-0000-000000000031')=1,'assigned teacher sees own student');
+SELECT public.fixture_assert((SELECT count(*) FROM public.students WHERE id='10000000-0000-0000-0000-000000000032')=0,'teacher cannot read other association despite sibling link');
+SELECT public.fixture_assert((SELECT count(*) FROM public.list_guardian_accounts() WHERE id='10000000-0000-0000-0000-000000000001')=1,'teacher can list linked cross-assoc guardian account');
+SELECT public.fixture_assert((SELECT count(*) FROM public.list_guardian_accounts() WHERE id='10000000-0000-0000-0000-000000000003')=0,'teacher account list excludes frozen guardian');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000006',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+-- Verify new independent halaqa (associated actor) and correct association propagation on center-only update.
+INSERT INTO public.halaqas(id,name) VALUES ('10000000-0000-0000-0000-000000000026','fixture new independent circle');
+INSERT INTO public.students(id,full_name,halaqa_id,status,track_code) VALUES ('10000000-0000-0000-0000-000000000035','fixture independent default','10000000-0000-0000-0000-000000000026','active','general_hifz');
+SELECT public.fixture_assert((SELECT association_id IS NULL FROM public.halaqas WHERE id='10000000-0000-0000-0000-000000000026'),'associated admin does not stamp independent circle');
+SELECT public.fixture_assert((SELECT association_id IS NULL FROM public.students WHERE id='10000000-0000-0000-0000-000000000035'),'independent student stays independent');
+UPDATE public.halaqas SET center_id='10000000-0000-0000-0000-000000000025' WHERE id='10000000-0000-0000-0000-000000000026';
+SELECT public.fixture_assert((SELECT association_id='10000000-0000-0000-0000-000000000011' FROM public.students WHERE id='10000000-0000-0000-0000-000000000035'),'center-only change propagates actual circle association');
+UPDATE public.students SET association_id='10000000-0000-0000-0000-000000000012' WHERE id='10000000-0000-0000-0000-000000000035';
+SELECT public.fixture_assert((SELECT association_id='10000000-0000-0000-0000-000000000011' FROM public.students WHERE id='10000000-0000-0000-0000-000000000035'),'student cannot drift from circle association');
+UPDATE public.halaqas SET center_id=NULL,association_id=NULL WHERE id='10000000-0000-0000-0000-000000000026';
+SELECT public.fixture_assert((SELECT association_id IS NULL FROM public.students WHERE id='10000000-0000-0000-0000-000000000035'),'explicit detachment returns circle/student independent');
+SELECT public.fixture_assert((public.rc_unlink_guardian('10000000-0000-0000-0000-000000000031','10000000-0000-0000-0000-000000000001','fixture unlink')->>'removed')='true','platform owner can unlink specific approved relation');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+
+SELECT public.fixture_assert((SELECT count(*) FROM public.students)=2,'unlink revokes only child A, preserves siblings');
+SELECT public.fixture_assert((SELECT count(*) FROM public.recitation_entries WHERE student_id='10000000-0000-0000-0000-000000000031')=0,'unlink immediately revokes old records');
+SELECT public.fixture_assert((public.report_v2_atomic_session_candidate('10000000-0000-0000-0000-000000000021',current_date,current_date,'all','all','10000000-0000-0000-0000-000000000031','guardian')->>'status')='denied','unlink denies atomic child report');
+RESET ROLE;
+ROLLBACK;
+SELECT 'DOWNSTREAM RLS FIXTURE PASSED' AS outcome;

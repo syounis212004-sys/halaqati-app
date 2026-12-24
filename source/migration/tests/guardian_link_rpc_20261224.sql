@@ -352,7 +352,18 @@ SELECT fixture_assert((SELECT count(*) FROM public.rc_link_attempts WHERE user_i
 SELECT fixture_assert((SELECT count(*) FROM public.guardian_link_requests)=0,'red request not created');
 \echo REGRESSION_RED reproduced existing association-dependent denial
 
--- GREEN: install the exact candidate over previous functions. ACLs must remain unchanged.
+-- Reproduce actual partial production update recorded 06:16 UTC on the same disposable model.
+\i :rpc_partial
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid',fixture_uuid(1)::text,true);
+SELECT fixture_assert((public.rc_request_guardian_link('222222222',date '2014-02-02')->>'ok')::boolean,'partial production update now accepts valid associated request');
+SELECT set_config('fixture.uid',fixture_uuid(10)::text,true);
+SELECT fixture_assert(public.rc_pending_requests()='[]'::jsonb,'partial production update still hides associated request from assigned teacher');
+RESET ROLE;
+ROLLBACK;
+\echo REGRESSION_PARTIAL current production accepts link request but queue remains blocked
+-- GREEN: install the exact candidate over the partial update. ACLs must remain unchanged.
 \i :rpc_after
 SELECT fixture_assert(NOT has_function_privilege('authenticated','public.rc_create_link_request(uuid,text,date)','EXECUTE') AND NOT has_function_privilege('anon','public.rc_create_link_request(uuid,text,date)','EXECUTE') AND has_function_privilege('service_role','public.rc_create_link_request(uuid,text,date)','EXECUTE'),'private create ACL');
 SELECT fixture_assert(NOT has_function_privilege('authenticated','public.rc_student_has_teacher(uuid)','EXECUTE') AND NOT has_function_privilege('authenticated','public.rc_is_student_teacher(uuid,uuid)','EXECUTE') AND NOT has_function_privilege('authenticated','public.rc_approval_notify(uuid,text,text,text)','EXECUTE'),'private helper ACL');
