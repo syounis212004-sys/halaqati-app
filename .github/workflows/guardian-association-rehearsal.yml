@@ -1,0 +1,35 @@
+name: Guardian association SQL rehearsal (disposable)
+on:
+  push:
+    branches: [fix/guardian-independent-halaqas-tathbit-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: guardian-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rpc-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: guardian_rpc_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d guardian_rpc_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Red then green actual guardian linking RPCs and scope
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -v rpc_before="$GITHUB_WORKSPACE/docs/audits/20261224-guardian-tathbit/rpc-rollback.sql" -v rpc_after="$GITHUB_WORKSPACE/source/migration/proposals/20261224_guardian_link_rpc_candidate.sql" -d guardian_rpc_fixture -f source/migration/tests/guardian_link_rpc_20261224.sql
