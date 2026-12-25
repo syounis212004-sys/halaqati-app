@@ -1,8 +1,8 @@
-name: Dec25 lifecycle disposable PostgreSQL
+name: Dec25 lifecycle and khatm disposable PostgreSQL
 on:
   push:
     branches: [codex/2.91.60-fixes-20261225]
-    paths: ['source/**', 'docs/implementation/**', '.github/workflows/dec25-lifecycle-sql.yml']
+    paths: ['source/migration/**', 'docs/implementation/rollback/**', 'docs/implementation/20261225-student-status-rollback.sql', '.github/workflows/dec25-lifecycle-sql.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,3 +32,25 @@ jobs:
         with:
           persist-credentials: false
       - run: psql -X -v ON_ERROR_STOP=1 -d status_lifecycle_fixture -f source/migration/tests/20261225_student_status_lifecycle.sql
+  khatm-history-sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: khatm_history_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d khatm_history_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: psql -X -v ON_ERROR_STOP=1 -d khatm_history_fixture -f source/migration/tests/20261225_khatm_transition_history_test.sql
