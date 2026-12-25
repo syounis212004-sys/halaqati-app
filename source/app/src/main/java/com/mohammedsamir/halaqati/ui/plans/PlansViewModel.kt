@@ -8,7 +8,7 @@ import com.mohammedsamir.halaqati.data.IncompletePlanEvidenceException
 import com.mohammedsamir.halaqati.data.PerfLog
 import com.mohammedsamir.halaqati.data.PlanMonthlyLastKnown
 import com.mohammedsamir.halaqati.data.PlanSnapshot
-import com.mohammedsamir.halaqati.model.PlanHistoryRules
+import com.mohammedsamir.halaqati.plans.PlanHistoryRules
 import com.mohammedsamir.halaqati.model.PlanRow
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.Student

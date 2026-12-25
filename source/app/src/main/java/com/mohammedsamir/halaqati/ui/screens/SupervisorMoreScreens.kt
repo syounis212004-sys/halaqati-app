@@ -21,6 +21,8 @@ import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -61,18 +63,18 @@ fun SupervisorSessionsScreen(profile: Profile, pending: Int, onRefresh: () -> Un
                 val repo = AppGraph.repo
                 val since = LocalDate.now().minusDays(days.toLong()).toString()
                 // Nour: scope to the supervisor's own halaqat; the teacher shown is the halaqa's registered teacher(s), not whoever created the session.
-                kotlinx.coroutines.coroutineScope {
-                    val boardDeferred = kotlinx.coroutines.async {
+                coroutineScope {
+                    val boardDeferred = async {
                         loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR)
                     }
-                    val sessionsDeferred = kotlinx.coroutines.async {
+                    val sessionsDeferred = async {
                         repo.table(
                             "sessions",
                             "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$since&order=session_date.desc&limit=600",
                             preferCache = true,
                         ).sRows()
                     }
-                    val plansDeferred = kotlinx.coroutines.async {
+                    val plansDeferred = async {
                         runCatching { repo.planSnapshotsForDisplay(LocalDate.now(), forceRefresh = false).snapshots }
                             .getOrDefault(emptyList())
                     }
@@ -85,7 +87,7 @@ fun SupervisorSessionsScreen(profile: Profile, pending: Int, onRefresh: () -> Un
                     val sessions = sessionsDeferred.await()
                         .filter { it.optString("halaqa_id") in hq.keys && it.optString("status") != "cancelled" }
                     val ids = sessions.map { it.optString("id") }.filter { it.isNotBlank() }
-                    val attDeferred = kotlinx.coroutines.async {
+                    val attDeferred = async {
                         if (ids.isEmpty()) emptyList()
                         else repo.table(
                             "attendance_records",
@@ -93,7 +95,7 @@ fun SupervisorSessionsScreen(profile: Profile, pending: Int, onRefresh: () -> Un
                             preferCache = true,
                         ).sRows()
                     }
-                    val recDeferred = kotlinx.coroutines.async {
+                    val recDeferred = async {
                         if (ids.isEmpty()) emptyList()
                         else repo.table(
                             "recitation_entries",
