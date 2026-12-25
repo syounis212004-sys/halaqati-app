@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: dec25-roster-motion-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   roster-motion:
     runs-on: ubuntu-latest
@@ -74,13 +74,8 @@ jobs:
             adb shell svc data disable
             adb shell wm size 720x1440
             adb shell wm density 320
-            before=false; if [ "$REVISION" = before ]; then before=true; fi
-            classes=com.mohammedsamir.halaqati.SessionCaptureTest#rosterHeaderMotionAndSearch
-            if [ "$REVISION" = after ]; then classes="$classes,com.mohammedsamir.halaqati.data.PlanOfflineColdReopenDeviceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest"; fi
-            gradle -p source :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes" "-Pandroid.testInstrumentationRunnerArguments.rosterCaptureBaseline=$before"
-            adb pull /sdcard/Download/session-cairo captures
-            adb logcat -d -s HalaqatiRosterPerf:I > captures/frame-metrics.txt
-            find captures -type f -name '*.mp4' -size +0c | grep -q .
+            # The emulator action runs each script line in a fresh shell. Keep selection and Gradle invocation in one shell.
+            bash -ec 'before=false; classes="com.mohammedsamir.halaqati.SessionCaptureTest#rosterHeaderMotionAndSearch"; if [ "$REVISION" = before ]; then before=true; else classes="$classes,com.mohammedsamir.halaqati.data.PlanOfflineColdReopenDeviceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest"; fi; mkdir -p captures; result=0; gradle -p source :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes" "-Pandroid.testInstrumentationRunnerArguments.rosterCaptureBaseline=$before" || result=$?; adb pull /sdcard/Download/session-cairo captures || true; adb logcat -d -s HalaqatiRosterPerf:I > captures/frame-metrics.txt || true; test "$result" -eq 0; grep -R -q "rosterHeaderMotionAndSearch" source/app/build/outputs/androidTest-results/connected; find captures -type f -name "*.mp4" -size +0c | grep -q .'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
