@@ -79,6 +79,7 @@ jobs:
             if [ "$REVISION" = after ]; then classes="$classes,com.mohammedsamir.halaqati.data.PlanOfflineColdReopenDeviceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest"; fi
             gradle -p source :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes" "-Pandroid.testInstrumentationRunnerArguments.rosterCaptureBaseline=$before"
             adb pull /sdcard/Download/session-cairo captures
+            adb logcat -d -s HalaqatiRosterPerf:I > captures/frame-metrics.txt
             find captures -type f -name '*.mp4' -size +0c | grep -q .
       - uses: actions/upload-artifact@v4
         if: always()

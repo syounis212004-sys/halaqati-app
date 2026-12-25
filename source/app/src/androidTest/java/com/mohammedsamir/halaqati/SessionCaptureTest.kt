@@ -163,7 +163,8 @@ class SessionCaptureTest {
         val before = InstrumentationRegistry.getArguments().getString("rosterCaptureBaseline") == "true"
         val dark = mutableStateOf(false)
         val large = mutableStateOf(false)
-        compose.setContent {
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent {
             HalaqatiTheme(com.mohammedsamir.halaqati.data.UiPreferences.defaults().copy(
                 themeMode = if (dark.value) com.mohammedsamir.halaqati.data.ThemeMode.DARK else com.mohammedsamir.halaqati.data.ThemeMode.LIGHT
             )) {
@@ -184,15 +185,21 @@ class SessionCaptureTest {
             compose.onNodeWithContentDescription("تصفية وترتيب").assertIsDisplayed()
         }
         val list = if (before) compose.onNode(hasScrollAction()) else compose.onNodeWithTag("session-roster-scroll")
-        val video = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+        val video = automation.executeShellCommand(
             "screenrecord --bit-rate 2000000 --time-limit 12 /sdcard/Download/session-cairo/$prefix.mp4"
         )
         try {
+            // Identical gesture interval on baseline and candidate; collect real frame histogram without screenshots in that interval.
+            shell("dumpsys gfxinfo com.mohammedsamir.halaqati reset")
             list.performTouchInput { swipeUp(durationMillis = 750) }
             compose.waitForIdle()
-            capture("$prefix-scrolled")
             list.performTouchInput { swipeUp(durationMillis = 100) }
             compose.waitForIdle()
+            val frames = shell("dumpsys gfxinfo com.mohammedsamir.halaqati")
+            frames.lineSequence().filter { line -> listOf("Total frames rendered", "Janky frames", "percentile").any { it in line } }.forEach { android.util.Log.i("HalaqatiRosterPerf", "$prefix $it") }
+            capture("$prefix-scrolled")
             compose.onNodeWithContentDescription("إظهار البحث").assertIsDisplayed()
             if (!before) {
                 // Fixed toolbar and list are separate measured siblings. A card cannot draw through it.
@@ -204,6 +211,9 @@ class SessionCaptureTest {
                 val field = compose.onNode(hasSetTextAction())
                 field.assertIsDisplayed().assertIsFocused()
                 field.performTextInput("رقم 01")
+                compose.onNodeWithText(names.first(), useUnmergedTree = true).assertIsDisplayed()
+                restoration.emulateSavedInstanceStateRestore()
+                compose.onNode(hasSetTextAction()).assertTextContains("رقم 01")
                 compose.onNodeWithText(names.first(), useUnmergedTree = true).assertIsDisplayed()
                 field.performTextClearance()
                 field.performTextInput("لا يوجد طالب بهذه التسمية")
