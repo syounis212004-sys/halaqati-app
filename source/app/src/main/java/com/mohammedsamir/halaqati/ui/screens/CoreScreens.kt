@@ -1409,14 +1409,22 @@ private fun studentStatusAr(status: String): String = when (status) {
 }
 
 @Composable
-fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boolean = false, role: String = "", onOpenSyncCenter: (() -> Unit)? = null) {
+fun SessionsScreen(
+    pending: Int,
+    onRefresh: () -> Unit,
+    openTodayOnLaunch: Boolean = false,
+    role: String = "",
+    onOpenSyncCenter: (() -> Unit)? = null,
+    vm: com.mohammedsamir.halaqati.ui.sessions.SessionsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
+) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var rows by remember { mutableStateOf<List<SessionRow>>(emptyList()) }
-    var students by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var sessionMembershipsByHalaqa by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    var loading by remember { mutableStateOf(true) }
+    val vmState by vm.state.collectAsState()
+    val rows = vmState.rows
+    val students = vmState.students
+    val halaqas = vmState.halaqas
+    val sessionMembershipsByHalaqa = vmState.membershipsByHalaqa
+    val loading = vmState.loading
     var add by remember { mutableStateOf(false) }
     // RC32: the open session, the list position and the expanded months survive leaving the screen (student profile,
     // another tab and back) so closing a session returns to the same place instead of the top of the list.
@@ -1433,37 +1441,16 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     var editingSession by remember { mutableStateOf<SessionRow?>(null) }
     var showArchived by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(vmState.message, vmState.lastUpdatedAt) {
+        message = vmState.message
+    }
     var deleteCandidate by remember { mutableStateOf<SessionRow?>(null) }
     var todayHalaqaPicker by remember { mutableStateOf(false) }
     var showDeletedSessions by remember { mutableStateOf(false) }
     var showSessionsMenu by remember { mutableStateOf(false) }
 
-    suspend fun reload(force: Boolean = false) {
-        loading = rows.isEmpty()
-        try {
-            val result = withContext(Dispatchers.IO) {
-                val sessionRows = AppGraph.repo.sessions(forceRefresh = force, includeArchived = showArchived)
-                val studentRows = AppGraph.repo.students(forceRefresh = force)
-                val h = AppGraph.repo.table("halaqas", "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200", forceRefresh = force)
-                val m = AppGraph.repo.studentHalaqaMemberships(forceRefresh = force)
-                val memberMap = (0 until m.length()).mapNotNull { m.optJSONObject(it) }
-                    .filter { it.optString("status", "active") == "active" }
-                    .groupBy { it.optString("halaqa_id") }
-                    .mapValues { (_, list) -> list.mapNotNull { it.optString("student_id").takeIf(String::isNotBlank) }.toSet() }
-                (Triple(sessionRows, studentRows, (0 until h.length()).mapNotNull { h.optJSONObject(it) })) to memberMap
-            }
-            rows = if (showArchived) result.first.first.filter { it.archived } else result.first.first.filterNot { it.archived }
-            students = result.first.second
-            halaqas = result.first.third
-            sessionMembershipsByHalaqa = result.second
-            message = null
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            message = e.message ?: "تعذر تحميل الجلسات"
-        } finally {
-            loading = false
-        }
+    fun reload(force: Boolean = false) {
+        vm.reload(showArchived = showArchived, force = force)
     }
 
     var todaySessionChoices by remember { mutableStateOf<List<SessionRow>>(emptyList()) }
@@ -1477,9 +1464,18 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
             val owner = AppGraph.repo.currentUserId() ?: error("لا توجد جلسة مستخدم صالحة")
             val group = halaqas.firstOrNull { it.optString("id") == halaqaId && it.optBoolean("active", true) }
                 ?: error("النشاط غير متاح")
-            val existing = withContext(Dispatchers.IO) {
-                AppGraph.repo.sessions(forceRefresh = AppGraph.repo.online())
+            // Local-first: open an existing today session from Room immediately; confirm remotely only before creating a new one.
+            val localExisting = withContext(Dispatchers.IO) {
+                AppGraph.repo.sessions(forceRefresh = false)
                     .filter { it.halaqaId == halaqaId && it.date == today && it.status != "cancelled" && !it.archived }
+            }
+            val existing = if (localExisting.isNotEmpty() || !AppGraph.repo.online()) {
+                localExisting
+            } else {
+                withContext(Dispatchers.IO) {
+                    AppGraph.repo.sessions(forceRefresh = true)
+                        .filter { it.halaqaId == halaqaId && it.date == today && it.status != "cancelled" && !it.archived }
+                }
             }
             check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب أثناء فتح الجلسة" }
             when (existing.size) {
@@ -1494,21 +1490,20 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
                     }
                     check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب أثناء فتح الجلسة" }
                     showArchived = false
-                    rows = (listOf(opened) + rows.filterNot { it.id == opened.id || it.archived }).sortedByDescending { it.date }
+                    vm.upsertSessionRows(listOf(opened))
                     activeId = opened.id
                     message = null
                 }
                 1 -> {
                     val session = existing.single()
                     showArchived = false
-                    rows = (listOf(session) + rows.filterNot { it.id == session.id || it.archived }).sortedByDescending { it.date }
+                    vm.upsertSessionRows(listOf(session))
                     activeId = session.id
                     message = null
                 }
                 else -> {
                     showArchived = false
-                    val ids = existing.map { it.id }.toSet()
-                    rows = (existing + rows.filterNot { it.id in ids || it.archived }).sortedByDescending { it.date }
+                    vm.upsertSessionRows(existing)
                     todaySessionChoices = existing
                     message = null
                 }
@@ -1864,9 +1859,7 @@ GoldenSessionCard(
                         val updated = withContext(Dispatchers.IO) {
                             AppGraph.repo.updateSessionDetails(session, halaqaId, date, type, title, notes)
                         }
-                        rows = rows.map { if (it.id == updated.id) updated else it }
-                            .filter { if (showArchived) it.archived else !it.archived }
-                            .sortedByDescending { it.date }
+                        vm.replaceSessionRow(updated, showArchived)
                         editingSession = null
                         message = "تم تعديل بيانات الجلسة وتحديث ارتباطها بالخطط الشهرية"
                         onRefresh()
@@ -2402,9 +2395,10 @@ internal fun SessionRosterScreen(
         AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(session.date), forceRefresh = forceRefresh)
 
     suspend fun loadRosterLocal(includePlans: Boolean = false) {
+        val startedNs = System.nanoTime()
         try {
             val result = withContext(Dispatchers.IO) {
-                val q = AppGraph.repo.queueSnapshot(1500)
+                val q = AppGraph.repo.sessionQueueSnapshot(session.id)
                 val a = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.attendanceForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val n = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.notesForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
                 val r = com.mohammedsamir.halaqati.ui.runCatchingCancellable { AppGraph.repo.recitationsForSession(session.id, allowNetwork = false, prefetchedQueue = q) }.getOrDefault(emptyMap())
@@ -2412,7 +2406,10 @@ internal fun SessionRosterScreen(
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable { loadSessionPlans() }.getOrNull()
                 } else null
                 val plans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
-                SessionRosterLoad(a, n, r, q.take(1000), plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
+                SessionRosterLoad(a, n, r, q, plans, batch?.unavailableStudentIds.orEmpty(), includePlans && !isProgramSession && editable && batch == null)
+            }
+            if (!rosterReady) {
+                com.mohammedsamir.halaqati.data.PerfLog.record("session: detail-ttfd", (System.nanoTime() - startedNs) / 1_000_000L)
             }
             val attendanceOverlay = result.attendance.toMutableMap()
             val notesOverlay = result.notes.toMutableMap()
@@ -2575,7 +2572,7 @@ internal fun SessionRosterScreen(
             if (!isProgramSession) {
                 if (editable) {
                     com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                        withContext(Dispatchers.IO) { loadSessionPlans() }
+                        withContext(Dispatchers.IO) { loadSessionPlans(forceRefresh = false) }
                     }.onSuccess {
                         planSnapshotsByStudent = it.snapshots.filter { snap -> snap.plan.halaqaId == session.halaqaId }.groupBy { snap -> snap.student.id }
                         incompletePlanStudents = it.unavailableStudentIds
@@ -2589,19 +2586,6 @@ internal fun SessionRosterScreen(
             }
         }
         launch { refreshRosterInBackground() }
-    }
-    LaunchedEffect(session.id, session.status, session.date, rosterSyncEpoch) {
-        if (!isProgramSession && editable && AppGraph.repo.online()) {
-            com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    loadSessionPlans(forceRefresh = session.date == today.toString())
-                }
-            }.onSuccess { batch ->
-                planSnapshotsByStudent = batch.snapshots.filter { it.plan.halaqaId == session.halaqaId }.groupBy { it.student.id }
-                incompletePlanStudents = batch.unavailableStudentIds
-                planEvidenceUnavailable = false
-            }
-        }
     }
     LaunchedEffect(session.id, rosterSyncEpoch) {
         if (rosterLastEpoch != rosterSyncEpoch) {
@@ -4305,20 +4289,31 @@ private fun QuickCounter(label: String, value: Int, minus: () -> Unit, plus: () 
 }
 
 @Composable
-fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
+fun PlansScreen(
+    profile: Profile,
+    pending: Int,
+    onRefresh: () -> Unit,
+    vm: com.mohammedsamir.halaqati.ui.plans.PlansViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
+) {
     val scope = rememberCoroutineScope()
     val canManage = profile.role !in setOf(UserRole.GUARDIAN, UserRole.STUDENT)
-    var rows by remember(profile.id) { mutableStateOf<List<PlanSnapshot>>(emptyList()) }
-    var lastGood by remember(profile.id) { mutableStateOf<List<PlanMonthlyLastKnown>>(emptyList()) }
-    var allPlans by remember { mutableStateOf<List<PlanRow>>(emptyList()) }
-    var students by remember { mutableStateOf<List<Student>>(emptyList()) }
-    var halaqas by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var categories by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var refreshingPlans by remember { mutableStateOf(false) }
-    var online by remember { mutableStateOf(true) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var messageKind by remember { mutableStateOf("info") }
+    val vmState by vm.state.collectAsState()
+    val rows = vmState.rows
+    val lastGood = vmState.lastGood
+    val allPlans = vmState.allPlans
+    val students = vmState.students
+    val halaqas = vmState.halaqas
+    val categories = vmState.categories
+    val monthArchives = vmState.monthArchives
+    val loading = vmState.loading
+    val refreshingPlans = vmState.refreshing
+    val online = vmState.online
+    var message by remember(profile.id) { mutableStateOf<String?>(null) }
+    var messageKind by remember(profile.id) { mutableStateOf("info") }
+    LaunchedEffect(vmState.message, vmState.messageKind, vmState.lastUpdatedAt) {
+        message = vmState.message
+        messageKind = vmState.messageKind
+    }
     var query by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("") }
     var track by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("all") }
     var performanceFilter by androidx.compose.runtime.saveable.rememberSaveable(profile.id, profile.role) { mutableStateOf("all") }
@@ -4336,7 +4331,6 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var showPhasePlanChooser by remember { mutableStateOf(false) }
     var showBulkCycleManager by remember { mutableStateOf(false) }
     var historyStudent by remember { mutableStateOf<Student?>(null) }
-    var monthArchives by remember { mutableStateOf<List<PlanHistoryRules.ArchiveInput>>(emptyList()) }
     var rollingMonth by remember { mutableStateOf(false) }
     var confirmRollMonth by remember { mutableStateOf(false) }
     var rollNext by remember { mutableStateOf(false) }
@@ -4345,78 +4339,15 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var showPlanActions by remember { mutableStateOf(false) }
     var expandedPlanKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    suspend fun reload(force: Boolean = false) {
-        loading = rows.isEmpty()
-        if (force && rows.isNotEmpty()) refreshingPlans = true
-        try {
-            online = withContext(Dispatchers.IO) { AppGraph.repo.online() }
-            val batch = withContext(Dispatchers.IO) { AppGraph.repo.planSnapshotsForDisplay(forceRefresh = force) }
-            val loadedSnapshots = batch.snapshots
-            rows = if (profile.role == UserRole.GUARDIAN) {
-                // RC18 privacy: the UI is filtered by the authoritative guardian_children RPC even
-                // when the database migration has not yet been applied. Server RLS is a second layer.
-                val allowed = withContext(Dispatchers.IO) { AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online).map { it.id }.toSet() }
-                loadedSnapshots.filter { it.student.id in allowed }
-            } else loadedSnapshots
-            val missing = batch.unavailableStudentIds
-            lastGood = if (canManage && missing.isNotEmpty()) withContext(Dispatchers.IO) {
-                AppGraph.repo.lastKnownPlanProgress().filter { p -> p.studentId in missing && rows.none { it.student.id == p.studentId && it.plan.id == p.planId } }
-            } else emptyList()
-            if (canManage) {
-                // planSnapshots already attempted the base refresh above. Reuse its stored inputs, including a valid empty plan list.
-                allPlans = withContext(Dispatchers.IO) { AppGraph.repo.cachedPlans(profile.id) ?: AppGraph.repo.plans() }
-                students = withContext(Dispatchers.IO) { AppGraph.repo.students() }
-                halaqas = withContext(Dispatchers.IO) {
-                    val arr = AppGraph.repo.table("halaqas", "select=id,name,active&order=name.asc&limit=200")
-                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                }
-                categories = withContext(Dispatchers.IO) {
-                    val arr = AppGraph.repo.table("student_categories", "select=id,halaqa_id,name,active&order=name.asc&limit=500")
-                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                }
-                // RC26.2: finished months live in the archive table once a month rolls; show them too.
-                monthArchives = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val arr = AppGraph.repo.table(
-                            "smart_plan_month_archives",
-                            "select=id,source_plan_id,student_id,halaqa_id,period_month,plan_title,target_pages,done_pages&order=period_month.desc&limit=2000",
-                            forceRefresh = force,
-                        )
-                        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { o ->
-                            PlanHistoryRules.ArchiveInput(
-                                id = o.optString("id"),
-                                sourcePlanId = o.optString("source_plan_id").takeIf { it.isNotBlank() && it != "null" },
-                                studentId = o.optString("student_id"),
-                                halaqaId = o.optString("halaqa_id").takeIf { it.isNotBlank() && it != "null" },
-                                periodMonth = o.optString("period_month").takeIf { it.isNotBlank() && it != "null" },
-                                title = o.optString("plan_title").let { if (it == "null") "" else it },
-                                target = o.optDouble("target_pages", 0.0),
-                                done = o.optDouble("done_pages", 0.0),
-                            )
-                        }
-                    }.getOrDefault(monthArchives)
-                }
-            }
-            message = if (missing.isNotEmpty()) "بيانات بعض الخطط غير مكتملة؛ المعروض هو الخطط المؤكدة فقط." else null
-            messageKind = if (missing.isNotEmpty()) "error" else "info"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            rows = emptyList()
-            details = null
-            planRecitation = null
-            lastGood = if (canManage) com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.lastKnownPlanProgress() } }.getOrDefault(emptyList()) else emptyList()
-            message = "بيانات الخطط غير مكتملة؛ المقرر الحالي غير مؤكد. حدّث عند توفر الاتصال."
-            messageKind = "error"
-        } finally {
-            loading = false
-            refreshingPlans = false
-        }
+    fun reload(force: Boolean = false) {
+        vm.reload(profile = profile, force = force)
     }
 
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     val remoteCoreEpoch by AppGraph.repo.remoteCoreEpoch.collectAsState()
-    LaunchedEffect(syncEpoch, remoteCoreEpoch) { reload() }
+    LaunchedEffect(profile.id, syncEpoch, remoteCoreEpoch) {
+        vm.bind(profile = profile, syncEpoch = syncEpoch, remoteCoreEpoch = remoteCoreEpoch)
+    }
 
     val guardianChildren = rows.map { it.student }.distinctBy { it.id }
     LaunchedEffect(profile.role, guardianChildren.map { it.id }) {
@@ -4459,8 +4390,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         AppTopBar(
             title = if (profile.role == UserRole.GUARDIAN) "خطط الأبناء" else "الخطط الذكية",
             onRefresh = {
-                scope.launch { reload(force = true) }
-                onRefresh()
+                vm.refresh(profile = profile, force = true, triggerGlobalSync = onRefresh)
             },
             pending = pending,
             kicker = if (canManage) "${todayPlanMonth.label()} · ${filtered.size} خطة" else null,
@@ -4562,7 +4492,7 @@ fun PlansScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
 
         PullToRefreshBox(
             isRefreshing = refreshingPlans,
-            onRefresh = { scope.launch { reload(force = true); onRefresh() } },
+            onRefresh = { vm.refresh(profile = profile, force = true, triggerGlobalSync = onRefresh) },
             modifier = Modifier.weight(1f),
         ) {
         LazyColumn(

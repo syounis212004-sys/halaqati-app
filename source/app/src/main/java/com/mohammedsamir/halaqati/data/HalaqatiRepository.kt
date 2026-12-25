@@ -209,12 +209,15 @@ class HalaqatiRepository(
     @Volatile private var planSnapshotMemoryDate: LocalDate? = null
     @Volatile private var planSnapshotMemoryAt = 0L
     @Volatile private var planSnapshotMemoryGeneration = -1L
+    @Volatile private var planSnapshotMemoryLocalContinuation = false
+    @Volatile private var planSnapshotMemoryUncoveredStudentIds: Set<String> = emptySet()
     @Volatile private var planRecDeltaAt = 0L
     @Volatile private var rankingTailAt = 0L
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
-    private fun planMemoryValid(today: LocalDate) =
+    private fun planMemoryValid(today: LocalDate, allowLocalContinuation: Boolean = false) =
         planSnapshotMemoryOwner != null && planSnapshotMemoryOwner == currentUserId() &&
             planSnapshotMemoryDate == today && planSnapshotMemoryGeneration == planSnapshotGeneration.get() && planSnapshotMemory.isNotEmpty() &&
+            (!planSnapshotMemoryLocalContinuation || allowLocalContinuation) &&
             (!online() || System.currentTimeMillis() - planSnapshotMemoryAt < 60_000L)
     @Volatile private var planSnapshotMemory: List<PlanSnapshot> = emptyList()
     private val pushLock = Any()
@@ -2344,7 +2347,7 @@ class HalaqatiRepository(
         val rows = linkedMapOf<String, AttendanceRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(AttendanceRow::from)?.let { rows[it.studentId] = it }
-        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
+        (prefetchedQueue ?: sessionQueueSnapshot(sessionId)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("attendance:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = AttendanceRow.from(body)
@@ -2379,7 +2382,7 @@ class HalaqatiRepository(
         val rows = linkedMapOf<String, DailyNoteRow>()
         val arr = source ?: JSONArray()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(DailyNoteRow::from)?.let { rows[it.studentId] = it }
-        (prefetchedQueue?.take(1200) ?: queueSnapshot(1200)).forEach { item ->
+        (prefetchedQueue ?: sessionQueueSnapshot(sessionId)).forEach { item ->
             if (!item.dedupe.orEmpty().startsWith("note:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
             val row = DailyNoteRow.from(body)
@@ -2445,7 +2448,7 @@ class HalaqatiRepository(
 
         // Optimistic/local-first overlay. The exact object that will be uploaded is rendered now,
         // so "حفظ" immediately changes the roster even with no internet.
-        (prefetchedQueue?.take(1500) ?: queueSnapshot(1500)).forEach { item ->
+        (prefetchedQueue ?: sessionQueueSnapshot(sessionId)).forEach { item ->
             val dedupe = item.dedupe.orEmpty()
             if (!dedupe.startsWith("recitation:$sessionId:")) return@forEach
             val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
@@ -2887,9 +2890,13 @@ class HalaqatiRepository(
     /** No network and no rollover RPC. Offline continuation is local only, not a verified server projection. */
     fun cachedPlanSnapshots(today: LocalDate = LocalDate.now()): List<PlanSnapshot>? = synchronized(localPlanCalculationLock) {
         val owner = currentUserId() ?: return@synchronized null
-        if (planMemoryValid(today)) return@synchronized planSnapshotMemory.map { it.copy(evidenceState = PlanEvidenceState.StaleComplete) }
+        if (planMemoryValid(today, allowLocalContinuation = !online()) && planSnapshotMemoryUncoveredStudentIds.isEmpty()) {
+            val state = if (planSnapshotMemoryLocalContinuation) PlanEvidenceState.LocalContinuation else PlanEvidenceState.StaleComplete
+            PerfLog.record("plans: memory-hit", 0L)
+            return@synchronized planSnapshotMemory.map { it.copy(evidenceState = state) }
+        }
         val generation = planSnapshotGeneration.get()
-        val inputs = localPlanInputs(owner, today) ?: return@synchronized null
+        val inputs = PerfLog.time("plans: local-inputs") { localPlanInputs(owner, today) } ?: return@synchronized null
         if (inputs.uncoveredStudentPlans.isNotEmpty()) return@synchronized null
         if (planSnapshotGeneration.get() != generation) return@synchronized null
         planSnapshotsImpl(today, false, false, inputs, generation)
@@ -2907,8 +2914,14 @@ class HalaqatiRepository(
         }
         return synchronized(localPlanCalculationLock) {
             val owner = currentUserId() ?: throw IncompletePlanEvidenceException()
+            if (planMemoryValid(today, allowLocalContinuation = true)) {
+                PerfLog.record("plans: display-memory-hit", 0L)
+                return@synchronized PlanDisplayBatch(planSnapshotMemory, planSnapshotMemoryUncoveredStudentIds)
+            }
             val generation = planSnapshotGeneration.get()
-            val inputs = localPlanInputsForDisplay(owner, today, allowLocalContinuation = true) ?: throw IncompletePlanEvidenceException()
+            val inputs = PerfLog.time("plans: local-inputs") {
+                localPlanInputsForDisplay(owner, today, allowLocalContinuation = true)
+            } ?: throw IncompletePlanEvidenceException()
             val missing = inputs.uncoveredStudentPlans.map { it.first }.toSet()
             // Evaluate selection before filtering: an uncovered individual override must not
             // accidentally fall back to its lower-priority category/group plan.
@@ -2949,10 +2962,20 @@ class HalaqatiRepository(
         val refreshEvidence = local == null && online() && owner != null &&
             cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified"
         val evidenceRefreshStarted = if (refreshEvidence) System.currentTimeMillis() else 0L
-        if (!forceRefresh && !refreshEvidence && local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && planMemoryValid(today)) {
+        val isLocalContinuation = local?.localContinuation == true
+        val uncoveredNow = local?.uncoveredStudentPlans.orEmpty()
+        if (!forceRefresh && !refreshEvidence &&
+            planMemoryValid(today, allowLocalContinuation = isLocalContinuation) &&
+            planSnapshotMemoryLocalContinuation == isLocalContinuation &&
+            uncoveredNow.isEmpty() && planSnapshotMemoryUncoveredStudentIds.isEmpty()) {
             if (local == null && online()) scheduleSync()
+            val targetState = when {
+                isLocalContinuation -> PlanEvidenceState.LocalContinuation
+                local != null -> PlanEvidenceState.StaleComplete
+                else -> null
+            }
             return planSnapshotMemory.filter { it.student.halaqaId !in ineligible && it.plan.halaqaId !in ineligible }
-                .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
+                .map { if (targetState != null) it.copy(evidenceState = targetState) else it }
         }
         val rolled = local == null && today == LocalDate.now(ZoneId.of("Asia/Gaza")) && rollTathbitMonthsOncePerDay(today)
         val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh))
@@ -3226,19 +3249,25 @@ class HalaqatiRepository(
         )
         }
         if (currentUserId() != owner) return emptyList()
-        if (local?.localContinuation != true && local?.uncoveredStudentPlans.orEmpty().isEmpty() && localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
+        if (localMutationEpoch.value == mutationAtStart && planSnapshotGeneration.get() == generationAtCompute &&
             (local == null || generationAtCompute == planGenerationAtStart)) {
+            val uncoveredStudents = local?.uncoveredStudentPlans.orEmpty().map { it.first }.toSet()
             planSnapshotMemoryOwner = owner
             planSnapshotMemoryAt = System.currentTimeMillis()
             planMemo = nextMemo
             planSnapshotMemory = result
             planSnapshotMemoryGeneration = generationAtCompute
             planSnapshotMemoryDate = today
+            planSnapshotMemoryLocalContinuation = local?.localContinuation == true
+            planSnapshotMemoryUncoveredStudentIds = uncoveredStudents
             if (owner != null && currentUserId() == owner && planSnapshotGeneration.get() == generationAtCompute) runCatching {
-                cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
-                // Independent of the day/hash-bound PlanSnapshotCodec. Never save a daily duty here.
-                if (local != null || listOf(CACHE_STUDENTS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
-                        CACHE_PLAN_EVENTS, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE).all { cache.savedAt(owner, it) != null }) {
+                if (uncoveredStudents.isEmpty()) {
+                    cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
+                }
+                // Independent of the day/hash-bound PlanSnapshotCodec. Never save a daily duty or LocalContinuation here.
+                if (local?.localContinuation != true && uncoveredStudents.isEmpty() &&
+                    (local != null || listOf(CACHE_STUDENTS, CACHE_PLANS, CACHE_PLAN_PHASES, CACHE_PLAN_PHASE_STATES,
+                        CACHE_PLAN_EVENTS, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE).all { cache.savedAt(owner, it) != null })) {
                     saveLastKnownPlanProgress(owner, today, result)
                 }
             }
@@ -8658,6 +8687,15 @@ class HalaqatiRepository(
         planSnapshotGeneration.incrementAndGet()
         planSnapshotMemoryDate = null
         planSnapshotMemory = emptyList()
+        planSnapshotMemoryLocalContinuation = false
+        planSnapshotMemoryUncoveredStudentIds = emptySet()
+    }
+
+    /** Scoped invalidation: drops only affected student(s) from planMemo while keeping other students warm. */
+    private fun invalidatePlanSnapshotsForStudents(studentIds: Set<String>) {
+        if (studentIds.isEmpty()) return
+        planMemo = planMemo.filterKeys { (studentId, _) -> studentId !in studentIds }
+        invalidatePlanSnapshotMemory()
     }
 
     private fun cacheSession(row: SessionRow) {
@@ -9580,6 +9618,11 @@ class HalaqatiRepository(
 
     fun queueSnapshot(limit: Int = 200): List<OfflineQueue.SnapshotItem> =
         currentUserId()?.let { queue.snapshot(it, limit) } ?: emptyList()
+
+    fun sessionQueueSnapshot(sessionId: String): List<OfflineQueue.SnapshotItem> =
+        PerfLog.time("session: outbox-query") {
+            currentUserId()?.let { queue.sessionSnapshot(it, sessionId) } ?: emptyList()
+        }
 
     internal data class BlockedRecitationPreview(
         val sessionId: String, val studentId: String, val sessionLabel: String?, val studentName: String?,

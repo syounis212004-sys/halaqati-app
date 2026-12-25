@@ -61,36 +61,72 @@ fun SupervisorSessionsScreen(profile: Profile, pending: Int, onRefresh: () -> Un
                 val repo = AppGraph.repo
                 val since = LocalDate.now().minusDays(days.toLong()).toString()
                 // Nour: scope to the supervisor's own halaqat; the teacher shown is the halaqa's registered teacher(s), not whoever created the session.
-                val board = loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR)
-                val hq = (board.halaqas + board.programs).associate { it.id to it.name }
-                offDay = board.offDay
-                teachersOf = (board.halaqas + board.programs).associate { it.id to it.teacherLine }
-                val sessions = repo.table("sessions", "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$since&order=session_date.desc&limit=600").sRows()
-                    .filter { it.optString("halaqa_id") in hq.keys && it.optString("status") != "cancelled" }
-                val ids = sessions.map { it.optString("id") }.filter { it.isNotBlank() }
-                val att = if (ids.isEmpty()) emptyList() else repo.table("attendance_records", "select=session_id,student_id,status&session_id=in.(${ids.joinToString(",")})&limit=4000").sRows()
-                val rec = if (ids.isEmpty()) emptyList() else repo.table("recitation_entries", "select=session_id,student_id&session_id=in.(${ids.joinToString(",")})&limit=5000").sRows()
-                val plans = runCatching { repo.planSnapshots(LocalDate.now()) }.getOrDefault(emptyList())
-                val planByHalaqa = plans.filter { it.student.halaqaId != null }.groupBy { it.student.halaqaId!! }
-                    .mapValues { e -> e.value.map { it.progress.percentage }.average().toInt() }
-                val built = sessions.map { s ->
-                    val id = s.optString("id")
-                    val a = att.filter { it.optString("session_id") == id }
-                    SupSessionRow(
-                        id = id,
-                        halaqaId = s.optString("halaqa_id"),
-                        date = s.optString("session_date"),
-                        halaqaName = hq[s.optString("halaqa_id")] ?: "حلقة",
-                        teacherName = (board.halaqas + board.programs).firstOrNull { it.id == s.optString("halaqa_id") }?.teacherLine ?: "—",
-                        closed = s.optString("status") == "closed",
-                        present = a.count { it.optString("status") == "present" || it.optString("status") == "late" },
-                        absent = a.count { it.optString("status") == "absent" },
-                        excused = a.count { it.optString("status") == "excused" },
-                        recited = rec.filter { it.optString("session_id") == id }.map { it.optString("student_id") }.distinct().size,
-                        planPercent = planByHalaqa[s.optString("halaqa_id")],
-                    )
+                kotlinx.coroutines.coroutineScope {
+                    val boardDeferred = kotlinx.coroutines.async {
+                        loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR)
+                    }
+                    val sessionsDeferred = kotlinx.coroutines.async {
+                        repo.table(
+                            "sessions",
+                            "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$since&order=session_date.desc&limit=600",
+                            preferCache = true,
+                        ).sRows()
+                    }
+                    val plansDeferred = kotlinx.coroutines.async {
+                        runCatching { repo.planSnapshotsForDisplay(LocalDate.now(), forceRefresh = false).snapshots }
+                            .getOrDefault(emptyList())
+                    }
+                    val board = boardDeferred.await()
+                    val allGroups = board.halaqas + board.programs
+                    val hq = allGroups.associate { it.id to it.name }
+                    val teacherByHalaqa = allGroups.associate { it.id to it.teacherLine }
+                    offDay = board.offDay
+                    teachersOf = teacherByHalaqa
+                    val sessions = sessionsDeferred.await()
+                        .filter { it.optString("halaqa_id") in hq.keys && it.optString("status") != "cancelled" }
+                    val ids = sessions.map { it.optString("id") }.filter { it.isNotBlank() }
+                    val attDeferred = kotlinx.coroutines.async {
+                        if (ids.isEmpty()) emptyList()
+                        else repo.table(
+                            "attendance_records",
+                            "select=session_id,student_id,status&session_id=in.(${ids.joinToString(",")})&limit=4000",
+                            preferCache = true,
+                        ).sRows()
+                    }
+                    val recDeferred = kotlinx.coroutines.async {
+                        if (ids.isEmpty()) emptyList()
+                        else repo.table(
+                            "recitation_entries",
+                            "select=session_id,student_id&session_id=in.(${ids.joinToString(",")})&limit=5000",
+                            preferCache = true,
+                        ).sRows()
+                    }
+                    val attBySession = attDeferred.await().groupBy { it.optString("session_id") }
+                    val recBySession = recDeferred.await().groupBy { it.optString("session_id") }
+                    val planByHalaqa = plansDeferred.await()
+                        .filter { it.student.halaqaId != null }
+                        .groupBy { it.student.halaqaId!! }
+                        .mapValues { e -> e.value.map { it.progress.percentage }.average().toInt() }
+                    val built = sessions.map { s ->
+                        val id = s.optString("id")
+                        val halaqaId = s.optString("halaqa_id")
+                        val a = attBySession[id].orEmpty()
+                        SupSessionRow(
+                            id = id,
+                            halaqaId = halaqaId,
+                            date = s.optString("session_date"),
+                            halaqaName = hq[halaqaId] ?: "حلقة",
+                            teacherName = teacherByHalaqa[halaqaId] ?: "—",
+                            closed = s.optString("status") == "closed",
+                            present = a.count { it.optString("status") == "present" || it.optString("status") == "late" },
+                            absent = a.count { it.optString("status") == "absent" },
+                            excused = a.count { it.optString("status") == "excused" },
+                            recited = recBySession[id].orEmpty().map { it.optString("student_id") }.distinct().size,
+                            planPercent = planByHalaqa[halaqaId],
+                        )
+                    }
+                    Triple(built, hq.map { it.key to it.value }, sessions.associate { it.optString("id") to it.optString("halaqa_id") })
                 }
-                Triple(built, hq.map { it.key to it.value }, sessions.associate { it.optString("id") to it.optString("halaqa_id") })
             }
             rows = result.first
             halaqaOptions = result.second

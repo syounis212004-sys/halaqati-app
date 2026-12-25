@@ -258,6 +258,15 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner ORDER BY CASE state WHEN 'conflict' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,id LIMIT :limit") fun snapshot(owner: String, limit: Int): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND substr(dedupe,1,length(:prefix))=:prefix ORDER BY id")
     fun snapshotByDedupePrefix(owner: String, prefix: String): List<OutboxEntity>
+    @Query(
+        "SELECT * FROM outbox WHERE ownerUserId=:owner AND (" +
+            "substr(dedupe,1,length(:p1))=:p1 OR " +
+            "substr(dedupe,1,length(:p2))=:p2 OR " +
+            "substr(dedupe,1,length(:p3))=:p3 OR " +
+            "substr(dedupe,1,length(:p4))=:p4" +
+        ") ORDER BY CASE state WHEN 'conflict' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END, id"
+    )
+    fun snapshotByDedupePrefixes(owner: String, p1: String, p2: String, p3: String, p4: String): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE ownerUserId=:owner AND dedupe=:dedupe LIMIT 1")
     fun byDedupe(owner: String, dedupe: String): OutboxEntity?
 

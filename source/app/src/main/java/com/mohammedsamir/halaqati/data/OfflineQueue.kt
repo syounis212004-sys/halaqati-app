@@ -48,15 +48,26 @@ class OfflineQueue(private val db: HalaqatiOfflineDatabase) {
         }
 
     fun snapshot(ownerUserId: String, limit: Int = 200): List<SnapshotItem> = if (ownerUserId.isBlank()) emptyList() else
-        db.outbox().snapshot(ownerUserId, limit).map {
-            SnapshotItem(
-                it.id, it.method, it.path, it.attempts,
-                blocked = it.state != OutboxState.PENDING,
-                conflict = it.state == OutboxState.CONFLICT,
-                lastError = it.lastError, created = it.createdAt, dedupe = it.dedupe, body = it.body,
-                serverJson = it.serverJson, entityTable = it.entityTable, entityId = it.entityId, baseUpdatedAt = it.baseUpdatedAt,
-            )
-        }
+        db.outbox().snapshot(ownerUserId, limit).map(::toSnapshotItem)
+
+    /** Targeted Room query for a single session's pending/blocked/conflict operations. */
+    fun sessionSnapshot(ownerUserId: String, sessionId: String): List<SnapshotItem> =
+        if (ownerUserId.isBlank() || sessionId.isBlank()) emptyList()
+        else db.outbox().snapshotByDedupePrefixes(
+            owner = ownerUserId,
+            p1 = "attendance:$sessionId:",
+            p2 = "note:$sessionId:",
+            p3 = "recitation:$sessionId:",
+            p4 = "education:$sessionId:",
+        ).map(::toSnapshotItem)
+
+    private fun toSnapshotItem(it: OutboxEntity) = SnapshotItem(
+        it.id, it.method, it.path, it.attempts,
+        blocked = it.state != OutboxState.PENDING,
+        conflict = it.state == OutboxState.CONFLICT,
+        lastError = it.lastError, created = it.createdAt, dedupe = it.dedupe, body = it.body,
+        serverJson = it.serverJson, entityTable = it.entityTable, entityId = it.entityId, baseUpdatedAt = it.baseUpdatedAt,
+    )
 
     fun retryBlocked(id: Long, ownerUserId: String) { if (ownerUserId.isNotBlank()) db.outbox().retry(ownerUserId, id) }
     fun forceLocal(id: Long, ownerUserId: String) { if (ownerUserId.isNotBlank()) db.outbox().forceLocal(ownerUserId, id) }
