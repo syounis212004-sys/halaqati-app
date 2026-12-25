@@ -211,14 +211,32 @@ class HalaqatiRepository(
     @Volatile private var planSnapshotMemoryGeneration = -1L
     @Volatile private var planSnapshotMemoryLocalContinuation = false
     @Volatile private var planSnapshotMemoryUncoveredStudentIds: Set<String> = emptySet()
+    @Volatile private var planSnapshotMemoryStamp: String? = null
     @Volatile private var planRecDeltaAt = 0L
     @Volatile private var rankingTailAt = 0L
+    private fun localPlanMemoryStamp(owner: String): String = listOf(
+        offlineDb.outbox().count(owner, OutboxState.PENDING),
+        offlineDb.outbox().count(owner, OutboxState.BLOCKED),
+        offlineDb.outbox().count(owner, OutboxState.CONFLICT),
+        offlineDb.outbox().oldestPendingAt(owner),
+        cache.savedAt(owner, CACHE_SESSIONS),
+        cache.savedAt(owner, CACHE_PLANS),
+        cache.savedAt(owner, CACHE_PLAN_PHASES),
+        cache.savedAt(owner, CACHE_PLAN_PHASE_STATES),
+        cache.savedAt(owner, CACHE_PLAN_EVENTS),
+        cache.savedAt(owner, CACHE_PLAN_RECITATIONS),
+        cache.savedAt(owner, CACHE_PLAN_RECITATIONS_RANGE),
+        cache.savedAt(owner, CACHE_PLAN_EVIDENCE_REPAIRED),
+    ).joinToString("|")
     /** RC27.39: the in-memory plan result is reused for at most 60 s while online (always when offline). */
-    private fun planMemoryValid(today: LocalDate, allowLocalContinuation: Boolean = false) =
-        planSnapshotMemoryOwner != null && planSnapshotMemoryOwner == currentUserId() &&
+    private fun planMemoryValid(today: LocalDate, allowLocalContinuation: Boolean = false): Boolean {
+        val owner = currentUserId() ?: return false
+        return planSnapshotMemoryOwner == owner &&
             planSnapshotMemoryDate == today && planSnapshotMemoryGeneration == planSnapshotGeneration.get() && planSnapshotMemory.isNotEmpty() &&
             (!planSnapshotMemoryLocalContinuation || allowLocalContinuation) &&
+            planSnapshotMemoryStamp == localPlanMemoryStamp(owner) &&
             (!online() || System.currentTimeMillis() - planSnapshotMemoryAt < 60_000L)
+    }
     @Volatile private var planSnapshotMemory: List<PlanSnapshot> = emptyList()
     private val pushLock = Any()
     private val _localMutationEpoch = MutableStateFlow(0L)
@@ -3260,6 +3278,7 @@ class HalaqatiRepository(
             planSnapshotMemoryDate = today
             planSnapshotMemoryLocalContinuation = local?.localContinuation == true
             planSnapshotMemoryUncoveredStudentIds = uncoveredStudents
+            planSnapshotMemoryStamp = owner?.let(::localPlanMemoryStamp)
             if (owner != null && currentUserId() == owner && planSnapshotGeneration.get() == generationAtCompute) runCatching {
                 if (uncoveredStudents.isEmpty()) {
                     cache.commitPlanMemos(owner, PlanSnapshotCodec.PREFIX, diskMemoKeys, diskMemoWrites)
@@ -8689,6 +8708,7 @@ class HalaqatiRepository(
         planSnapshotMemory = emptyList()
         planSnapshotMemoryLocalContinuation = false
         planSnapshotMemoryUncoveredStudentIds = emptySet()
+        planSnapshotMemoryStamp = null
     }
 
     /** Scoped invalidation: drops only affected student(s) from planMemo while keeping other students warm. */
