@@ -343,13 +343,29 @@ class ReportStudioLiveReaderTest {
         assertThrows(IllegalStateException::class.java) { readGroup(setOf(one)) }
     }
 
+    @Test fun recordedHistoryOutsideActiveRosterSurvivesWithoutExpandingExplicitAudience() {
+        val one = "12345678-1234-1234-1234-123456789aaa"
+        val historical = "12345678-1234-1234-1234-123456789bbb"
+        val port = Port()
+        port.rosterEvidence = EmeraldScopeEvidence(listOf(EmeraldRosterStudent(one,"اسم","general_hifz","فئة")),
+            listOf("2026-12-01"),listOf("held"))
+        port.rows = listOf(one,historical).map{validRow.copy(studentId=it,sessionId="held")}
+        port.reportRows = listOf(one,historical).map{port.reportRows.single().copy(studentId=it,sessionId="held")}
+        val reader = ReportStudioLiveReader(port)
+        val broad = reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT)
+        assertEquals(setOf(one,historical),broad.rows.map{it.studentId}.toSet())
+        assertEquals(listOf(one),broad.emeraldScope!!.students.map{it.id})
+        val selected = reader.readReport(account,circle,"2026-12-01","2026-12-11",ReportTypeV2.SUMMARY_COMPACT,audience=setOf(one))
+        assertEquals(setOf(one),selected.rows.map{it.studentId}.toSet())
+    }
+
     @Test fun pickerReadsOnlyScopedRosterAndRechecksAccessBeforeReturningNames() {
         for (type in studentEvidenceFamilies - ReportTypeV2.GUARDIAN) {
             val port = Port().apply { atomicFailure = true }
             val reader = ReportStudioLiveReader(port)
             fun pick() = reader.studentChoices(account, circle, "2026-12-01", "2026-12-11", type, "tathbit", "review")
             assertEquals(mapOf("student" to "اسم"), pick())
-            assertEquals(listOf("tathbit" to (type == ReportTypeV2.INDIVIDUAL)), port.choicesRead)
+            assertEquals(listOf("tathbit" to false), port.choicesRead)
             assertEquals(2, port.profileReads)
             assertEquals(2, port.scopeReads)
             assertEquals(0, port.reads + port.rosterReads + port.brandingReads + port.archiveReads)

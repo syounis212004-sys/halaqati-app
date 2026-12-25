@@ -243,7 +243,8 @@ class ReportStudioLiveReader internal constructor(
             // Selecting a student must never materialize a report. Period and session
             // eligibility are verified against the evidence on explicit generation.
             ReportSessionScope(track, sessionType)
-            port.studentRoster(accountId, halaqaId, track, activeOnly = type == ReportTypeV2.INDIVIDUAL).toMap()
+            // Staff may request records of an inactive student using the same authorized circle picker.
+            port.studentRoster(accountId, halaqaId, track, activeOnly = false).toMap()
         }
         recheck()
         choices
@@ -349,7 +350,8 @@ class ReportStudioLiveReader internal constructor(
                     selectedIds.isNotEmpty() -> it.students.filter { student -> student.id in selectedIds }
                         .also { matched -> check(matched.size == selectedIds.size) }
                     studentId != null -> it.students.filter { student -> student.id == studentId }
-                        .also { matched -> check(matched.size == 1) }
+                        .also { matched -> check(matched.size == 1 || matched.isEmpty() &&
+                            selected.any { row -> row.studentId == studentId }) }
                     else -> it.students
                 }
                 EmeraldScopeEvidence(Collections.unmodifiableList(students.toList()),Collections.unmodifiableList(it.closedDates.toList()),Collections.unmodifiableList(it.closedSessionIds.toList()),Collections.unmodifiableMap(it.closedKinds.toMap()))
@@ -361,9 +363,13 @@ class ReportStudioLiveReader internal constructor(
         val heldIds=scopeEvidence?.closedSessionIds?.toSet()
         val scopedRows=when {
             activeIds==null->selected
-            type==ReportTypeV2.PLANS->selected.filter{it.studentId.isBlank()||it.studentId in activeIds}
+            type==ReportTypeV2.PLANS->selected
             type==ReportTypeV2.AWARDS->selected // official award RPC remains authoritative; don't reinterpret its historical roster.
-            else->selected.filter{it.studentId in activeIds && it.sessionId in requireNotNull(heldIds)}
+            // An explicit audience remains a hard boundary. Otherwise retain already-authorized
+            // recorded rows of nonactive students in held sessions; current roster is not a historical tombstone.
+            selectedIds.isNotEmpty()->selected.filter{it.studentId in activeIds && it.sessionId in requireNotNull(heldIds)}
+            studentId!=null->selected.filter{it.studentId==studentId && it.sessionId in requireNotNull(heldIds)}
+            else->selected.filter{it.sessionId in requireNotNull(heldIds)}
         }
         val archive=if(type==ReportTypeV2.PLANS&&activeIds!=null){
             recheck()

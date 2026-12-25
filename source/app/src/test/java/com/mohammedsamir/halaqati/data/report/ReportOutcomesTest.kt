@@ -26,13 +26,14 @@ class ReportOutcomesTest {
     }
 
     @Test fun competitionExcludesForeignStudentsAndRejectsTruncatedList() {
-        val roster = JSONArray("""[{"id":"mine","halaqa_id":"circle","status":"active"}]""")
+        val roster = JSONArray("""[{"id":"mine","halaqa_id":"circle","status":"active"},{"id":"withdrawn","halaqa_id":"circle","status":"withdrawn"}]""")
         val contests = JSONArray("""[{"id":"event","name":"مسابقة","run_status":"finalized","starts_on":"2026-08-01","ends_on":"2026-08-31"}]""")
         fun read() = competitionRows("circle", day, day, roster, contests) {
             listOf(JSONObject("""{"student_key":"other"}"""),
-                JSONObject("""{"student_key":"mine","points":4,"rank":1,"name_snapshot":"اسم"}"""))
+                JSONObject("""{"student_key":"mine","points":4,"rank":1,"name_snapshot":"اسم"}"""),
+                JSONObject("""{"student_key":"withdrawn","points":3,"rank":2,"name_snapshot":"سجل سابق"}"""))
         }
-        assertEquals("mine", read().single().studentId)
+        assertEquals(setOf("mine","withdrawn"), read().map { it.studentId }.toSet())
         repeat(99) { contests.put(JSONObject()) }
         assertThrows(IllegalStateException::class.java) { read() }
     }

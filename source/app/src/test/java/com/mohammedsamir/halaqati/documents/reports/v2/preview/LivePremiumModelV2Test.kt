@@ -240,6 +240,18 @@ class LivePremiumModelV2Test {
         }
     }
 
+    @Test fun emeraldKeepsHistoricalRecordsSeparateFromActiveRoster() {
+        val scope=com.mohammedsamir.halaqati.data.report.EmeraldScopeEvidence(
+            listOf(com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("active","طالب نشط","general_hifz",null)),
+            listOf("2026-11-01"),listOf("session"))
+        val records=listOf(LiveReportRow("former","طالب سابق","2026-11-01","حاضر","a","session","attendance",recordedAttendance="present"))
+        val draft=LiveReportDraft("account","circle","2026-11-01","2026-11-30",ReportTypeV2.SUMMARY_COMPACT,123L,records,"token",UserRole.TEACHER,1L,emeraldScope=scope)
+        val model=LivePremiumModelV2.build(draft,"التقرير","حلقة اختبار")
+        val adapted=DocumentModelP6BridgeV2.adaptLiveDiagnostic(model)
+        assertTrue("emerald-historical-records" in adapted.tableIds)
+        assertTrue(model.contains("طالب سابق"))
+    }
+
     @Test fun emeraldScopedFamiliesKeepMissingArchiveAndMissingAttendanceDistinct() {
         val students=listOf(
             com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent("s1","طالب 1","general_hifz","الرواد"),

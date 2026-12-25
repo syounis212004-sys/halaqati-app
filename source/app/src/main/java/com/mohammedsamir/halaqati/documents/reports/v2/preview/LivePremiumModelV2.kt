@@ -459,8 +459,11 @@ internal object LivePremiumModelV2 {
         val items=listOf("present" to ("حاضر" to status(att,"present")),"late" to ("متأخر" to status(att,"late")),
             "absent" to ("غائب" to status(att,"absent")),"excused" to ("بعذر" to status(att,"excused")))
         sections.add(mapOf("kind" to "kpis","id" to "emerald-final","items" to items.map{(id,p)->mapOf("id" to "emerald-final-"+id,"label" to p.first,"cell" to integer(p.second))}))
+        val currentRosterIds=roster.mapTo(hashSetOf()){it.id}
+        val historical=draft.rows.filter{it.studentId !in currentRosterIds}
+        if(historical.isNotEmpty()) sections.add(table("emerald-historical-records","السجلات المرئية خارج قائمة الطلاب النشطين الحالية",historical))
         sections.add(mapOf("kind" to "notice","id" to "emerald-basis","severity" to "info","code" to "MONTHLY_RECORDED_RANGE",
-            "message" to "الطلاب النشطون حاليًا فقط، والجلسات المغلقة في الفترة. نسبة الحضور من السجلات الموجودة؛ غير المسجل ليس غيابًا. الحدود أول وآخر تسميع زمني مثبت لكل نشاط؛ النطاق لا يثبت الاتصال. المصادر غير ذرية ولا تثبت العضوية التاريخية. للسجلات التفصيلية اختر إرفاقها أو تصدير البيانات الخام."))
+            "message" to "الجداول الحالية للطلاب النشطين، وسجلات الطلاب خارج القائمة تظهر منفصلة؛ الجلسات المغلقة في الفترة. نسبة الحضور من السجلات الموجودة؛ غير المسجل ليس غيابًا. الحدود أول وآخر تسميع زمني مثبت لكل نشاط؛ النطاق لا يثبت الاتصال. المصادر غير ذرية ولا تثبت العضوية التاريخية. للسجلات التفصيلية اختر إرفاقها أو تصدير البيانات الخام."))
         return sections
     }
 
@@ -533,6 +536,9 @@ internal object LivePremiumModelV2 {
         }
         out.add(mapOf("kind" to "table","id" to id,"title" to "كشف التقييمات التربوية المسجلة","columns" to cols,"rows" to rows))
         out.add(table("emerald-education-notes","ملاحظات تربوية مسجلة",draft.rows.mapNotNull{r->r.teacherNote?.let{r.copy(detail=it)}}))
+        val rosterIds=roster.mapTo(hashSetOf()){it.id}
+        val historical=draft.rows.filter{it.studentId !in rosterIds}
+        if(historical.isNotEmpty())out.add(table("emerald-education-historical","تقييمات مسجلة خارج القائمة النشطة الحالية",historical))
         out.add(mapOf("kind" to "notice","id" to "emerald-education-basis","severity" to "info","code" to "RECORDED_BEHAVIOR","message" to "الأعداد للسلوكيات المرصودة فقط؛ غياب تقييم أو تعليق لا يعني صفر أداء. لا نحول الدرجة المسجلة إلى نسبة دون مقياس مثبت."))
         return out
     }
@@ -608,7 +614,7 @@ internal object LivePremiumModelV2 {
         }
         val sections = mutableListOf<Map<String, Any?>>()
         val notice = if(draft.emeraldScope!=null&&draft.type in com.mohammedsamir.halaqati.data.report.emeraldComprehensiveTypes)
-            "يعرض الطلاب النشطين حاليًا والجلسات المغلقة ضمن الفترة. نسبة الحضور من الحالات المسجلة فقط، لا من حضور متوقع تاريخيًا. لا يثبت اكتمال العضوية التاريخية أو إنجاز الخطط."
+            "يعرض القائمة النشطة الحالية والسجلات التاريخية المرئية منفصلة ضمن الجلسات المغلقة في الفترة. نسبة الحضور من الحالات المسجلة فقط، لا من حضور متوقع تاريخيًا. لا يثبت اكتمال العضوية التاريخية أو إنجاز الخطط."
         else when (draft.type) {
             ReportTypeV2.SUMMARY_COMPACT -> "يعرض الحضور والتسميع المسجلين فقط. ليست هذه قائمة الطلاب الكاملة أو لقطة متسقة؛ لا تُحسب نسب الحضور أو إنجاز الخطط من هذه السجلات."
             ReportTypeV2.GUARDIAN -> "معاينة لولي الأمر تخص الطالب المحدد فقط. تعرض السجلات المرئية دون ترتيب أو مقارنة مع طلاب آخرين."
@@ -620,7 +626,7 @@ internal object LivePremiumModelV2 {
             ReportTypeV2.LEADERS -> "الترتيب حسب نقاط التسميع المرصودة في الحلقة فقط، مع تساوي المراكز عند تساوي النقاط."
             ReportTypeV2.AWARDS -> "الفائزون المعتمدون في الأشهر المتقاطعة مع الفترة المختارة."
             ReportTypeV2.PROGRAM, ReportTypeV2.COURSE_COMPLETION -> "الحضور والتقييمات المسجلة للبرنامج فقط. لا تثبت إكمال الدورة أو استحقاق شهادة."
-            ReportTypeV2.COMPETITION -> "النتائج النهائية للمسابقات المتقاطعة مع الفترة لطلاب الحلقة الأساسيين حاليًا. لا تثبت العضوية التاريخية أو ترتيبًا خاصًا بالحلقة."
+            ReportTypeV2.COMPETITION -> "النتائج النهائية للمسابقات المتقاطعة مع الفترة لطلاب الحلقة الأساسيين المرئيين ضمن الصلاحيات الحالية؛ لا تثبت العضوية التاريخية أو ترتيبًا خاصًا بالحلقة."
             ReportTypeV2.PLANS -> "تعريفات الخطط الحالية المتقاطعة مع الفترة، وليست مقررًا يوميًا تاريخيًا أو إنجازًا."
             ReportTypeV2.POINTS -> "نقاط التسميع المسجلة فقط؛ لا تشمل النقاط الإضافية غير المنسوبة للحلقة."
             ReportTypeV2.RECITATION_MATRIX -> "تجميع للسجلات المرصودة لكل طالب ولقاء؛ لا يمثل العضوية التاريخية أو الحضور المتوقع."

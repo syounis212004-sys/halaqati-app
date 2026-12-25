@@ -5774,7 +5774,7 @@ class HalaqatiRepository(
         if (type == ReportTypeV2.COMPETITION) {
             require(filters.query.isEmpty())
             val roster = reportStudioSelect(owner, "students",
-                "select=id,halaqa_id,status&halaqa_id=eq.$halaqa&status=eq.active&order=id.asc&limit=1000")
+                "select=id,halaqa_id,status&halaqa_id=eq.$halaqa&order=id.asc&limit=1000")
             return api.withExpectedAccount(owner) {
                 val contests = JSONArray(withAuthRetry { api.rpc("contest_v2_list") })
                 competitionRows(halaqa, start, end, roster, contests, ::contestV2Results)

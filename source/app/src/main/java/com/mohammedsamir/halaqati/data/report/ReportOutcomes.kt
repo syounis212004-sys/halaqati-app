@@ -62,7 +62,7 @@ internal fun competitionRows(
     // The list RPC caps at 100 without a cursor. Refuse an ambiguous final page.
     check(contests.length() < 100)
     val roster = students.objects().map {
-        check(it.reportText("halaqa_id") == circle && it.reportText("status") == "active")
+        check(it.reportText("halaqa_id") == circle && it.reportText("status") in setOf("active", "inactive", "suspended", "withdrawn"))
         it.reportText("id")
     }.toSet()
     val seen = mutableSetOf<String>()
@@ -81,7 +81,7 @@ internal fun competitionRows(
             val points = row.get("points") as Number
             add(LiveReportRow(studentId = id, studentName = row.reportText("name_snapshot"),
                 sessionDate = minOf(to, end).toString(),
-                detail = "${contest.reportText("name")} ($from – $to) · المركز العام $rank · النقاط ${ReportArabicV2.number(points.toString())} · طلاب الحلقة الأساسية الحاليون",
+                detail = "${contest.reportText("name")} ($from – $to) · المركز العام $rank · النقاط ${ReportArabicV2.number(points.toString())} · طلاب الحلقة الأساسية المرئيون ضمن الصلاحيات الحالية",
                 recordId = "$contestId:$id", sourceKind = ReportTypeV2.COMPETITION.wireName))
             check(size < ReportStudioReadCount.REQUEST_LIMIT)
         }
