@@ -2717,7 +2717,7 @@ internal fun SessionRosterScreen(
     val notRecited = sessionSummary.notRecited
     val unmarked = sessionSummary.unmarked
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                 Row(
@@ -2875,7 +2875,8 @@ internal fun SessionRosterScreen(
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f).compositeOver(MaterialTheme.colorScheme.background),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Row(
@@ -2918,7 +2919,7 @@ internal fun SessionRosterScreen(
                         Card(
                             onClick = { if (studentPage == null) expandedStudentId = student.id },
                             modifier = Modifier.fillMaxWidth().calmContentSize(),
-                            colors = CardDefaults.cardColors(containerColor = cardColor),
+                            colors = CardDefaults.cardColors(containerColor = cardColor, contentColor = MaterialTheme.colorScheme.onSurface),
                             shape = RoundedCornerShape(20.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, cardAccent.copy(alpha = .35f)),
                         ) {
