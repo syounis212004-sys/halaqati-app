@@ -39,4 +39,5 @@ data class DashboardUiState(
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
     val errors: Map<String, String> = emptyMap(),
+    val cachedPreview: String? = null,
 )

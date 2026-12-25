@@ -1,0 +1,2 @@
+FILES {'MATCH': 57} CELLS {'MATCH': 21066} TOTAL 57
+Limits: same-source reference; no independent semantic oracle, non-table sections or equal-value swaps.

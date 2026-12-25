@@ -1,0 +1,8 @@
+PASS: advanced font, margin and table settings restore after reload; font size reaches document.
+PASS: 72 logo combinations, 320px, synthetic tall logo; bounds and title do not overlap.
+PASS: session restores logo and placement after reload.
+PASS: sampled dark/light table header, alternate row, footer text contrast >=4.5.
+PASS: actual PDF dimensions A4/A3/A5/Letter × portrait/landscape.
+PASS: actual PDF red/blue pattern differs in 88473 raster bytes.
+PASS: print-media logo/title bounding boxes do not overlap (one representative setting).
+LIMITS: Chromium only; contrast checks sample selected CSS colors, not every color or PDF pixels; geometry does not prove all printer/WebView behavior or all image formats; PDFs are synthetic.

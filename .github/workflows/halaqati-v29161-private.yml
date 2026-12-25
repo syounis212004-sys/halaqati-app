@@ -1,0 +1,260 @@
+name: Halaqati 2.91.61 — Verify and sign private APK
+on:
+  push:
+    branches: [candidate/2.91.61-guardian-retry]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: private-halaqati-29163-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gates:
+    name: Wait for exact guardian Android and SQL tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Wait for all four validation jobs; never sign if any fails
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=6d9e2af49b97aa505ab8dd180c978e72e0b60a32
+          for attempt in $(seq 1 120); do
+            pending=0
+            for run in 51523159574; do
+              data=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+              jq -e --arg sha "$sha" '.head_sha==$sha' <<<"$data" >/dev/null
+              status=$(jq -r '.status' <<<"$data")
+              conclusion=$(jq -r '.conclusion // ""' <<<"$data")
+              echo "Validation $run: $status $conclusion"
+              if [ "$status" = completed ]; then
+                test "$conclusion" = success || { echo "::error::Validation $run did not succeed"; exit 1; }
+              else
+                pending=1
+              fi
+            done
+            if [ "$pending" = 0 ]; then exit 0; fi
+            sleep 15
+          done
+          echo "::error::Timed out waiting for validation"
+          exit 1
+  signed:
+    needs: gates
+    if: github.ref == 'refs/heads/candidate/2.91.61-guardian-retry'
+    # Sign only after all debug, lint, SQL and device checks succeed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify previously tested source and successful Android and SQL checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=6d9e2af49b97aa505ab8dd180c978e72e0b60a32
+          for run in 51523159574; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '.head_sha==$sha and .status=="completed" and .conclusion=="success"'
+          done
+          git diff --exit-code "$sha" HEAD -- source ':!source/app/build.gradle.kts'
+          git show "$sha:source/app/build.gradle.kts" | sed 's/versionCode = 29162/versionCode = 29163/;s/2[.]91[.]60"/2.91.61"/' | cmp - source/app/build.gradle.kts
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare verified production assets
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+      - name: Restore existing signing identity and Firebase configuration
+        working-directory: source
+        env:
+          FIREBASE_JSON_B64: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_JSON: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.HALAQATI_KEYSTORE_BASE64 }}
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+          GOOGLE_WEB_CLIENT_ID_SECRET: ${{ secrets.HALAQATI_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          for key in ('KEYSTORE_B64','HALAQATI_STORE_PASSWORD','HALAQATI_KEY_ALIAS','HALAQATI_KEY_PASSWORD'):
+              if not os.environ.get(key): raise SystemExit('Missing existing signing input: '+key)
+          raw=base64.b64decode(os.environ['FIREBASE_JSON_B64']).decode() if os.environ.get('FIREBASE_JSON_B64') else os.environ.get('FIREBASE_JSON','')
+          data=json.loads(raw)
+          clients=[c for c in data.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='com.mohammedsamir.halaqati']
+          if not clients: raise SystemExit('Firebase package mismatch')
+          Path('app/google-services.json').write_text(raw)
+          ks=Path(os.environ['RUNNER_TEMP'])/'halaqati-release.jks'
+          ks.write_bytes(base64.b64decode(os.environ['KEYSTORE_B64'],validate=True))
+          web=next((o['client_id'] for c in clients for o in c.get('oauth_client',[]) if o.get('client_type')==3 and o.get('client_id')),os.environ.get('GOOGLE_WEB_CLIENT_ID_SECRET',''))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('HALAQATI_KEYSTORE_PATH='+str(ks)+'\nGOOGLE_WEB_CLIENT_ID='+web+'\n')
+          PY
+      - name: Build production release
+        working-directory: source
+        env:
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          heap_mib=4096
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          # Room processing is isolated from the large Compose/application compilation.
+          # Release lint is required here as well as the successful debug lint gate.
+          # assembleRelease already builds the Room library transitively.
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" -PhalaqatiNativePdfSignedCandidate=true :app:assembleRelease :app:lintRelease
+          git diff --exit-code -- app/schemas
+      - name: Verify identical signer to published APK, package identity and version
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified "$RUNNER_TEMP/previous-release"
+          gh release download v2.91.57 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.57-release.apk' --dir "$RUNNER_TEMP/previous-release"
+          APK=app/build/outputs/apk/release/app-release.apk
+          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.57-release.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$PREVIOUS" > "$RUNNER_TEMP/previous-certs.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" > verified/apksigner.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > verified/badging.txt
+          python3 - <<'PY'
+          import os,re,zipfile
+          from pathlib import Path
+          previous=(Path(os.environ['RUNNER_TEMP'])/'previous-certs.txt').read_text()
+          current=Path('verified/apksigner.txt').read_text()
+          fingerprints=lambda s: sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: (\S+)',s))
+          assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
+          assert fingerprints(current)==['40d054f7e3e0029359ab583c86f9a14d824fae419e671e739d14e7fabd1fc6e7'],'unexpected release signer'
+          b=Path('verified/badging.txt').read_text()
+          assert "name='com.mohammedsamir.halaqati'" in b
+          assert "versionName='2.91.61'" in b and "versionCode='29163'" in b
+          assert "application-debuggable" not in b
+          with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
+              names=set(z.namelist())
+              assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
+              assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
+          PY
+          cp "$APK" verified/Halaqati-v2.91.61-release.apk
+          HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
+          cp update-publish/version.json verified/version.json
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.61-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.61 29163
+          (cd verified && sha256sum Halaqati-v2.91.61-release.apk Halaqati-v2.91.61-publish-update.zip version.json > SHA256SUMS.txt)
+      - name: Verify final files and preserve current public update
+        working-directory: source
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          root=Path('verified')
+          apk=(root/'Halaqati-v2.91.61-release.apk').read_bytes()
+          meta=json.loads((root/'version.json').read_text())
+          assert meta['versionName']=='2.91.61' and int(meta['versionCode'])==29163 and meta['mandatory'] is False
+          assert meta['sha256']==hashlib.sha256(apk).hexdigest()
+          with zipfile.ZipFile(root/'Halaqati-v2.91.61-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==apk
+              assert json.loads(z.read('version.json'))==meta
+          print(f'Verified candidate: {len(apk)} bytes')
+          PY
+      - name: Encrypt verified APK bundle for private delivery
+        working-directory: source
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p private-delivery
+          (cd verified && zip -q -X "$RUNNER_TEMP/halaqati-29163.zip" \
+            Halaqati-v2.91.61-release.apk version.json apksigner.txt badging.txt)
+          cat > "$RUNNER_TEMP/halaqati-29163-delivery.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEOTCCAqGgAwIBAgIUJNFOUJp/MgqW8TJWZqVak+RokhYwDQYJKoZIhvcNAQEL
+          BQAwLDEqMCgGA1UEAwwhSGFsYXFhdGkgMi45MS42MSBwcml2YXRlIGRlbGl2ZXJ5
+          MB4XDTI2MTIyNDA2MTgzOFoXDTI3MDEwNzA2MTgzOFowLDEqMCgGA1UEAwwhSGFs
+          YXFhdGkgMi45MS42MSBwcml2YXRlIGRlbGl2ZXJ5MIIBojANBgkqhkiG9w0BAQEF
+          AAOCAY8AMIIBigKCAYEAuJ74NvJ329XgpypbL1dlUwYpvm5FhOEkF6JhogVRjJb5
+          HJ+Tbr1xvZ+26BjBZRzJ2MSidpKcR0GKngAHX1kd7rBZbVBRAnFGcaH42DzeGZ61
+          3LZoss/kz/iPZ9oBEVzFeU5h4t7oKUFTf/7jYC1h5MdLoDO7J4l2ODQVX6chuv8g
+          Gj7C7d8WSw/TPcGCtLj9JUMjGZHWUT1Hi4i8p1ITWFS7n7k5QULS6+nPA9tCkYmi
+          l9Ze1kfGaf3sz/foIFKCz9N/5r12V3lGrMwSmX34Vl9UoP4WwHHnR8P2UlZxAZON
+          1gRVRZZCl38gGr9g3aAi9jRvY49Du5w4kgYw0XU0AVKxeJekRlS4JSTrZRhHUHps
+          1g6rpmapeRtmPTD5vrqZkXOUJaApthbb//vhSmza/7i8FTYezeCn1tamBYV1KAf7
+          bqLaTeUaILe9SBKWeeu7d4PDUMCH3uKsQWnzqIwNgFV2Gr0MfAOVvGwxoNHhTH6p
+          osmCUdJbdAbDBA8krTFvAgMBAAGjUzBRMB0GA1UdDgQWBBSd8WhTZAnHT3BYUJg7
+          oH06zLeBCDAfBgNVHSMEGDAWgBSd8WhTZAnHT3BYUJg7oH06zLeBCDAPBgNVHRMB
+          Af8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQAAd0jtmZu1sYo67DPvQ0zCevBU
+          UKtSQRMd9v4u8LVjX2pSSXYhB9ogdxssFJINiZjG5hXuFXW/wVrwa0sP5yZlwAU9
+          hakYK/FcCdLQGuJoZ3bfv7zhbn0XuLxITckvCVDn4RPhI3pKeaaZcfDDxyF1JZpe
+          3W2FA+rhmUJQT4L/cbBtoBAMSutPkAK0R8P3XAv37uabBKVxrlHUEm1oA0cWbFmv
+          FlOhqo5qQDQ8qkW4WM4sNQzAwPkkeQ17MZWcFm/SCv1eUkYEgkhMRA05DFsfKbxp
+          mj66vZmbnrkUY5S2+s2F3YUjI0jf8ZmaDdrZBFq8pNu+r+UwV9jWF/RMeAGElj+t
+          kaFzZuZWVS5oUaLiLUWtFizEveYuRocJf2MJWJZX/LVuvuzjsUr4b/X0mC9Yp+wl
+          igKa/RadBrttiOiZky3yywlxGvG5fi1WkdGeLwoDVYemodL+gwZdrGkuHejYUEFe
+          uZhMIdQRwkkxvdFlPkeC7F9Kbe40yNsYx6QfgjA=
+          -----END CERTIFICATE-----
+          PEM
+          openssl cms -encrypt -binary -aes-256-gcm \
+            -in "$RUNNER_TEMP/halaqati-29163.zip" -outform DER \
+            -out private-delivery/halaqati-29163.zip.cms \
+            -recip "$RUNNER_TEMP/halaqati-29163-delivery.pem" -keyopt rsa_padding_mode:oaep
+          rm -f "$RUNNER_TEMP/halaqati-29163.zip"
+          (cd private-delivery && sha256sum halaqati-29163.zip.cms > SHA256SUMS.txt)
+      - name: Remove restored private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json "$RUNNER_TEMP/signed-baseline/source/app/google-services.json"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: halaqati-v29163-signed
+          path: source/private-delivery/
+          if-no-files-found: error
+          retention-days: 14
+
+
+  candidate:
+    name: Verify signed candidate — no public rollout
+    needs: signed
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: halaqati-v29163-signed
+          path: verified
+      - name: Verify encrypted transport without exposing the APK
+        run: |
+          set -euo pipefail
+          cd verified
+          test "$(find . -maxdepth 1 -type f -printf '%f\n' | sort | paste -sd ' ' -)" = "SHA256SUMS.txt halaqati-29163.zip.cms"
+          sha256sum -c SHA256SUMS.txt
+          openssl cms -cmsout -inform DER -in halaqati-29163.zip.cms -noout
+          echo "Signed candidate encrypted for private delivery. No public release or updater change." >> "$GITHUB_STEP_SUMMARY"

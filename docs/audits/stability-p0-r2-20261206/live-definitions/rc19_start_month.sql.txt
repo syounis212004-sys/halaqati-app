@@ -1,0 +1,15 @@
+CREATE OR REPLACE FUNCTION public.rc19_start_month(p_month_start date DEFAULT (date_trunc('month'::text, (CURRENT_DATE)::timestamp with time zone))::date)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_iso jsonb;
+  v_result jsonb;
+begin
+  v_iso := public.rc191_isolate_cross_month_phases(p_month_start);
+  v_result := public.rc19_start_month_pre_rc191(p_month_start);
+  return coalesce(v_result,'{}'::jsonb) || jsonb_build_object('rc191_phase_isolation',v_iso);
+end;
+$function$

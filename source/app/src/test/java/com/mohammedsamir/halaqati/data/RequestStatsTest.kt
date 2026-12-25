@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RequestStatsTest {
+    @Test fun decodedResponseCountsUtf8BytesNotCharacters() {
+        val stats = RequestStats()
+        stats.recordResponse("GET", "https://x/rest/v1/students", "حلقاتي")
+        stats.recordResponse("GET", "https://x/rest/v1/students", "abc")
+        assertEquals(15L, stats.totalBytes())
+        assertEquals(2, stats.totalRequests())
+    }
+
     @Test
     fun countsRequestsAndBytesPerEndpointWithoutQueryValues() {
         val stats = RequestStats()

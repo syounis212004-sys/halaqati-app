@@ -160,7 +160,7 @@ fun GoldenBottomBar(
                                         onAdd()
                                     },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Default.Add, contentDescription = "جلسة جديدة", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(28.dp)) }
+                            ) { Icon(Icons.Default.Add, contentDescription = if (role == UserRole.SUPERVISOR) "إجراءات المشرف" else "إضافة سريعة", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(28.dp)) }
                             return@forEach
                         }
                         val isSelected = selectedRoute == destination.route
@@ -233,8 +233,6 @@ private fun drawerGroupOf(destination: AppDestination): Int = when (destination)
 }
 
 private val DRAWER_GROUP_TITLES = listOf("إدارة الحلقة", "التقارير والإنجاز", "التواصل والأدوات", "إدارة النظام", "الحساب والإعدادات")
-private val DrawerOnline = Color(0xFF2E9E5B)
-private val DrawerOffline = Color(0xFFB7791F)
 
 @Composable
 fun GoldenDrawerContent(
@@ -299,7 +297,7 @@ fun GoldenDrawerContent(
                         Modifier
                             .size(8.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(if (online) DrawerOnline else DrawerOffline),
+                            .background(com.mohammedsamir.halaqati.ui.theme.statusColors(if (online) "success" else "warning").first),
                     )
                     Text(
                         if (online) "متصل" else "دون اتصال",
@@ -332,7 +330,16 @@ fun GoldenDrawerContent(
             }
             val q = query.trim()
             if (q.isNotEmpty()) {
-                val hits = drawerEntries.filter { it.label.contains(q) }
+                val hits = drawerEntries.filter { entry ->
+                    val aliases = when (entry.destination) {
+                        AppDestination.Students -> listOf("الطلاب", "طلابي")
+                        AppDestination.GuardianProfile -> listOf("أبنائي", "ملف الطالب")
+                        else -> emptyList()
+                    }
+                    (listOf(entry.label, entry.destination.label) + aliases).any {
+                        com.mohammedsamir.halaqati.ui.sessions.SessionWorkflowRules.matchesSearch(it, q)
+                    }
+                }
                 if (hits.isEmpty()) item(key = "drawer-none") {
                     Text("لا توجد صفحة بهذا الاسم", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                 }
@@ -437,7 +444,7 @@ private fun DrawerRow(
     val active = currentRoute == destination.route ||
         (currentRoute == AppDestination.SessionToday.route && destination == AppDestination.Sessions)
     val badge = when (destination) {
-        AppDestination.Notifications, AppDestination.SyncCenter -> pending
+        AppDestination.SyncCenter -> pending
         else -> 0
     }
     val syncing = destination == AppDestination.SyncCenter && online && pending > 0

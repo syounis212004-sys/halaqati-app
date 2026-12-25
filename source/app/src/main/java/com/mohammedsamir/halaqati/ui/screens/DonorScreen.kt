@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -264,7 +265,7 @@ private fun TrendTile(label: String, value: String, trend: Pair<String, Boolean>
         Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(animatedCountText(value), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), color = MaterialTheme.colorScheme.primary)
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (trend != null) Text(trend.first, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (trend.second) Color(0xFF1B7F4B) else MaterialTheme.colorScheme.error)
+            if (trend != null) Text(trend.first, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (trend.second) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -543,7 +544,9 @@ private fun Podium(winners: List<JSONObject>, photos: Map<String, String>, onPic
         listOf(2, 1, 3).forEachIndexed { idx, rank ->
             val w = order[idx]
             val target = when (rank) { 1 -> 64.dp; 2 -> 44.dp; else -> 30.dp }
-            val h by animateDpAsState(if (shown) target else 0.dp, tween(650), label = "plinth")
+            val reduced = LocalReducedMotion.current
+            val animatedHeight by animateDpAsState(if (shown || reduced) target else 0.dp, tween(if (reduced) 0 else 650), label = "plinth")
+            val h = if (reduced) target else animatedHeight
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (w != null) {
                     Surface(onClick = { onPick(w) }, color = Color.Transparent) {

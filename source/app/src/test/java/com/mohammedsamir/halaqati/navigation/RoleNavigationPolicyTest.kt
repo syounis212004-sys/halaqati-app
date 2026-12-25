@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoleNavigationPolicyTest {
+    @Test fun unsupportedRolesNeverReceiveStaffOperationalTabs() {
+        for (role in listOf(UserRole.STUDENT, UserRole.UNKNOWN)) {
+            assertFalse(RoleNavigationPolicy.hasOperationalHome(role))
+            assertFalse(RoleNavigationPolicy.isStaff(role))
+            assertFalse(AppDestination.Add in RoleNavigationPolicy.bottom(role))
+            assertFalse(AppDestination.Sessions in RoleNavigationPolicy.bottom(role))
+        }
+        assertFalse(RoleNavigationPolicy.isStaff(UserRole.GUARDIAN))
+        assertFalse(RoleNavigationPolicy.isStaff(UserRole.OBSERVER))
+    }
+
+    @Test fun quickMemorizationRespectsRoleAndEffectiveKind() {
+        val regular = com.mohammedsamir.halaqati.plans.WorkMode.REGULAR
+        val program = com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM
+        assertTrue(RoleNavigationPolicy.canQuickMemorize(UserRole.TEACHER, regular))
+        assertFalse(RoleNavigationPolicy.canQuickMemorize(UserRole.TEACHER, program))
+        assertFalse(RoleNavigationPolicy.canQuickMemorize(UserRole.SUPERVISOR, regular))
+    }
     @Test
     fun guardianBottomBarMatchesRc17RoleExperience() {
         assertEquals(
@@ -90,7 +108,7 @@ class RoleNavigationPolicyTest {
     @Test fun mushafIsReachableFromTheMenuForEveryReadingRole() {
         for (role in listOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.GUARDIAN)) {
             org.junit.Assert.assertTrue("$role can open the mushaf", RoleNavigationPolicy.canOpen(role, AppDestination.Mushaf))
-            org.junit.Assert.assertTrue("$role sees it in the more menu", RoleNavigationPolicy.moreSections(role).any { AppDestination.Mushaf in it.items })
+            org.junit.Assert.assertTrue("$role sees it in the actual drawer", RoleNavigationPolicy.drawerItems(role).any { it.destination == AppDestination.Mushaf })
         }
         org.junit.Assert.assertEquals(AppDestination.Mushaf, AppDestination.fromRoute("mushaf"))
     }
@@ -131,5 +149,29 @@ class RoleNavigationPolicyTest {
             assertFalse("$role has no contribution page", RoleNavigationPolicy.canOpen(role, AppDestination.Contribute))
         }
         assertEquals(AppDestination.Contribute, AppDestination.fromRoute("contribute"))
+    }
+
+    @Test fun scopedAwardsReachableWithoutOpeningAdminRoutesToDonors() {
+        for (role in listOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.GUARDIAN)) {
+            assertTrue(RoleNavigationPolicy.canOpen(role, AppDestination.Awards))
+            assertTrue(RoleNavigationPolicy.drawerItems(role).any { it.destination == AppDestination.Awards })
+        }
+        for (role in listOf(UserRole.OBSERVER, UserRole.STUDENT, UserRole.UNKNOWN)) {
+            assertFalse(RoleNavigationPolicy.canOpen(role, AppDestination.Awards))
+        }
+        assertTrue(RoleNavigationPolicy.canOpen(UserRole.OBSERVER, AppDestination.DonorAwards))
+    }
+
+    @Test fun adminHasOneAccountMenuButOldApprovalRouteStillWorks() {
+        val role = UserRole.ADMIN
+        assertTrue(RoleNavigationPolicy.canOpen(role, AppDestination.Approvals))
+        assertTrue(RoleNavigationPolicy.drawerItems(role).any { it.destination == AppDestination.Users })
+        assertFalse(RoleNavigationPolicy.drawerItems(role).any { it.destination == AppDestination.Approvals })
+        assertFalse(RoleNavigationPolicy.moreSections(role).any { AppDestination.Approvals in it.items })
+        for (staff in listOf(UserRole.SUPERVISOR, UserRole.TEACHER)) {
+            assertTrue(RoleNavigationPolicy.canOpen(staff, AppDestination.Approvals))
+            assertFalse(RoleNavigationPolicy.canOpen(staff, AppDestination.Users))
+            assertTrue(RoleNavigationPolicy.drawerItems(staff).any { it.destination == AppDestination.Approvals })
+        }
     }
 }

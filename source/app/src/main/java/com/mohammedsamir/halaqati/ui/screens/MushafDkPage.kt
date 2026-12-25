@@ -12,9 +12,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.ShortText
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -46,7 +56,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mohammedsamir.halaqati.quran.MushafEngine
@@ -71,7 +88,7 @@ internal class DkPrepared(val page: Int, val data: DkData, val dk: DkPage, val i
     val wordIds: List<String> = ids.filter { !it.endsWith(":end") }.distinct()
     fun span(a: String, b: String): List<String> {
         val i = wordIds.indexOf(a); val j = wordIds.indexOf(b)
-        return if (i < 0 || j < 0) emptyList() else wordIds.subList(min(i, j), max(i, j) + 1)
+        return if (i < 0 || j < 0) emptyList() else if (i <= j) wordIds.subList(i,j+1) else wordIds.subList(j,i+1).asReversed()
     }
 }
 
@@ -82,14 +99,31 @@ internal class DkPrepared(val page: Int, val data: DkData, val dk: DkPage, val i
 @Composable
 internal fun DkReadyPage(
     p: DkPrepared, page: Int, pal: MushafPalette, tick: Int, tool: Tool, marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit,
+    onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
+    tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
+    lensType: MarkType = MarkType.Mistake,
+    dockBottomInsetPx: Int = 0,
 ) {
     val density = LocalDensity.current
+    val shared = LocalMushafGestures.current
+    var lensId by remember(p,shared) { mutableStateOf<String?>(null) }
+    val activeId by androidx.compose.runtime.rememberUpdatedState(kindMenuFor?.first ?: lensId)
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismissKind)
+    fun cancelLens() { lensId = null; dismiss() }
+    androidx.compose.runtime.LaunchedEffect(tool, isCurrent, p) { lensId = null }
+    val latestTap by androidx.compose.runtime.rememberUpdatedState(onTapWord)
+    val latestLong by androidx.compose.runtime.rememberUpdatedState(onLongWord)
+    val latestSpan by androidx.compose.runtime.rememberUpdatedState(onSpan)
+    val latestPreview by androidx.compose.runtime.rememberUpdatedState(onPreview)
     val first = p.wordIds.firstOrNull()?.let { MushafEngine.parseWordId(it) }
     val inside = remember(p, tick) { p.wordIds.count { id -> MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, page) } == true } }
     val juz = (1..30).firstOrNull { page in com.mohammedsamir.halaqati.quran.MushafOfflinePlan.juzPages(it) }
+    val missingMarks = remember(p, marksById) {
+        val words = p.wordIds.toHashSet()
+        marksById.values.count { it.page == page && it.id !in words }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -97,6 +131,7 @@ internal fun DkReadyPage(
             Text(if (p.wordIds.isEmpty() || inside == 0) "" else if (inside == p.wordIds.size) "ضمن المقرر" else "جزء من المقرر", color = pal.accent, fontSize = 12.sp)
             Text(juz?.let { "الجزء ${digits(it)}" } ?: "", color = pal.frame, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
+        if (missingMarks > 0) Text("تعذر مطابقة $missingMarks علامة مع نسخة المصحف الحالية", modifier = Modifier.padding(horizontal = 6.dp), color = pal.frame, fontSize = 11.sp)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // equal breathing room inside the page frame on every side (the printed text block never touches the border)
             val areaW = constraints.maxWidth * 0.965f; val areaH = constraints.maxHeight * 0.955f
@@ -130,7 +165,25 @@ internal fun DkReadyPage(
             val zoomedNow = zoom > 1.02f
             androidx.compose.runtime.LaunchedEffect(zoomedNow) { onZoomChanged(zoomedNow) }
             androidx.compose.runtime.LaunchedEffect(isCurrent) { if (!isCurrent) { zoom = 1f; pan = Offset.Zero } }
-            Box(Modifier.fillMaxSize().clipToBounds().zoomPinch(enabled = isCurrent, tapToolOnly = tool == Tool.Tap, zoom = { zoom }, pan = { pan }) { z, pn -> zoom = z; pan = pn }, contentAlignment = Alignment.Center) {
+            val permitted = remember(p, inRange) { rects.keys.filter { id ->
+                MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, page) } == true
+            }.toSet() }
+            val multi = shared ?: remember(p) { GestureStateMachine() }
+            Box(Modifier.fillMaxSize().clipToBounds().pointerInput(p, tool, isCurrent, multi) {
+                awaitEachGesture {
+                    awaitFirstDown(false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (shared == null) multi.begin()
+                    do {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.changes.size > 1) {
+                            multi.pinch()
+                            cancelLens()
+                            latestPreview(emptySet())
+                            e.changes.forEach { it.consume() }
+                        }
+                    } while (e.changes.any { it.pressed })
+                }
+            }.zoomPinch(enabled = isCurrent, tapToolOnly = tool == Tool.Tap, zoom = { zoom }, pan = { pan }) { z, pn -> zoom = z; pan = pn }, contentAlignment = Alignment.Center) {
             Box(
                 Modifier.size(wDp, hDp)
                     .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
@@ -140,50 +193,69 @@ internal fun DkReadyPage(
                         p.dk.lines.forEachIndexed { i, line -> if (line.type == 1) drawSuraOrnament(i * pitch + pitch * 0.06f, pitch * 0.88f, pal) }
                         for ((id, r) in rects) {
                             val mark = marksById[id]
+                            val corrections = tilawahById[id].orEmpty()
                             val prev = id in preview
-                            val bg = when (mark?.type) { MarkType.Mistake -> pal.mistakeBg; MarkType.Prompt -> pal.promptBg; null -> if (prev) pal.rangeBg else androidx.compose.ui.graphics.Color.Transparent }
+                            val bg = when (mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type) { MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f); MarkType.Prompt -> pal.promptBg.copy(alpha = .10f); null -> if (prev) pal.rangeBg else androidx.compose.ui.graphics.Color.Transparent }
                             val corner = CornerRadius(r.height * 0.12f)
                             if (bg != androidx.compose.ui.graphics.Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
-                            if (mark != null) {
-                                val c = if (mark.type == MarkType.Mistake) pal.mistake else pal.prompt
-                                val t = max(2f, r.height * 0.05f); val y = r.bottom - r.height * 0.08f
-                                drawLine(c, Offset(r.left, y), Offset(r.right, y), strokeWidth = t, pathEffect = if (mark.type == MarkType.Prompt) PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f)) else null)
+                            if (corrections.isNotEmpty()) {
+                                val open = corrections.filterNot { it.corrected }.map { it.category }.distinct()
+                                val colors = open.map { tilawahCategoryColor(it, pal.dark) }.toMutableList()
+                                if (corrections.any { it.corrected }) colors.add(if (pal.dark) androidx.compose.ui.graphics.Color(0xFF81C784) else androidx.compose.ui.graphics.Color(0xFF237A37))
+                                val step = r.width / colors.size.coerceAtLeast(1)
+                                colors.forEachIndexed { index, color ->
+                                    val t = max(2f, r.height * .06f)
+                                    val y = r.bottom - r.height * .08f
+                                    drawLine(color, Offset(r.left + index * step, y), Offset(r.left + (index + 1) * step, y), strokeWidth = t,
+                                        pathEffect = if (open.getOrNull(index)?.major == false) PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f)) else null)
+                                }
                             }
                         }
                     }
-                    .pointerInput(p, tool, rects) {
-                        val slop = 10.dp.toPx()
+                    .pointerInput(p, tool, rects, isCurrent, bitmap != null, multi) {
+                        if (!isCurrent || bitmap == null) return@pointerInput
+                        val slop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             fun hit(pos: Offset): String? = rects.entries.firstOrNull { it.value.contains(pos) }?.key
                             val anchor = hit(down.position) ?: return@awaitEachGesture
                             var current = anchor; var moved = false; var long = false
                             val t0 = down.uptimeMillis
-                            if (tool != Tool.Tap) onPreview(setOf(anchor))
+                            if (activeId != null && !multi.blocked) { cancelLens(); return@awaitEachGesture }
+                            if (multi.blocked) return@awaitEachGesture
+                            if (tool != Tool.Tap) latestPreview(setOf(anchor))
                             var finished = false
                             while (!finished) {
                                 val waitForLong = tool == Tool.Tap && !moved && !long
-                                val ev = if (waitForLong) withTimeoutOrNull(450L) { awaitPointerEvent() } else awaitPointerEvent()
-                                if (ev == null) { long = true; onLongWord(anchor, down.position); continue }
+                                val ev = if (waitForLong) withTimeoutOrNull((LONG_PRESS_MS - (currentEvent.changes.first().uptimeMillis - t0)).coerceAtLeast(1L)) { awaitPointerEvent() } else awaitPointerEvent()
+                                if (multi.blocked) break
+                                if (ev == null) {
+                                    multi.state = GesturePhase.LENS_ACTIVE
+                                    long = true
+                                    val handler = latestLong
+                                    if (handler == null) lensId = anchor else handler(anchor, down.position)
+                                    continue
+                                }
+                                if (ev.changes.size > 1) break
                                 val ch = ev.changes.firstOrNull() ?: break
                                 if (!ch.pressed) {
+                                    if (ch.isConsumed) { cancelLens(); break }
                                     finished = true
-                                    val dur = ch.uptimeMillis - t0
                                     when {
                                         long -> Unit
-                                        tool == Tool.Tap -> if (!moved && dur <= 400L) onTapWord(anchor)
-                                        else -> onSpan(p.span(anchor, current))
+                                        tool == Tool.Tap -> if (!moved) latestTap(anchor)
+                                        else -> latestSpan(p.span(anchor, current))
                                     }
                                 } else {
-                                    if (!moved && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > slop) moved = true
+                                    if (!moved && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > slop) { moved = true; multi.drag(tool != Tool.Tap, zoomedNow) }
                                     if (tool != Tool.Tap && moved) {
                                         ch.consume()
-                                        hit(ch.position)?.let { w -> current = w; onPreview(p.span(anchor, w).toSet()) }
+                                        hit(ch.position)?.let { w -> current = w; latestPreview(p.span(anchor, w).toSet()) }
                                     }
                                 }
                             }
-                            if (tool != Tool.Tap && !finished) onPreview(emptySet())
+                            if (tool != Tool.Tap && !finished) latestPreview(emptySet())
                         }
                     },
             ) {
@@ -194,17 +266,94 @@ internal fun DkReadyPage(
                         androidx.compose.material3.TextButton(onClick = { drawAttempt++ }) { Text("إعادة المحاولة") }
                     } else Text("جارٍ رسم الصفحة…", color = pal.pageInk.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.Center))
                 }
-                kindMenuFor?.let { (id, at) ->
-                    Box(Modifier.offset(with(density) { at.x.toDp() }, with(density) { at.y.toDp() - 56.dp })) {
-                        DropdownMenu(expanded = true, onDismissRequest = onDismissKind, offset = DpOffset(0.dp, 0.dp)) {
-                            listOf(MarkKind.Word to "كلمة", MarkKind.Harakah to "حركة", MarkKind.AyahStart to "بداية آية").forEach { (k, label) ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = { onKind(id, k) })
+                if (bitmap != null && isCurrent) {
+                    val scale = DkRender.scaleFor(p.dk, wPx.toInt().toFloat())
+                    val focused = remember(p, marksById, rects) {
+                        marksById.values.filter { it.page == page && it.focus != null }.associate { mark ->
+                            val focus = requireNotNull(mark.focus)
+                            val r = rects[mark.id]
+                            val part = wordInk(p.dk,p.ids,mark.id).getOrNull(focus.index)
+                            val g = part?.glyph
+                            val path = if (r != null && part != null && g != null && focus.matchesGlyph(g.cp))
+                                p.data.path(g.cp,g.lt,g.rt)?.let { src ->
+                                    val matrix = android.graphics.Matrix().apply {
+                                        setScale(scale * part.scale, -scale)
+                                        postTranslate(r.right + part.x * scale * part.scale, r.top + pitch * .72f - g.yo * scale)
+                                    }
+                                    android.graphics.Path().also { src.transform(matrix,it) }.asComposePath()
+                                } else null
+                            mark.id to path
+                        }
+                    }
+                    Canvas(Modifier.fillMaxSize()) {
+                        val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = pitch * .29f }
+                        for ((id,r) in rects) {
+                            if (onLongWord != null && id !in permitted) drawRect(pal.pageBg.copy(alpha=.32f),r.topLeft,r.size)
+                            val mark = marksById[id] ?: continue
+                            val mistake = mark.type == MarkType.Mistake
+                            val c = if (mistake) pal.mistake else pal.prompt
+                            val t = max(2f,r.height*.05f)
+                            val dash = if (mistake) null else PathEffect.dashPathEffect(floatArrayOf(t*2.5f,t*1.6f))
+                            val y = r.bottom - r.height*.08f
+                            val path = focused[id]
+                            when {
+                                mark.kind == MarkKind.AyahStart -> drawLine(c, r.topRight, r.bottomRight, 3.dp.toPx(), pathEffect=dash)
+                                path != null -> {
+                                    drawPath(path,c)
+                                    val bounds = path.getBounds()
+                                    if (mark.kind == MarkKind.Harakah) drawCircle(c, max(bounds.width,bounds.height)*.55f+t, bounds.center, style=Stroke(t*.65f,pathEffect=dash))
+                                    else drawLine(c,Offset(bounds.left,y),Offset(bounds.right,y),t,pathEffect=dash)
+                                }
+                                mark.focus != null || mark.kind == MarkKind.Harakah -> {
+                                    val wave = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(r.left,y)
+                                        for (i in 1..16) lineTo(r.left+r.width*i/16f,y+if(i%2==0) t*.55f else -t*.55f)
+                                    }
+                                    drawPath(wave,c.copy(alpha=.75f),style=Stroke(t*.6f,pathEffect=dash))
+                                }
+                                else -> {
+                                    drawLine(c, Offset(r.left,y),Offset(r.right,y),t,pathEffect=dash)
+                                    badge.color = c.toArgb()
+                                    drawContext.canvas.nativeCanvas.drawText(if(mistake) "×" else "ت",r.left,r.top+badge.textSize,badge)
+                                }
                             }
                         }
                     }
                 }
             }
-            if (zoomedNow) androidx.compose.material3.FilledTonalButton(
+            if (isCurrent && bitmap != null) activeId?.let { selectedId -> rects[selectedId]?.let { r ->
+                var measured by remember(activeId) { mutableStateOf(IntSize.Zero) }
+                val h = this@BoxWithConstraints.constraints.maxHeight
+                val w = this@BoxWithConstraints.constraints.maxWidth
+                val middle = h / 2f + pan.y + (r.center.y - pageHpx / 2) * zoom
+                val half = pitch * zoom / 2 + 4 * density.density
+                val vertical = computeLensVerticalLayout(
+                    containerHeightPx = h,
+                    dockBottomInsetPx = dockBottomInsetPx,
+                    wordCenterYPx = middle,
+                    wordHalfHeightPx = half,
+                    lensMeasuredHeightPx = measured.height,
+                )
+                Box(Modifier.align(Alignment.TopCenter).absoluteOffset {
+                    val x = w / 2f + pan.x + (r.center.x - wPx / 2) * zoom - measured.width / 2
+                    IntOffset(
+                        x.toInt().coerceIn(0, max(0, w - measured.width)) - (w - measured.width) / 2,
+                        vertical.yPx,
+                    )
+                }.heightIn(max = with(density) { vertical.availableHeightPx.toDp() }).onSizeChanged { measured = it }) {
+                    MushafWordLens(p, selectedId, marksById[selectedId]?.focus,
+                        markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
+                        palette = pal,
+                        onApply = if (onLongWord == null) null else { kind, focus ->
+                            val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                            if (target in rects && !multi.blocked) onKind(target,kind,focus)
+                        },
+                        allowAyahStart = selectedId.substringBeforeLast(':') + ":1" in rects,
+                        close = { cancelLens() })
+                }
+            }
+            }
+            if (zoomedNow && activeId == null) androidx.compose.material3.FilledTonalButton(
                 onClick = { zoom = 1f; pan = Offset.Zero }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
             ) { Text("إعادة الحجم") }
             }
@@ -244,5 +393,23 @@ internal fun Modifier.zoomPinch(
                 }
             }
         } while (ev.changes.any { it.pressed })
+    }
+}
+
+
+internal val LocalMushafGestures = androidx.compose.runtime.staticCompositionLocalOf<GestureStateMachine?> { null }
+internal const val LONG_PRESS_MS = 320L
+internal enum class GesturePhase { IDLE, LONG_PRESS_PENDING, LENS_ACTIVE, DRAG_RANGE_MARK, PINCH_ZOOM, PAN_ZOOMED, PAGE_NAV }
+internal class GestureStateMachine {
+    var state = GesturePhase.IDLE
+    val blocked get() = state == GesturePhase.PINCH_ZOOM
+    fun begin() { state = GesturePhase.LONG_PRESS_PENDING }
+    fun pinch() { state = GesturePhase.PINCH_ZOOM }
+    fun drag(range: Boolean, zoomed: Boolean) {
+        if (!blocked) state = when {
+            range -> GesturePhase.DRAG_RANGE_MARK
+            zoomed -> GesturePhase.PAN_ZOOMED
+            else -> GesturePhase.PAGE_NAV
+        }
     }
 }

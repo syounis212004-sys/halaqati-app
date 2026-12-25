@@ -42,8 +42,39 @@ private fun statusText(s: String) = when (s) { "delivered" -> "وصل إلى م�
 
 @Composable
 internal fun DonorImpactTab(refreshTick: Int) {
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    DonorImpactContent(
+        refreshTick = refreshTick,
+        load = { month -> DonorImpactData(
+            impact = runCatching { AppGraph.repo.donorImpact() }.getOrNull(),
+            pledges = runCatching { AppGraph.repo.myPledges() }.getOrDefault(emptyList()),
+            news = runCatching { AppGraph.repo.donorNews() }.getOrDefault(emptyList()),
+            report = runCatching { AppGraph.repo.donorReport("$month-01") }.getOrNull(),
+        ) },
+        onSuggest = { text -> AppGraph.repo.donorSuggest(text); "وصل اقتراحك، جزاك الله خيرًا" },
+        onShare = { line ->
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line)
+            runCatching { context.startActivity(Intent.createChooser(send, "مشاركة الملخص").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        },
+    )
+}
+
+internal data class DonorImpactData(
+    val impact: JSONObject?,
+    val pledges: List<JSONObject>,
+    val news: List<JSONObject>,
+    val report: JSONObject?,
+)
+
+@Composable
+internal fun DonorImpactContent(
+    refreshTick: Int = 0,
+    load: suspend (YearMonth) -> DonorImpactData,
+    onSuggest: suspend (String) -> String,
+    onShare: (String) -> Unit,
+    training: Boolean = false,
+) {
+    val scope = rememberCoroutineScope()
     var impact by remember { mutableStateOf<JSONObject?>(null) }
     var pledges by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var news by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -57,12 +88,11 @@ internal fun DonorImpactTab(refreshTick: Int) {
     fun reload() {
         scope.launch {
             loading = true
-            withContext(Dispatchers.IO) {
-                impact = runCatching { AppGraph.repo.donorImpact() }.getOrNull()
-                pledges = runCatching { AppGraph.repo.myPledges() }.getOrDefault(emptyList())
-                news = runCatching { AppGraph.repo.donorNews() }.getOrDefault(emptyList())
-                report = runCatching { AppGraph.repo.donorReport("$reportMonth-01") }.getOrNull()
-            }
+            val result = withContext(Dispatchers.IO) { load(reportMonth) }
+            impact = result.impact
+            pledges = result.pledges
+            news = result.news
+            report = result.report
             loading = false
         }
     }
@@ -125,8 +155,7 @@ internal fun DonorImpactTab(refreshTick: Int) {
                             ImpactTile("حضور", if (r.isNull("attendance_pct")) "—" else r.optInt("attendance_pct").toString() + "٪", Modifier.weight(1f))
                         }
                         OutlinedButton(onClick = {
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line)
-                            runCatching { context.startActivity(Intent.createChooser(send, "مشاركة الملخص").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            onShare(line)
                         }) { Text("مشاركة الملخص") }
                     }
                 }
@@ -161,13 +190,13 @@ internal fun DonorImpactTab(refreshTick: Int) {
             Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     com.mohammedsamir.halaqati.ui.components.NourSectionTitle("صندوق الاقتراحات", entity = com.mohammedsamir.halaqati.ui.theme.Entity.DONOR)
-                    Text("فكرة أو حاجة تراها في الحلقة؟ تصل مباشرة إلى المدير.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (training) "جرّب كتابة اقتراح محلي. لن يُرسل إلى أحد." else "فكرة أو حاجة تراها في الحلقة؟ تصل مباشرة إلى المدير.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(suggestion, { suggestion = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("اقتراحك") })
                     Button(enabled = suggestion.trim().length >= 3, onClick = {
                         val text = suggestion.trim()
                         scope.launch {
-                            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.donorSuggest(text) } }
-                                .onSuccess { message = "وصل اقتراحك، جزاك الله خيرًا"; isError = false; suggestion = "" }
+                            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { onSuggest(text) } }
+                                .onSuccess { message = it; isError = false; suggestion = "" }
                                 .onFailure { message = it.message ?: "تعذّر الإرسال"; isError = true }
                         }
                     }) { Text("إرسال") }

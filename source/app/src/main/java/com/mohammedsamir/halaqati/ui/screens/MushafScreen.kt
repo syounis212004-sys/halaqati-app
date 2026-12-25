@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.List
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -51,6 +53,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,6 +108,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mohammedsamir.halaqati.quran.MushafEngine
+import com.mohammedsamir.halaqati.quran.TilawahCategory
+import com.mohammedsamir.halaqati.quran.TilawahMark
+import com.mohammedsamir.halaqati.quran.TilawahMarks
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
 import kotlinx.coroutines.CancellationException
@@ -182,9 +190,15 @@ fun MushafMarkingDialog(
     onMark: (mist: Int, prompt: Int) -> Unit,
     onDismiss: () -> Unit,
     rangeEndPage: Int? = null,
+    tilawahMarks: List<TilawahMark>? = null,
+    previousTilawahRefs: Map<String, String> = emptyMap(),
+    wordAllowed: ((String, Int) -> Boolean)? = null,
+    onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        MushafScreenContent(session, rangeStartPage, counters, score, inRange, onMark, onDismiss, rangeEndPage = rangeEndPage)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+        dismissOnBackPress = tilawahMarks == null, dismissOnClickOutside = tilawahMarks == null)) {
+        MushafScreenContent(session, rangeStartPage, counters, score, inRange, onMark, onDismiss, rangeEndPage = rangeEndPage,
+            wordAllowed = wordAllowed, tilawahMarks = tilawahMarks, previousTilawahRefs = previousTilawahRefs, onTilawahMarksChange = onTilawahMarksChange)
     }
 }
 
@@ -214,7 +228,7 @@ object MushafBookmarks {
 fun MushafReaderDialog(startPage: Int, onDismiss: () -> Unit) {
     val session = remember { MushafEngine.Session(startPage) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, onDismiss, readOnly = true)
+        MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, onDismiss, readOnly = true, persistReaderPage = true)
     }
 }
 
@@ -229,40 +243,131 @@ internal fun MushafScreenContent(
     onDismiss: () -> Unit,
     rangeEndPage: Int? = null,
     readOnly: Boolean = false,
+    tilawahMarks: List<TilawahMark>? = null,
+    previousTilawahRefs: Map<String, String> = emptyMap(),
+    demoMode: Boolean = false,
+    wordAllowed: ((String, Int) -> Boolean)? = null,
+    onTilawahMarksChange: suspend (List<TilawahMark>) -> Unit = {},
+    persistReaderPage: Boolean = false,
+    followupDetails: Map<String, String> = emptyMap(),
+    followupCounts: Map<String, Int> = emptyMap(),
+    followupHeader: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val pal = rememberMushafPalette()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val turnStyle = remember(context) { MushafMotionPrefs.style(context) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val outsideDebouncer = remember { OutsideScopeDebouncer() }
 
     var page by remember { mutableIntStateOf(session.page) }
     var zoomed by remember { mutableStateOf(false) }
-    var bookmarks by remember { mutableStateOf(MushafBookmarks.all(context)) }
-    var tool by rememberSaveable { mutableStateOf(Tool.Tap) }
+    var bookmarks by remember(demoMode) { mutableStateOf(if (demoMode) emptyList() else MushafBookmarks.all(context)) }
+    val tilawah = tilawahMarks != null
+    var tool by rememberSaveable(tilawah, readOnly) { mutableStateOf(Tool.Tap) }
+    LaunchedEffect(readOnly) { if (readOnly) tool = Tool.Tap }
+    var followupDetail by remember { mutableStateOf<String?>(null) }
+    var showFollowupIndex by remember { mutableStateOf(false) }
+    val followupMarks = remember(session) { session.marksSnapshot().sortedWith(compareBy<MushafEngine.Mark> { it.page }.thenBy { MushafEngine.parseWordId(it.id)?.first ?: 0 }.thenBy { MushafEngine.parseWordId(it.id)?.second ?: 0 }.thenBy { it.word }) }
+    var followupIndex by remember(session) { mutableIntStateOf(if (followupMarks.isEmpty()) -1 else 0) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
+    val focusedMark = followupMarks.getOrNull(followupIndex)?.takeIf { followupHeader != null && readOnly }
+    fun inspectWord(id: String) {
+        followupDetail = followupDetails[id]
+        val index = followupMarks.indexOfFirst { it.id == id }
+        if (index >= 0) followupIndex = index
+    }
+    LaunchedEffect(page, session) {
+        if (followupHeader != null && focusedMark?.page != page) {
+            followupIndex = followupMarks.indexOfFirst { it.page == page }
+        }
+    }
     val marksById = remember(session, tick) { session.marksSnapshot().associateBy { it.id } }
     var preview by remember { mutableStateOf<Set<String>>(emptySet()) }
     var kindMenu by remember { mutableStateOf<Pair<String, Offset>?>(null) }
     var jumpDialog by remember { mutableStateOf(false) }
     var announce by remember { mutableStateOf("") }
+    val tilawahById = remember(tilawahMarks) { tilawahMarks.orEmpty().groupBy { it.wordId } }
+    var tilawahSelection by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    var tilawahCategory by rememberSaveable { mutableStateOf(TilawahCategory.WORD) }
+    var tilawahPast by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
+    var tilawahFuture by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
+    var tilawahBusy by remember { mutableStateOf(false) }
+    var tilawahError by remember { mutableStateOf<String?>(null) }
+
+    fun selectTilawah(ids: List<String>, pg: Int): List<String> {
+        val allowed = if (tool == Tool.Erase && ids.size == 1) ids else MushafEngine.clipped(ids.distinct()) { id ->
+            wordAllowed?.invoke(id, pg) ?: (MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, pg) } == true)
+        }
+        if (allowed.isEmpty()) tilawahError = "اختر كلمة ضمن نطاق القراءة"
+        return allowed
+    }
+    fun changeTilawah(next: List<TilawahMark>, undo: Boolean = false, redo: Boolean = false) {
+        if (tilawahBusy || next == tilawahMarks.orEmpty()) return
+        val current = tilawahMarks.orEmpty()
+        tilawahBusy = true
+        tilawahError = null
+        scope.launch {
+            try {
+                onTilawahMarksChange(next)
+                when {
+                    undo -> { tilawahPast = tilawahPast.dropLast(1); tilawahFuture = (tilawahFuture + listOf(current)).takeLast(50) }
+                    redo -> { tilawahFuture = tilawahFuture.dropLast(1); tilawahPast = (tilawahPast + listOf(current)).takeLast(50) }
+                    else -> { tilawahPast = (tilawahPast + listOf(current)).takeLast(50); tilawahFuture = emptyList() }
+                }
+                tick++
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                announce = "تم حفظ علامات التلاوة محليًا"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { tilawahError = e.message ?: "تعذر حفظ العلامات محليًا" }
+            finally { tilawahBusy = false }
+        }
+    }
+
+    fun applyTilawah(ids: List<String>, pg: Int) {
+        if (tilawahBusy) return
+        val allowed = selectTilawah(ids, pg)
+        if (allowed.isEmpty()) return
+        try {
+            val current = tilawahMarks.orEmpty()
+            val next = when (tool) {
+                Tool.Erase -> TilawahMarks.eraseWords(current, allowed)
+                Tool.Tap -> TilawahMarks.toggleWord(current, allowed.single(), pg, tilawahCategory, previousTilawahRefs)
+                Tool.Highlight -> TilawahMarks.markSpan(current, allowed, pg, tilawahCategory, previousTilawahRefs)
+            }
+            changeTilawah(next)
+        } catch (e: IllegalArgumentException) {
+            tilawahError = e.message ?: "تعذر إضافة العلامة"
+        }
+    }
 
     val pagerState = rememberPagerState(initialPage = page - 1) { MushafEngine.TOTAL_PAGES }
     val reducedMotion = LocalReducedMotion.current
+    val entranceProgress = rememberMushafBookEntrance(reducedMotion)
     LaunchedEffect(page) {
         session.setPage(page)
-        if (readOnly) MushafReaderPrefs.save(context, page)
+        if (persistReaderPage && !demoMode) MushafReaderPrefs.save(context, page)
         kindMenu = null; zoomed = false
         // buttons and jumps move the pager: a neighbour animates (the book direction), a far jump swaps at once
         if (pagerState.settledPage != page - 1) {
             if (!reducedMotion && abs(pagerState.settledPage - (page - 1)) == 1) pagerState.animateScrollToPage(page - 1) else pagerState.scrollToPage(page - 1)
         }
     }
-    LaunchedEffect(pagerState) { androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { if (it + 1 != page) page = it + 1 } }
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { settled ->
+            if (settled + 1 != page) {
+                page = settled + 1
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
 
     fun report(applied: MushafEngine.Applied, what: String) {
-        if (applied.delta.mist != 0 || applied.delta.prompt != 0) onMark(applied.delta.mist, applied.delta.prompt)
+        if (applied.changed > 0) onMark(applied.delta.mist, applied.delta.prompt)
         if (applied.changed > 0) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         tick++
         if (applied.changed > 0) {
@@ -270,8 +375,27 @@ internal fun MushafScreenContent(
             announce = "$what. أخطاء ${c.first}، تلقين ${c.second}"
         }
     }
+    fun allowed(id: String, pg: Int) = wordAllowed?.invoke(id, pg) ?: true
+    fun outside() {
+        if (!outsideDebouncer.shouldEmit(android.os.SystemClock.uptimeMillis())) return
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = "الموضع خارج المقرر",
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+    LaunchedEffect(tool, type, androidx.compose.ui.platform.LocalConfiguration.current.orientation) { kindMenu = null; preview = emptySet() }
     fun actOnWord(id: String, pg: Int) {
-        if (readOnly) return
+        if (readOnly) { inspectWord(id); return }
+        if (tilawah) {
+            applyTilawah(listOf(id), pg)
+            return
+        }
+        if (!allowed(id, pg) && !(tool == Tool.Erase || (tool == Tool.Tap && session.getMark(id)?.type == type))) {
+            outside(); return
+        }
         val name = if (type == MarkType.Mistake) "خطأ" else "تلقين"
         when (tool) {
             Tool.Erase -> report(session.eraseWords(listOf(id)), "مُسحت العلامة")
@@ -280,122 +404,307 @@ internal fun MushafScreenContent(
         }
     }
     fun undoRedo(undo: Boolean) {
+        if (readOnly) return
         val r = (if (undo) session.undo() else session.redo()) ?: return
         report(r, if (undo) "تراجع" else "إعادة")
         r.page?.takeIf { it != page }?.let { page = it }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val gestures = remember(session, type, tool, page, androidx.compose.ui.platform.LocalConfiguration.current.orientation) { GestureStateMachine() }
+    Box(Modifier.fillMaxSize().pointerInput(gestures) {
+        awaitEachGesture {
+            awaitFirstDown(false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            gestures.begin()
+            do {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (event.changes.size > 1) {
+                    gestures.pinch()
+                    kindMenu = null
+                    preview = emptySet()
+                }
+                if (gestures.blocked) event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+            gestures.state = GesturePhase.IDLE
+        }
+    }) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalMushafGestures provides gestures) {
             Surface(Modifier.fillMaxSize(), color = pal.chromeBg, contentColor = pal.chromeInk) {
-                Column(Modifier.systemBarsPadding().fillMaxSize()) {
-                    // ---- one slim bar: close, previous / page / next, jump to the assigned range
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف") }
-                        val marked = page in bookmarks
-                        IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية", tint = if (marked) pal.chromeAccent else pal.chromeInk,
-                            )
+                Box(Modifier.systemBarsPadding().fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        // ---- one slim bar: close, previous / page / next, jump to the assigned range
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onDismiss, enabled = !tilawahBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف") }
+                            val marked = page in bookmarks
+                            if (!demoMode && followupHeader == null) IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                    contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية", tint = if (marked) pal.chromeAccent else pal.chromeInk,
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { page = MushafEngine.clampPage(page - 1) }, enabled = page > 1, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الصفحة السابقة", tint = if (page > 1) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
+                            }
+                            TextButton(onClick = { jumpDialog = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("${digits(page)} / ٦٠٤", fontWeight = FontWeight.Bold, color = pal.chromeInk, maxLines = 1, softWrap = false)
+                            }
+                            IconButton(onClick = { page = MushafEngine.clampPage(page + 1) }, enabled = page < MushafEngine.TOTAL_PAGES, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة التالية", tint = if (page < MushafEngine.TOTAL_PAGES) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (rangeStartPage != null && rangeStartPage != page && followupHeader == null) {
+                                TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                            } else if (followupHeader != null && rangeStartPage != null) {
+                                IconButton(onClick = { if (!gestures.blocked) page = rangeStartPage }) {
+                                    Icon(Icons.Default.BookmarkBorder, "بداية التسميع", tint = pal.chromeAccent)
+                                }
+                            } else Spacer(Modifier.width(48.dp))
                         }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { page = MushafEngine.clampPage(page - 1) }, enabled = page > 1, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الصفحة السابقة", tint = if (page > 1) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
+                        if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
+                        followupHeader?.invoke()
+                        if (followupHeader != null && followupMarks.isNotEmpty()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = {
+                                    if (gestures.blocked) return@TextButton
+                                    followupIndex = if (followupIndex > 0) followupIndex - 1 else followupMarks.indexOfLast { it.page < page }
+                                        .takeIf { it >= 0 } ?: followupMarks.lastIndex
+                                    page = followupMarks[followupIndex].page
+                                }) { Text("السابق", Modifier.semantics { contentDescription = "الموضع السابق" }) }
+                                TextButton(onClick = { showFollowupIndex = true }) {
+                                    Icon(Icons.Filled.List, null, Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (followupIndex < 0) "فهرس المواضع" else "الفهرس ${digits(followupIndex + 1)} / ${digits(followupMarks.size)}")
+                                }
+                                TextButton(onClick = {
+                                    if (gestures.blocked) return@TextButton
+                                    followupIndex = if (followupIndex >= 0) (followupIndex + 1) % followupMarks.size
+                                        else followupMarks.indexOfFirst { it.page > page }.coerceAtLeast(0)
+                                    page = followupMarks[followupIndex].page
+                                }) { Text("التالي", Modifier.semantics { contentDescription = "الموضع التالي" }) }
+                            }
                         }
-                        TextButton(onClick = { jumpDialog = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("${digits(page)} / ٦٠٤", fontWeight = FontWeight.Bold, color = pal.chromeInk, maxLines = 1, softWrap = false)
-                        }
-                        IconButton(onClick = { page = MushafEngine.clampPage(page + 1) }, enabled = page < MushafEngine.TOTAL_PAGES, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة التالية", tint = if (page < MushafEngine.TOTAL_PAGES) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (!readOnly && rangeStartPage != null && rangeStartPage != page) {
-                            TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                        } else Spacer(Modifier.width(48.dp))
-                    }
-                    // ---- the official V7 estimate on one line (more only when a page is over its limit)
-                    if (!readOnly) ScoreStrip(session, tick, counters(), score(), pal)
+                        // ---- the official V7 estimate on one line (more only when a page is over its limit)
+                        if (tilawah) {
+                            val currentScore = score()
+                            Text("اللحن الجلي: ${counters().first} · ${currentScore?.label.orEmpty()}",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.bodySmall)
+                            tilawahError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
+                        } else if (!readOnly) ScoreStrip(session, tick, counters(), score(), pal)
 
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val landscape = maxWidth > maxHeight
-                        val pageArea: @Composable (Modifier) -> Unit = { m ->
-                            // the page keeps its printed 14:20 shape; spare height (tall screens) is shared above and below it
-                            BoxWithConstraints(m, contentAlignment = Alignment.Center) {
-                                val pageW = min(maxWidth.value, maxHeight.value * MUSHAF_ASPECT_W / MUSHAF_ASPECT_H).dp
-                                val pageH = (pageW.value * MUSHAF_ASPECT_H / MUSHAF_ASPECT_W).dp
-                                val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-                                // turning a page: the incoming page fades in while the outgoing one fades out and both travel only part of the swipe,
-                                // so two pages are never seen side by side. Reduced motion swaps the page at the half way point.
-                                HorizontalPager(
-                                    state = pagerState, modifier = Modifier.fillMaxSize(), key = { it },
-                                    // the neighbours are prepared ahead: the pages come from the pack inside the app, so this costs no network
-                                    beyondViewportPageCount = 1,
-                                    userScrollEnabled = (readOnly || tool == Tool.Tap) && !zoomed,
-                                ) { idx ->
-                                    Box(
-                                        Modifier.fillMaxSize().graphicsLayer {
-                                            val off = pagerState.getOffsetDistanceInPages(idx)
-                                            val a = abs(off).coerceIn(0f, 1f)
-                                            val travel = (if (rtl) -1f else 1f) * off * size.width        // where the pager puts this page
-                                            // a page that is a whole page away stays where the pager put it (off screen): pulling it back would let an invisible
-                                            // neighbour sit on top of the current page and steal its touches
-                                            val moving = a < 0.999f
-                                            if (reducedMotion) { alpha = if (a < 0.5f) 1f else 0f; translationX = if (moving) -travel else 0f }
-                                            else { alpha = (1.4f - 1.8f * a).coerceIn(0f, 1f); translationX = if (moving) -travel * 0.6f else 0f; val sc = 0.96f + 0.04f * (1f - a); scaleX = sc; scaleY = sc }
-                                        },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        MushafPageSlot(
-                                            p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = tool,
-                                            marksById = marksById, preview = preview, inRange = inRange,
-                                            onTapWord = { id, pg -> actOnWord(id, pg) },
-                                            onLongWord = { id, at -> if (!readOnly) kindMenu = id to at },
-                                            onPreview = { preview = it },
-                                            onSpan = { ids, pg ->
-                                                preview = emptySet()
-                                                if (ids.isNotEmpty()) {
-                                                    if (tool == Tool.Erase) report(session.eraseWords(ids), "مُسحت العلامات")
-                                                    else report(session.markSpan(ids, type, pageNo = pg), "تم تظليل ${ids.size} كلمة")
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().mushafBookEntranceLayer(entranceProgress)) {
+                            val landscape = maxWidth > maxHeight
+                            val dockInsetPx = if (!readOnly && !landscape) with(density) { (if (dockOpen) 12.dp else 6.dp).roundToPx() } else 0
+                            val pageArea: @Composable (Modifier) -> Unit = { m ->
+                                // the page keeps its printed 14:20 shape; spare height (tall screens) is shared above and below it
+                                BoxWithConstraints(m, contentAlignment = Alignment.Center) {
+                                    val pageW = min(maxWidth.value, maxHeight.value * MUSHAF_ASPECT_W / MUSHAF_ASPECT_H).dp
+                                    val pageH = (pageW.value * MUSHAF_ASPECT_H / MUSHAF_ASPECT_W).dp
+                                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                                    // GPU-only RTL 3D book-fold (or classic fade) with reduced-motion and zoom/lens guards.
+                                    HorizontalPager(
+                                        state = pagerState, modifier = Modifier.fillMaxSize(), key = { it },
+                                        // the neighbours are prepared ahead: the pages come from the pack inside the app, so this costs no network
+                                        beyondViewportPageCount = 1,
+                                        userScrollEnabled = (readOnly || tool == Tool.Tap) && !zoomed && kindMenu == null,
+                                    ) { idx ->
+                                        Box(
+                                            Modifier.fillMaxSize().mushafPageTurn(
+                                                pagerState = pagerState,
+                                                pageIndex = idx,
+                                                rtl = rtl,
+                                                reducedMotion = reducedMotion,
+                                                interactionLocked = zoomed || kindMenu != null,
+                                                style = turnStyle,
+                                            ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            MushafPageSlot(
+                                                p = idx + 1, current = idx + 1 == page, pageW = pageW, pageH = pageH, pal = pal, tick = tick, tool = if (readOnly) Tool.Tap else tool,
+                                                marksById = marksById, preview = focusedMark?.let { setOf(it.id) } ?: preview, inRange = inRange,
+                                                onTapWord = { id, pg -> actOnWord(id, pg) },
+                                                onLongWord = if (readOnly) null else { id, at ->
+                                                    if (tilawah && !tilawahBusy) {
+                                                        val allowed = selectTilawah(listOf(id), idx + 1)
+                                                        if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
+                                                    } else if (!tilawah && !readOnly) { if (allowed(id, idx+1)) kindMenu = id to at else outside() }
+                                                },
+                                                onPreview = { preview = if (tool == Tool.Erase) it else it.takeWhile { id -> allowed(id, idx+1) }.toSet() },
+                                                onSpan = { ids, pg ->
+                                                    preview = emptySet()
+                                                    if (!readOnly && tilawah) {
+                                                        applyTilawah(ids, pg)
+                                                    } else if (!readOnly && ids.isNotEmpty()) {
+                                                        if (tool == Tool.Erase) {
+                                                            val erase = if (ids.size == 1) ids else MushafEngine.clipped(ids) { allowed(it, pg) }
+                                                            if (erase.isEmpty()) outside() else report(session.eraseWords(erase), "مُسحت العلامات")
+                                                        }
+                                                        else {
+                                                            val valid = MushafEngine.clipped(ids) { allowed(it, pg) }
+                                                            if (valid.isEmpty()) outside()
+                                                            else report(session.markSpan(valid, type, pageNo = pg), "تم تظليل ${valid.size} كلمة")
+                                                        }
+                                                    }
+                                                },
+                                                kindMenuFor = kindMenu, lensType = type,
+                                                onKind = { id, kind, pg, focus -> kindMenu = null; if (!allowed(id, pg)) outside() else if (!readOnly) report(session.markWord(id, type, kind, pg, focus), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
+                                                onDismissKind = { kindMenu = null },
+                                                onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
+                                                tilawahById = tilawahById,
+                                                dockBottomInsetPx = dockInsetPx,
+                                            )
+                                        }
+                                    }
+                                    if (!readOnly && !zoomed && kindMenu == null && (tool == Tool.Highlight || tool == Tool.Erase)) {
+                                        if (page > 1) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = pal.dockBg.copy(alpha = 0.86f),
+                                                border = BorderStroke(1.dp, pal.chromeLine),
+                                                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 6.dp),
+                                            ) {
+                                                IconButton(
+                                                    onClick = { page = MushafEngine.clampPage(page - 1) },
+                                                    modifier = Modifier.size(44.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                        contentDescription = "انتقال سريع للصفحة السابقة",
+                                                        tint = pal.chromeAccent,
+                                                    )
                                                 }
-                                            },
-                                            kindMenuFor = kindMenu,
-                                            onKind = { id, kind, pg -> kindMenu = null; report(session.markWord(id, type, kind, pg), "تم وضع علامة ${if (type == MarkType.Mistake) "خطأ" else "تلقين"}") },
-                                            onDismissKind = { kindMenu = null },
-                                            onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
-                                        )
+                                            }
+                                        }
+                                        if (page < MushafEngine.TOTAL_PAGES) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = pal.dockBg.copy(alpha = 0.86f),
+                                                border = BorderStroke(1.dp, pal.chromeLine),
+                                                modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 8.dp, vertical = 6.dp),
+                                            ) {
+                                                IconButton(
+                                                    onClick = { page = MushafEngine.clampPage(page + 1) },
+                                                    modifier = Modifier.size(44.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                        contentDescription = "انتقال سريع للصفحة التالية",
+                                                        tint = pal.chromeAccent,
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        val dock: @Composable (Boolean, Modifier) -> Unit = { side, m ->
-                            MushafDock(
-                                side = side, expanded = dockOpen, onExpanded = { dockOpen = it }, counts = counters(), type = type, tool = tool,
-                                canUndo = remember(tick) { session.canUndo }, canRedo = remember(tick) { session.canRedo }, pal = pal,
-                                onType = { type = it }, onTool = { tool = it }, onUndo = { undoRedo(true) }, onRedo = { undoRedo(false) }, modifier = m,
-                            )
-                        }
-                        if (landscape) {
-                            // landscape: a vertical rail on the start edge, the page takes the rest of the width
-                            Row(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!readOnly) dock(true, Modifier)
-                                pageArea(Modifier.weight(1f).fillMaxHeight())
+                            val dock: @Composable (Boolean, Modifier) -> Unit = { side, m ->
+                                if (tilawah) TilawahMushafTools(side, tool, tilawahBusy, tilawahPast.isNotEmpty(), tilawahFuture.isNotEmpty(),
+                                    { tool = it }, { tilawahPast.lastOrNull()?.let { changeTilawah(it, undo = true) } },
+                                    { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } },
+                                    category = tilawahCategory, onCategory = { tilawahCategory = it; if (tool == Tool.Erase) tool = Tool.Tap },
+                                    marks = tilawahMarks.orEmpty(), dark = pal.dark)
+                                else MushafDock(
+                                    side = side, expanded = dockOpen, onExpanded = { dockOpen = it }, counts = counters(), type = type, tool = tool,
+                                    canUndo = remember(tick) { session.canUndo }, canRedo = remember(tick) { session.canRedo }, pal = pal,
+                                    onType = { type = it }, onTool = { tool = it }, onUndo = { undoRedo(true) }, onRedo = { undoRedo(false) }, modifier = m,
+                                )
                             }
-                        } else {
-                            Column(Modifier.fillMaxSize().padding(horizontal = 4.dp).padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                pageArea(Modifier.weight(1f).fillMaxWidth())
-                                if (!readOnly) dock(false, Modifier)
+                            if (landscape) {
+                                // landscape: a vertical rail on the start edge, the page takes the rest of the width
+                                Row(Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (!readOnly) dock(true, Modifier)
+                                    pageArea(Modifier.weight(1f).fillMaxHeight())
+                                }
+                            } else {
+                                Column(Modifier.fillMaxSize().padding(horizontal = 1.dp).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    pageArea(Modifier.weight(1f).fillMaxWidth())
+                                    if (!readOnly) dock(false, Modifier)
+                                }
                             }
                         }
+                        Text(announce, modifier = Modifier.size(0.dp).semantics { contentDescription = announce })
                     }
-                    Text(announce, modifier = Modifier.size(0.dp).semantics { contentDescription = announce })
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
             }
         }
     }
 
+    if (showFollowupIndex) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = followupIndex.coerceAtLeast(0)
+        )
+        AlertDialog(
+            onDismissRequest = { showFollowupIndex = false },
+            title = { Text("فهرس المواضع") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    state = listState
+                ) {
+                    items(followupMarks.size, key = { followupMarks[it].id }) { index ->
+                        val mark = followupMarks[index]
+                        val location = MushafEngine.parseWordId(mark.id)
+                        val colors = MaterialTheme.colorScheme
+                        val isCurrentMark = index == followupIndex
+                        val count = followupCounts[mark.id] ?: 1
+                        val mistake = mark.type == MarkType.Mistake
+                        if (followupMarks.getOrNull(index - 1)?.page != mark.page) {
+                            Text("صفحة ${digits(mark.page)}", color = colors.primary,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (isCurrentMark) colors.secondaryContainer else colors.surface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().semantics { selected = isCurrentMark }.clickable {
+                                    page = mark.page
+                                    followupIndex = index
+                                    showFollowupIndex = false
+                                }.heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(location?.let {
+                                        com.mohammedsamir.halaqati.quran.QuranMetadata.surahName(it.first) + " · آية " + digits(it.second)
+                                    } ?: mark.ayahKey, style = MaterialTheme.typography.titleSmall)
+                                    Text("${mark.labelAr()} · الكلمة ${digits(mark.word)}" + if (count > 1) " · ×${digits(count)}" else "",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(if (mistake) "خطأ" else "تلقين",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (mistake) colors.error else colors.primary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showFollowupIndex = false }) { Text("إغلاق") } }
+        )
+    }
+    followupDetail?.let { detail ->
+        AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(detail) } }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
+    }
+    tilawahSelection?.takeUnless { readOnly }?.let { (ids, pg) ->
+        TilawahWordEditor(ids, tilawahMarks.orEmpty(), tilawahBusy, tilawahError,
+            onAdd = { category, note, subtype ->
+                try { changeTilawah(TilawahMarks.add(tilawahMarks.orEmpty(), ids, pg, category, note, subtype, previousTilawahRefs)) }
+                catch (e: IllegalArgumentException) { tilawahError = e.message ?: "تعذر إضافة العلامة" }
+            },
+            onCorrect = { changeTilawah(TilawahMarks.correct(tilawahMarks.orEmpty(), it)) },
+            onSetOccurrences = { id, count -> changeTilawah(TilawahMarks.setOccurrences(tilawahMarks.orEmpty(), id, count)) },
+            onRemove = { changeTilawah(TilawahMarks.remove(tilawahMarks.orEmpty(), it)) },
+            onDismiss = { if (!tilawahBusy) tilawahSelection = null })
+    }
     if (jumpDialog) MushafJumpDialog(
-        bookmarks = bookmarks, page = page, rangeStart = if (readOnly) null else rangeStartPage, rangeEnd = rangeEndPage,
+        bookmarks = bookmarks, page = page, rangeStart = rangeStartPage, rangeEnd = rangeEndPage,
         onGo = { page = MushafEngine.clampPage(it); jumpDialog = false }, onDismiss = { jumpDialog = false },
     )
 }
@@ -456,8 +765,11 @@ internal fun MarkBadge(mistake: Boolean, color: Color, size: androidx.compose.ui
 private fun MushafPageSlot(
     p: Int, current: Boolean, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String, Int) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
+    onTapWord: (String, Int) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>, Int) -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, Int, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onZoomChanged: (Boolean) -> Unit,
+    tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
+    lensType: MarkType,
+    dockBottomInsetPx: Int = 0,
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -473,8 +785,9 @@ private fun MushafPageSlot(
     MushafPage(
         state, p, pageW, pageH, pal, tick, tool, marksById, preview, inRange,
         onTapWord = { onTapWord(it, p) }, onLongWord = onLongWord, onPreview = onPreview, onSpan = { onSpan(it, p) },
-        kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k -> onKind(id, k, p) }, onDismissKind = onDismissKind,
-        onRetry = { attempt++ }, isCurrent = current, onZoomChanged = onZoomChanged,
+        kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k, focus -> onKind(id, k, p, focus) }, onDismissKind = onDismissKind,
+        onRetry = { attempt++ }, lensType = lensType, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
+        dockBottomInsetPx = dockBottomInsetPx,
     )
 }
 
@@ -482,13 +795,16 @@ private fun MushafPageSlot(
 private fun MushafPage(
     state: PageState, page: Int, pageW: androidx.compose.ui.unit.Dp, pageH: androidx.compose.ui.unit.Dp, pal: MushafPalette, tick: Int, tool: Tool,
     marksById: Map<String, MushafEngine.Mark>, preview: Set<String>, inRange: (Int, Int, Int) -> Boolean,
-    onTapWord: (String) -> Unit, onLongWord: (String, Offset) -> Unit, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
-    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
+    onTapWord: (String) -> Unit, onLongWord: ((String, Offset) -> Unit)?, onPreview: (Set<String>) -> Unit, onSpan: (List<String>) -> Unit,
+    kindMenuFor: Pair<String, Offset>?, onKind: (String, MarkKind, MushafEngine.InkFocus?) -> Unit, onDismissKind: () -> Unit, onRetry: () -> Unit,
     isCurrent: Boolean = true, onZoomChanged: (Boolean) -> Unit = {},
+    tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
+    lensType: MarkType,
+    dockBottomInsetPx: Int = 0,
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
-            .border(2.dp, pal.frame, RoundedCornerShape(5.dp)).padding(2.dp).border(1.dp, pal.rule, RoundedCornerShape(4.dp)).padding(horizontal = 2.dp, vertical = 1.dp),
+            .border(1.dp, pal.frame, RoundedCornerShape(5.dp)).padding(1.dp).border(1.dp, pal.rule, RoundedCornerShape(4.dp)).padding(1.dp),
     ) {
         when (state) {
             is PageState.Loading -> Text("جارٍ تحميل صفحة ${digits(page)}…", color = pal.pageInk, modifier = Modifier.align(Alignment.Center).semantics { role = Role.Image })
@@ -497,7 +813,7 @@ private fun MushafPage(
                 Text(state.message + " يمكنك متابعة التسميع بالعدّادات اليدوية دون المصحف.", color = pal.pageInk, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text("إعادة المحاولة") }
             }
-            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged)
+            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx)
         }
     }
 }

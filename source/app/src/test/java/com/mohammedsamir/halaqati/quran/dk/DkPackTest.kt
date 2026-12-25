@@ -63,6 +63,10 @@ class DkPackTest {
             val ids = DkPack.idsOf(ctx, n); val page = data.loadPage(n)
             assertEquals("page $n words vs ids", ids.size, DkRender.wordRects(page, 1000f, 100f).size)
             ids.filter { !it.endsWith(":end") }.forEach { assertNotNull("$n $it", MushafEngine.parseWordId(it)) }
+            for (id in ids.distinct().filterNot { it.endsWith(":end") }) {
+                assertTrue("missing ink on $n for $id",
+                    com.mohammedsamir.halaqati.ui.screens.wordInk(page, ids, id).isNotEmpty())
+            }
             assertTrue(ids.any { it.endsWith(":end") })
         }
     }

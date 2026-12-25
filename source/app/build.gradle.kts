@@ -5,7 +5,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.kotlin.kapt")
     id("com.google.gms.google-services")
 }
 
@@ -27,15 +26,21 @@ android {
         minSdk = 23
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 29116
-        versionName = "2.91.15"
+        versionCode = 29163
+        versionName = "2.91.61"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "SUPABASE_URL", JsonOutput.toJson(conf("SUPABASE_URL", "https://xlxzwucqdtggkfwwqibk.supabase.co")))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", JsonOutput.toJson(conf("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_VZGYTedRpXfJdswijXoxig_F0Hva8ks")))
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", JsonOutput.toJson(conf("GOOGLE_WEB_CLIENT_ID")))
+        buildConfigField("boolean", "REPORT_V2_ATOMIC_SESSION_ENABLED", "false")
+        // Ordinary release builds never expose the unapproved native PDF trial.
+        buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_TRIAL", "false")
+        buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_CANDIDATE", "false")
     }
     buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests { isIncludeAndroidResources = true } }
+    // Committed version-1 schema is the upgrade fixture for the old KAPT database.
+    sourceSets.getByName("test").resources.srcDir("schemas")
     packaging { resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -53,6 +58,8 @@ android {
     }
     buildTypes {
         release {
+            buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_CANDIDATE",
+                (providers.gradleProperty("halaqatiNativePdfSignedCandidate").orNull == "true").toString())
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -64,13 +71,20 @@ android {
             // google-services.json matches during CI unit-test resource processing.
             // versionNameSuffix is safe and does not change the Firebase package id.
             versionNameSuffix = "-debug"
+            buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_TRIAL", "true")
+            buildConfigField("boolean", "REPORT_V2_ATOMIC_SESSION_ENABLED", (conf("REPORT_V2_ATOMIC_SESSION_ENABLED") == "true").toString())
+        }
+        // Opt-in, debug-signed but non-debuggable benchmark target; production release is unchanged.
+        if (providers.gradleProperty("includeBenchmark").orNull == "true") {
+            create("benchmark") {
+                initWith(getByName("release"))
+                isDebuggable = false
+                buildConfigField("boolean", "REPORT_V2_NATIVE_PDF_TRIAL", "true")
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += listOf("release")
+            }
         }
     }
-}
-
-kapt {
-    correctErrorTypes = true
-    arguments { arg("room.schemaLocation", "$projectDir/schemas") }
 }
 
 kotlin {
@@ -103,9 +117,7 @@ dependencies {
     // RC108: shimmer sweep for loading placeholders (Apache-2.0); used only inside LoadingSkeleton. 1.3.3 on purpose: 1.4.x/1.5.x pull Compose from 1.9.3 up to 1.11.1.
     implementation("com.valentinilk.shimmer:compose-shimmer:1.3.3")
     implementation("androidx.work:work-runtime-ktx:2.11.2")
-    implementation("androidx.room:room-runtime:2.8.5")
-    implementation("androidx.room:room-ktx:2.8.5")
-    kapt("androidx.room:room-compiler:2.8.5")
+    implementation(project(":offline-db"))
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.browser:browser:1.9.0")
     implementation("com.google.firebase:firebase-messaging:25.1.1")
@@ -120,6 +132,8 @@ dependencies {
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    // Espresso 3.7 avoids reflective InputManager.getInstance, removed on Android 17.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

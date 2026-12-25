@@ -59,6 +59,7 @@ import com.mohammedsamir.halaqati.ui.components.LocalGoldenShellActions
 import com.mohammedsamir.halaqati.ui.components.roleTitle
 import com.mohammedsamir.halaqati.ui.navigation.AppDestination
 import com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy
+import com.mohammedsamir.halaqati.ui.navigation.returnToHome
 import com.mohammedsamir.halaqati.ui.screens.*
 import kotlinx.coroutines.launch
 
@@ -67,11 +68,18 @@ import kotlinx.coroutines.launch
 fun HalaqatiApp(
     initialDeepLink: String? = null,
     vm: AppViewModel = viewModel(),
+    deepLinkEventId: Long = 0L,
+    onDeepLinkConsumed: (Long) -> Unit = {},
 ) {
     val auth by vm.auth.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
+    val observedProfile by com.mohammedsamir.halaqati.data.AppGraph.repo.observedProfile.collectAsStateWithLifecycle()
 
-    LaunchedEffect(initialDeepLink) { vm.handleDeepLink(initialDeepLink) }
+    LaunchedEffect(initialDeepLink, deepLinkEventId) {
+        vm.handleDeepLink(initialDeepLink)
+        if (initialDeepLink?.startsWith(com.mohammedsamir.halaqati.data.SupabaseApi.APP_DEEP_LINK) == true)
+            onDeepLinkConsumed(deepLinkEventId)
+    }
 
     // RC27.16: a short welcome after a fresh sign-in (not after every cold start of an already signed-in session).
     var sawSignedOut by remember { mutableStateOf(false) }
@@ -92,15 +100,8 @@ fun HalaqatiApp(
     when (val state = auth) {
         AuthState.Loading -> BrandLoadingScreen()
 
-        AuthState.SignedOut -> AuthScreen(
-            onLogin = vm::login,
-            onRegister = vm::register,
-            onGoogleIdToken = vm::loginWithGoogleIdToken,
-            onGoogleOAuthUrl = vm::googleOAuthUrl,
-            onResetPassword = vm::requestPasswordReset,
-        )
-        is AuthState.Error -> AuthScreen(
-            error = state.message,
+        AuthState.SignedOut, is AuthState.Error -> com.mohammedsamir.halaqati.ui.onboarding.SignedOutOnboarding(
+            error = (state as? AuthState.Error)?.message,
             onLogin = vm::login,
             onRegister = vm::register,
             onGoogleIdToken = vm::loginWithGoogleIdToken,
@@ -116,7 +117,23 @@ fun HalaqatiApp(
             onSubmit = vm::completePasswordRecovery,
             onCancel = vm::cancelPasswordRecovery,
         )
-        is AuthState.Ready -> MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink)
+        is AuthState.Ready -> {
+            // The profile observer can revoke access before the ViewModel updates AuthState.
+            // Remove the operational composition immediately; never erase account Outbox rows.
+            val latest = observedProfile?.takeIf { it.id == state.profile.id }
+            when {
+                latest != null && latest.frozen -> FrozenAccountScreen(latest, vm::refreshApproval, vm::logout)
+                latest != null && !com.mohammedsamir.halaqati.data.AccountAccessPolicy.allowsOperational(latest) ->
+                    PendingApprovalScreen(latest, vm::refreshApproval, vm::logout)
+                else -> androidx.compose.runtime.key(state.profile.id) {
+                    val reportCache = remember(state.profile.id, state.profile.role, latest?.role) { ReportReuseCache() }
+                    DisposableEffect(reportCache) { onDispose { reportCache.clear() } }
+                    CompositionLocalProvider(LocalReportReuseCache provides reportCache) {
+                        MainShell(state.profile, sync, vm::sync, vm::logout, initialDeepLink, deepLinkEventId, onDeepLinkConsumed)
+                    }
+                }
+            }
+        }
     }
     }
 }
@@ -180,19 +197,33 @@ private fun MainShell(
     onSync: () -> Unit,
     onLogout: () -> Unit,
     initialDeepLink: String?,
+    deepLinkEventId: Long,
+    onDeepLinkConsumed: (Long) -> Unit,
 ) {
-    val uiPrefs by com.mohammedsamir.halaqati.data.AppGraph.uiPreferences.state.collectAsStateWithLifecycle()
-    val reducedMotion = uiPrefs.motion == com.mohammedsamir.halaqati.data.MotionLevel.REDUCED
+    val reducedMotion = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
     // RC17 role isolation: the guardian graph never contains teacher/staff-only routes.
     val guardianMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN
     val nav = rememberNavController()
-    val TAB_ROUTES = remember { setOf(AppDestination.Home, AppDestination.Sessions, AppDestination.Students, AppDestination.Plans, AppDestination.Rankings, AppDestination.Community, AppDestination.GuardianProfile, AppDestination.GuardianAchievements, AppDestination.Halaqas, AppDestination.Supervision).map { it.route }.toSet() }
+    val draftExit = remember(profile.id) { com.mohammedsamir.halaqati.ui.navigation.DraftExitGuard() }
+    val staffMode = RoleNavigationPolicy.isStaff(profile.role)
+    val shellContext = androidx.compose.ui.platform.LocalContext.current
+    val workModeState by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsStateWithLifecycle()
+    val workKind = com.mohammedsamir.halaqati.ui.components.rememberWorkKind()
+    val bottomTabRoutes = RoleNavigationPolicy.bottom(profile.role, workModeState.mode)
+        .filterNot { it == AppDestination.Add || it == AppDestination.More }.map { it.route }.toSet()
+    LaunchedEffect(profile.id) {
+        com.mohammedsamir.halaqati.data.WorkModeHolder.bindOwner(profile.id)
+        com.mohammedsamir.halaqati.ui.navigation.AddActionBus.bindOwner(profile.id)
+    }
     val destinations = remember(profile.role) { RoleNavigationPolicy.destinations(profile.role) }
     val destinationRoutes = remember(destinations) { destinations.map { it.route }.toSet() }
     val tabOrder = remember(destinations) { destinations.map { it.route } }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var deepLinkedStudentId by remember { mutableStateOf<String?>(null) }
+    var deepLinkedStudentId by remember(profile.id) { mutableStateOf<String?>(null) }
+    var deepLinkedContestId by remember(profile.id) { mutableStateOf<String?>(null) }
+    var guardianFocus by remember(profile.id) { mutableStateOf<String?>(null) }
+    var supervisorFocus by remember(profile.id) { mutableStateOf<String?>(null) }
     val current = nav.currentBackStackEntryAsState().value?.destination?.route ?: AppDestination.Home.route
     remember(current) { com.mohammedsamir.halaqati.ui.components.HalaqatiEnterClock.screenOpened(); current }
 
@@ -212,41 +243,80 @@ private fun MainShell(
         )
     }
 
+    fun openStudentRoute(raw: String) {
+        if (!staffMode || AppDestination.Students.route !in destinationRoutes) return
+        val value = raw.substringAfter("student:")
+        val id = value.substringBefore('?').takeIf { it.isNotBlank() } ?: return
+        val activity = value.substringAfter("?activityId=", "").takeIf { it.isNotBlank() }
+        val route = "student/" + android.net.Uri.encode(id) +
+            (activity?.let { "?activityId=" + android.net.Uri.encode(it) } ?: "")
+        draftExit.request { nav.navigate(route) { launchSingleTop = true } }
+    }
+
+    fun navigateUnchecked(destination: AppDestination) {
+        if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
+        if (destination.route in setOf("guardian_profile", "guardian_achievements", "guardian_competition")) guardianFocus = null
+        if (destination.route == "halaqas") supervisorFocus = null
+        if (destination == AppDestination.Home) {
+            quickAddOpen = false
+            deepLinkedStudentId = null
+            deepLinkedContestId = null
+            guardianFocus = null
+            supervisorFocus = null
+            scope.launch { drawerState.close() }
+            nav.returnToHome()
+        } else {
+            nav.navigate(destination.route) { launchSingleTop = true }
+        }
+    }
+
     fun navigateTo(destination: AppDestination) {
         if (!RoleNavigationPolicy.canOpen(profile.role, destination)) return
-        // RC27.24: only the bottom-bar tabs reset the stack to Home. Every other page (settings, notifications, sync,
-        // reports, drawer pages...) is pushed on top of the page it was opened from, so Back returns to that page
-        // instead of jumping to Home.
-        if (destination.route !in TAB_ROUTES) {
-            nav.navigate(destination.route) { launchSingleTop = true }
-            return
-        }
-        // RC27.38: no saveState/restoreState here. With them, a stack like [Home, Students, Settings] was saved under
-        // "students" when another tab was tapped, and tapping Students later restored that stack and landed on Settings
-        // instead of Students. A tab tap must always land exactly on the tapped tab.
-        nav.navigate(destination.route) {
-            launchSingleTop = true
-            popUpTo(AppDestination.Home.route)
+        if (nav.currentDestination?.route == destination.route) return
+        draftExit.request { navigateUnchecked(destination) }
+    }
+
+    fun selectTab(destination: AppDestination) {
+        if (!RoleNavigationPolicy.canOpen(profile.role, destination) || destination.route !in bottomTabRoutes) return
+        if (destination == AppDestination.Home) { navigateTo(destination); return }
+        val actualRoute = nav.currentDestination?.route
+        if (actualRoute == destination.route || (destination == AppDestination.Sessions && actualRoute == AppDestination.SessionToday.route)) return
+        draftExit.request {
+            if (destination == AppDestination.GuardianProfile || destination == AppDestination.GuardianAchievements) guardianFocus = null
+            if (destination == AppDestination.Halaqas) supervisorFocus = null
+            // Preserve RC27.38: do not restore a different detail screen as a tab root.
+            nav.navigate(destination.route) { launchSingleTop = true; popUpTo(AppDestination.Home.route) }
         }
     }
 
     fun runQuickAction(what: String) {
         quickAddOpen = false
-        val bus = com.mohammedsamir.halaqati.ui.navigation.AddActionBus
-        when (what) {
-            "session" -> { bus.request("session"); if (current != AppDestination.Sessions.route) navigateTo(AppDestination.Sessions) }
-            "today" -> navigateTo(AppDestination.SessionToday)
-            "student" -> { bus.request("student"); if (current != AppDestination.Students.route) navigateTo(AppDestination.Students) }
-            "announcement" -> { bus.request("announcement"); if (current != AppDestination.Community.route) navigateTo(AppDestination.Community) }
-            "quick" -> navigateTo(AppDestination.QuickMemorization)
-            "visit" -> { bus.request("visit"); navigateTo(AppDestination.Visits) }
-            "alert" -> { bus.request("alert"); navigateTo(AppDestination.Supervision) }
+        val target = when (what) {
+            "session" -> AppDestination.Sessions
+            "today" -> AppDestination.SessionToday
+            "student" -> AppDestination.Students
+            "announcement" -> AppDestination.Community
+            "quick" -> AppDestination.QuickMemorization
+            "visit" -> AppDestination.Visits
+            "alert" -> AppDestination.Supervision
+            else -> return
+        }
+        if (!staffMode || !RoleNavigationPolicy.canOpen(profile.role, target)) return
+        if (what == "quick" && !RoleNavigationPolicy.canQuickMemorize(profile.role, workKind)) return
+        draftExit.request {
+            if (what in setOf("session", "student", "announcement", "visit", "alert")) {
+                com.mohammedsamir.halaqati.ui.navigation.AddActionBus.request(what)
+            }
+            val route = nav.currentDestination?.route
+            if (route != target.route && !(what == "session" && route == AppDestination.SessionToday.route)) {
+                navigateUnchecked(target)
+            }
         }
     }
 
     fun drawerNavigate(destination: AppDestination) {
-        scope.launch { drawerState.close() }
-        navigateTo(destination)
+        if (destination != AppDestination.Home) scope.launch { drawerState.close() }
+        if (destination.route in bottomTabRoutes) selectTab(destination) else navigateTo(destination)
     }
 
     // RC60: tapping a chat push (deep_link = "chat:<thread id>") opens that conversation straight away.
@@ -265,27 +335,52 @@ private fun MainShell(
             runCatching { com.mohammedsamir.halaqati.data.AppGraph.repo.table("profiles", "select=id,is_platform_owner&id=eq.${profile.id}&limit=1").sRows().firstOrNull()?.optBoolean("is_platform_owner", false) }.getOrNull() == true
         }
     }
-    LaunchedEffect(initialDeepLink, profile.role) {
-        val chatId = initialDeepLink?.trim()?.takeIf { it.startsWith("chat:") }?.substringAfter("chat:")?.trim()?.takeIf { it.length == 36 }
-        if (chatId != null && (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER)) chatDeepLinkId = chatId
+    fun openDeepLink(raw: String): Boolean {
+        val chatId = raw.trim().takeIf { it.startsWith("chat:") }?.substringAfter("chat:")?.let {
+            runCatching { java.util.UUID.fromString(it).toString() }.getOrNull()
+        }
+        if (chatId != null && profile.role in setOf(com.mohammedsamir.halaqati.model.UserRole.ADMIN, com.mohammedsamir.halaqati.model.UserRole.OBSERVER)) {
+            chatDeepLinkId = chatId
+            return true
+        }
+        val parsed = DeepLinkRules.navigation(raw) ?: return false
+        val studentId = parsed.studentId
+        if (studentId != null) {
+            if (staffMode && AppDestination.Students.route in destinationRoutes) {
+                draftExit.request { nav.navigate("student/$studentId") { launchSingleTop = true } }
+                return true
+            }
+            if (guardianMode && AppDestination.GuardianProfile.route in destinationRoutes) {
+                draftExit.request {
+                    navigateUnchecked(AppDestination.GuardianProfile)
+                    guardianFocus = studentId
+                }
+                return true
+            }
+            return false
+        }
+        val dest = AppDestination.fromRoute(parsed.route)?.takeIf { it.route in destinationRoutes } ?: return false
+        draftExit.request {
+            if (nav.currentDestination?.route != dest.route) navigateUnchecked(dest)
+            if (dest.route == "contests") deepLinkedContestId = parsed.contestId
+        }
+        return true
+    }
+    LaunchedEffect(initialDeepLink, deepLinkEventId, profile.id) {
+        val raw = initialDeepLink ?: return@LaunchedEffect
+        if (raw.startsWith(com.mohammedsamir.halaqati.data.SupabaseApi.APP_DEEP_LINK)) return@LaunchedEffect
+        if (!openDeepLink(raw)) android.widget.Toast.makeText(shellContext, "الرابط غير متاح لهذا الحساب", android.widget.Toast.LENGTH_SHORT).show()
+        onDeepLinkConsumed(deepLinkEventId)
     }
     chatDeepLinkId?.let { id ->
         com.mohammedsamir.halaqati.ui.screens.ChatSheet(id, if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) "محادثة مع مانح" else "محادثة مع المدير") { chatDeepLinkId = null }
     }
-    LaunchedEffect(initialDeepLink, profile.role) {
-        val parsed = DeepLinkRules.navigation(initialDeepLink)
-        deepLinkedStudentId = parsed?.studentId
-        AppDestination.fromRoute(parsed?.route)
-            ?.takeIf { RoleNavigationPolicy.canOpen(profile.role, it) }
-            ?.let { nav.navigate(it.route) { launchSingleTop = true } }
-    }
 
     // RC27.10: work mode (halaqa / program) follows the halaqat the person can reach and the scope-bar choice.
-    val workModeState by com.mohammedsamir.halaqati.data.WorkModeHolder.state.collectAsStateWithLifecycle()
     val modeScopes by com.mohammedsamir.halaqati.data.AppGraph.halaqaScope.selected.collectAsStateWithLifecycle()
     val modeEpoch by com.mohammedsamir.halaqati.data.AppGraph.connectivity.syncEpoch.collectAsStateWithLifecycle()
-    LaunchedEffect(profile.role, modeScopes, modeEpoch) {
-        if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN || profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) return@LaunchedEffect
+    LaunchedEffect(profile.id, profile.role, modeScopes, modeEpoch) {
+        if (!staffMode) return@LaunchedEffect
         val (typesAndNames, activeIds) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val arr = com.mohammedsamir.halaqati.data.AppGraph.repo.table("halaqas", "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200")
             val rows = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
@@ -295,18 +390,23 @@ private fun MainShell(
         val sel = com.mohammedsamir.halaqati.ui.scope.HalaqaScopeRules.resolve(
             profile.role.name.lowercase(), activeIds, com.mohammedsamir.halaqati.data.AppGraph.halaqaScope.savedFor(userId),
         ).selectedId
-        com.mohammedsamir.halaqati.data.WorkModeHolder.update(typesAndNames.first, activeIds, sel, typesAndNames.second)
+        com.mohammedsamir.halaqati.data.WorkModeHolder.updateForOwner(profile.id, typesAndNames.first, activeIds, sel, typesAndNames.second)
     }
 
     // RC27.10: warm the heavy reads in the background (after login and after every sync) so Plans / Sessions / Students
     // open instantly from memory instead of computing on first tap. Timings go to the diagnostics log.
     val warmEpoch by com.mohammedsamir.halaqati.data.AppGraph.connectivity.syncEpoch.collectAsStateWithLifecycle()
-    LaunchedEffect(profile.role, warmEpoch) {
-        if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN || profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) return@LaunchedEffect
+    LaunchedEffect(profile.id, profile.role, warmEpoch) {
+        if (!staffMode) return@LaunchedEffect
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val repo = com.mohammedsamir.halaqati.data.AppGraph.repo
             val today = java.time.LocalDate.now()
-            com.mohammedsamir.halaqati.data.PerfLog.time("warm.planSnapshots") { runCatching { repo.planSnapshots(today) } }
+            // The staff home ViewModel already computes plans. Avoid competing startup reads.
+            val dashboardOwnsPlans = current == AppDestination.Home.route &&
+                profile.role in setOf(com.mohammedsamir.halaqati.model.UserRole.ADMIN, com.mohammedsamir.halaqati.model.UserRole.TEACHER)
+            if (!dashboardOwnsPlans) {
+                com.mohammedsamir.halaqati.data.PerfLog.time("warm.planSnapshots") { runCatchingCancellable { repo.planSnapshots(today) } }
+            }
             com.mohammedsamir.halaqati.data.PerfLog.time("warm.monthSummary") {
                 runCatching { repo.reportSummary(today.withDayOfMonth(1).toString(), today.toString(), "all", "all", "all") }
             }
@@ -314,6 +414,7 @@ private fun MainShell(
     }
 
     CompositionLocalProvider(
+        com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard provides draftExit,
         LocalGoldenShellActions provides GoldenShellActions(
             roleLabel = roleTitle(profile.role),
             online = sync.online,
@@ -323,9 +424,9 @@ private fun MainShell(
             openSyncCenter = { navigateTo(AppDestination.SyncCenter) },
         ),
     ) {
-    if (quickAddOpen) {
+    if (quickAddOpen && staffMode) {
         com.mohammedsamir.halaqati.ui.components.QuickAddSheet(
-            showQuickMemorization = workModeState.mode == com.mohammedsamir.halaqati.plans.WorkMode.REGULAR,
+            showQuickMemorization = RoleNavigationPolicy.canQuickMemorize(profile.role, workKind),
             supervisor = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR,
             onDismiss = { quickAddOpen = false },
             onPick = ::runQuickAction,
@@ -359,9 +460,9 @@ private fun MainShell(
                     role = profile.role,
                     currentRoute = current,
                     drawerOpen = drawerState.isOpen,
-                    onNavigate = ::navigateTo,
+                    onNavigate = ::selectTab,
                     onMore = { scope.launch { drawerState.open() } },
-                    onAdd = { quickAddOpen = true },
+                    onAdd = { if (staffMode) quickAddOpen = true },
                     mode = workModeState.mode,
                 )
             },
@@ -399,14 +500,26 @@ private fun MainShell(
                                 onSync,
                                 { raw ->
                                     when {
+                                        raw.startsWith("deep_link:") -> {
+                                            if (!openDeepLink(raw.substringAfter("deep_link:"))) android.widget.Toast.makeText(shellContext, "الرابط غير متاح لهذا الحساب", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                         raw.startsWith("student:") -> {
-                                            val id = raw.substringAfter("student:").takeIf { it.isNotBlank() }
-                                            if (id != null && AppDestination.Students.route in destinationRoutes) {
-                                                nav.navigate("student/$id") { launchSingleTop = true }
-                                            }
+                                            openStudentRoute(raw)
                                         }
                                         raw == "follow_up" -> {
-                                            if (!guardianMode) nav.navigate("follow_up") { launchSingleTop = true }
+                                            if (staffMode && AppDestination.Students.route in destinationRoutes) draftExit.request { nav.navigate("follow_up") { launchSingleTop = true } }
+                                        }
+                                        guardianMode && raw.substringBefore(':') in setOf("guardian_profile", "guardian_achievements", "guardian_competition") && ':' in raw -> {
+                                            AppDestination.fromRoute(raw.substringBefore(':'))?.takeIf { it.route in destinationRoutes }?.let {
+                                                navigateTo(it)
+                                                guardianFocus = raw.substringAfter(':').takeIf(String::isNotBlank)
+                                            }
+                                        }
+                                        profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR && raw.startsWith("halaqas:") -> {
+                                            AppDestination.fromRoute("halaqas")?.takeIf { it.route in destinationRoutes }?.let {
+                                                navigateTo(it)
+                                                supervisorFocus = raw.substringAfter(':').takeIf(String::isNotBlank)
+                                            }
                                         }
                                         raw.startsWith("students:") -> {
                                             deepLinkedStudentId = raw.substringAfter("students:").takeIf { it.isNotBlank() }
@@ -416,30 +529,33 @@ private fun MainShell(
                                     }
                                 },
                                 onLogout,
-                                deepLinkedStudentId,
+                                if (guardianMode) guardianFocus else if (destination.route == "halaqas") supervisorFocus else deepLinkedStudentId,
                                 { deepLinkedStudentId = null },
+                                initialContestId = deepLinkedContestId,
+                                onContestFocusConsumed = { deepLinkedContestId = null },
                             )
                         }
                     }
-                    if (!guardianMode) composable("follow_up") {
+                    if (staffMode && AppDestination.Students.route in destinationRoutes) composable("follow_up") {
                         StudentFollowUpScreen(
                             profile = profile,
                             sync = sync,
                             onBack = { nav.popBackStack() },
                             navigate = { raw ->
                                 if (raw.startsWith("student:")) {
-                                    val id = raw.substringAfter("student:").takeIf { it.isNotBlank() }
-                                    if (id != null) nav.navigate("student/$id") { launchSingleTop = true }
+                                    openStudentRoute(raw)
                                 }
                             },
                         )
                     }
-                    if (!guardianMode) composable(
-                        route = "student/{studentId}",
-                        arguments = listOf(navArgument("studentId") { type = NavType.StringType }),
+                    if (staffMode && AppDestination.Students.route in destinationRoutes) composable(
+                        route = "student/{studentId}?activityId={activityId}",
+                        arguments = listOf(navArgument("studentId") { type = NavType.StringType },
+                            navArgument("activityId") { type = NavType.StringType; nullable = true; defaultValue = null }),
                     ) { entry ->
                         StudentProfileScreen(
                             studentId = entry.arguments?.getString("studentId").orEmpty(),
+                            initialActivityId = entry.arguments?.getString("activityId"),
                             pending = sync.pending,
                             onBack = { nav.popBackStack() },
                             navigate = { raw ->
@@ -457,19 +573,23 @@ private fun MainShell(
             }
         }
     }
+    com.mohammedsamir.halaqati.ui.navigation.DraftExitDialog(draftExit)
+    androidx.activity.compose.BackHandler(enabled = draftExit.hasDraft && !drawerState.isOpen) {
+        draftExit.request { nav.popBackStack() }
+    }
     }
 }
 
 @Composable
-private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncState,onSync:()->Unit,navigate:(String)->Unit,onLogout:()->Unit,deepLinkedStudentId:String?,onStudentFocusConsumed:()->Unit){
+private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncState,onSync:()->Unit,navigate:(String)->Unit,onLogout:()->Unit,deepLinkedStudentId:String?,onStudentFocusConsumed:()->Unit,initialContestId:String?=null,onContestFocusConsumed:()->Unit={}){
     when(destination.route){
-        "home"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) com.mohammedsamir.halaqati.ui.screens.DonorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN) com.mohammedsamir.halaqati.ui.guardian.GuardianHomeScreen(navigate) else DashboardScreen(profile,sync,navigate,onSync)
+        "home"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.OBSERVER) com.mohammedsamir.halaqati.ui.screens.DonorHomeScreen(profile,sync.pending,onSync,navigate) else if (profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN) com.mohammedsamir.halaqati.ui.guardian.GuardianHomeScreen(navigate, vm = androidx.lifecycle.viewmodel.compose.viewModel(key = "guardian:${profile.id}")) else if (RoleNavigationPolicy.isStaff(profile.role)) DashboardScreen(profile,sync,navigate,onSync) else EmptyState("لا توجد واجهة تشغيلية معتمدة لهذا الدور")
         "observer_requests"->ObserverRequestsAdminScreen(profile)
-        "contests"->com.mohammedsamir.halaqati.ui.screens.ContestsScreen(profile,sync.pending,onSync)
+        "contests"->com.mohammedsamir.halaqati.ui.screens.ContestsScreen(profile,sync.pending,onSync,initialContestId,onContestFocusConsumed)
         "contribute"->com.mohammedsamir.halaqati.ui.screens.ContributeScreen(profile,sync.pending,onSync,navigate)
-        "students"->StudentsScreen(sync.pending,onSync,initialStudentId=deepLinkedStudentId,onInitialStudentConsumed=onStudentFocusConsumed,openStudentProfile={ navigate("student:$it") },role=profile.role.name.lowercase())
-        "sessions"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorSessionsScreen(profile,sync.pending,onSync) else SessionsScreen(sync.pending,onSync,role=profile.role.name.lowercase())
-        "session_today"->SessionsScreen(sync.pending,onSync,openTodayOnLaunch=true,role=profile.role.name.lowercase())
+        "students"->StudentsScreen(sync.pending,onSync,initialStudentId=deepLinkedStudentId,onInitialStudentConsumed=onStudentFocusConsumed,openStudentProfile={ navigate("student:$it") },role=profile.role.name.lowercase(),openScopedStudentProfile={ id, activity -> navigate("student:$id" + (activity?.let { "?activityId=$it" } ?: "")) })
+        "sessions"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorSessionsScreen(profile,sync.pending,onSync) else SessionsScreen(sync.pending,onSync,role=profile.role.name.lowercase(),onOpenSyncCenter={ navigate("sync_center") })
+        "session_today"->SessionsScreen(sync.pending,onSync,openTodayOnLaunch=true,role=profile.role.name.lowercase(),onOpenSyncCenter={ navigate("sync_center") })
         "quick_memorization"->QuickMemorizationScreen(sync.pending,onSync)
         "plans"->PlansScreen(profile,sync.pending,onSync)
         "reports"->ReportsScreen(profile,sync.pending,onSync)
@@ -477,22 +597,24 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "team"->com.mohammedsamir.halaqati.ui.screens.TeamScreen(profile,sync.pending,onSync,navigate)
         "exams"->com.mohammedsamir.halaqati.ui.screens.ExamsScreen(profile,sync.pending,onSync,navigate)
         "certificates"->CertificatesScreen(profile,sync.pending,onSync)
-        "notifications"->NotificationsNativeScreen(profile,sync.pending,onSync)
-        "halaqas"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHalaqasScreen(profile,sync.pending,onSync,navigate) else HalaqasManagementScreen(profile,sync.pending,onSync)
+        "notifications"->NotificationsNativeScreen(profile,sync.pending,onSync,onOpenDeepLink={ navigate("deep_link:$it") })
+        "halaqas"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorHalaqasScreen(profile,sync.pending,onSync,navigate,initialHalaqaId=deepLinkedStudentId) else HalaqasManagementScreen(profile,sync.pending,onSync)
         "community"->CommunityNativeScreen(profile,sync.pending,onSync)
         "rankings"->RankingsScreen(profile,sync.pending,onSync)
-        "guardian_competition"->GuardianCompetitionNativeScreen(profile,sync.pending,onSync)
-        "guardian_achievements"->GuardianAchievementsNativeScreen(profile,sync.pending,onSync)
+        "guardian_competition"->GuardianCompetitionNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
+        "guardian_achievements"->GuardianAchievementsNativeScreen(profile,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
         "importexport"->ImportExportScreen(profile,sync.pending,onSync)
-        "sync_center"->SyncCenterScreen(sync,onSync)
+        "sync_center"->SyncCenterScreen(sync,onSync, onOpenSessions = if (RoleNavigationPolicy.canOpen(profile.role, AppDestination.Sessions)) ({ navigate("sessions") }) else null)
         "supervision"->StaffMonitorScreen(profile,sync.pending,onSync,navigate)
         "visits"->SupervisorVisitsScreen(profile,sync.pending,onSync)
-        "users"->UsersScreen(sync.pending,onSync)
-        "approvals"->ApprovalsScreen(profile)
+        "users"->AccountsAndApprovalsScreen(profile,sync.pending,onSync)
+        "approvals"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) AccountsAndApprovalsScreen(profile,sync.pending,onSync) else ApprovalsScreen(profile)
         "mushaf"->com.mohammedsamir.halaqati.ui.screens.MushafHomeScreen()
         "quran"->QuranCalculatorScreen()
-        "awards"->com.mohammedsamir.halaqati.ui.screens.AwardsScreen(profile,sync.pending,onSync,navigate)
-        "donor_awards"->com.mohammedsamir.halaqati.ui.screens.DonorAwardsPage(profile,sync.pending,onSync)
+        "awards"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
+            AwardPortal(profile,sync.pending,onSync) { AwardsScreen(profile,sync.pending,onSync,navigate) }
+        } else AwardsV2Screen(profile,sync.pending,onSync)
+        "donor_awards"->AwardPortal(profile,sync.pending,onSync) { DonorAwardsPage(profile,sync.pending,onSync) }
         "donor_support"->com.mohammedsamir.halaqati.ui.screens.DonorSupportPage(profile,sync.pending,onSync)
         "donor_impact"->com.mohammedsamir.halaqati.ui.screens.DonorImpactPage(profile,sync.pending,onSync)
         "donor_stats"->com.mohammedsamir.halaqati.ui.screens.ObserverScreen(profile,sync.pending,onSync)

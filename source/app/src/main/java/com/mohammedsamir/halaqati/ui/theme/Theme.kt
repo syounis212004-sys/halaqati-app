@@ -226,10 +226,11 @@ fun HalaqatiTheme(preferences: UiPreferences = UiPreferences.defaults(), content
         density = systemDensity.density * layoutScale,
         fontScale = systemDensity.fontScale * DensityScale.text(preferences.density) / layoutScale,
     )
+    val systemReduced = rememberSystemReducedMotion()
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
         androidx.compose.ui.platform.LocalDensity provides scaledDensity,
-        LocalReducedMotion provides (preferences.motion == com.mohammedsamir.halaqati.data.MotionLevel.REDUCED),
+        LocalReducedMotion provides (systemReduced || preferences.motion == com.mohammedsamir.halaqati.data.MotionLevel.REDUCED),
         LocalHalaqatiSpacing provides spacing(preferences.density),
     ) {
         MaterialTheme(

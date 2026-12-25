@@ -1,0 +1,103 @@
+{
+  "description": "Synthetic recitation inputs using real Quran coordinates. Expected unique line keys manually computed from pinned repository QCF4 asset, not a mocked counter. Run actual QuranRangeEngine and HifzSpanRules in P2; not run now.",
+  "asset": {
+    "path": "source/app/src/main/assets/quran/qcf4-layout-v2.bin",
+    "sourceManifest": "source/app/src/main/assets/quran/qcf4-layout-source.json",
+    "base": "b244d5f4678fc8017b74df54669769b61a2467bd",
+    "sha256": "cce7cd58921b99196ed2a9f081572e3bde2211f2d9ea09fabf1bde6eff8986c4",
+    "lineModel": 15
+  },
+  "cases": [
+    {
+      "id": "reverse-cross-page",
+      "route": "reverse_surahs_forward_ayahs",
+      "activity": "sard",
+      "entries": [
+        {
+          "start": {
+            "surah": 114,
+            "ayah": 6
+          },
+          "end": {
+            "surah": 111,
+            "ayah": 1
+          },
+          "startPage": 604,
+          "endPage": 603,
+          "pagesCount": "0.466666666667"
+        }
+      ],
+      "expectedSegments": [
+        {
+          "surah": 114,
+          "from": 6,
+          "to": 6
+        },
+        {
+          "surah": 113,
+          "from": 1,
+          "to": 5
+        },
+        {
+          "surah": 112,
+          "from": 1,
+          "to": 4
+        },
+        {
+          "surah": 111,
+          "from": 1,
+          "to": 1
+        }
+      ],
+      "expectedLineKeys": [
+        "604:15",
+        "604:7",
+        "604:8",
+        "604:9",
+        "604:3",
+        "604:4",
+        "603:13"
+      ],
+      "expectedUniqueLines": 7,
+      "expectedDisplayPages": "0.47",
+      "legacyPageFormula": "0"
+    },
+    {
+      "id": "repeat-ayah",
+      "route": "reverse_surahs_forward_ayahs",
+      "activity": "new_hifz",
+      "entries": [
+        {
+          "start": {
+            "surah": 114,
+            "ayah": 1
+          },
+          "end": {
+            "surah": 114,
+            "ayah": 3
+          },
+          "pagesCount": "0.133333333333"
+        },
+        {
+          "start": {
+            "surah": 114,
+            "ayah": 1
+          },
+          "end": {
+            "surah": 114,
+            "ayah": 3
+          },
+          "pagesCount": "0.133333333333"
+        }
+      ],
+      "expectedLineKeys": [
+        "604:12",
+        "604:13"
+      ],
+      "expectedUniqueLines": 2,
+      "expectedDisplayPages": "0.13",
+      "expectedWorkloadLines": 4,
+      "expectedWorkload": "0.266666666667"
+    }
+  ]
+}

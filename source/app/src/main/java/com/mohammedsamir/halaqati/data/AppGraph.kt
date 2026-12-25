@@ -1,5 +1,8 @@
 package com.mohammedsamir.halaqati.data
 
+// The database implementation lives in :offline-db; its API and package stay stable.
+import com.mohammedsamir.halaqati.data.HalaqatiOfflineDatabase
+
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -47,6 +50,7 @@ object AppGraph {
         cache = LocalCache(offlineDb)
         api = SupabaseApi(store)
         repo = HalaqatiRepository(appContext, api, store, queue, cache, offlineDb)
+        api.onRevoked = { owner -> appScope.launch { repo.clearRevokedOwner(owner) } }
         connectivity = ConnectivitySyncCoordinator(appContext, appScope) { repo.syncNow() }.also { it.start() }
 
         // Never block first frame on migration; the old SQLite files remain untouched for rollback.
@@ -77,6 +81,14 @@ object AppGraph {
                 ExistingPeriodicWorkPolicy.KEEP,
                 guardWork,
             )
+            val photoWork = PeriodicWorkRequestBuilder<StudentPhotoBackfillWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            workManager.enqueueUniquePeriodicWork(
+                "halaqati-student-photo-guard",
+                ExistingPeriodicWorkPolicy.KEEP,
+                photoWork,
+            )
             val alertWork = PeriodicWorkRequestBuilder<SmartPlanAlertsWorker>(6, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
@@ -100,6 +112,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 }
 
+class MobileCoreDeltaWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        AppGraph.repo.refreshMobileCoreNow()
+        Result.success()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        Result.retry()
+    }
+}
+
 class FullSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
         AppGraph.repo.fullRefreshNow()
@@ -113,6 +136,17 @@ class SmartPlanAlertsWorker(context: Context, params: WorkerParameters) : Corout
     override suspend fun doWork(): Result = try {
         AppGraph.repo.runSmartPlanAlerts()
         Result.success()
+    } catch (_: Exception) {
+        Result.retry()
+    }
+}
+
+/** Images never hold up the core dataset or a screen's local read. */
+class StudentPhotoBackfillWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = try {
+        if (AppGraph.repo.backfillStudentPhotos()) Result.success() else Result.retry()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (_: Exception) {
         Result.retry()
     }

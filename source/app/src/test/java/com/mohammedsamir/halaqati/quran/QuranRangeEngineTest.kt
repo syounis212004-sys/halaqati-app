@@ -95,4 +95,25 @@ class QuranRangeEngineTest {
         assertTrue(result.orderedSegments.all { it.ayahDirection == QuranAyahDirection.ASCENDING })
     }
 
+    @Test fun markMembershipUsesCanonicalWordCountAndSelectedAyah() {
+        val asset = java.io.File("src/main/assets/quran")
+        val realEngine = QuranRangeEngine(
+            PackedQcf4LineLayout(java.io.File(asset, "qcf4-layout-v2.bin").readBytes()),
+            java.io.File(asset, "mushaf-word-counts-v1.bin").readBytes(),
+        )
+        val explicit = listOf(QuranSegment(QuranLocation(2, 1), QuranLocation(2, 1)))
+        val keys = setOf("2:3", "2:4")
+        assertTrue(realEngine.containsMarkedWord("2:1:1", 2, keys, explicit))
+        assertTrue(!realEngine.containsMarkedWord("2:1:999", 2, keys, explicit))
+        assertTrue(!realEngine.containsMarkedWord("1:1:1", 2, keys, explicit))
+        assertTrue(!realEngine.containsMarkedWord("2:2:1", 2, keys, explicit))
+        assertTrue(!realEngine.containsMarkedWord("2:1:1", 2, setOf("2:15"), explicit))
+        val saved = listOf("114:1-114:6:ascending", "2:1-2:1:ascending", "1:7-1:7:ascending")
+        val segments = saved.map { requireNotNull(QuranSegment.parseCompact(it)) }
+        assertEquals(saved, segments.map { it.compactKey() })
+        assertTrue(realEngine.containsMarkedWord("2:1:1", 2, setOf("604:12", "2:3", "1:8"), segments))
+        assertTrue(!realEngine.containsMarkedWord("18:1:1", 293, setOf("604:12", "2:3", "1:8"), segments))
+        assertEquals(null, QuranSegment.parseCompact("2:999-2:999:ascending"))
+
+    }
 }

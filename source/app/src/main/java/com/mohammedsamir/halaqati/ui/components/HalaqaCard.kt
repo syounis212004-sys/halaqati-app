@@ -1,6 +1,6 @@
 package com.mohammedsamir.halaqati.ui.components
 
-import androidx.compose.animation.animateContentSize
+import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +81,7 @@ fun HalaqaManagementCard(
     actions: @Composable ColumnScope.() -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ElevatedCard(modifier.fillMaxWidth().animateContentSize(), shape = RoundedCornerShape(24.dp)) {
+    ElevatedCard(modifier.fillMaxWidth().calmContentSize(), shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.clickable(onClick = onToggle)) {
             // 1. header
             Column(

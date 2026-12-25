@@ -1,0 +1,212 @@
+name: Halaqati 2.91.45 — Release only from verified regression (no publish)
+on:
+  push:
+    branches: [feat/report-release-v29145-next]
+    paths:
+      - '.github/workflows/halaqati-v29145-release-only.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: halaqati-v29145-release-only-ac27917a5e8187e73e0881b9f700cad35e74d22a
+  cancel-in-progress: false
+jobs:
+  prior-regression:
+    name: Verify existing 26 successful gates for exact source SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check immutable regression evidence via GitHub API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48833067145" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48833067145/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          run=json.loads(Path('run.json').read_text())
+          assert run['id']==48833067145
+          assert run['head_sha']=='ac27917a5e8187e73e0881b9f700cad35e74d22a'
+          assert run['head_branch']=='feat/report-release-v29145-next'
+          assert run['event']=='push'
+          assert run['path'].split('@')[0]=='.github/workflows/halaqati-v29145-full-regression.yml'
+          assert run['status']=='completed' and run['conclusion']=='success'
+          evidence=json.loads(Path('jobs.json').read_text())
+          jobs=evidence['jobs']
+          assert evidence['total_count']==len(jobs)==28
+          expected=["2.91.45 regression / Android / lint","2.91.45 regression / Android / package — compile gate","2.91.45 regression / Android / room","2.91.45 regression / Android / tests","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (core_device)","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (design_device)","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (mushaf_marks)","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (onboarding_mushaf)","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (onboarding_roles)","2.91.45 regression / Android emulator — real onboarding and Mushaf regression (org_home)","2.91.45 regression / Graphify — bounded architecture discovery","2.91.45 regression / Monthly plan identity and frozen archive SQL","2.91.45 regression / Source gates / modular build contract","2.91.45 regression / UI/UX Pro Max — RTL and Compose design searches","2.91.45 regression / Unified evidence and acceptance gate (2.91.45)","awards-v2-sql","education-sql","exact-installer","guardian-activity-sql","independent-scope-sql","lifecycle-sql","manual-finish-sql","room-delta","seven-points-contract-sql","stability-kotlin","stability-sql"]
+          assert sorted(j['name'] for j in jobs if j['status']=='completed' and j['conclusion']=='success')==expected
+          assert sorted(j['name'] for j in jobs if j['status']=='completed' and j['conclusion']=='skipped')==['Verify signed candidate — no public rollout','signed']
+          print('Verified 26 successful gates on immutable source; only signing and candidate verification were skipped.')
+          PY
+
+  signed:
+    needs: prior-regression
+    if: github.ref == 'refs/heads/feat/report-release-v29145-next'
+    # Sign only after all debug, lint, SQL and device checks succeed.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ac27917a5e8187e73e0881b9f700cad35e74d22a
+          persist-credentials: false
+      - name: Verify quick contracts before signed compilation
+        working-directory: source
+        run: |
+          failed=0
+          for script in compiler-regression-check.py rc7-durability-check.py rc7-offline-contract-check.py offline-account-scope-check.py modular-build-contract-check.py update-publish-contract-check.py v29130-month-award-contract-check.py v29134-delta-contract-check.py v29135-sync-contract-check.py v29136-report-contract-check.py v29137-mushaf-contract-check.py v29138-offline-contract-check.py; do
+            echo "::group::$script"
+            python3 "scripts/$script" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - name: Prepare verified production assets
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/generate_word_scope.py source/app/src/main/assets/dk/ids.bin
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+      - name: Restore existing signing identity and Firebase configuration
+        working-directory: source
+        env:
+          FIREBASE_JSON_B64: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_JSON: ${{ secrets.HALAQATI_FIREBASE_GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.HALAQATI_KEYSTORE_BASE64 }}
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+          GOOGLE_WEB_CLIENT_ID_SECRET: ${{ secrets.HALAQATI_GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          for key in ('KEYSTORE_B64','HALAQATI_STORE_PASSWORD','HALAQATI_KEY_ALIAS','HALAQATI_KEY_PASSWORD'):
+              if not os.environ.get(key): raise SystemExit('Missing existing signing input: '+key)
+          raw=base64.b64decode(os.environ['FIREBASE_JSON_B64']).decode() if os.environ.get('FIREBASE_JSON_B64') else os.environ.get('FIREBASE_JSON','')
+          data=json.loads(raw)
+          clients=[c for c in data.get('client',[]) if c.get('client_info',{}).get('android_client_info',{}).get('package_name')=='com.mohammedsamir.halaqati']
+          if not clients: raise SystemExit('Firebase package mismatch')
+          Path('app/google-services.json').write_text(raw)
+          ks=Path(os.environ['RUNNER_TEMP'])/'halaqati-release.jks'
+          ks.write_bytes(base64.b64decode(os.environ['KEYSTORE_B64'],validate=True))
+          web=next((o['client_id'] for c in clients for o in c.get('oauth_client',[]) if o.get('client_type')==3 and o.get('client_id')),os.environ.get('GOOGLE_WEB_CLIENT_ID_SECRET',''))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('HALAQATI_KEYSTORE_PATH='+str(ks)+'\nGOOGLE_WEB_CLIENT_ID='+web+'\n')
+          PY
+      - name: Build production release
+        working-directory: source
+        env:
+          HALAQATI_STORE_PASSWORD: ${{ secrets.HALAQATI_STORE_PASSWORD }}
+          HALAQATI_KEY_ALIAS: ${{ secrets.HALAQATI_KEY_ALIAS }}
+          HALAQATI_KEY_PASSWORD: ${{ secrets.HALAQATI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/central-mirror.gradle" <<'GRADLE'
+          gradle.beforeSettings { settings ->
+            def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+            settings.pluginManagement.repositories.maven { url = uri(mirror) }
+            settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          heap_mib=4096
+          jvm="-Xmx${heap_mib}m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          # Room processing is isolated from the large Compose/application compilation.
+          # Release lint is required here as well as the successful debug lint gate.
+          # assembleRelease already builds the Room library transitively.
+          bash scripts/gradle-with-diagnostics.sh --no-daemon --max-workers=1 --console=plain "-Dorg.gradle.jvmargs=$jvm" --init-script "$RUNNER_TEMP/central-mirror.gradle" :app:assembleRelease :app:lintRelease
+          git diff --exit-code -- app/schemas
+      - name: Verify identical signer to published APK, package identity and version
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p verified "$RUNNER_TEMP/previous-release"
+          gh release download v2.91.23 --repo "$GITHUB_REPOSITORY" --pattern 'Halaqati-v2.91.23-release.apk' --dir "$RUNNER_TEMP/previous-release"
+          APK=app/build/outputs/apk/release/app-release.apk
+          PREVIOUS="$RUNNER_TEMP/previous-release/Halaqati-v2.91.23-release.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$PREVIOUS" > "$RUNNER_TEMP/previous-certs.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" > verified/apksigner.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > verified/badging.txt
+          python3 - <<'PY'
+          import os,re,zipfile
+          from pathlib import Path
+          previous=(Path(os.environ['RUNNER_TEMP'])/'previous-certs.txt').read_text()
+          current=Path('verified/apksigner.txt').read_text()
+          fingerprints=lambda s: sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: (\S+)',s))
+          assert fingerprints(previous) and fingerprints(previous)==fingerprints(current),'APK signing identity differs from previous public release'
+          b=Path('verified/badging.txt').read_text()
+          assert "name='com.mohammedsamir.halaqati'" in b
+          assert "versionName='2.91.45'" in b and "versionCode='29146'" in b
+          assert "application-debuggable" not in b
+          with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
+              names=set(z.namelist())
+              assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
+              assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
+          PY
+          cp "$APK" verified/Halaqati-v2.91.45-release.apk
+          HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
+          cp update-publish/version.json verified/version.json
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.45-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.45 29146
+          (cd verified && sha256sum Halaqati-v2.91.45-release.apk Halaqati-v2.91.45-publish-update.zip version.json > SHA256SUMS.txt)
+      - name: Remove restored private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: halaqati-v29145-signed
+          path: source/verified/
+          if-no-files-found: error
+          retention-days: 14
+
+
+  candidate:
+    name: Verify signed candidate — no public rollout
+    needs: [prior-regression, signed]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: halaqati-v29145-signed
+          path: verified
+      - name: Verify final files and preserve current public update
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          root=Path('verified')
+          apk=(root/'Halaqati-v2.91.45-release.apk').read_bytes()
+          meta=json.loads((root/'version.json').read_text())
+          assert meta['versionName']=='2.91.45' and int(meta['versionCode'])==29146 and meta['mandatory'] is False
+          assert meta['sha256']==hashlib.sha256(apk).hexdigest()
+          with zipfile.ZipFile(root/'Halaqati-v2.91.45-publish-update.zip') as z:
+              assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
+              assert z.read('Halaqati-latest.apk')==apk
+              assert json.loads(z.read('version.json'))==meta
+          print(f'Verified candidate: {len(apk)} bytes')
+          PY
+          echo "Signed candidate ready for review. No release or updater mutation." >> "$GITHUB_STEP_SUMMARY"
+

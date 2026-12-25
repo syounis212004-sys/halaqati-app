@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {ReportStateSpike} from "./state.mjs";
+import {hashSnapshot} from "../node/contracts.mjs";
+const bundle=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+const snap=structuredClone(bundle.positiveSnapshots.recitation_matrix);
+const id=(s)=>Object.fromEntries(["requestKey","scopeDigest","permissionEpoch","metricVersion","reportType"].map(k=>[k,s[k]]));
+const proof=(s)=>({...id(s),contentHash:s.contentHash,online:true,authorized:true});
+const mutate=(s,changes)=>{let n={...structuredClone(s),...changes};n.contentHash=hashSnapshot(n);return n;};
+const m=new ReportStateSpike();
+m.select(id(snap));
+const late=m.begin(),fresh=m.begin();
+assert.equal(m.accept(late,snap),false);
+assert.equal(m.accept(fresh,snap),true);
+assert.equal(m.view.phase,"ready");
+assert.equal(m.view.canRequestOfficialCheck,true);
+assert.equal(m.beginCandidate({...proof(snap),online:false}),null);
+const a=m.beginCandidate(proof(snap));assert.ok(a);
+m.style({density:"compact"});
+assert.equal(m.finishCandidate(a,proof(snap)),false);
+assert.equal(m.view.preview.contentHash,snap.contentHash);
+const b=m.beginCandidate(proof(snap));assert.ok(b);
+assert.equal(m.finishCandidate(b,{...proof(snap),authorized:false}),false);
+const c=m.beginCandidate(proof(snap));assert.equal(m.finishCandidate(c,proof(snap)),true);
+const d=m.beginCandidate(proof(snap));m.select({...id(snap),requestKey:"new"});assert.equal(m.view.previous,true);
+assert.equal(m.view.canRequestOfficialCheck,false);assert.equal(m.finishCandidate(d,proof(snap)),false);
+const dirty=m.begin();assert.equal(m.accept(dirty,snap),false);assert.equal(m.view.phase,"failed");
+m.select(id(snap));const old=m.begin();m.revoke();assert.equal(m.accept(old,snap),false);assert.equal(m.view.preview,undefined);
+m.select(id(snap));assert.equal(m.accept(m.begin(),{...snap,contentHash:"0".repeat(64)}),false);
+const pending=mutate(snap,{pendingLocalEdits:true});assert.equal(m.accept(m.begin(),pending),true);assert.equal(m.view.canRequestOfficialCheck,false);
+const cached=mutate(snap,{state:"cached"});assert.equal(m.accept(m.begin(),cached),false);assert.equal(m.view.phase,"cached_blocked");
+const input=structuredClone(snap);assert.equal(m.accept(m.begin(),input),true);input.rows.length=0;assert.equal(m.view.preview.rows.length,snap.rows.length);
+m.select({...id(snap),permissionEpoch:"revoked-new-epoch"});assert.equal(m.view.preview,undefined);
+console.log("PASS P3 synthetic state: stale tickets, dirty preview, permission epoch, style, invalid hash, cached and pending denial, immutable snapshot");
+
+const all=new ReportStateSpike();
+assert.throws(()=>all.select({...id(snap),requestKey:"   "}),/INVALID_IDENTITY/);
+for(const s of Object.values(bundle.positiveSnapshots)){
+ all.select(id(s));assert.equal(all.accept(all.begin(),s),true);
+ const t=all.beginCandidate(proof(s));assert.ok(t);assert.equal(all.finishCandidate(t,proof(s)),true);assert.equal(all.finishCandidate(t,proof(s)),false);
+}
+all.select(id(snap));const pendingTicket=all.begin();assert.equal(all.cancelPreparation(pendingTicket),true);assert.equal(all.view.phase,"draft");assert.equal(all.fail(pendingTicket),false);
+assert.equal(all.accept(all.begin(),snap),true);all.style({density:"compact"});
+const x=all.beginCandidate(proof(snap));assert.equal(all.cancelCandidate(x),true);assert.equal(all.finishCandidate(x,proof(snap)),false);
+all.revoke();all.select(id(snap));assert.equal(all.accept(all.begin(),snap),true);assert.deepEqual(all.beginCandidate(proof(snap)).style,{});
+assert.throws(()=>all.style({invalid:1.5}));
+console.log("PASS P3 review regression: all families, explicit cancellation, style reset and strict numeric contract");

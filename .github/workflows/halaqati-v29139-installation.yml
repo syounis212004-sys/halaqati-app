@@ -1,0 +1,59 @@
+name: Halaqati 2.91.39 disabled migration verification
+on:
+  push:
+    branches: [feature/competitions-engine-v29139]
+    paths:
+      - 'source/migration/manual/v29139_competition_install_disabled.sql'
+      - '.github/workflows/halaqati-v29139-installation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-installation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Execute exact install SQL with legacy fixture and test disabled privilege boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=competition-install-fixture
+          docker run --rm -d --network none --name "$name" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=competition_fixture postgres:17.12
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for i in {1..60}; do
+            if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture; then break; fi
+            sleep 1
+          done
+          docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d competition_fixture
+          docker exec -i "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 < source/migration/tests/v29139_competition_foundation_fixture.sql
+          docker exec -i "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 < source/migration/manual/v29139_competition_install_disabled.sql
+          docker exec -i "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 <<'SQL'
+          do $$ begin
+            if (select count(*) from public.donor_contests)<>1 then raise exception 'Legacy announcement altered'; end if;
+            if exists(select 1 from competition_v2_private.config where enabled) then raise exception 'Feature enabled unexpectedly'; end if;
+            if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='competition_v2_private' and c.relkind='r' and not c.relrowsecurity) then raise exception 'Private table missing RLS'; end if;
+          end $$;
+          set role authenticated;
+          select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000001',false);
+          do $$ begin
+            if public.contest_v2_capabilities()->>'enabled' is distinct from 'false' then raise exception 'Capability is not disabled'; end if;
+            begin
+              perform public.contest_v2_list();
+              raise exception 'Disabled API executable';
+            exception when insufficient_privilege then null; end;
+          end $$;
+          reset role;
+          select 'disabled installation verified' as status;
+          SQL
+          if docker exec -i "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 < source/migration/manual/v29139_competition_install_disabled.sql; then
+            echo 'Unexpected migration re-run success'; exit 1
+          fi
+          docker exec "$name" psql -X -U postgres -d competition_fixture -v ON_ERROR_STOP=1 -c "select case when (select count(*) from competition_v2_private.config where not enabled)=1 then 'disabled intact' else 'invalid' end"
+          sha256sum source/migration/manual/v29139_competition_install_disabled.sql
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halaqati-v2.91.39-disabled-installation-SQL
+          path: source/migration/manual/v29139_competition_install_disabled.sql

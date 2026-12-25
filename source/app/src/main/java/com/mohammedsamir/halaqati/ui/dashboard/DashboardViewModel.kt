@@ -2,6 +2,7 @@ package com.mohammedsamir.halaqati.ui.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+// AppGraph wires the repository to the isolated Room library.
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.HalaqatiRepository
 import com.mohammedsamir.halaqati.data.PlanSnapshot
@@ -11,13 +12,16 @@ import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.model.PlanRow
 import com.mohammedsamir.halaqati.model.SyncState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -31,35 +35,46 @@ class DashboardViewModel(
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
 
     private var boundOwner: String? = null
+    private var bindJob: Job? = null
+    private var refreshJob: Job? = null
+    private var refreshGeneration = 0L
 
     init {
         viewModelScope.launch {
-            repository.localMutationEpoch.collectLatest { epoch ->
-                if (epoch > 0L && _state.value.profile != null) refreshLocalAttendanceSignals()
-            }
+            var handled: Pair<String, Long>? = null
+            combine(repository.localMutationEpoch,
+                _state.map { Triple(it.profile?.id, it.loaded, it.refreshing) }.distinctUntilChanged()
+            ) { epoch, status -> epoch to status }
+                .collectLatest { (epoch, status) ->
+                    val (owner, loaded, refreshing) = status
+                    if (owner != null && loaded && !refreshing && epoch > 0L && handled != (owner to epoch)) {
+                        refreshLocalAttendanceSignals()
+                        handled = owner to epoch
+                    }
+                }
         }
     }
 
     fun bind(profile: Profile, sync: SyncState) {
         val ownerChanged = boundOwner != profile.id
-        val previousSync = _state.value.sync
         boundOwner = profile.id
-        _state.value = _state.value.copy(profile = profile, sync = sync)
         if (ownerChanged) {
-            viewModelScope.launch {
-                val hadCache = loadCached(profile, sync)
-                // Let cached UI reach the first frame before the heavier network fan-out starts.
-                // No delay is introduced on a genuinely empty first launch.
-                if (hadCache) delay(320)
-                refresh(force = true)
+            bindJob?.cancel()
+            refreshJob?.cancel()
+            val generation = ++refreshGeneration
+            _state.value = DashboardUiState(profile = profile, sync = sync)
+            bindJob = viewModelScope.launch {
+                loadCached(profile, generation)
+                if (boundOwner == profile.id && generation == refreshGeneration) refresh(force = true)
             }
-        } else if (previousSync != sync) {
-            _state.value = _state.value.copy(sync = sync)
+        } else {
+            _state.value = _state.value.copy(profile = profile, sync = sync)
         }
     }
 
     private suspend fun refreshLocalAttendanceSignals() {
         val profile = _state.value.profile ?: return
+        val generation = refreshGeneration
         val todayDate = LocalDate.now()
         val today = todayDate.toString()
         val local = withContext(Dispatchers.IO) {
@@ -70,7 +85,7 @@ class DashboardViewModel(
             Quadruple(students, sessions, recitations, plans)
         }
         val phaseAwareSnapshots = withContext(Dispatchers.IO) {
-            runCatching { repository.planSnapshots(todayDate, forceRefresh = false) }.getOrDefault(emptyList())
+            com.mohammedsamir.halaqati.ui.runCatchingCancellable { repository.planSnapshots(todayDate, forceRefresh = false) }.getOrDefault(emptyList())
         }
         val daily = deriveDailyOperation(todayDate, local.first, local.second, local.fourth, phaseAwareSnapshots)
         var rebuilt = buildState(
@@ -84,20 +99,21 @@ class DashboardViewModel(
             previous = _state.value,
             errors = _state.value.errors,
         )
-        val attendanceSignals = if (!daily.countDailyMetrics) emptyList() else withContext(Dispatchers.IO) {
+        val (attendanceSignals, presentSignals) = if (!daily.countDailyMetrics) emptyList<DashboardAttentionItem>() to emptySet<String>() else withContext(Dispatchers.IO) {
             val studentsById = local.first.associateBy { it.id }
-            startedSessionsForToday(local.second, today).flatMap { session ->
-                repository.attendanceForSession(session.id, allowNetwork = false).values.mapNotNull { row ->
-                    val student = studentsById[row.studentId] ?: return@mapNotNull null
-                    if (row.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
-                        DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
-                    } else null
-                }
+            val attendanceRows = startedSessionsForToday(local.second, today).flatMap { session ->
+                repository.attendanceForSession(session.id, allowNetwork = false).values
+            }
+            val absent = attendanceRows.mapNotNull { row ->
+                val student = studentsById[row.studentId] ?: return@mapNotNull null
+                if (row.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
+                    DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
+                } else null
             }.distinctBy { it.studentId }
+            val present = attendanceRows.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet()
+            absent to present
         }
-        val presentSignals = if (!daily.countDailyMetrics) emptySet() else withContext(Dispatchers.IO) {
-            runCatching { presentTodayIds(local.second, today, allowNetwork = false) }.getOrDefault(emptySet())
-        }
+        if (boundOwner != profile.id || generation != refreshGeneration) return
         rebuilt = rebuilt.copy(
             absentLate = attendanceSignals,
             presentIds = presentSignals,
@@ -107,7 +123,7 @@ class DashboardViewModel(
             smartPlanAlerts = _state.value.smartPlanAlerts,
             loaded = true,
         )
-        _state.value = rebuilt
+        _state.value = rebuilt.copy(sync = _state.value.sync, refreshing = _state.value.refreshing)
     }
 
     fun updateSync(sync: SyncState) {
@@ -117,8 +133,10 @@ class DashboardViewModel(
     fun refresh(force: Boolean = true) {
         val profile = _state.value.profile ?: return
         val previous = _state.value
+        val generation = ++refreshGeneration
+        refreshJob?.cancel()
         _state.value = previous.copy(refreshing = true)
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             val today = LocalDate.now().toString()
             val owner = profile.id
             val errors = linkedMapOf<String, String>()
@@ -127,15 +145,15 @@ class DashboardViewModel(
             // from the freshly loaded students/plans instead of fetching them again.
             val (studentsResult, sessionsResult, recitationsResult, plansResult) = coroutineScope {
                 val st = async(Dispatchers.IO) {
-                    runCatching { if (force) repository.refreshStudents() else repository.cachedStudents(owner) ?: repository.refreshStudents() }
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshStudents() else repository.cachedStudents(owner) ?: repository.refreshStudents() }
                 }
                 val se = async(Dispatchers.IO) {
-                    runCatching { if (force) repository.refreshSessions() else repository.cachedSessions(owner) ?: repository.refreshSessions() }
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshSessions() else repository.cachedSessions(owner) ?: repository.refreshSessions() }
                 }
                 val rc = async(Dispatchers.IO) {
-                    runCatching { if (force) repository.refreshDashboardRecitations() else repository.cachedDashboardRecitations(owner) ?: repository.refreshDashboardRecitations() }
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshDashboardRecitations() else repository.cachedDashboardRecitations(owner) ?: repository.refreshDashboardRecitations() }
                 }
-                val pl = async(Dispatchers.IO) { runCatching { repository.plans(forceRefresh = force) } }
+                val pl = async(Dispatchers.IO) { com.mohammedsamir.halaqati.ui.runCatchingCancellable { repository.plans(forceRefresh = force) } }
                 Quadruple(st.await(), se.await(), rc.await(), pl.await())
             }
             studentsResult.onFailure { errors["students"] = it.message ?: "تعذر تحديث الطلاب" }
@@ -168,20 +186,25 @@ class DashboardViewModel(
             // Golden-master daily supervisor board: absence/late, plan delay,
             // review need, and students who exceeded their target. These are
             // fetched outside Compose so opening the dashboard never blocks UI.
-            val attendanceSignals = if (!dailyOperation.countDailyMetrics) emptyList() else com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+            val (attendanceSignals, presentSignals) = if (!dailyOperation.countDailyMetrics) {
+                emptyList<DashboardAttentionItem>() to emptySet<String>()
+            } else com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val byId = students.orEmpty().associateBy { it.id }
-                    startedSessionsForToday(sessions.orEmpty(), today).flatMap { session ->
-                        repository.attendanceForSession(session.id).values.mapNotNull { row ->
-                            val student = byId[row.studentId] ?: return@mapNotNull null
-                            if (row.studentId in dailyOperation.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
-                                DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
-                            } else null
-                        }
+                    val rows = startedSessionsForToday(sessions.orEmpty(), today).flatMap { session ->
+                        repository.attendanceForSession(session.id).values
+                    }
+                    val absent = rows.mapNotNull { row ->
+                        val student = byId[row.studentId] ?: return@mapNotNull null
+                        if (row.studentId in dailyOperation.expectedStudentIds && DashboardRules.isAbsentStatus(row.status)) {
+                            DashboardAttentionItem(student.id, student.fullName, "غائب اليوم")
+                        } else null
                     }.distinctBy { it.studentId }
+                    val present = rows.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet()
+                    absent to present
                 }
             }.onFailure { errors["attendance"] = it.message ?: "تعذر تحديث الحضور" }
-                .getOrElse { previous.absentLate }
+                .getOrElse { previous.absentLate to previous.presentIds }
 
             val behind = planSignals?.filter { it.progress.behindBy > 0.01 }?.map {
                 DashboardAttentionItem(it.student.id, it.student.fullName, "متأخر عن الخطة · ${"%.1f".format(java.util.Locale.US, it.progress.behindBy)} ص")
@@ -202,9 +225,6 @@ class DashboardViewModel(
                 .filter { it.value < 78.0 }
                 .mapNotNull { (sid, safety) -> byStudent[sid]?.let { DashboardAttentionItem(sid, it.fullName, "يحتاج مراجعة · ${"%.0f".format(java.util.Locale.US, safety)}%") } }
 
-            val presentSignals = if (!dailyOperation.countDailyMetrics) emptySet() else com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                withContext(Dispatchers.IO) { presentTodayIds(sessions.orEmpty(), today, allowNetwork = true) }
-            }.getOrDefault(previous.presentIds)
             merged = merged.copy(
                 absentLate = attendanceSignals,
                 presentIds = presentSignals,
@@ -216,37 +236,50 @@ class DashboardViewModel(
                 },
                 errors = errors,
             )
-            _state.value = merged.copy(refreshing = false, loaded = true)
+            if (boundOwner == owner && refreshGeneration == generation) {
+                _state.value = merged.copy(sync = _state.value.sync, refreshing = false, loaded = true)
+            }
         }
     }
 
-    private suspend fun loadCached(profile: Profile, sync: SyncState): Boolean {
-        val cached = withContext(Dispatchers.IO) {
-            Quadruple(
-                repository.cachedStudents(profile.id),
-                repository.cachedSessions(profile.id),
-                repository.cachedDashboardRecitations(profile.id),
-                repository.cachedPlans(profile.id),
-            )
+    /** Publish known local counts first; never infer absence or plan status from incomplete caches. */
+    private suspend fun loadCached(profile: Profile, generation: Long) {
+        val today = LocalDate.now().toString()
+        val preview = withContext(Dispatchers.IO) {
+            val students = repository.cachedStudents(profile.id)
+            val sessions = repository.cachedSessions(profile.id)
+            listOfNotNull(
+                students?.let { "الطلاب النشطون: ${it.count { student -> student.status == "active" }}" },
+                sessions?.let { "جلسات اليوم: ${it.count { session -> session.date == today && session.status != "cancelled" }}" }
+            ).joinToString(" · ").takeIf { it.isNotBlank() }
         }
-        if (cached.first == null && cached.second == null && cached.third == null && cached.fourth == null) return false
-        val todayDate = LocalDate.now()
-        val phaseAwareSnapshots = withContext(Dispatchers.IO) {
-            runCatching { repository.planSnapshots(todayDate, forceRefresh = false) }.getOrDefault(emptyList())
+        if (boundOwner != profile.id || refreshGeneration != generation) return
+        _state.value = _state.value.copy(today = today, cachedPreview = preview)
+        val local = withContext(Dispatchers.IO) {
+            val students = repository.cachedStudents(profile.id)
+            val sessions = repository.cachedSessions(profile.id)
+            val recitations = repository.cachedDashboardRecitations(profile.id)
+            val plans = repository.cachedPlans(profile.id)
+            val snapshots = repository.cachedPlanSnapshots(LocalDate.parse(today))
+            if (students == null || sessions == null || recitations == null || plans == null || snapshots == null) null
+            else {
+                val daily = deriveDailyOperation(LocalDate.parse(today), students, sessions, plans, snapshots)
+                val attendance = if (daily.countDailyMetrics) startedSessionsForToday(sessions, today).flatMap { session ->
+                    repository.attendanceForSession(session.id, allowNetwork = false).values
+                } else emptyList()
+                val byId = students.associateBy { it.id }
+                val absent = attendance.filter { it.studentId in daily.expectedStudentIds && DashboardRules.isAbsentStatus(it.status) }
+                    .mapNotNull { row -> byId[row.studentId]?.let { DashboardAttentionItem(it.id, it.fullName, "غائب اليوم") } }.distinctBy { it.studentId }
+                buildState(profile, _state.value.sync, today, students, sessions, recitations, daily, _state.value, emptyMap()).copy(
+                    absentLate = absent,
+                    presentIds = attendance.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet(),
+                    attention = snapshots.filter { it.progress.behindBy > 0.01 }.map { DashboardAttentionItem(it.student.id, it.student.fullName, "متأخر عن الخطة") }.distinctBy { it.studentId },
+                    overTarget = snapshots.filter { it.progress.aheadBy > 0.01 }.map { DashboardAttentionItem(it.student.id, it.student.fullName, "تجاوز هدفه") }.distinctBy { it.studentId },
+                    loaded = true, cachedPreview = preview,
+                )
+            }
         }
-        val daily = deriveDailyOperation(todayDate, cached.first.orEmpty(), cached.second.orEmpty(), cached.fourth.orEmpty(), phaseAwareSnapshots)
-        _state.value = buildState(
-            profile = profile,
-            sync = sync,
-            today = todayDate.toString(),
-            students = cached.first,
-            sessions = cached.second,
-            recitations = cached.third,
-            dailyOperation = daily,
-            previous = _state.value,
-            errors = emptyMap(),
-        ).copy(loaded = true)
-        return true
+        if (boundOwner == profile.id && refreshGeneration == generation && local != null) _state.value = local.copy(sync = _state.value.sync)
     }
 
     private fun buildState(
@@ -296,14 +329,6 @@ class DashboardViewModel(
             errors = errors,
         )
     }
-
-    /** RC81: students marked present or late in today's started sessions (read from the stored attendance copy). */
-    private fun presentTodayIds(sessions: List<SessionRow>, today: String, allowNetwork: Boolean): Set<String> =
-        startedSessionsForToday(sessions, today).flatMap { session ->
-            repository.attendanceForSession(session.id, allowNetwork = allowNetwork).values
-                .filter { it.status.lowercase() in setOf("present", "late") }
-                .map { it.studentId }
-        }.toSet()
 
     private fun startedSessionsForToday(sessions: List<SessionRow>, today: String): List<SessionRow> = sessions.filter {
         it.date == today && it.status.lowercase() !in setOf("cancelled", "planned", "draft")

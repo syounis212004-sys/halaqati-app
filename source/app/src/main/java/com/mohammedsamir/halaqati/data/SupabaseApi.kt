@@ -13,7 +13,69 @@ import java.util.Base64
 
 class SupabaseException(message: String, val status: Int = 0, val sqlState: String? = null, val errorCode: String? = null) : Exception(message)
 
+/**
+ * Debug-only measurements for synchronous reader calls. No URL, request body,
+ * account or response content is retained. Bytes are decoded UTF-8 payloads.
+ */
+internal object ReportNetworkStats {
+    enum class Stage { PICKER, READ, REVISION }
+    data class Sample(val stage: Stage, val attempts: Int, val bytes: Long, val networkNanos: Long, val completed: Boolean)
+    private class Counter(var attempts: Int = 0, var bytes: Long = 0L, var nanos: Long = 0L)
+    private val current = ThreadLocal<Counter>()
+    private val recent = ArrayDeque<Sample>()
+
+    fun <T> measure(stage: Stage, block: () -> T): T {
+        if (!BuildConfig.DEBUG) return block()
+        val previous = current.get()
+        val counter = Counter()
+        current.set(counter)
+        var completed = false
+        try {
+            return block().also { completed = true }
+        } finally {
+            if (previous == null) current.remove() else current.set(previous)
+            synchronized(recent) {
+                if (recent.size >= 256) recent.removeFirst()
+                recent.addLast(Sample(stage, counter.attempts, counter.bytes, counter.nanos, completed))
+            }
+        }
+    }
+
+    fun snapshot(): List<Sample> = synchronized(recent) { recent.toList() }
+    fun requestStarted(): Long? {
+        if (!BuildConfig.DEBUG) return null
+        val counter = current.get() ?: return null
+        counter.attempts++
+        return System.nanoTime()
+    }
+    fun requestFinished(start: Long) {
+        current.get()?.let { it.nanos += System.nanoTime() - start }
+    }
+    fun responseBytes(bytes: Long) {
+        current.get()?.let { it.bytes += bytes }
+    }
+}
+
 class SupabaseApi(private val sessionStore: SecureSessionStore) {
+    private val requestScope = AccountRequestScope()
+    internal val revokedOwner = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    internal var onRevoked: (String) -> Unit = {}
+
+    internal fun revoke(expected: UserSession) = synchronized(authStateLock) {
+        if (sessionStore.clearIfCurrent(expected)) {
+            sessionDead = true
+            revokedOwner.value = expected.userId
+            onRevoked(expected.userId)
+        }
+    }
+
+    private val authStateLock = Any()
+
+    internal fun <T> withExpectedAccount(owner: String, block: () -> T): T =
+        requestScope.withOwner(owner, block)
+
+    private fun checkedSession(): UserSession? = sessionStore.load().also { requestScope.requireOwner(it?.userId) }
+
     @Volatile private var refreshFailures = 0
     @Volatile private var firstRefreshFailureAt = 0L
     @Volatile private var lastRefreshFailureAt = 0L
@@ -38,7 +100,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
         setRequestProperty("Accept", "application/json")
         setRequestProperty("Content-Type", "application/json")
-        val bearer = bearerOverride ?: if (auth) sessionStore.load()?.accessToken else null
+        val bearer = bearerOverride ?: if (auth) checkedSession()?.accessToken else null
         bearer?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", "Bearer $it") }
         prefer?.let { setRequestProperty("Prefer", it) }
     }
@@ -50,42 +112,60 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         auth: Boolean = true,
         prefer: String? = null,
         bearerOverride: String? = null,
+        responseRange: ((String?) -> Unit)? = null,
     ): String {
         if (auth && bearerOverride == null && sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
-        val connection = connection(url, method, auth, prefer, bearerOverride)
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val sent = if (auth && bearerOverride == null) checkedSession() else null
+        val connection = connection(url, method, auth, prefer, sent?.accessToken ?: bearerOverride)
+        val started = ReportNetworkStats.requestStarted()
+        val code: Int
+        val text: String
+        try {
+            if (body != null) {
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        } finally {
+            if (started != null) ReportNetworkStats.requestFinished(started)
         }
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (BuildConfig.DEBUG) RequestStats.global.record(method, url, text.length.toLong())
+        if (auth && bearerOverride == null) checkedSession()
+        if (BuildConfig.DEBUG) {
+            if (started == null) RequestStats.global.recordResponse(method, url, text)
+            else {
+                val bytes = text.toByteArray(Charsets.UTF_8).size.toLong()
+                ReportNetworkStats.responseBytes(bytes)
+                RequestStats.global.record(method, url, bytes)
+            }
+        }
         if (code !in 200..299) {
-            val detail = runCatching {
-                val json = JSONObject(text)
-                json.optString("message")
-                    .ifBlank { json.optString("msg") }
-                    .ifBlank { json.optString("error_description") }
-                    .ifBlank { text }
-            }.getOrDefault(text)
-            val sqlState = runCatching { JSONObject(text).optString("code").takeIf { it.isNotBlank() } }.getOrNull()
-            val errorCode = runCatching { JSONObject(text).optString("error_code").takeIf { it.isNotBlank() } }.getOrNull()
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            val detail = json?.optString("message").orEmpty()
+                .ifBlank { json?.optString("msg").orEmpty() }
+                .ifBlank { json?.optString("error_description").orEmpty() }
+                .ifBlank { text }
+            val sqlState = json?.optString("code")?.takeIf { it.isNotBlank() }
+            val errorCode = json?.optString("error_code")?.takeIf { it.isNotBlank() }
+            if (sent != null && AuthFailureRules.revoked(code, sqlState)) revoke(sent)
             throw SupabaseException(detail.ifBlank { "HTTP $code" }, code, sqlState, errorCode)
         }
+        responseRange?.invoke(connection.getHeaderField("Content-Range"))
         return text
     }
 
     /** Every successful sign-in lifts the "session gone" state; refresh success does the same below. */
-    private fun saved(session: UserSession): UserSession {
+    private fun saved(session: UserSession): UserSession = synchronized(authStateLock) {
         sessionStore.save(session)
+        revokedOwner.value = null
         sessionDead = false
         refreshBlockedUntil = 0L
         refreshBlockedError = null
         refreshFailures = 0
         firstRefreshFailureAt = 0L
         SessionExpiry.expired.value = false
-        return session
+        session
     }
 
     fun signIn(email: String, password: String): UserSession {
@@ -158,7 +238,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
     }
 
     /** The access token currently stored, so a caller can tell whether another thread already refreshed it. */
-    fun currentAccessToken(): String? = sessionStore.load()?.accessToken
+    fun currentAccessToken(): String? = checkedSession()?.accessToken
 
     private val refreshLock = Any()
     @Volatile private var refreshBlockedUntil = 0L
@@ -172,7 +252,8 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
      * A failed refresh is reported as an expired session (401, retried later), never as invalid data.
      */
     fun refresh(staleAccessToken: String? = null): UserSession? = synchronized(refreshLock) {
-        val old = sessionStore.load() ?: return null
+        val old = checkedSession() ?: return null
+        if (sessionDead) throw SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401)
         if (old.refreshToken.isBlank()) return null
         // Another caller refreshed while we waited for the lock: use its fresh session.
         if (staleAccessToken != null && old.accessToken != staleAccessToken) return old
@@ -187,21 +268,28 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
                     auth = false,
                 ),
             )
-            refreshBlockedUntil = 0L
-            refreshBlockedError = null
-            refreshFailures = 0
-            firstRefreshFailureAt = 0L
-            SessionExpiry.expired.value = false
-            sessionDead = false
-            sessionFromAuthJson(json, old.email).also(sessionStore::save)
+            val next = sessionFromAuthJson(json, old.email)
+            synchronized(authStateLock) {
+                if (next.userId != old.userId || !sessionStore.saveIfCurrent(old, next))
+                    throw java.util.concurrent.CancellationException("Sync account changed")
+                refreshBlockedUntil = 0L
+                refreshBlockedError = null
+                refreshFailures = 0
+                firstRefreshFailureAt = 0L
+                SessionExpiry.expired.value = false
+                sessionDead = false
+                next
+            }
         } catch (e: SupabaseException) {
+            synchronized(authStateLock) {
+            if (sessionStore.load() != old) throw java.util.concurrent.CancellationException("Sync account changed")
             if (AuthFailureRules.isSessionGone(e.status, e.errorCode, e.message)) {
                 // The refresh token does not exist any more: no retry can work. Say so now, stop calling the server, keep local data.
                 val gone = SupabaseException(AuthFailureRules.SESSION_GONE_MESSAGE, 401, e.sqlState, e.errorCode)
                 sessionDead = true
                 refreshBlockedError = gone
                 refreshBlockedUntil = Long.MAX_VALUE
-                SessionExpiry.expired.value = true
+                revoke(old)
                 throw gone
             }
             val limited = e.status == 429
@@ -220,6 +308,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
             }
             refreshBlockedError = wrapped
             throw wrapped
+            }
         }
     }
 
@@ -364,6 +453,29 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         }
     }
 
+    /** Bounded, ordered diagnostic reads; never claim atomicity or silently accept a server cap. */
+    internal fun selectReportStudioComplete(table: String, query: String): JSONArray {
+        fun fetch(q: String): Pair<String?, JSONArray> {
+            var range: String? = null
+            val text = call("${BuildConfig.SUPABASE_URL}/rest/v1/$table?$q",
+                prefer = "count=exact", responseRange = { range = it })
+            return range to JSONArray(text)
+        }
+        val parts = query.split('&')
+        val count = com.mohammedsamir.halaqati.data.report.ReportStudioReadCount
+        // Only existing report queries with a unique id order may span pages.
+        if ("order=id.asc" in parts && "limit=1000" in parts && parts.none { it.startsWith("offset=") }) {
+            val rows = count.readOrderedPages<JSONObject>({ it.getString("id") }) { offset ->
+                val (range, page) = fetch(if(offset==0)query else "$query&offset=$offset")
+                range to List(page.length()) { page.getJSONObject(it) }
+            }
+            return JSONArray().also { out -> rows.forEach { out.put(it) } }
+        }
+        val (range, rows) = fetch(query)
+        check(count.isComplete(range, rows.length())) { "Report source incomplete or count unavailable" }
+        return rows
+    }
+
     fun insert(table: String, obj: JSONObject): JSONArray = JSONArray(
         call(
             "${BuildConfig.SUPABASE_URL}/rest/v1/$table",
@@ -415,6 +527,37 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
         auth,
     )
 
+    /** Binary report download: fixed endpoint, bounded response, no redirects or body logging. */
+    internal fun downloadReviewedReport(artifactId: String, expectedSize: Int, expectedMime: String): ByteArray {
+        require(artifactId.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")))
+        require(expectedSize in 1..8388608)
+        check(!sessionDead && checkedSession() != null)
+        val conn = connection("${BuildConfig.SUPABASE_URL}/functions/v1/halaqati-report-download", "POST")
+        try {
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.setRequestProperty("Accept", expectedMime)
+            conn.setRequestProperty("Cache-Control", "no-store")
+            conn.doOutput = true
+            conn.outputStream.use { it.write(JSONObject().put("artifactId",artifactId).toString().toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status != 200) throw SupabaseException("Report unavailable",status)
+            check(conn.contentType?.substringBefore(';')?.trim() == expectedMime)
+            val bytes = ByteArray(expectedSize)
+            conn.inputStream.use { input ->
+                var offset = 0
+                while (offset < bytes.size) {
+                    val n = input.read(bytes,offset,bytes.size-offset)
+                    check(n > 0)
+                    offset += n
+                }
+                check(input.read() == -1)
+            }
+            checkedSession()
+            return bytes
+        } finally { conn.disconnect() }
+    }
+
     /**
      * Fire-and-forget mutation used by the durable Outbox.
      *
@@ -423,15 +566,21 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
      * amplified latency on weak mobile links. `return=minimal` keeps the request idempotent while
      * making foreground queue flushes substantially lighter.
      */
-    fun raw(method: String, path: String, body: String?): String {
-        val normalized = method.uppercase()
+    fun raw(method: String, path: String, body: String?, confirmRow: Boolean = false): String {
+        val conditionalAttendance = method.uppercase() == "POST_IF_ABSENT"
+        require(!conditionalAttendance || path == "/rest/v1/attendance_records?on_conflict=session_id,student_id")
+        val normalized = if (conditionalAttendance) "POST" else method.uppercase()
+        val representation = if (confirmRow) "return=representation" else "return=minimal"
         val prefer = when {
-            normalized == "POST" && path.contains("on_conflict=") -> "resolution=merge-duplicates,return=minimal"
-            normalized in setOf("POST", "PATCH", "DELETE") -> "return=minimal"
+            conditionalAttendance -> "resolution=ignore-duplicates,$representation"
+            normalized == "POST" && path.contains("on_conflict=") -> "resolution=merge-duplicates,$representation"
+            normalized in setOf("POST", "PATCH", "DELETE") -> representation
             else -> null
         }
+        val target = if (confirmRow && !path.substringAfter('?', "").split('&').any { it.startsWith("select=") })
+            path + (if ('?' in path) "&" else "?") + "select=id" else path
         return call(
-            "${BuildConfig.SUPABASE_URL}$path",
+            "${BuildConfig.SUPABASE_URL}$target",
             normalized,
             body,
             prefer = prefer,
