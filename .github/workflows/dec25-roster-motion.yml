@@ -1,0 +1,91 @@
+name: Dec25 roster header before/after on Android
+on:
+  push:
+    branches: [codex/2.91.60-fixes-20261225]
+    paths: ['source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt', 'source/app/src/androidTest/java/com/mohammedsamir/halaqati/SessionCaptureTest.kt', '.github/workflows/dec25-roster-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dec25-roster-motion-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  roster-motion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Structural regression guard on candidate
+        if: matrix.revision == 'after'
+        run: python3 source/scripts/test-session-roster-header-contract.py
+      - name: Pin before capture to verified candidate baseline only
+        if: matrix.revision == 'before'
+        run: |
+          set -euo pipefail
+          testfile=source/app/src/androidTest/java/com/mohammedsamir/halaqati/SessionCaptureTest.kt
+          cp "$testfile" "$RUNNER_TEMP/SessionCaptureTest.kt"
+          cp source/scripts/test-session-roster-header-contract.py "$RUNNER_TEMP/guard.py"
+          git fetch --depth=1 origin f91822a73e11a5040677e3c6b616e57e77eddcae
+          git checkout --detach FETCH_HEAD
+          cp "$RUNNER_TEMP/SessionCaptureTest.kt" "$testfile"
+          cp "$RUNNER_TEMP/guard.py" source/scripts/test-session-roster-header-contract.py
+          if python3 source/scripts/test-session-roster-header-contract.py; then echo "Expected original regression"; exit 1; fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare offline fixture assets only
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/madina.json" https://digitalkhatt.org/assets/layouts/madina.json
+          echo "5de6e0c60d8a402b37483fed4f799eeefaebd5edd94b67ff1ac8d8e9ba5ff358  $RUNNER_TEMP/madina.json" | sha256sum -c -
+          python3 -I source/scripts/dk/make_dk_assets.py "$RUNNER_TEMP/madina.json" source/app/src/main/assets/dk
+          python3 -I source/scripts/dk/verify_pack.py source/app/src/main/assets/dk
+          python3 source/scripts/fetch-cairo-font.py
+          cat > source/app/google-services.json <<'JSON'
+          {"project_info":{"project_number":"123456789012","project_id":"halaqati-offline-fixture"},"client":[{"client_info":{"mobilesdk_app_id":"1:123456789012:android:1234567890abcdef","android_client_info":{"package_name":"com.mohammedsamir.halaqati"}},"api_key":[{"current_key":"offline-fixture"}]}],"configuration_version":"1"}
+          JSON
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SUPABASE_URL: https://staging.invalid
+          SUPABASE_PUBLISHABLE_KEY: offline-fixture
+          REVISION: ${{ matrix.revision }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: false
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb shell wm size 720x1440
+            adb shell wm density 320
+            before=false; if [ "$REVISION" = before ]; then before=true; fi
+            classes=com.mohammedsamir.halaqati.SessionCaptureTest#rosterHeaderMotionAndSearch
+            if [ "$REVISION" = after ]; then classes="$classes,com.mohammedsamir.halaqati.data.PlanOfflineColdReopenDeviceTest,com.mohammedsamir.halaqati.data.AccountRequestScopeDeviceTest"; fi
+            gradle -p source :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes" "-Pandroid.testInstrumentationRunnerArguments.rosterCaptureBaseline=$before"
+            adb pull /sdcard/Download/session-cairo captures
+            find captures -type f -name '*.mp4' -size +0c | grep -q .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roster-motion-${{ matrix.revision }}-${{ github.sha }}
+          path: |
+            captures/
+            source/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
+          retention-days: 7
