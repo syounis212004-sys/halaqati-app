@@ -9418,15 +9418,46 @@ class HalaqatiRepository(
         val key = "stability:khatm:v1:enabled"
         if (!online()) return cache.get(owner, key, maxAge = Duration.ofHours(24)) == "true"
         return api.withExpectedAccount(owner) {
-            val enabled = try {
-                val response = rpcObject(withAuthRetry { api.rpc("rc_stability_khatm_capabilities") })
-                response.optInt("version") == 1 && response.optBoolean("enabled")
+            val response = try {
+                rpcObject(withAuthRetry { api.rpc("rc_stability_khatm_capabilities") })
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { false }
+            catch (_: Exception) { JSONObject() }
+            val enabled = response.optInt("version") == 1 && response.optBoolean("enabled")
             requireVisibleOwner(owner)
             cache.put(owner, key, enabled.toString())
+            cache.put(owner, "stability:khatm:v1:transition-only", (enabled && response.optBoolean("transition_only")).toString())
             enabled
         }
+    }
+
+    /** New optional path, advertised independently so existing v1 servers keep working. */
+    fun khatmTransitionOnlyAvailable(): Boolean {
+        val owner = currentUserId() ?: return false
+        if (!khatmApprovalAvailable()) return false
+        requireVisibleOwner(owner)
+        return cache.get(owner, "stability:khatm:v1:transition-only", maxAge = Duration.ofHours(24)) == "true"
+    }
+
+    /** Approve the track transition without inventing a plan or applying optimistic track changes. */
+    fun requestKhatmTransition(studentId: String, requestId: String, reason: String) {
+        val owner = queueOwnerId()
+        require(khatmTransitionOnlyAvailable()) { "تأجيل إعداد خطة التثبيت غير مفعّل على الخادم بعد" }
+        require(cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR)) { "صلاحية اعتماد الختم غير متاحة" }
+        require(studentTrackOf(studentId) == "general_hifz") { "تغير مسار الطالب؛ حدّث البيانات" }
+        require(UUID.fromString(requestId).toString() == requestId && UUID.fromString(studentId).toString() == studentId)
+        require(reason.isNotBlank() && reason.length <= 1000)
+        val args = JSONObject().put("p_student_id", studentId).put("p_request_id", requestId).put("p_reason", reason.trim())
+        synchronized(pushLock) {
+            withOperationalQueue(owner) {
+                val dedupe = "khatm:$studentId"
+                val existing = offlineDb.outbox().byDedupe(owner, dedupe)
+                check(existing == null || existing.body == args.toString()) { "يوجد طلب ختم محفوظ؛ راجعه في مركز المزامنة" }
+                if (existing == null) queue.add(owner, "POST", "/rest/v1/rpc/rc_stability_approve_khatm_transition", args.toString(), dedupe, preserveExisting = true)
+            }
+        }
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
     }
 
     /** Never change the local track before the server's idempotent approval is acknowledged. */
@@ -9824,17 +9855,28 @@ class HalaqatiRepository(
                             }
                         }
                     })
-                } else if (item.path == "/rest/v1/rpc/rc_stability_approve_khatm" && parsed != null) {
+                } else if ((item.path == "/rest/v1/rpc/rc_stability_approve_khatm" ||
+                            item.path == "/rest/v1/rpc/rc_stability_approve_khatm_transition") && parsed != null) {
+                    val transitionOnly = item.path.endsWith("_transition")
                     val ack = rpcObject(withAuthRetry { api.raw(item.method,item.path,body) })
                     val request = parsed.getString("p_request_id")
-                    check(ack.optBoolean("ok") && ack.optString("request_id")==request && ack.optString("plan_id")==request) { "لم يؤكد الخادم اعتماد الختم" }
+                    check(ack.optBoolean("ok") && ack.optString("request_id") == request &&
+                        (if (transitionOnly) ack.optBoolean("awaiting_configuration") && ack.has("plan_id") && ack.isNull("plan_id")
+                         else ack.optString("plan_id") == request)) { "لم يؤكد الخادم اعتماد الختم" }
                     val sid = parsed.getString("p_student_id")
                     val actual = fetchServerStudent(sid) ?: error("تعذر استلام مسار الطالب المعتمد")
                     val actualPlans = withAuthRetry { api.select("smart_plans","select=*&student_id=eq.$sid&scope_type=eq.student&order=updated_at.desc&limit=$PLAN_ROWS_CEILING") }
                     check(actualPlans.length() < PLAN_ROWS_CEILING) { "تعذر تأكيد اكتمال خطط الطالب" }
-                    val plan = (0 until actualPlans.length()).mapNotNull { actualPlans.optJSONObject(it) }.firstOrNull { it.optString("id")==request }
-                        ?: error("تعذر استلام خطة التثبيت المعتمدة")
-                    check(actual.optString("track_code")=="tathbit" && plan.optString("student_id")==sid && plan.optString("plan_type")=="tathbit")
+                    check(actual.optString("track_code") == "tathbit") { "تعذر تأكيد مسار التثبيت" }
+                    val returned = (0 until actualPlans.length()).mapNotNull { actualPlans.optJSONObject(it) }
+                    if (transitionOnly) {
+                        check(returned.none { it.optString("plan_type") != "tathbit" &&
+                            it.optString("status") in setOf("active", "draft") }) { "لم يؤكد الخادم إيقاف خطط الحفظ السابقة" }
+                    } else {
+                        val plan = returned.firstOrNull { it.optString("id") == request }
+                            ?: error("تعذر استلام خطة التثبيت المعتمدة")
+                        check(plan.optString("student_id") == sid && plan.optString("plan_type") == "tathbit")
+                    }
                     withOperationalQueue(owner) {
                         offlineDb.runInTransaction(Runnable {
                             requireVisibleOwner(owner)

@@ -34,21 +34,43 @@ internal fun KhatmApprovalDialog(student: Student, onDismiss: () -> Unit, onQueu
     var weekdays by remember { mutableStateOf(setOf(0,1,2,3,4)) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var transitionOnlyAvailable by remember(student.id) { mutableStateOf(false) }
+    var deferConfiguration by rememberSaveable(student.id) { mutableStateOf(false) }
+    LaunchedEffect(student.id) {
+        transitionOnlyAvailable = try {
+            withContext(Dispatchers.IO) { AppGraph.repo.khatmTransitionOnlyAvailable() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!transitionOnlyAvailable) deferConfiguration = false
+    }
     val s = surah.toIntOrNull()
     val a = ayah.toIntOrNull()
     val p = target.toDoubleOrNull()
-    val valid = s != null && a != null && a in 1..QuranMetadata.maxAyah(s) && p != null && p.isFinite() && p>0 && p<=604 && reason.isNotBlank() && confirmed && weekdays.isNotEmpty()
+    val validPlan = s != null && a != null && a in 1..QuranMetadata.maxAyah(s) && p != null && p.isFinite() && p>0 && p<=604 && weekdays.isNotEmpty()
+    val valid = reason.isNotBlank() && confirmed && (if (deferConfiguration) transitionOnlyAvailable else validPlan)
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() },title={Text("اعتماد ختم القرآن")}, text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("اعتماد ${student.fullName} بعد تحقق المحفظ من إتمام القرآن. يبقى تاريخ الحفظ دون تغيير.")
-            HalaqatiLazySelectField(label="بداية التثبيت",selectedKey=surah,options=(1..114).map { it.toString() to QuranMetadata.surahName(it) },onSelected={surah=it;ayah=""},modifier=Modifier.fillMaxWidth(),searchable=true)
-            OutlinedTextField(value=ayah,onValueChange={ayah=it},label={Text("رقم الآية")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(value=target,onValueChange={target=it},label={Text("الهدف الشهري بالصفحات")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            HalaqatiLazySelectField(label="الاتجاه",selectedKey=route,options=listOf("forward_surahs_forward_ayahs" to "من الفاتحة إلى الناس","reverse_surahs_forward_ayahs" to "من الناس إلى الفاتحة"),onSelected={route=it},modifier=Modifier.fillMaxWidth(),searchable=false)
-            Row { Checkbox(checked=continuous,onCheckedChange={continuous=it});Text("التثبيت المستمر") }
-            Text("أيام التسميع")
-            listOf("الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت").forEachIndexed { i,label ->
-                Row { Checkbox(checked=i in weekdays,onCheckedChange={weekdays=if(it) weekdays+i else weekdays-i});Text(label) }
+            if (transitionOnlyAvailable) {
+                Row {
+                    Checkbox(checked=deferConfiguration,onCheckedChange={deferConfiguration=it})
+                    Text("اعتماد الختم الآن وإعداد خطة التثبيت لاحقًا")
+                }
+                if (deferConfiguration) Text("تؤرشف خطط الحفظ الفردية الجارية مع حفظ السجل، ولا تُنشأ خطة تثبيت حتى يحدد المحفظ بدايتها وهدفها وأيامها.")
+            }
+            if (!deferConfiguration) {
+                HalaqatiLazySelectField(label="بداية التثبيت",selectedKey=surah,options=(1..114).map { it.toString() to QuranMetadata.surahName(it) },onSelected={surah=it;ayah=""},modifier=Modifier.fillMaxWidth(),searchable=true)
+                OutlinedTextField(value=ayah,onValueChange={ayah=it},label={Text("رقم الآية")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(value=target,onValueChange={target=it},label={Text("الهدف الشهري بالصفحات")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                HalaqatiLazySelectField(label="الاتجاه",selectedKey=route,options=listOf("forward_surahs_forward_ayahs" to "من الفاتحة إلى الناس","reverse_surahs_forward_ayahs" to "من الناس إلى الفاتحة"),onSelected={route=it},modifier=Modifier.fillMaxWidth(),searchable=false)
+                Row { Checkbox(checked=continuous,onCheckedChange={continuous=it});Text("التثبيت المستمر") }
+                Text("أيام التسميع")
+                listOf("الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت").forEachIndexed { i,label ->
+                    Row { Checkbox(checked=i in weekdays,onCheckedChange={weekdays=if(it) weekdays+i else weekdays-i});Text(label) }
+                }
             }
             OutlinedTextField(value=reason,onValueChange={reason=it.take(1000)},label={Text("سبب الاعتماد / كيفية التحقق")},modifier=Modifier.fillMaxWidth())
             Row { Checkbox(checked=confirmed,onCheckedChange={confirmed=it});Text("أقر بأنني تحققت من إتمام حفظ القرآن كاملًا") }
@@ -60,7 +82,10 @@ internal fun KhatmApprovalDialog(student: Student, onDismiss: () -> Unit, onQueu
             saving=true
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) { AppGraph.repo.requestKhatmApproval(student.id,request,"general_hifz",requireNotNull(s),requireNotNull(a),route,requireNotNull(p),continuous,reason,weekdays) }
+                    withContext(Dispatchers.IO) {
+                        if (deferConfiguration) AppGraph.repo.requestKhatmTransition(student.id, request, reason)
+                        else AppGraph.repo.requestKhatmApproval(student.id,request,"general_hifz",requireNotNull(s),requireNotNull(a),route,requireNotNull(p),continuous,reason,weekdays)
+                    }
                     onQueued()
                 } catch(e:CancellationException){throw e} catch(e:Exception){error=e.message?:"تعذر حفظ الطلب"} finally {saving=false}
             }
