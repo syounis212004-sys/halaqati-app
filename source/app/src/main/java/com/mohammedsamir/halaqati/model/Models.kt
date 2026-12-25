@@ -392,6 +392,9 @@ data class PlanRow(
     val createdAt: String = "",
     val updatedAt: String = "",
     val settings: PlanSettingsRow = PlanSettingsRow(),
+    val studentStatusPausedAt: String? = null,
+    val frozenAt: String? = null,
+    val legacy: Boolean = false,
 ) {
     companion object {
         fun from(j: JSONObject): PlanRow {
@@ -454,6 +457,9 @@ data class PlanRow(
                 note = j.optString("note"),
                 createdAt = j.optString("created_at"),
                 updatedAt = j.optString("updated_at"),
+                studentStatusPausedAt = j.optNullableString("student_status_paused_at"),
+                frozenAt = j.optNullableString("frozen_at"),
+                legacy = j.optBoolean("legacy", false),
                 settings = PlanSettingsRow(
                     minimumDailyMode = settingsJson.optString("minimum_daily_mode", "dynamic"),
                     minimumDailyPages = settingsJson.optDouble("minimum_daily_pages", 0.0),

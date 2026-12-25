@@ -981,9 +981,27 @@ class HalaqatiRepository(
 
     private val readCacheFreshness: Duration = Duration.ofMinutes(5)
 
+    private fun pendingStudentStatuses(owner: String): Map<String, String> =
+        offlineDb.outbox().snapshotByDedupePrefix(owner, StudentLifecycleRules.PREFIX)
+            .filter { it.state == OutboxState.PENDING && it.path == StudentLifecycleRules.PATH }
+            .mapNotNull { item -> item.entityId?.let { id ->
+                item.body?.let { runCatching { JSONObject(it).getString("p_status") }.getOrNull() }?.let { id to it }
+            } }.toMap()
+
+    private fun projectStudentStatuses(owner: String, rows: List<Student>): List<Student> {
+        val pending = pendingStudentStatuses(owner)
+        return if (pending.isEmpty()) rows else rows.map { student ->
+            student.copy(status = StudentLifecycleRules.projectStatus(student.status, pending[student.id]))
+        }
+    }
+
+    fun studentStatusRequestState(studentId: String): String? = currentUserId()?.let { owner ->
+        offlineDb.outbox().byDedupe(owner, StudentLifecycleRules.PREFIX + studentId)?.state
+    }
+
     fun students(forceRefresh: Boolean = false): List<Student> {
         val owner = currentUserId() ?: return emptyList()
-        val local = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
+        val local = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
         if (forceRefresh && online()) return refreshStudents()
         if (local.isNotEmpty()) {
             if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
@@ -991,7 +1009,7 @@ class HalaqatiRepository(
         }
         cachedStudents(owner, null)?.let { cached ->
             cached.forEach { student -> upsertStudentLocal(owner, studentToJson(student), dirty = false) }
-            if (!online()) return cached
+            if (!online()) return projectStudentStatuses(owner, cached)
         }
         return if (online()) refreshStudents() else emptyList()
     }
@@ -1119,7 +1137,7 @@ class HalaqatiRepository(
             .toSet()
     }
 
-    fun studentsForHalaqa(halaqaId: String, forceRefresh: Boolean = false): List<Student> {
+    fun studentsForHalaqa(halaqaId: String, forceRefresh: Boolean = false, includeInactive: Boolean = false): List<Student> {
         if (halaqaId.isBlank()) return emptyList()
         val base = students(forceRefresh = forceRefresh)
         val memberships = studentHalaqaMemberships(halaqaId = halaqaId, forceRefresh = forceRefresh)
@@ -1135,13 +1153,15 @@ class HalaqatiRepository(
                 withAuthRetry {
                     api.select(
                         "students",
-                        "select=*&id=in.(${missingIds.joinToString(",")})&status=eq.active&order=full_name.asc&limit=1000",
+                        "select=*&id=in.(${missingIds.joinToString(",")})" +
+                             (if (includeInactive) "" else "&status=eq.active") + "&order=full_name.asc&limit=1000",
                     )
                 }
             }.getOrDefault(JSONArray())
             (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(Student::from) }
         } else emptyList()
-        return (primary + fromBase + fetched).distinctBy { it.id }.filter { it.status == "active" }.sortedBy { it.fullName }
+        return (primary + fromBase + fetched).distinctBy { it.id }
+            .filter { includeInactive || it.status == "active" }.sortedBy { it.fullName }
     }
 
     fun setStudentHalaqaMembership(studentId: String, halaqaId: String, active: Boolean) {
@@ -1257,7 +1277,8 @@ class HalaqatiRepository(
             if (page.length() < 500) return out
             offset += 500
         }
-        return out
+        // A capped result is not an authoritative snapshot: never evict missing clean students.
+        error("تعذر تأكيد اكتمال قائمة الطلاب")
     }
 
     @Volatile private var mobileDeltaMissingAt = 0L
@@ -1496,7 +1517,7 @@ class HalaqatiRepository(
 
     private fun refreshStudents(requireRemote: Boolean): List<Student> {
         val owner = currentUserId() ?: if (requireRemote) error("No active sync account") else return emptyList()
-        val localFallback = { offlineDb.students().all(owner).map { Student.from(it.asJson()) } }
+        val localFallback = { projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) }) }
         if (!online()) {
             check(!requireRemote) { "Remote student refresh requires connectivity" }
             return localFallback()
@@ -1507,7 +1528,7 @@ class HalaqatiRepository(
             selectAllPages("students", "select=$STUDENT_COLUMNS_NO_PHOTO&order=full_name.asc,id.asc")
         } } }.getOrElse {
             if (requireRemote || it is kotlinx.coroutines.CancellationException) throw it
-            return localFallback().ifEmpty { cachedStudents(owner, null).orEmpty() }
+            return localFallback().ifEmpty { projectStudentStatuses(owner, cachedStudents(owner, null).orEmpty()) }
         }
         // The metadata snapshot and photo state are committed together. Never wait for
         // image payloads on the core/foreground refresh path.
@@ -1559,7 +1580,9 @@ class HalaqatiRepository(
 
     fun studentRaw(studentId: String): JSONObject? {
         val owner = currentUserId() ?: return null
-        return offlineDb.students().byId(owner, studentId)?.takeUnless { it.deleted }?.asJson()
+        return offlineDb.students().byId(owner, studentId)?.takeUnless { it.deleted }?.asJson()?.apply {
+            put("status", StudentLifecycleRules.projectStatus(optString("status"), pendingStudentStatuses(owner)[studentId]))
+        }
     }
 
     private fun photoStates(owner: String): JSONObject =
@@ -2764,7 +2787,8 @@ class HalaqatiRepository(
     private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowLocalContinuation: Boolean): LocalPlanInputs? {
         if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
         if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
-        val students = offlineDb.students().all(owner).map { Student.from(it.asJson()) }
+        val students = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
+            .filter { it.status == "active" }
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
@@ -2931,7 +2955,8 @@ class HalaqatiRepository(
                 .map { if (local != null) it.copy(evidenceState = PlanEvidenceState.StaleComplete) else it }
         }
         val rolled = local == null && today == LocalDate.now(ZoneId.of("Asia/Gaza")) && rollTathbitMonthsOncePerDay(today)
-        val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh)).filter { it.halaqaId !in ineligible }
+        val students = (local?.students ?: students(forceRefresh = forceRefresh && !baseInputsFresh))
+            .filter { it.status == "active" && it.halaqaId !in ineligible }
         val planRows = PerfLog.time("plans: base rows") {
             local?.plans ?: if (refreshEvidence || (forceRefresh && !baseInputsFresh) || rolled) refreshPlans(requireRemote = true) else plans()
         }.filter { it.halaqaId !in ineligible }
@@ -4028,6 +4053,7 @@ class HalaqatiRepository(
     }
 
     fun patchConfirmed(table: String, filter: String, obj: JSONObject): JSONArray {
+        require(table != "students" || !obj.has("status")) { "استخدم إدارة حالة الطالب" }
         requireConfirmedMutationConnection()
         val result = withAuthRetry { api.patch(table, filter, obj) }
         val owner = currentUserId()
@@ -6056,7 +6082,7 @@ class HalaqatiRepository(
             JSONArray().apply {
                 val members = memberIds.toSet()
                 (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-                    .filter { row -> row.optString("status") == "active" &&
+                    .filter { row ->
                         (track == "all" || track == "general_hifz" && row.optString("track_code") in setOf("general_hifz", "sard") || track == "tathbit" && row.optString("track_code") == "tathbit") &&
                         (halaqaId == "all" || row.optString("halaqa_id") == halaqaId || row.optString("id") in members) }
                     .sortedBy { it.optString("full_name") }
@@ -6064,7 +6090,7 @@ class HalaqatiRepository(
             }
         } ?: table(
             "students",
-            "select=id,full_name,track_code,category_id,halaqa_id,status&status=eq.active$studentTrack$studentHalaqa&order=full_name.asc&limit=$REPORT_STUDENT_CEILING",
+            "select=id,full_name,track_code,category_id,halaqa_id,status$studentTrack$studentHalaqa&order=full_name.asc&limit=$REPORT_STUDENT_CEILING",
             forceRefresh = forceRefresh,
         )
         val categories = knownCore("table:student_categories:${CORE_CATEGORY_QUERY.hashCode()}", 500, "categories_summary")
@@ -6218,11 +6244,20 @@ class HalaqatiRepository(
             var late: Int = 0,
         )
 
+        // The selected period's recorded evidence, not current student status, controls
+        // historical inclusion. Do not invent absent/zero rows for unrelated inactive students.
+        val historicalIds = buildSet {
+            listOf(recitations, attendance, extraPoints).forEach { rows ->
+                for (i in 0 until rows.length()) rows.optJSONObject(i)?.optString("student_id")
+                    ?.takeIf(String::isNotBlank)?.let { add(it) }
+            }
+        }
         val byStudent = linkedMapOf<String, Aggregate>()
         for (i in 0 until students.length()) {
             val student = students.optJSONObject(i) ?: continue
             val id = student.optString("id")
-            if (id.isNotBlank() && (scopedHalaqaIds == null || student.optString("halaqa_id") in scopedHalaqaIds || id in scopedMemberIds.orEmpty())) byStudent[id] = Aggregate(student)
+            if (id.isNotBlank() && StudentLifecycleRules.reportVisible(student.optString("status"), id in historicalIds) &&
+                (scopedHalaqaIds == null || student.optString("halaqa_id") in scopedHalaqaIds || id in scopedMemberIds.orEmpty())) byStudent[id] = Aggregate(student)
         }
         for (i in 0 until attendance.length()) {
             val row = attendance.optJSONObject(i) ?: continue
@@ -6687,7 +6722,13 @@ class HalaqatiRepository(
     }
 
     private fun mergeStudentPatch(owner: String, id: String, patch: JSONObject): String? {
+        check(offlineDb.outbox().byDedupe(owner, StudentLifecycleRules.PREFIX + id) == null) {
+            "تغيير حالة الطالب بانتظار المزامنة أو المراجعة؛ لا تعدل بياناته الآن"
+        }
         val existing = offlineDb.students().byId(owner, id) ?: return null
+        require(!patch.has("status") || patch.optString("status") == existing.status) {
+            "غيّر الحالة من إدارة حالة الطالب مع اختيار الخطة بوضوح"
+        }
         val base = existing.remoteUpdatedAt
         val merged = existing.asJson()
         patch.keys().forEach { key -> merged.put(key, patch.opt(key)) }
@@ -6695,6 +6736,51 @@ class HalaqatiRepository(
         upsertStudentLocal(owner, merged, dirty = true)
         cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
         return base
+    }
+
+    /**
+     * The durable request is the sole optimistic record; never overwrite the authoritative
+     * student row or plan to model a hypothetical resume on an offline device.
+     */
+    fun requestStudentStatusChange(studentId: String, newStatus: String, resume: PlanRow?) {
+        val owner = queueOwnerId()
+        require(newStatus == "active" || newStatus in StudentLifecycleRules.nonActiveStatuses)
+        synchronized(pushLock) {
+            withOperationalQueue(owner) {
+                offlineDb.runInTransaction(Runnable {
+                    val row = offlineDb.students().byId(owner, studentId)?.takeUnless { it.deleted }
+                        ?: error("سجل الطالب غير محفوظ على الجهاز")
+                    val revision = row.remoteUpdatedAt?.takeIf { it.isNotBlank() }
+                        ?: error("زامن سجل الطالب أولاً قبل تغيير الحالة")
+                    check(!row.dirty && offlineDb.outbox().byDedupe(owner, "student:$studentId") == null) {
+                        "زامن تعديلات الطالب السابقة أولاً"
+                    }
+                    val key = StudentLifecycleRules.PREFIX + studentId
+                    check(offlineDb.outbox().byDedupe(owner, key) == null) {
+                        "يوجد طلب لتغيير الحالة بانتظار المزامنة أو المراجعة"
+                    }
+                    if (resume != null) {
+                        require(newStatus == "active" && resume.updatedAt.isNotBlank() &&
+                            StudentLifecycleRules.canResume(resume.status, resume.studentStatusPausedAt,
+                                resume.endDate, resume.type, row.track, resume.studentId == studentId &&
+                                    resume.halaqaId == row.halaqaId && resume.scopeType == "student",
+                                resume.legacy, resume.frozenAt != null, LocalDate.now(ZoneId.of("Asia/Gaza")))) {
+                            "الخطة غير مؤهلة للاستئناف"
+                        }
+                    }
+                    val body = JSONObject().put("p_request_id", UUID.randomUUID().toString())
+                        .put("p_student_id", studentId).put("p_expected_updated_at", revision)
+                        .put("p_status", newStatus).put("p_resume_plan_id", resume?.id ?: JSONObject.NULL)
+                        .put("p_expected_plan_updated_at", resume?.updatedAt ?: JSONObject.NULL)
+                    queue.add(owner, "POST", StudentLifecycleRules.PATH, body.toString(), key,
+                        entityTable = "student_status", entityId = studentId, preserveExisting = true)
+                })
+            }
+        }
+        invalidatePlanSnapshotMemory()
+        signalLocalMutation()
+        scheduleSync()
+        if (online()) runCatching { AppGraph.connectivity.requestImmediateSync() }
     }
 
     /** RC7 writes are optimistic/local-first: Room commits before any network attempt. */
@@ -6709,6 +6795,9 @@ class HalaqatiRepository(
         val id = obj.optString("id").ifBlank { UUID.randomUUID().toString().also { obj.put("id", it) } }
         val base = if (table == "students") offlineDb.students().byId(owner, id)?.remoteUpdatedAt else null
         if (table == "students") {
+            check(offlineDb.outbox().byDedupe(owner, StudentLifecycleRules.PREFIX + id) == null) {
+                "تغيير حالة الطالب بانتظار المزامنة أو المراجعة"
+            }
             val current = offlineDb.students().byId(owner, id)?.asJson() ?: JSONObject()
             obj.keys().forEach { key -> current.put(key, obj.opt(key)) }
             current.put("id", id)
@@ -9563,24 +9652,35 @@ class HalaqatiRepository(
                 if (refusal != null) return@synchronized refusal
                 if (queue.item(id, owner) != item) return@synchronized "تغيرت العملية المحلية؛ راجعها مجددًا"
             }
-            withOperationalQueue(owner) { queue.retryBlocked(id, owner); signalLocalMutation() }
+            withOperationalQueue(owner) {
+                if (item.path == StudentLifecycleRules.PATH) invalidatePlanSnapshotMemory()
+                queue.retryBlocked(id, owner); signalLocalMutation()
+            }
             null
         }
     }
-    fun discardQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) { queue.discard(id, owner); signalLocalMutation() } } }
+    fun discardQueueItem(id: Long) { currentUserId()?.let { owner -> withOperationalQueue(owner) {
+        if (queue.item(id, owner)?.path == StudentLifecycleRules.PATH) invalidatePlanSnapshotMemory()
+        queue.discard(id, owner); signalLocalMutation()
+    } } }
 
     fun retryAllBlockedQueueItems() {
         val owner = currentUserId() ?: return
         withOperationalQueue(owner) {
             queue.snapshot(owner, 1000).filter { it.blocked && !it.conflict && !(it.entityTable == "recitation_entries" && MushafRetryRules.requiresIndividualReview(it.body, it.lastError)) }.forEach { queue.retryBlocked(it.id, owner) }
         }
+        invalidatePlanSnapshotMemory()
         signalLocalMutation()
         scheduleSync()
     }
 
     fun resolveConflictUseLocal(id: Long) {
         val owner = currentUserId() ?: return
-        withOperationalQueue(owner) { queue.forceLocal(id, owner) }
+        withOperationalQueue(owner) {
+            // A stale status/plan revision must be reselected, not forced against a new server state.
+            if (queue.item(id, owner)?.path == StudentLifecycleRules.PATH) return
+            queue.forceLocal(id, owner)
+        }
         signalLocalMutation()
         scheduleSync()
     }
@@ -9596,6 +9696,7 @@ class HalaqatiRepository(
             else offlineDb.students().deleteAny(owner, entityId)
             cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
         }
+        if (item.path == StudentLifecycleRules.PATH) invalidatePlanSnapshotMemory()
         queue.discard(id, owner)
         signalLocalMutation()
         }
@@ -9855,6 +9956,49 @@ class HalaqatiRepository(
                             }
                         }
                     })
+                } else if (item.path == StudentLifecycleRules.PATH && parsed != null) {
+                    val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
+                    val studentId = parsed.getString("p_student_id")
+                    val conflict = ack.optBoolean("conflict")
+                    if (!conflict) {
+                        check(ack.optBoolean("ok") && ack.optString("request_id") == parsed.getString("p_request_id") &&
+                            ack.optString("student_id") == studentId && ack.optString("status") == parsed.getString("p_status") &&
+                            ack.optString("resume_plan_id") == parsed.optString("p_resume_plan_id")) {
+                            "لم يؤكد الخادم تغيير حالة الطالب"
+                        }
+                    }
+                    val actual = fetchServerStudent(studentId) ?: error("تعذر استلام حالة الطالب")
+                    val actualPlans = withAuthRetry {
+                        api.select("smart_plans", "select=*&student_id=eq.$studentId&scope_type=eq.student&order=updated_at.desc&limit=$PLAN_ROWS_CEILING")
+                    }
+                    check(actualPlans.length() < PLAN_ROWS_CEILING) { "تعذر تأكيد اكتمال خطط الطالب" }
+                    withOperationalQueue(owner) {
+                        offlineDb.runInTransaction(Runnable {
+                            // Reject any in-flight projection read that predates this acknowledged mutation.
+                            val generation = mobileDeltaCoordinator.currentGeneration()
+                            mobileDeltaCoordinator.stamp("students", generation)
+                            mobileDeltaCoordinator.stamp("plans", generation)
+                            upsertStudentLocal(owner, actual, dirty = false)
+                            cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
+                            if (cache.get(owner, CACHE_PLANS) != null) {
+                                val pending = queue.snapshot(owner, 1501)
+                                check(pending.size <= 1500) { "تعذر تأكيد التغييرات المحلية المعلقة" }
+                                for (index in 0 until actualPlans.length()) {
+                                    val plan = actualPlans.getJSONObject(index)
+                                    val id = plan.getString("id")
+                                    if (pending.none { it.entityTable == "smart_plans" && it.entityId == id ||
+                                            it.dedupe == "smart-plan-bundle:$id" }) upsertPlanCache(owner, id, plan)
+                                }
+                            }
+                            if (conflict) queue.markConflict(item.id, owner,
+                                ack.optString("error").ifBlank { "تغيرت الحالة؛ راجع السجل واختر من جديد" }, actual.toString())
+                            else queue.done(item.id, owner)
+                        })
+                    }
+                    invalidatePlanSnapshotMemory()
+                    signalLocalMutation()
+                    if (!conflict) pushed += 1
+                    continue
                 } else if ((item.path == "/rest/v1/rpc/rc_stability_approve_khatm" ||
                             item.path == "/rest/v1/rpc/rc_stability_approve_khatm_transition") && parsed != null) {
                     val transitionOnly = item.path.endsWith("_transition")
@@ -9963,6 +10107,7 @@ class HalaqatiRepository(
                 throw e
             } catch (e: Exception) {
                 requireVisibleOwner(owner)
+                if (item.path == StudentLifecycleRules.PATH) invalidatePlanSnapshotMemory()
                 val status = (e as? SupabaseException)?.status ?: 0
                 val sqlState = (e as? SupabaseException)?.sqlState
                 val kind = if (e is SupabaseException) SyncErrorRules.classify(status, sqlState) else SyncErrorRules.Kind.TRANSIENT

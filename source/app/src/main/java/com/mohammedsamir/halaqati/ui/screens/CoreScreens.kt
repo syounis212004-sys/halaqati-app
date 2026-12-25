@@ -359,11 +359,8 @@ fun StudentsScreen(
             val searchOk = needle.isBlank() || listOfNotNull(
                 student.fullName, student.nationalId, student.phone, student.guardianPhone, student.guardianName,
             ).any { SessionWorkflowRules.matchesSearch(it, needle) }
-            // Direct lookup must still reveal a suspended student so the administrator can see
-            // that the record exists instead of assuming it was deleted. The status badge remains
-            // visible; normal browsing with an empty query still respects the active filter.
-            val statusOk = statusFilter == "all" || student.status == statusFilter ||
-                (needle.isNotBlank() && statusFilter == "active" && student.status == "suspended")
+            // Direct search reveals non-active records with their status, not an apparent deletion.
+            val statusOk = com.mohammedsamir.halaqati.data.StudentLifecycleRules.matchesStatus(student.status, statusFilter, needle.isNotBlank())
             val trackOk = trackFilter == "all" || student.track == trackFilter
             val halaqaOk = halaqaFilter == "all" || student.halaqaId == halaqaFilter || halaqaFilter in secondaryHalaqasByStudent[student.id].orEmpty()
             val categoryOk = when (categoryFilter) {
@@ -637,6 +634,7 @@ private fun StudentDetailSheet(
     var showFullEdit by remember(student.id) { mutableStateOf(false) }
     var showGuardianLink by remember(student.id) { mutableStateOf(false) }
     var showArchiveConfirm by remember(student.id) { mutableStateOf(false) }
+    var statusNotice by remember(student.id) { mutableStateOf<String?>(null) }
     var showKhatmApproval by remember(student.id) { mutableStateOf(false) }
     var khatmAvailable by remember(student.id, AppGraph.repo.currentUserId()) { mutableStateOf(false) }
     LaunchedEffect(student.id, canEditPrimary, programScope) {
@@ -657,25 +655,11 @@ private fun StudentDetailSheet(
                     (0 until summary.length()).mapNotNull { summary.optJSONObject(it) }.firstOrNull { it.optString("student_id") == student.id }
                 }
             }.getOrNull()
-            if (!online) {
-                raw = withContext(Dispatchers.IO) { AppGraph.repo.studentRaw(student.id) }
-                recitations = emptyList()
-                attendance = emptyList()
-                snapshot = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                    withContext(Dispatchers.IO) { if (programScope) null else AppGraph.repo.planSnapshots(today).firstOrNull { it.student.id == student.id && it.plan.halaqaId == detailScopeId } }
-                }.getOrNull()
-                error = null
-                track = raw?.optString("track_code").orEmpty().ifBlank { student.track }
-                status = raw?.optString("status").orEmpty().ifBlank { student.status }
-                return
-            }
             val gateKey = "student:${student.id}:$detailScopeId"
-            val netDue = com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
+            val netDue = online && com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
             val result = withContext(Dispatchers.IO) {
-                val studentRaw = AppGraph.repo.table(
-                    "students",
-                    "select=*&id=eq.${student.id}&limit=1",
-                ).optJSONObject(0)
+                val studentRaw = AppGraph.repo.studentRaw(student.id)
+                    ?: AppGraph.repo.table("students", "select=*&id=eq.${student.id}&limit=1").optJSONObject(0)
                 val recitationArray = AppGraph.repo.table(
                     "recitation_entries",
                     "select=id,activity_type,start_page,end_page,pages_count,evaluation,points,mistakes,prompts,created_at," +
@@ -875,10 +859,9 @@ private fun StudentDetailSheet(
                                 if (canEditPrimary && !programScope) Button(
                                     onClick = { showArchiveConfirm = true },
                                     enabled = !saving,
-                                    colors = if (status == "withdrawn") ButtonDefaults.buttonColors()
-                                    else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                                ) { Text(if (status == "withdrawn") "استعادة الطالب" else "أرشفة / سحب الطالب") }
+                                ) { Text("إدارة الحالة / استعادة الطالب") }
+                                statusNotice?.let { StateNotice(it, "info") }
                                 Text(
                                     if (!canEditPrimary) "إدارة الملف الأساسي متاحة من الحلقة أو البرنامج الأساسي فقط." else if (programScope) "إنهاء عضوية برنامج لا يعني أرشفة الطالب من جميع أنشطته." else "الأرشفة لا تحذف الجلسات أو التسميعات أو التقارير؛ ويمكن استعادة الطالب لاحقًا.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -927,12 +910,17 @@ private fun StudentDetailSheet(
                                 if (khatmAvailable && status == "active" && (raw?.optString("track_code").orEmpty().ifBlank { student.track }) == "general_hifz") {
                                     OutlinedButton(onClick = { showKhatmApproval = true }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("اعتماد ختم القرآن وبدء التثبيت") }
                                 }
+                                val confirmedTrack = raw?.optString("track_code").orEmpty().ifBlank { student.track }
                                 ResponsiveChipGrid(items = listOf("general_hifz" to "الحفظ العام", "tathbit" to "التثبيت"), minItemWidth = 130.dp, maxColumns = 2) { pair, itemModifier ->
-                                    ProFilterChip(track == pair.first, { track = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
+                                    ProFilterChip(track == pair.first, {
+                                        if (confirmedTrack == "general_hifz" && pair.first == "tathbit") {
+                                            if (khatmAvailable && status == "active") showKhatmApproval = true
+                                            else khatmNotice = "اعتماد الختم غير متاح حاليًا؛ لا يُغيّر المسار قبل الاعتماد."
+                                        } else track = pair.first
+                                    }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
                                 }
-                                ResponsiveChipGrid(items = listOf("active" to "نشط", "inactive" to "غير نشط", "suspended" to "موقوف", "withdrawn" to "منسحب"), minItemWidth = 105.dp, maxColumns = 2) { pair, itemModifier ->
-                                    ProFilterChip(status == pair.first, { status = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
-                                }
+                                OutlinedButton(onClick = { showArchiveConfirm = true }, enabled = !saving,
+                                    modifier = Modifier.fillMaxWidth()) { Text("إدارة حالة الطالب · ${studentStatusAr(status)}") }
                                 Button(
                                     onClick = {
                                         saving = true
@@ -942,7 +930,7 @@ private fun StudentDetailSheet(
                                                     AppGraph.repo.patch(
                                                         "students",
                                                         "id=eq.${student.id}",
-                                                        JSONObject().put("track_code", track).put("status", status),
+                                                        JSONObject().put("track_code", track),
                                                         dedupe = "student-quick-edit:${student.id}",
                                                     )
                                                 }
@@ -957,7 +945,7 @@ private fun StudentDetailSheet(
                                             }
                                         }
                                     },
-                                    enabled = !saving,
+                                    enabled = !saving && track != confirmedTrack && !(confirmedTrack == "general_hifz" && track == "tathbit"),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                                 ) { Text(if (saving) "جاري الحفظ…" else if (online) "حفظ التعديل" else "حفظ محليًا") }
                             }
@@ -1002,31 +990,14 @@ private fun StudentDetailSheet(
         )
     }
     if (showArchiveConfirm && canEditPrimary && !programScope) {
-        HalaqatiAlertDialog(
-            onDismissRequest = { showArchiveConfirm = false },
-            title = { Text(if (status == "withdrawn") "استعادة الطالب" else "أرشفة الطالب") },
-            text = { Text(if (status == "withdrawn") "سيعود الطالب إلى قائمة الطلاب الحاليين مع بقاء سجله كاملًا." else "سيُنقل الطالب إلى المنسحبين / الأرشيف دون حذف الجلسات أو التسميعات أو التقارير.") },
-            confirmButton = {
-                Button(onClick = {
-                    showArchiveConfirm = false
-                    saving = true
-                    scope.launch {
-                        try {
-                            val newStatus = if (status == "withdrawn") "active" else "withdrawn"
-                            withContext(Dispatchers.IO) {
-                                AppGraph.repo.patch("students", "id=eq.${student.id}", JSONObject().put("status", newStatus), dedupe = "student-archive:${student.id}:$newStatus")
-                            }
-                            status = newStatus
-                            onChanged(); reloadDetail()
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) { error = e.message ?: "تعذر تحديث حالة الطالب" }
-                        finally { saving = false }
-                    }
-                }) { Text(if (status == "withdrawn") "استعادة" else "أرشفة") }
-            },
-            dismissButton = { TextButton(onClick = { showArchiveConfirm = false }) { Text("إلغاء") } },
-        )
+        StudentLifecycleDialog(raw?.let(Student::from) ?: student.copy(status = status),
+            onDismiss = { showArchiveConfirm = false },
+            onQueued = {
+                showArchiveConfirm = false
+                statusNotice = "حُفظ طلب الحالة في مركز المزامنة؛ الاستعادة والاستئناف بعد تأكيد الخادم."
+                onChanged()
+                scope.launch { reloadDetail() }
+            })
     }
 }
 
@@ -1243,15 +1214,19 @@ private fun StudentEditorDialog(
                 )
                 if (!programScope) {
                     Text("المسار", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(items = listOf("general_hifz" to "الحفظ العام", "tathbit" to "التثبيت"), minItemWidth = 130.dp, maxColumns = 2) { pair, itemModifier ->
-                        ProFilterChip(track == pair.first, { track = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
-                    }
+                    if (student == null) {
+                        ResponsiveChipGrid(items = listOf("general_hifz" to "الحفظ العام", "tathbit" to "التثبيت"), minItemWidth = 130.dp, maxColumns = 2) { pair, itemModifier ->
+                            ProFilterChip(track == pair.first, { track = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        }
+                    } else Text("${if (track == "tathbit") "التثبيت" else "الحفظ العام"} · غيّر المسار من ملف الطالب واعتماد الختم")
                 }
                 if (!programScope) {
                     Text("الحالة", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(items = listOf("active" to "نشط", "inactive" to "غير نشط", "suspended" to "موقوف", "withdrawn" to "منسحب"), minItemWidth = 105.dp, maxColumns = 2) { pair, itemModifier ->
-                        ProFilterChip(status == pair.first, { status = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
-                    }
+                    if (student == null) {
+                        ResponsiveChipGrid(items = listOf("active" to "نشط", "inactive" to "غير نشط", "suspended" to "موقوف", "withdrawn" to "منسحب"), minItemWidth = 105.dp, maxColumns = 2) { pair, itemModifier ->
+                            ProFilterChip(status == pair.first, { status = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        }
+                    } else Text("${studentStatusAr(status)} · غيّر الحالة من إدارة حالة الطالب")
                 }
                 StudentDateField("تاريخ الالتحاق", enrollmentDate, onDate = { enrollmentDate = it })
                 OutlinedTextField(programName, { programName = it }, label = { Text("البرنامج") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -1289,12 +1264,12 @@ private fun StudentEditorDialog(
                                 .putNullableUi("guardian_email", guardianEmail)
                                 .put("halaqa_id", halaqaId)
                                 .put("category_id", categoryId.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
-                                .put("status", status)
                                 .putNullableUi("enrollment_date", enrollmentDate)
                                 .putNullableUi("program_name", programName)
                                 .putNullableUi("address", address)
                                 .putNullableUi("notes", notes)
-                            if (!programScope) payload.put("track_code", track)
+                            if (student == null) payload.put("status", status)
+                            if (!programScope && student == null) payload.put("track_code", track)
                             else if (student == null) payload.put("track_code", JSONObject.NULL)
                                 .put("target_pages_weekly", 0).put("target_review_pages_weekly", 0)
                             payload.put("photo_path", if (photoPath.isNotBlank()) photoPath else JSONObject.NULL)
@@ -1478,7 +1453,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
                 (Triple(sessionRows, studentRows, (0 until h.length()).mapNotNull { h.optJSONObject(it) })) to memberMap
             }
             rows = if (showArchived) result.first.first.filter { it.archived } else result.first.first.filterNot { it.archived }
-            students = result.first.second.filter { it.status == "active" }
+            students = result.first.second
             halaqas = result.first.third
             sessionMembershipsByHalaqa = result.second
             message = null
@@ -1623,7 +1598,7 @@ fun SessionsScreen(pending: Int, onRefresh: () -> Unit, openTodayOnLaunch: Boole
     active?.let { session ->
         SessionRosterScreen(
             session = session,
-            students = students.filter { it.status == "active" && (it.halaqaId == session.halaqaId || it.id in sessionMembershipsByHalaqa[session.halaqaId].orEmpty()) },
+            scopedStudents = students.filter { it.halaqaId == session.halaqaId || it.id in sessionMembershipsByHalaqa[session.halaqaId].orEmpty() },
             programSession = halaqas.firstOrNull { it.optString("id") == session.halaqaId }
                 ?.optString("halaqa_type").let { t -> !com.mohammedsamir.halaqati.plans.SmartPlanEligibility.isHalaqaType(t?.takeIf { it != "null" }) },
             pending = pending,
@@ -2348,7 +2323,7 @@ private data class SessionRosterLoad(
 @Composable
 internal fun SessionRosterScreen(
     session: SessionRow,
-    students: List<Student>,
+    scopedStudents: List<Student>,
     programSession: Boolean = false,
     pending: Int,
     close: () -> Unit,
@@ -2381,6 +2356,11 @@ internal fun SessionRosterScreen(
     var bulkEducationScore by remember(session.id) { mutableStateOf<Int?>(null) }
     var notes by remember { mutableStateOf<Map<String, DailyNoteRow>>(emptyMap()) }
     var recitations by remember { mutableStateOf<Map<String, List<RecitationRow>>>(emptyMap()) }
+    // Historical evidence remains visible for a subsequently deactivated student.
+    val students = scopedStudents.filter { student ->
+        com.mohammedsamir.halaqati.data.StudentLifecycleRules.rosterVisible(student.status, !editable,
+            student.id in attendance || student.id in recitations || student.id in notes || student.id in educationScores)
+    }
     var planSnapshotsByStudent by remember(session.id, session.date, session.halaqaId, session.status, AppGraph.repo.currentUserId()) { mutableStateOf<Map<String, List<PlanSnapshot>>>(emptyMap()) }
     var planEvidenceUnavailable by remember(session.id) { mutableStateOf(false) }
     var incompletePlanStudents by remember(session.id) { mutableStateOf<Set<String>>(emptySet()) }

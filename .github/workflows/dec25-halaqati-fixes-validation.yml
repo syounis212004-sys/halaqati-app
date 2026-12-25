@@ -1,0 +1,14 @@
+name: Dec25 Halaqati fixes validation (offline and disposable)
+on:
+  push:
+    branches: [codex/2.91.60-fixes-20261225]
+    paths: ['source/app/**', 'source/offline-db/**', 'source/scripts/**', '.github/workflows/dec25-halaqati-fixes-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dec25-fixtures-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-regression:
+    uses: ./.github/workflows/execution-v12-validation.yml

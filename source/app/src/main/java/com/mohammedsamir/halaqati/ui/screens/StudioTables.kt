@@ -80,7 +80,7 @@ internal data class StudioRequest(
                     Table(listOf("المكرّم","الشهر","المركز"),winners)
                 }
                 Type.COMPETITION -> {
-                    val roster = circles.flatMap { repo.studentsForHalaqa(it) }.map { it.id }.toSet()
+                    val roster = circles.flatMap { repo.studentsForHalaqa(it, includeInactive = true) }.map { it.id }.toSet()
                     val results = repo.contestV2List().filter {
                         it.optString("run_status") in setOf("finalized","archived") &&
                             it.getString("starts_on") <= end && it.getString("ends_on") >= start

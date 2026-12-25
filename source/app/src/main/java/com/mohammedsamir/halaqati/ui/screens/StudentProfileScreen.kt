@@ -154,7 +154,7 @@ private fun ScopedStudentProfile(
                 val currentPlan = allPlans.filter { p ->
                     val ps = runCatching { LocalDate.parse(p.startDate) }.getOrNull()
                     val pe = runCatching { LocalDate.parse(p.endDate) }.getOrNull()
-                    ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == activity.id && p.type in TrackActivityPolicy.allowedPlanTypes(st.track) &&
+                    st.status == "active" && ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == activity.id && p.type in TrackActivityPolicy.allowedPlanTypes(st.track) &&
                         when (p.scopeType) {
                             "student" -> p.studentId == st.id
                             "category" -> !p.categoryId.isNullOrBlank() && p.categoryId == st.categoryId
@@ -165,8 +165,8 @@ private fun ScopedStudentProfile(
                     .thenBy { scopePriority[it.scopeType] ?: 0 }
                     .thenBy { it.updatedAt.ifBlank { it.createdAt } })
                 currentPlan?.let { runCatching { AppGraph.repo.reconcilePlanPhaseLifecycle(it.id, today) } }
-                val nextPlan = StudentProfilePlanTiming.nextUpcoming(allPlans, st, today, activity.id)
-                val batch = if (activity.program) null else try {
+                val nextPlan = if (st.status == "active") StudentProfilePlanTiming.nextUpcoming(allPlans, st, today, activity.id) else null
+                val batch = if (activity.program || st.status != "active") null else try {
                     AppGraph.repo.planSnapshotsForDisplay(today, forceRefresh = force)
                 } catch (_: IncompletePlanEvidenceException) {
                     null
@@ -175,7 +175,7 @@ private fun ScopedStudentProfile(
                     it.student.id == studentId && it.plan.halaqaId == activity.id && it.plan.type in TrackActivityPolicy.allowedPlanTypes(st.track)
                 }
                 val activeToday = currentPlan?.endDate?.let { it >= today.toString() } == true
-                val unavailable = !activity.program && (batch == null || studentId in batch.unavailableStudentIds ||
+                val unavailable = !activity.program && st.status == "active" && (batch == null || studentId in batch.unavailableStudentIds ||
                     (activeToday && studentSnapshots.isEmpty()))
                 val studentPhases = currentPlan?.let { AppGraph.repo.planPhases(it.id, forceRefresh = force) }.orEmpty()
                     .filter { it.phaseType in TrackActivityPolicy.allowedPhaseTypes(st.track) }

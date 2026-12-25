@@ -289,7 +289,16 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                                     }
                                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("معاينة الاسترداد") }
                             }
-                            if (item.conflict) {
+                            if (item.conflict && item.path == com.mohammedsamir.halaqati.data.StudentLifecycleRules.PATH) {
+                                Text("تغيرت حالة الطالب أو الخطة على الخادم. اعتمد النسخة الحالية ثم أعد اختيار حالة الطالب والخطة من الملف؛ لا يُفرض الطلب القديم.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { AppGraph.repo.resolveConflictUseServer(item.id) }
+                                        reload()
+                                    }
+                                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مراجعة النسخة الحالية") }
+                            } else if (item.conflict) {
                                 Text(
                                     "تم العثور على تعديل أحدث في الخادم. اختر صراحة أي نسخة تريد اعتمادها؛ لن يحذف RC7 أي نسخة تلقائيًا.",
                                     style = MaterialTheme.typography.bodySmall,
