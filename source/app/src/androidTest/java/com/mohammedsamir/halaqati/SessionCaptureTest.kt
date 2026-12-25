@@ -156,6 +156,77 @@ class SessionCaptureTest {
         capture("counter-dark")
     }
 
+    @Test fun rosterHeaderMotionAndSearch() {
+        val names = (1..40).map { "طالب تجريبي رقم %02d".format(java.util.Locale.ROOT, it) }
+        val rows = names.mapIndexed { i, n -> Student("scroll-demo-$i", n, track = "general_hifz", halaqaId = "demo") }
+        val session = SessionRow("scroll-demo-session", "demo", LocalDate.now(java.time.ZoneId.of("Asia/Gaza")).toString(), "tasmee", "جلسة تجريبية", "open")
+        val before = InstrumentationRegistry.getArguments().getString("rosterCaptureBaseline") == "true"
+        val dark = mutableStateOf(false)
+        val large = mutableStateOf(false)
+        compose.setContent {
+            HalaqatiTheme(com.mohammedsamir.halaqati.data.UiPreferences.defaults().copy(
+                themeMode = if (dark.value) com.mohammedsamir.halaqati.data.ThemeMode.DARK else com.mohammedsamir.halaqati.data.ThemeMode.LIGHT
+            )) {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, if (large.value) 1.3f else 1f)
+                ) {
+                    SessionRosterScreen(session, rows, false, 0, {}, {}, {}, {}, null)
+                }
+            }
+        }
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText(names.first()), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val prefix = if (before) "roster-before" else "roster-after"
+        capture("$prefix-expanded")
+        if (!before) {
+            compose.onNodeWithContentDescription("إظهار البحث").assertIsDisplayed()
+            compose.onNodeWithContentDescription("تصفية وترتيب").assertIsDisplayed()
+        }
+        val list = if (before) compose.onNode(hasScrollAction()) else compose.onNodeWithTag("session-roster-scroll")
+        val video = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+            "screenrecord --bit-rate 2000000 --time-limit 12 /sdcard/Download/session-cairo/$prefix.mp4"
+        )
+        try {
+            list.performTouchInput { swipeUp(durationMillis = 750) }
+            compose.waitForIdle()
+            capture("$prefix-scrolled")
+            list.performTouchInput { swipeUp(durationMillis = 100) }
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("إظهار البحث").assertIsDisplayed()
+            if (!before) {
+                // Fixed toolbar and list are separate measured siblings. A card cannot draw through it.
+                val toolbar = compose.onNodeWithTag("session-roster-toolbar").fetchSemanticsNode().boundsInRoot
+                val viewport = list.fetchSemanticsNode().boundsInRoot
+                check(viewport.top >= toolbar.bottom) { "Roster viewport overlaps fixed toolbar" }
+                list.performTouchInput { swipeDown(durationMillis = 700) }
+                compose.onNodeWithContentDescription("إظهار البحث").performClick()
+                val field = compose.onNode(hasSetTextAction())
+                field.assertIsDisplayed().assertIsFocused()
+                field.performTextInput("رقم 01")
+                compose.onNodeWithText(names.first(), useUnmergedTree = true).assertIsDisplayed()
+                field.performTextClearance()
+                field.performTextInput("لا يوجد طالب بهذه التسمية")
+                compose.onNodeWithText("لا يوجد طلاب يطابقون البحث أو الفلتر").assertIsDisplayed()
+                field.performTextClearance()
+            } else {
+                compose.onNodeWithContentDescription("إظهار البحث").performClick()
+            }
+            capture("$prefix-returned")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(video).use { it.readBytes() }
+        } finally { runCatching { video.close() } }
+        val size = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("stat -c %s /sdcard/Download/session-cairo/$prefix.mp4")
+        ).use { it.readBytes().decodeToString().trim().toLongOrNull() }
+        check(size != null && size > 1024) { "Missing or empty roster motion video" }
+        if (!before) {
+            compose.runOnIdle { dark.value = true; large.value = true }
+            compose.onNodeWithContentDescription("تصفية وترتيب").performClick()
+            compose.onNodeWithText("تطبيق وعرض الطلاب").performScrollTo().assertIsDisplayed().performClick()
+            capture("roster-after-dark-large-font")
+        }
+    }
+
     @Test fun rosterAndStudent() {
         val names = listOf("أحمد سالم عبد الله", "إبراهيم سامي محمد", "باسم حسن علي", "تامر سمير أحمد", "جمال أحمد خالد", "حسام محمود سالم", "خالد محمود عبد الرحمن الشافعي", "سامي محمد حسن", "علي يوسف سالم", "محمد عادل حسن")
         val rows = names.mapIndexed { i, n -> Student("demo-$i", n, track = if(i == 1) "tathbit" else "general_hifz", halaqaId = "demo") }

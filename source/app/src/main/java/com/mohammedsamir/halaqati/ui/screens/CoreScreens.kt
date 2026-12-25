@@ -22,6 +22,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -2392,16 +2396,16 @@ internal fun SessionRosterScreen(
     var transitionTarget by remember(session.id) { mutableStateOf<String?>(null) }
     var transitioning by remember(session.id) { mutableStateOf(false) }
     var expandedStudentId by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf<String?>(null) }
-    val rosterListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val studentListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val rosterListState = key(AppGraph.repo.currentUserId(), session.id) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    val studentListState = key(AppGraph.repo.currentUserId(), session.id) { androidx.compose.foundation.lazy.rememberLazyListState() }
     val studentPage = students.firstOrNull { it.id == expandedStudentId }
     LaunchedEffect(expandedStudentId) { if (expandedStudentId != null) studentListState.scrollToItem(0) }
-    val headerExpanded by remember { derivedStateOf { rosterListState.firstVisibleItemIndex == 0 } }
+    var searchFocusRequested by remember(session.id) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler { if (!transitioning) {
         if (studentPage != null) expandedStudentId = null else close()
     } }
 
-    var sessionFiltersOpen by remember { mutableStateOf(false) }
+    var sessionFiltersOpen by rememberSaveable(AppGraph.repo.currentUserId(), session.id) { mutableStateOf(false) }
     var deleteRecitationTarget by remember { mutableStateOf<Pair<Student, RecitationRow>?>(null) }
     var hiddenRecitationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -2737,7 +2741,7 @@ internal fun SessionRosterScreen(
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    Modifier.fillMaxWidth().testTag("session-roster-toolbar").padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -2746,10 +2750,22 @@ internal fun SessionRosterScreen(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(if (studentPage != null) "جلسة الطالب" else session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (headerExpanded || studentPage != null) Text("${session.date} · ${sessionTypeAr(session.type)} · $displayStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (studentPage != null) Text("${session.date} · ${sessionTypeAr(session.type)} · $displayStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (studentPage == null) IconButton(onClick = { onEditSession(session) }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                        Icon(Icons.Default.Edit, contentDescription = "تعديل بيانات الجلسة")
+                    if (studentPage == null) {
+                        IconButton(onClick = { scope.launch {
+                            // List motion owns the expansion; request focus only once the field is laid out.
+                            rosterListState.animateScrollToItem(0)
+                            searchFocusRequested = true
+                        } }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                            Icon(Icons.Default.Search, contentDescription = "إظهار البحث")
+                        }
+                        IconButton(onClick = { sessionFiltersOpen = true }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                            Icon(Icons.Default.Tune, contentDescription = "تصفية وترتيب")
+                        }
+                        IconButton(onClick = { onEditSession(session) }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                            Icon(Icons.Default.Edit, contentDescription = "تعديل بيانات الجلسة")
+                        }
                     }
                 }
             }
@@ -2757,53 +2773,10 @@ internal fun SessionRosterScreen(
             if (refreshing || transitioning) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             if (!editable) StateNotice("هذه الجلسة للعرض فقط حاليًا.", "info", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
 
-            if (studentPage == null && !headerExpanded) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = { scope.launch { rosterListState.scrollToItem(0) } }) { Icon(Icons.Default.Search, "إظهار البحث") }
-                IconButton(onClick = { sessionFiltersOpen = true }) { Icon(Icons.Default.Tune, "تصفية وترتيب") }
-            }
-            AnimatedVisibility(studentPage == null && headerExpanded,
-                enter = motionEnter(fadeIn() + expandVertically()), exit = motionExit(fadeOut() + shrinkVertically())) {
-            Column {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("ابحث عن طالب", style = MaterialTheme.typography.bodyMedium) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (query.isNotBlank()) { { IconButton(onClick = { query = "" }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Clear, contentDescription = "مسح البحث") } } } else null,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            )
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SessionMiniTile(present, "حاضر", "success", Modifier.weight(1f))
-                        SessionMiniTile(absent, "غائب", "danger", Modifier.weight(1f))
-                        SessionMiniTile(sessionSummary.excused, "معذور", "warning", Modifier.weight(1f))
-                        SessionMiniTile(if (educational || usesRecitation) recited else unmarked, if (educational) "مقيّم" else if (usesRecitation) "نشاط" else "غير مرصود", "neutral", Modifier.weight(1f))
-                    }
-                    IconButton(onClick = { sessionFiltersOpen = true }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                        Icon(Icons.Default.Tune, contentDescription = "تصفية وترتيب")
-                    }
-                }
-            }
-
-            }
-            }
-
             if (sessionFiltersOpen) {
                 ModalBottomSheet(onDismissRequest = { sessionFiltersOpen = false }) {
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).navigationBarsPadding(),
+                        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text("حالة الجلسة والفلترة · ${sessionSummary.total} طالب", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -2877,16 +2850,72 @@ internal fun SessionRosterScreen(
                 modifier = Modifier.weight(1f),
             ) {
             val visibleStudents = studentPage?.let { listOf(it) } ?: filtered
-            if (visibleStudents.isEmpty()) {
-                EmptyState("لا يوجد طلاب يطابقون البحث أو الفلتر")
-            } else {
-                LazyColumn(
-        state = if (studentPage == null) rosterListState else studentListState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    items(visibleStudents, key = { it.id }, contentType = { "session_student_rc92" }) { student ->
+            LazyColumn(
+                state = if (studentPage == null) rosterListState else studentListState,
+                modifier = Modifier.fillMaxSize().clipToBounds().testTag("session-roster-scroll"),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                if (studentPage == null) {
+                    // A real first item moves, clips and fades with the same pixel offset as
+                    // the student cards. No external header resize or index-triggered animation.
+                    item(key = "session-roster-expanded-header", contentType = "session-roster-header") {
+                        val focusRequester = remember { FocusRequester() }
+                        LaunchedEffect(searchFocusRequested) {
+                            if (searchFocusRequested) {
+                                focusRequester.requestFocus()
+                                searchFocusRequested = false
+                            }
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().graphicsLayer {
+                                val layout = rosterListState.layoutInfo
+                                val header = layout.visibleItemsInfo.firstOrNull { it.key == "session-roster-expanded-header" }
+                                val visibleFraction = if (header == null || header.size <= 0) 0f else
+                                    ((header.offset + header.size - layout.viewportStartOffset).toFloat() / header.size).coerceIn(0f, 1f)
+                                // Preserve contrast for partially visible interactive controls.
+                                alpha = 0.65f + 0.35f * visibleFraction
+                            },
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "${session.date} · ${sessionTypeAr(session.type)} · $displayStatus",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                placeholder = { Text("ابحث عن طالب", style = MaterialTheme.typography.bodyMedium) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                trailingIcon = if (query.isNotBlank()) { { IconButton(onClick = { query = "" }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) { Icon(Icons.Default.Clear, contentDescription = "مسح البحث") } } } else null,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                            )
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SessionMiniTile(present, "حاضر", "success", Modifier.weight(1f))
+                                    SessionMiniTile(absent, "غائب", "danger", Modifier.weight(1f))
+                                    SessionMiniTile(sessionSummary.excused, "معذور", "warning", Modifier.weight(1f))
+                                    SessionMiniTile(if (educational || usesRecitation) recited else unmarked, if (educational) "مقيّم" else if (usesRecitation) "نشاط" else "غير مرصود", "neutral", Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (visibleStudents.isEmpty()) {
+                    item(key = "session-roster-empty") { EmptyState("لا يوجد طلاب يطابقون البحث أو الفلتر") }
+                }
+                items(visibleStudents, key = { it.id }, contentType = { "session_student_rc92" }) { student ->
                         var quickActionsOpen by remember(student.id) { mutableStateOf(false) }
                         val status = attendance[student.id]?.status
                         val behavior = notes[student.id]?.behavior ?: "normal"
@@ -3184,7 +3213,6 @@ internal fun SessionRosterScreen(
                         }
                     }
                 }
-            }
             }
 
             if (studentPage == null) Surface(shadowElevation = 2.dp, tonalElevation = 1.dp) {
