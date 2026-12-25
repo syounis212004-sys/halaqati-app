@@ -70,8 +70,12 @@ jobs:
           target: google_apis
           disable-animations: false
           script: |
+            # Prepare binaries first; radio settings issued immediately after boot can be overwritten by startup.
+            gradle -p source :app:assembleDebug :app:assembleDebugAndroidTest
+            adb shell cmd connectivity airplane-mode enable
             adb shell svc wifi disable
             adb shell svc data disable
+            bash -ec 'for attempt in $(seq 1 30); do airplane=$(adb shell settings get global airplane_mode_on | tr -d "\r"); wifi=$(adb shell settings get global wifi_on | tr -d "\r"); data=$(adb shell settings get global mobile_data | tr -d "\r"); if [ "$airplane" = 1 ] && [ "$wifi" = 0 ] && [ "$data" = 0 ]; then echo "Offline precondition verified"; adb shell dumpsys connectivity | grep -E "Active default network|NetworkAgentInfo" || true; exit 0; fi; sleep 1; done; echo "Offline radio precondition not met"; exit 1'
             adb shell wm size 720x1440
             adb shell wm density 320
             # The emulator action runs each script line in a fresh shell. Keep selection and Gradle invocation in one shell.
