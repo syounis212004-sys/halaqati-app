@@ -38,7 +38,10 @@ CREATE TABLE public.attendance_records(student_id uuid,session_id uuid,status te
 CREATE TABLE public.smart_plan_month_archives(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),student_id uuid,halaqa_id uuid,source_plan_id uuid,period_month date,plan_type text,plan_title text,
 target_pages numeric,done_pages numeric,sard_target_pages numeric,sard_done_pages numeric,attendance_present integer,attendance_absent integer,
 quality_percent numeric,start_anchor jsonb,end_anchor jsonb,snapshot jsonb,created_by uuid,archived_at timestamptz DEFAULT now(),UNIQUE(student_id,source_plan_id,period_month));
+-- The historical track setup takes an explicit table lock; psql requires a transaction.
+BEGIN;
 \ir ../../../docs/audits/stability-p0-r2-20261206/candidate-sql/track_history.sql
+COMMIT;
 \ir ../../../docs/audits/stability-p0-r2-20261206/candidate-sql/khatm_approval.sql
 \ir ../20261217113200_fixed_plan_month_archives.sql
 CREATE OR REPLACE FUNCTION public.rc15_normalize_smart_plan()
