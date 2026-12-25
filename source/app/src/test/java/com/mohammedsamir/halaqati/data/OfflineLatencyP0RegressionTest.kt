@@ -79,10 +79,14 @@ class OfflineLatencyP0RegressionTest {
             queue.add(owner, "POST", "/rest/v1/students", """{"id":"s-1"}""", dedupe = "student:s-1")
 
             // Target session operations across all 4 prefixes + blocked/conflict ordering.
-            val attId = queue.add(owner, "POST", "/rest/v1/attendance_records", """{"student_id":"st-1"}""", dedupe = "attendance:$targetSession:st-1")
-            val noteId = queue.add(owner, "POST", "/rest/v1/student_daily_notes", """{"student_id":"st-2"}""", dedupe = "note:$targetSession:st-2")
-            val recId = queue.add(owner, "POST", "/rest/v1/recitation_entries", """{"student_id":"st-3"}""", dedupe = "recitation:$targetSession:st-3:r1")
-            val eduId = queue.add(owner, "POST", "/rest/v1/student_education_logs", """{"student_id":"st-4"}""", dedupe = "education:$targetSession:st-4")
+            queue.add(owner, "POST", "/rest/v1/attendance_records", """{"student_id":"st-1"}""", dedupe = "attendance:$targetSession:st-1")
+            queue.add(owner, "POST", "/rest/v1/student_daily_notes", """{"student_id":"st-2"}""", dedupe = "note:$targetSession:st-2")
+            queue.add(owner, "POST", "/rest/v1/recitation_entries", """{"student_id":"st-3"}""", dedupe = "recitation:$targetSession:st-3:r1")
+            queue.add(owner, "POST", "/rest/v1/student_education_logs", """{"student_id":"st-4"}""", dedupe = "education:$targetSession:st-4")
+            val attId = db.outbox().byDedupe(owner, "attendance:$targetSession:st-1")!!.id
+            val noteId = db.outbox().byDedupe(owner, "note:$targetSession:st-2")!!.id
+            val recId = db.outbox().byDedupe(owner, "recitation:$targetSession:st-3:r1")!!.id
+            val eduId = db.outbox().byDedupe(owner, "education:$targetSession:st-4")!!.id
             queue.markBlocked(noteId, owner, "blocked")
             queue.markConflict(recId, owner, "conflict", "{}")
 
