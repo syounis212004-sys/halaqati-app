@@ -1,7 +1,7 @@
 name: Dec25 lifecycle and khatm disposable PostgreSQL
 on:
   push:
-    branches: [codex/2.91.60-fixes-20261225]
+    branches: [codex/2.91.60-fixes-20261225, review/dec25-sql-hardening-20261226]
     paths: ['source/migration/**', 'docs/implementation/rollback/**', 'docs/implementation/20261225-student-status-rollback.sql', '.github/workflows/dec25-lifecycle-sql.yml']
   workflow_dispatch:
 permissions:
@@ -32,6 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - run: psql -X -v ON_ERROR_STOP=1 -d status_lifecycle_fixture -f source/migration/tests/20261225_student_status_lifecycle.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -d status_lifecycle_fixture -f source/migration/tests/20261225_lifecycle_security.sql
   khatm-history-sql:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
