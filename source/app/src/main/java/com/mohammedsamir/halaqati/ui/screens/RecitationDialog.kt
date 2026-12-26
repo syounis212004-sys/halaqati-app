@@ -39,7 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
@@ -74,9 +76,13 @@ import com.mohammedsamir.halaqati.plans.SmartPlanUiRules
 import com.mohammedsamir.halaqati.plans.SmartPlanHealthRules
 import com.mohammedsamir.halaqati.plans.SmartPlanActivityRules
 import com.mohammedsamir.halaqati.ui.components.*
+import com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules
 import com.mohammedsamir.halaqati.ui.sessions.SessionWorkflowRules
 import com.mohammedsamir.halaqati.ui.sessions.EducationScoreRules
 import com.mohammedsamir.halaqati.ui.sessions.SessionScheduleRules
+import com.mohammedsamir.halaqati.ui.sessions.SmartPlanPremiumBanner
+import com.mohammedsamir.halaqati.ui.sessions.StructuredQuranRangeBlock
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -517,265 +523,634 @@ internal fun RecitationDialog(
         }
     }
 
-    var currentStep by rememberSaveable(student.id, session.id, recordKey) { mutableIntStateOf(0) }
+    var rawStep by rememberSaveable(student.id, session.id, recordKey) { mutableIntStateOf(0) }
+    val currentStep = rawStep.coerceIn(0, 1)
     val formScroll = rememberScrollState()
     LaunchedEffect(currentStep) { formScroll.scrollTo(0) }
+    val formattedSessionDate = remember(session.date) {
+        SessionDisplayRules.formatArabicSessionDate(session.date, includeWeekday = true)
+    }
+    val structuredRange = remember(selectedQuranRange, prefillEndpoints) {
+        val startLoc = selectedQuranRange?.start ?: prefillEndpoints?.first
+        val endLoc = selectedQuranRange?.end ?: prefillEndpoints?.second
+        SessionDisplayRules.structuredQuranRange(
+            startSurah = startLoc?.surah,
+            startAyah = startLoc?.ayah,
+            endSurah = endLoc?.surah,
+            endAyah = endLoc?.ayah,
+            surahName = { QuranMetadata.surahName(it) },
+        )
+    }
     androidx.compose.ui.window.Dialog(
-        onDismissRequest = { if (!saving && currentStep > 0) currentStep-- else closeKeepingDraft() },
+        onDismissRequest = { if (!saving && currentStep > 0) rawStep = currentStep - 1 else closeKeepingDraft() },
         properties = androidx.compose.ui.window.DialogProperties(
             usePlatformDefaultWidth = false, dismissOnClickOutside = false,
         ),
     ) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (existing == null) "تسميع ${student.fullName}" else "تعديل تسميع ${student.fullName}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("${session.date} · ${sessionTypeAr(session.type)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { closeKeepingDraft() }, enabled = !saving, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                    Icon(Icons.Default.Close, contentDescription = "إغلاق")
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().imePadding()) {
+            // Emerald Islamic patterned header matching the Student Session screen
+            HalaqatiEmeraldHeaderSurface(style = HalaqatiHeaderStyle.Session) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
+                                .padding(2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            StudentAvatar(
+                                photoPath = student.photoPath,
+                                name = student.fullName,
+                                size = 44.dp,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (existing == null) "تسميع ${student.fullName}" else "تعديل تسميع ${student.fullName}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarToday,
+                                    contentDescription = null,
+                                    tint = HalaqatiDesignColors.AntiqueGold,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "$formattedSessionDate · ${sessionTypeAr(session.type)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { closeKeepingDraft() },
+                            enabled = !saving,
+                            modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
+                        }
+                    }
+
+                    // 2-step progress indicator inside the header
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (currentStep > 0) {
+                                    Surface(
+                                        onClick = { rawStep = 0 },
+                                        enabled = !saving,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    ) {
+                                        Text(
+                                            text = "السابق",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (currentStep == 0) "المقرر" else "التقييم والاعتماد",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.65f)),
+                            ) {
+                                Text(
+                                    text = "${currentStep + 1}/2",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        val reduced = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
+                        val progress by androidx.compose.animation.core.animateFloatAsState(
+                            (currentStep + 1) / 2f,
+                            animationSpec = if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(),
+                            label = "recitation step progress",
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                            color = HalaqatiDesignColors.AntiqueGold,
+                            trackColor = Color.White.copy(alpha = 0.22f),
+                        )
+                    }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (currentStep > 0) TextButton(onClick = { currentStep-- }, enabled = !saving) { Text("السابق") }
-                    Text(listOf("المقرر", "التقييم", "اعتماد التسميع")[currentStep],
-                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    Text("${currentStep + 1}/3", style = MaterialTheme.typography.labelLarge)
-                }
-                val reduced = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
-                val progress by androidx.compose.animation.core.animateFloatAsState(
-                    (currentStep + 1) / 3f,
-                    animationSpec = if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(),
-                    label = "recitation step progress")
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp))
-            }
+            // Scrollable body
             Column(
-                Modifier.weight(1f).verticalScroll(formScroll),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(formScroll)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 error?.let { StateNotice(it, kind = "error") }
                 if (memoryConflict) TextButton(onClick = { confirmDiscard = true }) { Text("تجاهل المسودة المحلية المتعارضة") }
                 draftWriteError?.let { StateNotice(it, kind = "error") }
                 draftReadError?.let { StateNotice(it, kind = "error"); TextButton(onClick = { draftRetry++ }) { Text("إعادة محاولة استعادة المسودة") } }
                 if (restoredDraft) Text("تمت استعادة نموذج التقييم المحلي ونطاق القراءة.", style = MaterialTheme.typography.bodySmall)
+
                 if (currentStep == 0) {
-                Text("نوع التسميع", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-
-                val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, recordedActivityLabel(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
-                    Triple("tathbit", "تثبيت", Icons.Default.Replay), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
-                ) else listOf(
-                    Triple("new_hifz", "حفظ", Icons.Default.MenuBook), Triple("review_near", "مراجعة", Icons.Default.Replay),
-                    Triple("sard", "سرد", Icons.Default.RecordVoiceOver), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
-                )).plus(Triple("test", "اختبار", Icons.Default.CheckCircle)).filter { option ->
-                    option.first == resolvedActivityType || SessionWorkflowRules.matchesStudentRecitation(session.type, option.first, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))
-                }
-                ResponsiveChipGrid(items = recitationTypes, minItemWidth = 105.dp, maxColumns = 4) { option, itemModifier ->
-                    val (value, label, icon) = option
-                    ProFilterChip(
-                        selected = resolvedActivityType == value,
-                        onClick = {
-                            if (value != resolvedActivityType && tilawahMarks.isEmpty() && !isTilawah) {
-                                val action: () -> Unit = {
-                                    resetRangeMarks(clearManual = true)
-                                    resolvedActivityType = value
-                                    selectedQuranRange = null
-                                    effectiveQcfLineKeys = emptyList()
-                                    start = ""; end = ""; pages = "0"
-                                }
-                                if (formDirty || pageValue > 0.0 || note.isNotBlank()) pendingRangeChange = action else action()
-                            }
-                        },
-                        label = label,
-                        modifier = itemModifier.fillMaxWidth(),
-                        showCheckIcon = false,
-                        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    )
-                }
-
-                }
-                if (currentStep <= 1) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .42f)),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .85f), modifier = Modifier.size(42.dp)) {
-                                Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text("المقرر القرآني", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(visibleRangeLabel ?: "لم يتم اختيار نطاق بعد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 3)
-                            }
-                        }
-                        if (pageValue > 0.0001) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                StatusPill("${plainNumber(pageValue)} صفحة", kind = "info")
-                                selectedQuranRange?.let {
-                                    StatusPill("${it.ayahCount} آية", kind = "info")
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = { showQuranPicker = true },
-                            enabled = tilawahMarks.isEmpty() && !saving && (!isTilawah || legacyTilawah || formReady),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        ) {
-                            Icon(Icons.Default.AutoStories, contentDescription = "اختيار النطاق من المصحف")
-                            Spacer(Modifier.width(7.dp))
-                            Text(if (visibleRangeLabel == null) "اختيار المقرر من المصحف" else "تعديل المقرر")
-                        }
-                        if (isTilawah && !legacyTilawah && pageValue > 0.0001) {
-                            if (restoredDraft) Text("العلامات المستعادة: ${tilawahMarks.size}", style = MaterialTheme.typography.bodySmall)
-                            draftReadError?.let { msg ->
-                                Text(msg, color = MaterialTheme.colorScheme.error)
-                                TextButton(onClick = { draftRetry++ }) { Text("إعادة محاولة استعادة المسودة") }
-                            }
-                            if (tilawahMarks.isNotEmpty()) Text("امحُ العلامات أولاً إذا أردت تغيير نطاق القراءة.", style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(
-                                onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafEpoch++; showMushaf = true },
-                                enabled = draftReady && !saving,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null)
-                                Spacer(Modifier.width(7.dp))
-                                Text("تعليم أخطاء التلاوة والتصحيحات")
-                            }
-                        } else if (!isTilawah && pageValue > 0.0001) {
-                            if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error)
-                            OutlinedButton(
-                                onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
-                                enabled = memoryReady && !saving && !unsupportedMushaf,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                            ) {
-                                Icon(Icons.Default.MenuBook, contentDescription = null)
-                                Spacer(Modifier.width(10.dp))
-                                Text("تعليم الأخطاء والتلقين على المصحف")
-                            }
-                            TextButton(onClick = { showStudentFollowup = true }, enabled = !saving,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Icon(Icons.Default.History, contentDescription = null)
-                                Spacer(Modifier.width(10.dp))
-                                Text("مراجعة مواضع أخطاء الطالب السابقة")
-                            }
-                        }
-                    }
-                }
-
-                }
-                if (currentStep == 1) {
-                if (isTilawah) {
-                    TilawahAssessmentCard(
-                        legacyTilawah = legacyTilawah,
-                        tilawahMarks = tilawahMarks,
-                        markedMinorCount = markedMinorCount,
-                        totalJaliWords = totalJaliWords,
-                        totalJaliLetters = totalJaliLetters,
-                        totalJaliHarakat = totalJaliHarakat,
-                        previousLoading = previousLoading,
-                        previousUnavailable = previousUnavailable,
-                        existing = existing,
-                        previousIssues = previousIssues,
-                        issueOptions = issueOptions,
-                        previousMarks = previousMarks,
-                        previousRefs = previousRefs,
-                        tilawahRiwayahState = tilawahRiwayahState,
-                        lahnJaliState = lahnJaliState,
-                        lahnKhafiState = lahnKhafiState,
-                        makharijRatingState = makharijRatingState,
-                        tajweedRatingState = tajweedRatingState,
-                        waqfRatingState = waqfRatingState,
-                        fluencyRatingState = fluencyRatingState,
-                        jaliWordsState = jaliWordsState,
-                        jaliLettersState = jaliLettersState,
-                        jaliHarakatState = jaliHarakatState,
-                        previousRetryState = previousRetryState,
-                        previousAcknowledgedState = previousAcknowledgedState,
-                        followedRefsState = followedRefsState,
-                        correctionAdherenceState = correctionAdherenceState,
-                        wardReviewedState = wardReviewedState,
-                        tilawahIssuesState = tilawahIssuesState,
-                    )
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            RecitationCounter("الأخطاء", mistakeValue, { mistakes = (mistakeValue - 1).coerceAtLeast(mushafSession.totals().mistakes).toString() }, { mistakes = (mistakeValue + 1).toString() }, canDecrease = mistakeValue > mushafSession.totals().mistakes)
-                        }
-                        Box(Modifier.weight(1f)) {
-                            RecitationCounter("التلقين", promptValue, { prompts = (promptValue - 1).coerceAtLeast(mushafSession.totals().prompts).toString() }, { prompts = (promptValue + 1).toString() }, canDecrease = promptValue > mushafSession.totals().prompts)
-                        }
-                    }
-                    if (promptValue > 0) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Text("كل تلقين بربع خطأ · مجموع الخصم بالأخطاء ${digits(SafetyScoring.penaltyUnits(mistakeValue, promptValue))}",
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-
-                }
-                if (currentStep >= 1) {
-                Surface(
-                    color = if (effectiveEvaluation == "repeat") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    // Section A: Recitation type inside a clearly bordered surface card
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(if (effectiveEvaluation == "repeat") Icons.Default.WarningAmber else Icons.Default.Verified, contentDescription = null)
-                            Column {
-                                Text(if (isTilawah) "التقييم العام للتلاوة" else "تقييم تلقائي", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                com.mohammedsamir.halaqati.ui.components.SpatialScoreText(recitationEvaluationAr(effectiveEvaluation))
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "نوع التسميع",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            val recitationTypes = if (existing != null) listOf(Triple(existing.activityType, recordedActivityLabel(existing.activityType), Icons.Default.MenuBook)) else (if (com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)) listOf(
+                                Triple("tathbit", "تثبيت", Icons.Default.Replay), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
+                            ) else listOf(
+                                Triple("new_hifz", "حفظ", Icons.Default.MenuBook), Triple("review_near", "مراجعة", Icons.Default.Replay),
+                                Triple("sard", "سرد", Icons.Default.RecordVoiceOver), Triple("tilawah", "تلاوة", Icons.Default.AutoStories),
+                            )).plus(Triple("test", "اختبار", Icons.Default.CheckCircle)).filter { option ->
+                                option.first == resolvedActivityType || SessionWorkflowRules.matchesStudentRecitation(session.type, option.first, com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track))
+                            }
+                            ResponsiveChipGrid(items = recitationTypes, minItemWidth = 105.dp, maxColumns = 4) { option, itemModifier ->
+                                val (value, label, icon) = option
+                                ProFilterChip(
+                                    selected = resolvedActivityType == value,
+                                    onClick = {
+                                        if (value != resolvedActivityType && tilawahMarks.isEmpty() && !isTilawah) {
+                                            val action: () -> Unit = {
+                                                resetRangeMarks(clearManual = true)
+                                                resolvedActivityType = value
+                                                selectedQuranRange = null
+                                                effectiveQcfLineKeys = emptyList()
+                                                start = ""; end = ""; pages = "0"
+                                            }
+                                            if (formDirty || pageValue > 0.0 || note.isNotBlank()) pendingRangeChange = action else action()
+                                        }
+                                    },
+                                    label = label,
+                                    modifier = itemModifier.fillMaxWidth(),
+                                    showCheckIcon = false,
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                )
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(if (isTilawah) "النتيجة" else "السلامة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            com.mohammedsamir.halaqati.ui.components.SpatialScoreText("${plainNumber(effectiveSafety)}%")
+                    }
+
+                    // Section B: Two-tone Quran Range card matching "مقرر السرد اليوم"
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            SmartPlanPremiumBanner(title = "المقرر القرآني")
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (structuredRange != null) {
+                                    StructuredQuranRangeBlock(range = structuredRange)
+                                } else {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Text(
+                                                text = visibleRangeLabel ?: "لم يتم اختيار نطاق بعد",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 3,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (pageValue > 0.0001) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        StatusPill("${plainNumber(pageValue)} صفحة", kind = "info")
+                                        selectedQuranRange?.let {
+                                            StatusPill("${it.ayahCount} آية", kind = "info")
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    onClick = { showQuranPicker = true },
+                                    enabled = tilawahMarks.isEmpty() && !saving && (!isTilawah || legacyTilawah || formReady),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                ) {
+                                    Icon(Icons.Default.AutoStories, contentDescription = "اختيار النطاق من المصحف")
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (visibleRangeLabel == null) "اختيار المقرر من المصحف" else "تعديل المقرر", fontWeight = FontWeight.Bold)
+                                }
+
+                                if (isTilawah && !legacyTilawah && pageValue > 0.0001) {
+                                    if (restoredDraft) Text("العلامات المستعادة: ${tilawahMarks.size}", style = MaterialTheme.typography.bodySmall)
+                                    draftReadError?.let { msg ->
+                                        Text(msg, color = MaterialTheme.colorScheme.error)
+                                        TextButton(onClick = { draftRetry++ }) { Text("إعادة محاولة استعادة المسودة") }
+                                    }
+                                    if (tilawahMarks.isNotEmpty()) Text("امحُ العلامات أولاً إذا أردت تغيير نطاق القراءة.", style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(
+                                        onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafEpoch++; showMushaf = true },
+                                        enabled = draftReady && !saving,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("تعليم أخطاء التلاوة والتصحيحات")
+                                    }
+                                } else if (!isTilawah && pageValue > 0.0001) {
+                                    if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error)
+                                    OutlinedButton(
+                                        onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
+                                        enabled = memoryReady && !saving && !unsupportedMushaf,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) {
+                                        Icon(Icons.Default.MenuBook, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("تعليم الأخطاء والتلقين على المصحف")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showStudentFollowup = true },
+                                        enabled = !saving,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) {
+                                        Icon(Icons.Default.History, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("مراجعة مواضع أخطاء الطالب السابقة")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
+                if (currentStep == 1) {
+                    // Compact bordered summary strip so counters + note fit comfortably without clipping
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.MenuBook,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = visibleRangeLabel ?: "لم يتم اختيار نطاق بعد",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${recordedActivityLabel(resolvedActivityType)} · ${if (pageValue > 0.0001) "${plainNumber(pageValue)} صفحة" else "بدون صفحات"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { showQuranPicker = true },
+                                    enabled = tilawahMarks.isEmpty() && !saving && (!isTilawah || legacyTilawah || formReady),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp),
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("تعديل", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (pageValue > 0.0001) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (isTilawah && !legacyTilawah) {
+                                        OutlinedButton(
+                                            onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafEpoch++; showMushaf = true },
+                                            enabled = draftReady && !saving,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("المصحف", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    } else if (!isTilawah) {
+                                        OutlinedButton(
+                                            onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
+                                            enabled = memoryReady && !saving && !unsupportedMushaf,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                        ) {
+                                            Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("تعليم على المصحف", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showStudentFollowup = true },
+                                            enabled = !saving,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                        ) {
+                                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("أخطاء سابقة", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isTilawah) {
+                        TilawahAssessmentCard(
+                            legacyTilawah = legacyTilawah,
+                            tilawahMarks = tilawahMarks,
+                            markedMinorCount = markedMinorCount,
+                            totalJaliWords = totalJaliWords,
+                            totalJaliLetters = totalJaliLetters,
+                            totalJaliHarakat = totalJaliHarakat,
+                            previousLoading = previousLoading,
+                            previousUnavailable = previousUnavailable,
+                            existing = existing,
+                            previousIssues = previousIssues,
+                            issueOptions = issueOptions,
+                            previousMarks = previousMarks,
+                            previousRefs = previousRefs,
+                            tilawahRiwayahState = tilawahRiwayahState,
+                            lahnJaliState = lahnJaliState,
+                            lahnKhafiState = lahnKhafiState,
+                            makharijRatingState = makharijRatingState,
+                            tajweedRatingState = tajweedRatingState,
+                            waqfRatingState = waqfRatingState,
+                            fluencyRatingState = fluencyRatingState,
+                            jaliWordsState = jaliWordsState,
+                            jaliLettersState = jaliLettersState,
+                            jaliHarakatState = jaliHarakatState,
+                            previousRetryState = previousRetryState,
+                            previousAcknowledgedState = previousAcknowledgedState,
+                            followedRefsState = followedRefsState,
+                            correctionAdherenceState = correctionAdherenceState,
+                            wardReviewedState = wardReviewedState,
+                            tilawahIssuesState = tilawahIssuesState,
+                        )
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                RecitationCounter("الأخطاء", mistakeValue, { mistakes = (mistakeValue - 1).coerceAtLeast(mushafSession.totals().mistakes).toString() }, { mistakes = (mistakeValue + 1).toString() }, canDecrease = mistakeValue > mushafSession.totals().mistakes)
+                            }
+                            Box(Modifier.weight(1f)) {
+                                RecitationCounter("التلقين", promptValue, { prompts = (promptValue - 1).coerceAtLeast(mushafSession.totals().prompts).toString() }, { prompts = (promptValue + 1).toString() }, canDecrease = promptValue > mushafSession.totals().prompts)
+                            }
+                        }
+                        if (promptValue > 0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        "كل تلقين بربع خطأ · مجموع الخصم بالأخطاء ${digits(SafetyScoring.penaltyUnits(mistakeValue, promptValue))}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Merged teacher note field inside Step 2
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { note = it },
+                            label = { Text("ملاحظة المحفظ (اختياري)") },
+                            leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            minLines = 2,
+                            maxLines = 4,
+                        )
+                    }
                 }
-                if (currentStep == 2) OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("ملاحظة المحفظ (اختياري)") },
-                    leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    maxLines = 4,
-                )
             }
 
-            if (memoryRestored) Text("استُعيدت مسودة المصحف من هذا الجهاز", style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { closeKeepingDraft() },
-                    enabled = !saving,
-                    modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else .8f).heightIn(min = 52.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
-                if (currentStep < 2) Button(
-                    onClick = { currentStep++ },
-                    enabled = !saving,
-                    modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
-                ) { Text("التالي") } else Button(
-                    enabled = memoryReady && !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
-                    modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
-                    onClick = {
+            // Fixed bottom dock: pinned auto-evaluation strip (Step 2) + action buttons (zero clipping / shift)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (currentStep == 1) {
+                        val isRepeat = effectiveEvaluation == "repeat"
+                        Surface(
+                            color = if (isRepeat) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isRepeat) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(
+                                        imageVector = if (isRepeat) Icons.Default.WarningAmber else Icons.Default.Verified,
+                                        contentDescription = null,
+                                        tint = if (isRepeat) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    )
+                                    Column {
+                                        Text(
+                                            text = if (isTilawah) "التقييم العام للتلاوة" else "تقييم تلقائي",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        com.mohammedsamir.halaqati.ui.components.SpatialScoreText(recitationEvaluationAr(effectiveEvaluation))
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = if (isTilawah) "النتيجة" else "السلامة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    com.mohammedsamir.halaqati.ui.components.SpatialScoreText("${plainNumber(effectiveSafety)}%")
+                                }
+                            }
+                        }
+                    }
+
+                    if (memoryRestored) {
+                        Text(
+                            text = "استُعيدت مسودة المصحف من هذا الجهاز",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { closeKeepingDraft() },
+                            enabled = !saving,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else 0.85f).heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
+                        if (currentStep < 1) Button(
+                            onClick = { rawStep = 1 },
+                            enabled = !saving,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
+                        ) { Text("التالي", fontWeight = FontWeight.Bold) } else Button(
+                            enabled = memoryReady && !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
+                            onClick = {
                         saving = true
                         error = null
                         scope.launch {
@@ -932,9 +1307,10 @@ internal fun RecitationDialog(
                     Text(if (saving) "جارٍ الحفظ…" else if (existing == null) "حفظ التسميع" else "حفظ التعديل")
                 }
             }
+                }
+            }
         }
     }
-
     }
 
     if (showQuranPicker) {
@@ -1079,12 +1455,13 @@ private fun TilawahAssessmentCard(
     var correctionAdherence by correctionAdherenceState
     var wardReviewed by wardReviewedState
     var tilawahIssues by tilawahIssuesState
-    ElevatedCard(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .46f)),
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("تقييم التلاوة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             Text("تقييم يدوي من المحفّظ؛ لا يعتمد على كشف آلي لأحكام التجويد.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (legacyTilawah) {

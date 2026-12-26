@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -38,16 +39,22 @@ internal fun SpatialCounter(label: String, value: Int, canDecrease: Boolean,
     val reduced = LocalReducedMotion.current
     val colors = MaterialTheme.colorScheme
     val container by animateColorAsState(
-        if (value > 0) colors.secondaryContainer else colors.surfaceVariant,
+        if (value > 0) colors.secondaryContainer.copy(alpha = 0.55f) else colors.surface,
         animationSpec = if (reduced) snap() else tween(180), label = "counter surface"
     )
+    val borderColor by animateColorAsState(
+        if (value > 0) colors.primary.copy(alpha = 0.5f) else colors.outlineVariant,
+        animationSpec = if (reduced) snap() else tween(180), label = "counter border"
+    )
     Surface(
-        color = container, shape = RoundedCornerShape(22.dp),
+        color = container,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.onSurface)
             if (reduced) CounterValue(value) else AnimatedContent(value,
                 transitionSpec = {
                     val direction = if (targetState > initialState) 1 else -1
@@ -56,7 +63,7 @@ internal fun SpatialCounter(label: String, value: Int, canDecrease: Boolean,
                 }, label = "counter number") { count -> CounterValue(count) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth < 104.dp) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         CounterButton(label, true, value < Int.MAX_VALUE, increment)
                         CounterButton(label, false, canDecrease, decrement)
                     }
@@ -86,21 +93,37 @@ private fun CounterButton(label: String, increase: Boolean, enabled: Boolean, ac
     val scale by animateFloatAsState(if (!reduced && pressed) .88f else 1f,
         animationSpec = if (reduced) snap() else spring(dampingRatio = .64f, stiffness = 650f), label = "counter pressure")
     val colors = MaterialTheme.colorScheme
-    val background = if (increase) colors.primary else colors.surface
-    val foreground = if (increase) colors.onPrimary else colors.onSurface
-    FilledIconButton(
-        onClick = {
-            haptic.performHapticFeedback(if (increase) HapticFeedbackType.SegmentTick else HapticFeedbackType.ContextClick)
-            action()
-        },
-        enabled = enabled, interactionSource = interactions,
-        modifier = Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-        shape = RoundedCornerShape(if (increase) 17.dp else 24.dp),
-        colors = IconButtonDefaults.filledIconButtonColors(containerColor = background, contentColor = foreground)
-    ) {
-        Icon(if (increase) Icons.Default.Add else Icons.Default.Remove,
-            contentDescription = if (increase) "زيادة $label" else "إنقاص $label",
-            modifier = Modifier.size(25.dp))
+    if (increase) {
+        FilledIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                action()
+            },
+            enabled = enabled, interactionSource = interactions,
+            modifier = Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+            shape = RoundedCornerShape(16.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.primary, contentColor = colors.onPrimary)
+        ) {
+            Icon(Icons.Default.Add,
+                contentDescription = "زيادة $label",
+                modifier = Modifier.size(24.dp))
+        }
+    } else {
+        OutlinedIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                action()
+            },
+            enabled = enabled, interactionSource = interactions,
+            modifier = Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, if (enabled) colors.outline else colors.outlineVariant.copy(alpha = 0.5f)),
+            colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = colors.surfaceVariant.copy(alpha = 0.45f), contentColor = colors.onSurface)
+        ) {
+            Icon(Icons.Default.Remove,
+                contentDescription = "إنقاص $label",
+                modifier = Modifier.size(24.dp))
+        }
     }
 }
 
