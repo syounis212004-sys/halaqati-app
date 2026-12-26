@@ -1986,7 +1986,28 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
         chatThread?.let { id -> ChatSheet(id, if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) "محادثة مع مانح" else "محادثة مع المدير") { chatThread = null } }
         message?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         if (loading && rows.isEmpty()) LoadingSkeleton(rows = 4, modifier = Modifier.padding(12.dp))
-        if (!loading && shown.isEmpty()) EmptyState("لا توجد إشعارات")
+        if (!loading && shown.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.mohammedsamir.halaqati.R.drawable.hq_empty_notifications),
+                        contentDescription = null,
+                        modifier = Modifier.size(104.dp),
+                    )
+                    Text("لا توجد إشعارات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         LazyColumn(
             state = androidx.compose.foundation.lazy.rememberLazyListState(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
@@ -2041,8 +2062,13 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
                         }
                     }
                 } else {
-                    list.forEach { n ->
-                        val isUnread = notificationUnread(n)
+                    val deduped = list.groupBy { it.optString("title").trim() + "|" + it.optString("body").trim() }.values.toList()
+                    deduped.forEach { dupGroup ->
+                        val n = dupGroup.first()
+                        val isUnread = dupGroup.any { notificationUnread(it) }
+                        val merged = if (dupGroup.size > 1) {
+                            JSONObject(n.toString()).put("body", n.optString("body") + " · تم دمج التكرار (${dupGroup.size})")
+                        } else n
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
@@ -2053,7 +2079,7 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
                                 if (isUnread) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)
                                 else MaterialTheme.colorScheme.outlineVariant,
                             ),
-                        ) { NotificationCompactRow(n, showSubject = false, onOpen = chatOpener(n)) { markRead(listOf(n)) } }
+                        ) { NotificationCompactRow(merged, showSubject = false, onOpen = chatOpener(n)) { markRead(dupGroup) } }
                     }
                 }
             }

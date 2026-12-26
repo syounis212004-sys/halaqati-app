@@ -2,6 +2,7 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -183,193 +185,567 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
         }
     }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "إنشاء مسابقة صلاة", onRefresh = { if (!busy) retry++ })
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
-            TextButton(onClick = { if (ready && !permissionDenied) persist(true) else onBack() }, enabled = !busy) {
-                Text(if (ready && !submitted && !permissionDenied) "حفظ المسودة والعودة" else "عودة")
-            }
-            if(ready && !submitted && !permissionDenied) TextButton(enabled=!busy,onClick={discardDialog=true}){Text("حذف المسودة")}
+        val stepTitles = listOf("المعلومات والصلوات", "النطاق والمشاركون", "القواعد والمراجعة")
+        val missingStep0 = buildList {
+            if (meta.optString("name").trim().length < 3) add("اسم المسابقة (3 أحرف على الأقل)")
+            if (meta.optString("title").trim().length < 3) add("العنوان (3 أحرف على الأقل)")
+            if (meta.optString("conditions").trim().length < 10) add("الشروط (10 أحرف على الأقل)")
+            if (meta.optString("reward").trim().length < 3) add("الجوائز (3 أحرف على الأقل)")
+            if (!validDates) add("مدة صالحة (1–365 يومًا)")
+            if (chosenPrayers.isEmpty()) add("صلاة واحدة على الأقل")
         }
-        if(submitted && !permissionDenied) TextButton(enabled=!busy && canSubmitOnline,onClick={discardDialog=true}){Text("تعديل الطلب غير المؤكد")}
-        if(discardDialog) AlertDialog(onDismissRequest={if(!busy)discardDialog=false},
-            title={Text(if(submitted)"التحقق من الطلب قبل تعديله" else "حذف المسودة؟")},
-            text={Text(if(submitted)"سيتحقق الخادم من عدم إنشاء المسابقة. إذا أُنشئت، ستعود إلى قائمة الطلبات دون إنشاء نسخة أخرى." else "ستحذف هذه المسودة المحلية فقط.")},
-            confirmButton={TextButton(enabled=!busy,onClick={
-                busy=true
-                scope.launch {
-                    runCatchingCancellable { withContext(Dispatchers.IO) {
-                        val op=draft.getString("p_op_id")
-                        if(submitted) repo.contestV2EditSubmittedDraft(op)
-                        else {repo.contestV2DiscardUnsentDraft(op);JSONObject().put("status","discarded")}
-                    } }.onSuccess { result->
-                        discardDialog=false
-                        if(result.optString("status")=="abandoned"){ready=false;retry++}
-                        else if(result.optString("status")=="submitted")onCreated()
-                        else onBack()
-                    }.onFailure{message=it.message?:"تعذر التحقق من المسودة"}
-                    busy=false
-                }
-            }){Text("تأكيد")}},dismissButton={TextButton(onClick={discardDialog=false},enabled=!busy){Text("إلغاء")}})
-
+        AppTopBar(
+            title = if (ready && !permissionDenied) stepTitles[step] else "إنشاء مسابقة صلاة",
+            kicker = "إنشاء مسابقة صلاة",
+            onBack = { if (!busy) { if (ready && !permissionDenied) persist(true) else onBack() } },
+            onRefresh = { if (!busy) retry++ },
+        )
         if (ready && !permissionDenied) {
-            LinearProgressIndicator(progress = { (step + 1) / 3f }, modifier = Modifier.fillMaxWidth())
-            Text(
-                "${step + 1} من 3 · " + listOf("معلومات المسابقة", "النطاق والمشاركون", "القواعد والمراجعة")[step],
-                modifier = Modifier.padding(horizontal = spacing.lg, vertical = spacing.sm).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium
-            )
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "الخطوة ${step + 1} من 3 · ${stepTitles[step]}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    if (!submitted) {
+                        TextButton(enabled = !busy, onClick = { discardDialog = true }, modifier = Modifier.heightIn(min = 36.dp)) {
+                            Text("حذف المسودة", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else if (canSubmitOnline) {
+                        TextButton(enabled = !busy, onClick = { discardDialog = true }, modifier = Modifier.heightIn(min = 36.dp)) {
+                            Text("تعديل الطلب", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { i ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .background(
+                                    color = when {
+                                        i < step -> MaterialTheme.colorScheme.primary
+                                        i == step -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                ),
+                        )
+                    }
+                }
+            }
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = spacing.lg)) }
+        if (discardDialog) AlertDialog(
+            onDismissRequest = { if (!busy) discardDialog = false },
+            title = { Text(if (submitted) "التحقق من الطلب قبل تعديله" else "حذف المسودة؟") },
+            text = { Text(if (submitted) "سيتحقق الخادم من عدم إنشاء المسابقة. إذا أُنشئت، ستعود إلى قائمة الطلبات دون إنشاء نسخة أخرى." else "ستحذف هذه المسودة المحلية فقط.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        runCatchingCancellable {
+                            withContext(Dispatchers.IO) {
+                                val op = draft.getString("p_op_id")
+                                if (submitted) repo.contestV2EditSubmittedDraft(op)
+                                else { repo.contestV2DiscardUnsentDraft(op); JSONObject().put("status", "discarded") }
+                            }
+                        }.onSuccess { result ->
+                            discardDialog = false
+                            if (result.optString("status") == "abandoned") { ready = false; retry++ }
+                            else if (result.optString("status") == "submitted") onCreated()
+                            else onBack()
+                        }.onFailure { message = it.message ?: "تعذر التحقق من المسودة" }
+                        busy = false
+                    }
+                }) { Text("تأكيد") }
+            },
+            dismissButton = { TextButton(onClick = { discardDialog = false }, enabled = !busy) { Text("إلغاء") } },
+        )
+        message?.let { com.mohammedsamir.halaqati.ui.components.StateNotice(it, "danger", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         if (busy || rosterLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         key(step, preview) {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(spacing.lg), verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (ready && !permissionDenied) when (step) {
                     0 -> {
-                        items(listOf("name" to "اسم المسابقة", "title" to "العنوان", "conditions" to "الشروط", "reward" to "الجوائز")) { (k, v) ->
-                            OutlinedTextField(meta.optString(k), { editPart("p_meta", k, it) }, label = { Text(v) }, modifier = Modifier.fillMaxWidth(), singleLine = k in setOf("name", "title"))
-                        }
-                        item { CompetitionSetupHeading("مدة المسابقة") }
-                        items(listOf("starts_on" to "تاريخ البداية", "ends_on" to "تاريخ النهاية")) { (k, v) ->
-                            CompetitionDateField(v, rules.optString(k)) { dateField = k }
-                        }
-                        if (!validDates) item { Text("اختر مدة بين يوم واحد و365 يومًا.", color = MaterialTheme.colorScheme.error) }
-                        item { CompetitionSetupHeading("الصلوات المطلوبة") }
                         item {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
-                                OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }) { Text("فرسان الفجر") }
-                                OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }) { Text("الصلوات الخمس") }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf(
+                                        "name" to "اسم المسابقة *",
+                                        "title" to "العنوان الفرعي / الوصف *",
+                                        "conditions" to "الشروط * (10 أحرف على الأقل)",
+                                        "reward" to "الجوائز والتكريم *",
+                                    ).forEach { (k, v) ->
+                                        OutlinedTextField(
+                                            value = meta.optString(k),
+                                            onValueChange = { editPart("p_meta", k, it) },
+                                            label = { Text(v) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = k in setOf("name", "title"),
+                                            minLines = if (k == "conditions") 2 else 1,
+                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                        )
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CompetitionDateTile("تاريخ البداية *", rules.optString("starts_on"), Modifier.weight(1f)) { dateField = "starts_on" }
+                                        CompetitionDateTile("تاريخ النهاية *", rules.optString("ends_on"), Modifier.weight(1f)) { dateField = "ends_on" }
+                                    }
+                                    if (!validDates) Text("اختر مدة بين يوم واحد و365 يومًا.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
-                        items(prayers.entries.toList(), key = { it.key }) { (k, v) ->
-                            CompetitionCheckRow(v, k in chosenPrayers) { checked ->
-                                editPart("p_rules", "prayers", JSONArray((if (checked) chosenPrayers + k else chosenPrayers - k).sorted()))
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CompetitionSetupHeading("الصلوات المطلوبة *")
+                                    val isFajrOnly = chosenPrayers == setOf("fajr")
+                                    val isAllFive = chosenPrayers.size == prayers.size
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (isFajrOnly) {
+                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                                Text("فرسان الفجر", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        } else {
+                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                                Text("فرسان الفجر", maxLines = 1)
+                                            }
+                                        }
+                                        if (isAllFive) {
+                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                                Text("الصلوات الخمس", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        } else {
+                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                                Text("الصلوات الخمس", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        prayers.entries.forEach { (k, v) ->
+                                            val active = k in chosenPrayers
+                                            Surface(
+                                                onClick = {
+                                                    editPart("p_rules", "prayers", JSONArray((if (!active) chosenPrayers + k else chosenPrayers - k).sorted()))
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                                color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                            ) {
+                                                Column(
+                                                    Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 2.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center,
+                                                ) {
+                                                    Text(v, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                    Text(
+                                                        if (active) "مختارة ✓" else "—",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                    else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.6f),
+                                ),
+                            ) {
+                                Text(
+                                    if (missingStep0.isEmpty()) "حالة التحقق: جميع الحقول المطلوبة مكتملة، تم تفعيل زر «التالي» تلقائيًا."
+                                    else "لتفعيل زر «التالي» أكمل: " + missingStep0.joinToString(" · "),
+                                    modifier = Modifier.padding(12.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         }
                     }
                     1 -> {
-                        item { CompetitionSetupHeading("النطاق") }
-                        items(scopes.entries.toList(), key = { "scope-kind-${it.key}" }) { (k, v) ->
-                            CompetitionRadioRow(v, kind == k) {
-                                if (kind != k) {
-                                    roster = JSONObject()
-                                    draft = JSONObject(draft.toString()).put("p_scope_kind", k).put("p_scope_ids", JSONArray()).put("p_student_ids", JSONObject.NULL)
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CompetitionSetupHeading("1. حدد مستوى النطاق")
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        scopes.entries.forEach { (k, v) ->
+                                            val isSelected = kind == k
+                                            Surface(
+                                                onClick = {
+                                                    if (kind != k) {
+                                                        roster = JSONObject()
+                                                        draft = JSONObject(draft.toString()).put("p_scope_kind", k).put("p_scope_ids", JSONArray()).put("p_student_ids", JSONObject.NULL)
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                                contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                            ) {
+                                                Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                                    Text(v, style = MaterialTheme.typography.labelMedium, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        val source = when (kind) { "center" -> "centers"; "association" -> "associations"; else -> "halaqas" }
-                        items(options.optJSONArray(source)?.objects().orEmpty(), key = { "scope-${it.getString("id")}" }) { row ->
-                            val id = row.getString("id")
-                            CompetitionCheckRow(row.optString("name"), id in ids) { checked ->
-                                val chosen = if (!checked) ids - id else if (kind == "multiple_halaqas") ids + id else setOf(id)
-                                roster = JSONObject()
-                                draft = JSONObject(draft.toString()).put("p_scope_ids", JSONArray(chosen.sorted())).put("p_student_ids", JSONObject.NULL)
-                            }
-                        }
-                        item { CompetitionSetupHeading("المشاركون") }
-                        if (ids.isEmpty()) item { Text("اختر النطاق أولًا لعرض المشاركين.") }
-                        else {
-                            item { Text("المشاركون المتاحون: ${roster.optInt("participant_count")}") }
-                            item {
-                                CompetitionCheckRow("جميع المشاركين", selected == null, enabled = !roster.optBoolean("all_only")) { checked ->
-                                    edit("p_student_ids", if (checked) JSONObject.NULL else JSONArray())
+                        item {
+                            val source = when (kind) { "center" -> "centers"; "association" -> "associations"; else -> "halaqas" }
+                            val scopeRows = options.optJSONArray(source)?.objects().orEmpty()
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        CompetitionSetupHeading("2. اختر ${scopes[kind].orEmpty()}")
+                                        Spacer(Modifier.weight(1f))
+                                        if (ids.isNotEmpty()) {
+                                            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                                Text("تم التحديد (${ids.size})", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            }
+                                        }
+                                    }
+                                    scopeRows.forEach { row ->
+                                        val id = row.getString("id")
+                                        val isPicked = id in ids
+                                        Surface(
+                                            onClick = {
+                                                val chosen = if (isPicked) ids - id else if (kind == "multiple_halaqas") ids + id else setOf(id)
+                                                roster = JSONObject()
+                                                draft = JSONObject(draft.toString()).put("p_scope_ids", JSONArray(chosen.sorted())).put("p_student_ids", JSONObject.NULL)
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                        ) {
+                                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Checkbox(checked = isPicked, onCheckedChange = null)
+                                                Text(row.optString("name"), modifier = Modifier.padding(start = 10.dp), fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium)
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            if (!roster.optBoolean("all_only") && selected != null) items(roster.optJSONArray("students")?.objects().orEmpty(), key = { "participant-${it.getString("id")}" }) { student ->
-                                val id = student.getString("id")
-                                CompetitionCheckRow(student.optString("name"), id in selected) { checked ->
-                                    edit("p_student_ids", JSONArray((if (checked) selected + id else selected - id).sorted()))
+                        }
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 1.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CompetitionSetupHeading("3. المشاركون المؤهلون (${roster.optInt("participant_count")})")
+                                    if (ids.isEmpty()) {
+                                        Text("اختر النطاق أعلاه أولًا لعرض المشاركين المؤهلين.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    } else {
+                                        CompetitionCheckRow("تحديد جميع المشاركين", selected == null, enabled = !roster.optBoolean("all_only")) { checked ->
+                                            edit("p_student_ids", if (checked) JSONObject.NULL else JSONArray())
+                                        }
+                                        if (!roster.optBoolean("all_only") && selected != null) {
+                                            roster.optJSONArray("students")?.objects().orEmpty().forEach { student ->
+                                                val id = student.getString("id")
+                                                CompetitionCheckRow(student.optString("name"), id in selected) { checked ->
+                                                    edit("p_student_ids", JSONArray((if (checked) selected + id else selected - id).sorted()))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     else -> {
                         if (!submitted && !preview) {
-                            item { CompetitionSetupHeading("التكريم والأهلية") }
-                            items(listOf("winners_count" to "عدد المكرمين", "min_rate" to "الحد الأدنى للنسبة (اختياري)", "min_coverage" to "الحد الأدنى للتغطية (اختياري)")) { (k, v) ->
-                                OutlinedTextField(if (rules.isNull(k)) "" else rules.optString(k), { editPart("p_rules", k, if (it.isBlank() && k != "winners_count") JSONObject.NULL else it) },
-                                    label = { Text(v) }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                            }
-                            items(listOf("shared_rank" to "مراكز مشتركة", "streak_then_shared" to "الأطول استمرارًا ثم التعادل", "rate_then_shared" to "النسبة ثم التعادل")) { (k, v) ->
-                                CompetitionRadioRow(v, rules.optString("tie_policy") == k) { editPart("p_rules", "tie_policy", k) }
-                            }
-                            item { CompetitionCheckRow("إظهار ترتيب الابن لولي الأمر", rules.optBoolean("show_rank_to_guardian")) { editPart("p_rules", "show_rank_to_guardian", it) } }
-                            item { CompetitionCheckRow("شهادات إنجاز للمؤهلين", rules.optBoolean("achievement_certificates")) { editPart("p_rules", "achievement_certificates", it) } }
                             item {
-                                OutlinedButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 1.dp,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CompetitionSetupHeading("التكريم والأهلية")
+                                        listOf("winners_count" to "عدد المكرمين", "min_rate" to "الحد الأدنى للنسبة (اختياري)", "min_coverage" to "الحد الأدنى للتغطية (اختياري)").forEach { (k, v) ->
+                                            OutlinedTextField(
+                                                if (rules.isNull(k)) "" else rules.optString(k),
+                                                { editPart("p_rules", k, if (it.isBlank() && k != "winners_count") JSONObject.NULL else it) },
+                                                label = { Text(v) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                            )
+                                        }
+                                        listOf("shared_rank" to "مراكز مشتركة", "streak_then_shared" to "الأطول استمرارًا ثم التعادل", "rate_then_shared" to "النسبة ثم التعادل").forEach { (k, v) ->
+                                            CompetitionRadioRow(v, rules.optString("tie_policy") == k) { editPart("p_rules", "tie_policy", k) }
+                                        }
+                                        CompetitionCheckRow("إظهار ترتيب الابن لولي الأمر", rules.optBoolean("show_rank_to_guardian")) { editPart("p_rules", "show_rank_to_guardian", it) }
+                                        CompetitionCheckRow("شهادات إنجاز للمؤهلين", rules.optBoolean("achievement_certificates")) { editPart("p_rules", "achievement_certificates", it) }
+                                    }
+                                }
+                            }
+                            item {
+                                OutlinedButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
                                     Text(if (advanced) "إخفاء إعدادات الرصد الإضافية" else "إعدادات الرصد والأعذار والانضمام المتأخر")
                                 }
                             }
                             if (advanced) {
-                                item { CompetitionSetupHeading("الرصد والأعذار") }
                                 item {
-                                    OutlinedTextField(mosquesInput, { raw ->
-                                        mosquesInput = raw
-                                        val names = raw.split('،', ',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                                        editPart("p_rules", "approved_mosques", if (names.isEmpty()) JSONObject.NULL else JSONArray(names))
-                                    }, label = { Text("المساجد المعتمدة") }, supportingText = { Text("اتركه فارغًا للسماح بأي مسجد") }, modifier = Modifier.fillMaxWidth())
-                                }
-                                items(listOf("keep_in_denom" to "احتساب العذر دون نقطة", "exclude_from_denom" to "استبعاد العذر من المقام")) { (k, v) ->
-                                    CompetitionRadioRow(v, rules.optString("excuse_policy") == k) { editPart("p_rules", "excuse_policy", k) }
-                                }
-                                items(listOf("initial_grace_days" to "مهلة الرصد بالأيام", "edit_grace_days" to "مهلة التعديل بالأيام", "review_hours" to "مدة المراجعة بالساعات")) { (k, v) ->
-                                    OutlinedTextField(rules.optString(k), { editPart("p_rules", k, it) }, label = { Text(v) }, modifier = Modifier.fillMaxWidth(),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                                }
-                                item {
-                                    CompetitionDateField("آخر موعد للانضمام المتأخر", if (rules.isNull("late_join_until")) "غير مفعّل" else rules.optString("late_join_until")) {
-                                        dateField = "late_join_until"
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shadowElevation = 1.dp,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            CompetitionSetupHeading("الرصد والأعذار")
+                                            OutlinedTextField(
+                                                mosquesInput,
+                                                { raw ->
+                                                    mosquesInput = raw
+                                                    val names = raw.split('،', ',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                                                    editPart("p_rules", "approved_mosques", if (names.isEmpty()) JSONObject.NULL else JSONArray(names))
+                                                },
+                                                label = { Text("المساجد المعتمدة") },
+                                                supportingText = { Text("اتركه فارغًا للسماح بأي مسجد") },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                            )
+                                            listOf("keep_in_denom" to "احتساب العذر دون نقطة", "exclude_from_denom" to "استبعاد العذر من المقام").forEach { (k, v) ->
+                                                CompetitionRadioRow(v, rules.optString("excuse_policy") == k) { editPart("p_rules", "excuse_policy", k) }
+                                            }
+                                            listOf("initial_grace_days" to "مهلة الرصد بالأيام", "edit_grace_days" to "مهلة التعديل بالأيام", "review_hours" to "مدة المراجعة بالساعات").forEach { (k, v) ->
+                                                OutlinedTextField(
+                                                    rules.optString(k),
+                                                    { editPart("p_rules", k, it) },
+                                                    label = { Text(v) },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    singleLine = true,
+                                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                                )
+                                            }
+                                            CompetitionDateField("آخر موعد للانضمام المتأخر", if (rules.isNull("late_join_until")) "غير مفعّل" else rules.optString("late_join_until")) {
+                                                dateField = "late_join_until"
+                                            }
+                                            if (!rules.isNull("late_join_until")) TextButton(onClick = { editPart("p_rules", "late_join_until", JSONObject.NULL) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلغاء الانضمام المتأخر") }
+                                        }
                                     }
-                                    if (!rules.isNull("late_join_until")) TextButton(onClick = { editPart("p_rules", "late_join_until", JSONObject.NULL) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلغاء الانضمام المتأخر") }
                                 }
                             }
                             if (!validRules) item { Text("راجع حدود التكريم ومهل الرصد والموعد المتأخر ضمن مدة المسابقة.", color = MaterialTheme.colorScheme.error) }
                         } else {
-                            item { CompetitionSetupHeading("مراجعة الطلب") }
-                            item { Text(meta.optString("name"), style = MaterialTheme.typography.titleLarge) }
-                            item { Text(meta.optString("title") + "\nالشروط: " + meta.optString("conditions") + "\nالتكريم: " + meta.optString("reward")) }
-                            item { Text("${rules.optString("starts_on")} — ${rules.optString("ends_on")}") }
-                            item { Text(chosenPrayers.joinToString("، ") { prayers[it].orEmpty() }) }
-                            item { Text("النطاق: ${scopes[kind]} · ${ids.size}\nالمشاركون: ${selected?.size ?: "الجميع"}\nالمكرمون: ${rules.optString("winners_count")}") }
-                            item { Text(if (submitted) "طلب محفوظ للإعادة بنفس المعرّف؛ لا يُنشأ طلب آخر." else "لن تُنشر المسابقة قبل اعتماد مسؤول النظام.") }
+                            item {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 1.dp,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)),
+                                ) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("ملخص الطلب النهائي", style = MaterialTheme.typography.labelLarge, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold, fontWeight = FontWeight.Bold)
+                                        Text(meta.optString("name"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        Text("المدة الموحّدة: ${rules.optString("starts_on")} ← ${rules.optString("ends_on")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text("الصلوات: ${chosenPrayers.joinToString("، ") { prayers[it].orEmpty() }}", style = MaterialTheme.typography.bodyMedium)
+                                        Text("النطاق والمشاركون: ${scopes[kind]} (${ids.size}) · ${selected?.size ?: "الجميع"}", style = MaterialTheme.typography.bodyMedium)
+                                        Text("الشروط: ${meta.optString("conditions")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("التكريم: ${meta.optString("reward")} · عدد المكرمين: ${rules.optString("winners_count")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            item {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 1.dp,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CompetitionSetupHeading("المهل والضوابط المعتمدة")
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf(
+                                                "مهلة الرصد (أيام)" to rules.optString("initial_grace_days"),
+                                                "مهلة التعديل (أيام)" to rules.optString("edit_grace_days"),
+                                                "المراجعة (ساعات)" to rules.optString("review_hours"),
+                                            ).forEach { (lbl, value) ->
+                                                Surface(
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                ) {
+                                                    Column(Modifier.padding(vertical = 10.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                                        Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                    color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                                ) {
+                                    Text(
+                                        if (submitted) "طلب محفوظ للإعادة بنفس المعرّف؛ لا يُنشأ طلب آخر." else "لن تُنشر المسابقة قبل اعتماد مسؤول النظام.",
+                                        modifier = Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if (ready && !permissionDenied && step > 0 && !submitted) OutlinedButton(onClick = { if (preview) preview = false else step-- }, enabled = !busy) { Text(if (preview) "تعديل القواعد" else "السابق") }
-            Button(onClick={
-                message=null
-                if (step < 2) persist()
-                else if (!submitted && !preview) preview = true
-                else {
-                    busy=true
-                    scope.launch {
-                        val request=JSONObject(draft.toString()).apply{
-                            remove("_submitted")
-                            val r=getJSONObject("p_rules")
-                            listOf("winners_count","initial_grace_days","edit_grace_days","review_hours","min_rate","min_coverage").forEach { k->if(r.has(k)&&!r.isNull(k)) r.put(k,r.getString(k).toInt()) }
-                        }
-                        draft=JSONObject(request.toString()).put("_submitted",true)
-                        runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Create(request) } }
-                            .onSuccess { onCreated() }.onFailure { message="لم يتأكد إرسال الطلب. أعد المحاولة بنفس الطلب." }
-                        busy=false
-                    }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 4.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 92.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (ready && !permissionDenied && step > 0 && !submitted) {
+                    OutlinedButton(
+                        onClick = { if (preview) preview = false else step-- },
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    ) { Text(if (preview) "تعديل القواعد" else "السابق") }
+                } else if (ready && !submitted && !permissionDenied) {
+                    OutlinedButton(
+                        onClick = { persist(true) },
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    ) { Text("حفظ كمسودة") }
                 }
-            },enabled = ready && !permissionDenied && valid && !busy && (!(submitted || preview) || (online && canSubmitOnline)), modifier=Modifier.weight(1f)){Text(when { submitted || preview -> "إرسال للاعتماد"; step == 2 -> "مراجعة الطلب"; else -> "التالي" })}
+                Button(
+                    onClick = {
+                        message = null
+                        if (step < 2) persist()
+                        else if (!submitted && !preview) preview = true
+                        else {
+                            busy = true
+                            scope.launch {
+                                val request = JSONObject(draft.toString()).apply {
+                                    remove("_submitted")
+                                    val r = getJSONObject("p_rules")
+                                    listOf("winners_count", "initial_grace_days", "edit_grace_days", "review_hours", "min_rate", "min_coverage").forEach { k -> if (r.has(k) && !r.isNull(k)) r.put(k, r.getString(k).toInt()) }
+                                }
+                                draft = JSONObject(request.toString()).put("_submitted", true)
+                                runCatchingCancellable { withContext(Dispatchers.IO) { repo.contestV2Create(request) } }
+                                    .onSuccess { onCreated() }.onFailure { message = "لم يتأكد إرسال الطلب. أعد المحاولة بنفس الطلب." }
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = ready && !permissionDenied && valid && !busy && (!(submitted || preview) || (online && canSubmitOnline)),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        when {
+                            submitted || preview -> "إرسال للاعتماد ✓"
+                            step == 2 -> "مراجعة الطلب"
+                            step == 0 -> "التالي: النطاق والمشاركون"
+                            else -> "التالي: القواعد والمراجعة"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
 
+@Composable
+private fun CompetitionDateTile(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 60.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
 
 @Composable
 private fun CompetitionSetupHeading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
 }
 
 @Composable
 private fun CompetitionDateField(label: String, value: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
         Text("$label: $value", modifier = Modifier.fillMaxWidth())
     }
 }

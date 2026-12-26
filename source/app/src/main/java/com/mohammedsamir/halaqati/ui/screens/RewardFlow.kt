@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -505,22 +506,45 @@ internal fun AdminRewardsPanel(modifier: Modifier = Modifier) {
         message?.let { item { StateNotice(it, if (isError) "danger" else "success") } }
         if (loading && requests.isEmpty() && options.isEmpty()) item { LoadingSkeleton(rows = 3) }
         item {
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("سياسة مكافأة الطالب", style = MaterialTheme.typography.titleMedium)
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("سياسة مكافأة الطالب الشهرية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Text("ماذا يحدث إن أراد أكثر من مانح مكافأة الطالب نفسه في الشهر نفسه؟", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
                     val current = settings.optString("dedupe_policy", "one_per_month")
-                    POLICIES.forEach { (k, l) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = current == k, onClick = { saveSetting(JSONObject().put("dedupe_policy", k)) })
-                            Text(l, style = MaterialTheme.typography.bodyMedium)
+                    POLICIES.forEachIndexed { idx, (k, l) ->
+                        val selected = current == k
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { saveSetting(JSONObject().put("dedupe_policy", k)) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                l,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            RadioButton(selected = selected, onClick = { saveSetting(JSONObject().put("dedupe_policy", k)) })
                         }
+                        if (idx < POLICIES.lastIndex) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("السماح بمبلغ آخر يحدده المانح", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(settings.optBoolean("allow_other_cash", true), { saveSetting(JSONObject().put("allow_other_cash", it)) })
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("السماح بهدية أخرى يصفها المانح", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Switch(settings.optBoolean("allow_other_inkind", true), { saveSetting(JSONObject().put("allow_other_inkind", it)) })
                     }
@@ -529,11 +553,35 @@ internal fun AdminRewardsPanel(modifier: Modifier = Modifier) {
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("خيارات المكافأة", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Button(onClick = { editOption = null; showOption = true }) { Text("خيار جديد") }
+                Text("خيارات المكافأة", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Button(onClick = { editOption = null; showOption = true }, shape = RoundedCornerShape(14.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("+ خيار جديد", fontWeight = FontWeight.Bold)
+                }
             }
         }
-        if (!loading && options.isEmpty()) item { EmptyState("لم تُضف خيارات بعد (مثال: 20 دولار، شنطة مدرسية). يختار المانح منها.") }
+        if (!loading && options.isEmpty()) item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.mohammedsamir.halaqati.R.drawable.hq_empty_rewards),
+                        contentDescription = null,
+                        modifier = Modifier.size(110.dp),
+                    )
+                    Text("لم تُضف خيارات مكافأة بعد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("أضف أمثلة مثل (20 دولار، شنطة مدرسية) ليختار المانح منها.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         items(options, key = { "opt-" + it.rs("id") }) { o ->
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = cardHairline()) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

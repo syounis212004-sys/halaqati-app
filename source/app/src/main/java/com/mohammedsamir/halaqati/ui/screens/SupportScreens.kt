@@ -325,20 +325,52 @@ private fun SupportCardAdmin(
                     }
                 }
             }
-            pledges.forEach { pl ->
-                val ref = pl.str("transfer_ref")
+            val groupedPledges = pledges.groupBy { pl ->
+                pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
+            }.values.toList()
+            var expandedPledgeGroup by remember { mutableStateOf<String?>(null) }
+            groupedPledges.forEach { group ->
+                val pl = group.first()
+                val groupKey = pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
+                val ref = group.map { it.str("transfer_ref") }.firstOrNull { it.isNotBlank() }.orEmpty()
+                val shortRef = if (ref.length > 10) "${ref.take(4)}…${ref.takeLast(4)}" else ref
+                val isGroupExpanded = expandedPledgeGroup == groupKey
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "", fontWeight = FontWeight.Bold)
-                        Text(pl.optString("period") + " · " + pledgeStatusLabel(pl.optString("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (pl.str("transfer_submitted_at").isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "", fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (group.size > 1) "غطّى ${group.size} فترات · " + pledgeStatusLabel(pl.optString("status"))
+                                    else pl.optString("period") + " · " + pledgeStatusLabel(pl.optString("status")),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (group.size > 1) {
+                                Surface(
+                                    onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                ) {
+                                    Text(
+                                        "×${group.size}",
+                                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                    )
+                                }
+                            }
+                        }
+                        if (ref.isNotBlank() || group.any { it.str("transfer_submitted_at").isNotBlank() }) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    "إثبات التحويل: " + ref.ifBlank { "صورة مرفقة" },
+                                    "المرجع: " + shortRef.ifBlank { "صورة مرفقة" },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
@@ -352,7 +384,7 @@ private fun SupportCardAdmin(
                                         },
                                         modifier = Modifier.heightIn(min = 36.dp),
                                     ) {
-                                        Text(if (copiedRef == pl.optString("id")) "تم النسخ" else "نسخ الرقم", style = MaterialTheme.typography.labelMedium)
+                                        Text(if (copiedRef == pl.optString("id")) "تم النسخ" else "نسخ", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
@@ -368,6 +400,22 @@ private fun SupportCardAdmin(
                             if (pl.optBoolean("has_image")) TextButton(onClick = { onProof(pl.optString("id"), "delivery") }) { Text("صورة التسليم") }
                             TextButton(onClick = { onThread(pl.optString("id"), pl.optString("donor_name") + " · " + pl.optString("period")) }) { Text("المحادثة") }
                             if (st == "pledged" || st == "received") TextButton(onClick = { onCancel(pl.optString("id")) }) { Text("إلغاء") }
+                            if (group.size > 1) {
+                                TextButton(onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey }) {
+                                    Text(if (isGroupExpanded) "إخفاء الفترات" else "تفاصيل الفترات (${group.size})")
+                                }
+                            }
+                        }
+                        if (isGroupExpanded && group.size > 1) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            group.forEach { sub ->
+                                val st = sub.optString("status")
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(sub.optString("period") + " · " + pledgeStatusLabel(st), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                                    if (st == "pledged") TextButton(onClick = { onConfirm(sub.optString("id")) }) { Text("استلام") }
+                                    if (st == "pledged" || st == "received") TextButton(onClick = { onDeliver(sub) }) { Text("تسليم") }
+                                }
+                            }
                         }
                     }
                 }

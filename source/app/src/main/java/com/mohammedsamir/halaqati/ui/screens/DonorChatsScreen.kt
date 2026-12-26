@@ -90,7 +90,14 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val donorTone = com.mohammedsamir.halaqati.ui.theme.EntityColors.of(com.mohammedsamir.halaqati.ui.theme.Entity.DONOR)
     var onlyUnread by remember { mutableStateOf(false) }
     val totalUnread = threads.sumOf { it.optInt("unread") }
-    val shown = if (onlyUnread) threads.filter { it.optInt("unread") > 0 } else threads
+    val groupedAll = remember(threads) {
+        threads.groupBy { t -> t.chatStr("donor_id").ifBlank { t.chatStr("donor_name").ifBlank { t.chatStr("id") } } }
+            .values.toList()
+    }
+    val unreadGroupCount = groupedAll.count { list -> list.sumOf { it.optInt("unread") } > 0 }
+    val shownGroups = if (onlyUnread) groupedAll.filter { list -> list.sumOf { it.optInt("unread") } > 0 } else groupedAll
+    var expandedDonor by remember { mutableStateOf<String?>(null) }
+
     Column(Modifier.fillMaxSize()) {
         com.mohammedsamir.halaqati.ui.components.AppTopBar(
             title = "المحادثات",
@@ -103,58 +110,116 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            com.mohammedsamir.halaqati.ui.components.ProFilterChip(!onlyUnread, { onlyUnread = false }, "الكل (${threads.size})")
-            com.mohammedsamir.halaqati.ui.components.ProFilterChip(onlyUnread, { onlyUnread = true }, "غير مقروءة ($totalUnread)")
-            Spacer(Modifier.weight(1f))
-            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("جديدة")
+            com.mohammedsamir.halaqati.ui.components.SegmentedTabs(
+                tabs = listOf("الكل (${groupedAll.size})", "غير مقروءة ($unreadGroupCount)"),
+                selected = if (onlyUnread) 1 else 0,
+                onSelect = { onlyUnread = it == 1 },
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { picking = true },
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            ) {
+                Text("+ محادثة", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
         error?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         if (loading) LoadingSkeleton(rows = 4, modifier = Modifier.padding(16.dp))
-        if (!loading && error == null && shown.isEmpty()) {
+        if (!loading && error == null && shownGroups.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(72.dp).clip(CircleShape).background(donorTone.container), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Forum, null, tint = donorTone.onContainer, modifier = Modifier.size(36.dp))
                 }
                 Text(if (onlyUnread) "لا توجد رسائل غير مقروءة" else "لا توجد محادثات بعد", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Text(if (onlyUnread) "كل المحادثات مقروءة." else "اضغط «جديدة» لمراسلة أحد المانحين.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Text(if (onlyUnread) "كل المحادثات مقروءة." else "اضغط «+ محادثة» لمراسلة أحد المانحين.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
         }
         LazyColumn(
             state = rememberLazyListState(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.chatStr("id") }) { t ->
-                val unread = t.optInt("unread")
-                val name = t.chatStr("donor_name").ifBlank { "مانح" }
-                val kind = t.chatStr("kind")
-                val donorId = t.chatStr("donor_id")
-                val preview = (if (t.chatStr("last_role") == "admin") "أنت: " else "") + t.chatStr("last_body")
-                val time = listOf("last_at", "last_message_at", "updated_at").map { t.chatStr(it) }.firstOrNull { it.isNotBlank() }?.take(10).orEmpty()
-                Column(Modifier.fillMaxWidth().background(if (unread > 0) cs.primaryContainer.copy(alpha = .28f) else Color.Transparent)) {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { open = t.chatStr("id") to "$name · ${chatKindLabel(kind)}" }.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        com.mohammedsamir.halaqati.ui.components.StudentAvatar(
-                            avatars[donorId],
-                            name,
-                            com.mohammedsamir.halaqati.ui.components.NourAvatarSize.Medium,
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (t.chatStr("last_body").isNotBlank()) Text(preview, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            else Text(chatKindLabel(kind), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
+            items(shownGroups, key = { it.first().chatStr("id") }) { group ->
+                val primary = group.firstOrNull { it.chatStr("kind") == "direct" } ?: group.first()
+                val donorKey = primary.chatStr("donor_id").ifBlank { primary.chatStr("donor_name").ifBlank { primary.chatStr("id") } }
+                val groupUnread = group.sumOf { it.optInt("unread") }
+                val name = primary.chatStr("donor_name").ifBlank { "مانح" }
+                val kind = primary.chatStr("kind")
+                val donorId = primary.chatStr("donor_id")
+                val extraSupport = group.size - 1
+                val basePreview = (if (primary.chatStr("last_role") == "admin") "أنت: " else "") + primary.chatStr("last_body").ifBlank { chatKindLabel(kind) }
+                val preview = if (extraSupport > 0) "$basePreview · ($extraSupport إشعارات دعم)" else basePreview
+                val time = group.mapNotNull { t -> listOf("last_at", "last_message_at", "updated_at").map { t.chatStr(it) }.firstOrNull { it.isNotBlank() }?.take(10) }.maxOrNull().orEmpty()
+                val isExpanded = expandedDonor == donorKey
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surface,
+                    shadowElevation = 1.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (groupUnread > 0) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)
+                        else cs.outlineVariant,
+                    ),
+                ) {
+                    Column {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { open = primary.chatStr("id") to "$name · ${chatKindLabel(kind)}" }
+                                .heightIn(min = 68.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            com.mohammedsamir.halaqati.ui.components.StudentAvatar(
+                                avatars[donorId],
+                                name,
+                                com.mohammedsamir.halaqati.ui.components.NourAvatarSize.Medium,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(preview, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                if (groupUnread > 0) {
+                                    Surface(shape = CircleShape, color = cs.primary) {
+                                        Text("$groupUnread", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), color = cs.onPrimary, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                } else if (group.size > 1) {
+                                    Surface(
+                                        onClick = { expandedDonor = if (isExpanded) null else donorKey },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                    ) {
+                                        Text("${group.size}", Modifier.padding(horizontal = 9.dp, vertical = 2.dp), color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (time.isNotBlank()) Text(time, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            if (unread > 0) Surface(shape = CircleShape, color = cs.primary) {
-                                Text("$unread", Modifier.padding(horizontal = 8.dp, vertical = 2.dp), color = cs.onPrimary, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        if (isExpanded && group.size > 1) {
+                            HorizontalDivider(color = cs.outlineVariant)
+                            group.forEach { sub ->
+                                val subKind = sub.chatStr("kind")
+                                val subPreview = sub.chatStr("last_body").ifBlank { chatKindLabel(subKind) }
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { open = sub.chatStr("id") to "$name · ${chatKindLabel(subKind)}" }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(chatKindLabel(subKind).ifBlank { "سجل" }, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = cs.primary)
+                                    Text(subPreview, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(start = 72.dp), thickness = 0.5.dp, color = cs.outlineVariant)
                 }
             }
         }
