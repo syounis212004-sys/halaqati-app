@@ -69,13 +69,6 @@ fun TodayHeroCard(
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC7A765).copy(alpha = 0.50f)),
     ) {
         Box(Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_card_emerald),
-                contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alpha = 0.28f,
-                modifier = Modifier.matchParentSize(),
-            )
             Column(
                 Modifier.fillMaxWidth().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

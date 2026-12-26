@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.GridView
@@ -57,11 +58,11 @@ import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
 import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.components.StatusPill
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import com.mohammedsamir.halaqati.ui.theme.motionMillis
 
-private val DeepEmeraldBackdrop = Color(0xFF0D3E33)
 private val AntiqueGoldAccent = Color(0xFFC7A765)
 
 /**
@@ -149,59 +150,49 @@ internal fun SessionStudentPremiumHeader(
 }
 
 /**
- * Emerald-gold header banner for the Today Smart Plan card.
+ * Themed header banner for the Today Smart Plan card — derives its color from MaterialTheme.colorScheme.primary
+ * via nourHeroFill so it always harmonizes with the action button below it across all theme presets.
  */
 @Composable
 internal fun SmartPlanPremiumBanner(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(DeepEmeraldBackdrop),
+            .nourHeroFill(MaterialTheme.colorScheme.primary)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.hq_banner_emerald),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.hq_quran_gold),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             Image(
-                painter = painterResource(id = R.drawable.hq_divider_gold),
+                painter = painterResource(id = R.drawable.hq_quran_gold),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth(0.55f)
-                    .height(10.dp),
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        Image(
+            painter = painterResource(id = R.drawable.hq_divider_gold),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth(0.55f)
+                .height(10.dp),
+        )
     }
 }
 
@@ -216,7 +207,7 @@ internal fun StructuredQuranRangeBlock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -227,7 +218,7 @@ internal fun StructuredQuranRangeBlock(
             modifier = Modifier.weight(1f),
         )
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(20.dp),

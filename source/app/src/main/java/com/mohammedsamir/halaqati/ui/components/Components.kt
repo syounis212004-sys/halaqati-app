@@ -53,12 +53,12 @@ import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 enum class HalaqatiHeaderStyle { Compact, Home, Session }
 
-private val HalaqatiDeepEmerald = Color(0xFF0D3E33)
 private val HalaqatiAntiqueGold = Color(0xFFC7A765)
 
 /**
- * Shared emerald-gold Islamic header surface used across AppTopBar and dedicated Session headers.
- * Decorative WebP ornaments are hidden from TalkBack (`contentDescription = null`).
+ * Shared themed Islamic header surface used across AppTopBar and dedicated Session headers.
+ * Derives its rich backdrop from MaterialTheme.colorScheme.primary (via nourHeroFill) so it
+ * harmonizes across every theme preset and dark/light mode, with a clean antique-gold bottom edge.
  */
 @Composable
 fun HalaqatiEmeraldHeaderSurface(
@@ -66,43 +66,38 @@ fun HalaqatiEmeraldHeaderSurface(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val backdropRes = when (style) {
-        HalaqatiHeaderStyle.Home -> R.drawable.hq_header_home
-        HalaqatiHeaderStyle.Session -> R.drawable.hq_header_session
-        HalaqatiHeaderStyle.Compact -> R.drawable.hq_header_compact
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(HalaqatiDeepEmerald),
+    val shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = Color.Transparent,
+        shadowElevation = 2.dp,
     ) {
-        Image(
-            painter = painterResource(id = backdropRes),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
-        Image(
-            painter = painterResource(id = R.drawable.hq_arch_outline_gold),
-            contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            alpha = 0.72f,
+        Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(if (style == HalaqatiHeaderStyle.Compact) 22.dp else 30.dp),
-        )
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                content = content,
+                .nourHeroFill(MaterialTheme.colorScheme.primary),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (style == HalaqatiHeaderStyle.Compact) 2.dp else 4.dp),
+                    content = content,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(HalaqatiAntiqueGold.copy(alpha = 0.75f)),
             )
         }
     }
 }
 
 /**
- * Shared chrome for all Halaqati screens, unified with the Emerald-Gold WebP header identity.
+ * Shared chrome for all Halaqati screens, unified with the themed header identity.
  * Existing screen contracts remain unchanged; optional headerStyle and avatar support Home customization.
  */
 @Composable
@@ -122,21 +117,22 @@ fun AppTopBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (headerStyle == HalaqatiHeaderStyle.Home) 68.dp else 60.dp)
-                .padding(horizontal = HalaqatiUiTokens.ScreenHorizontal, vertical = 8.dp),
+                .heightIn(min = if (headerStyle == HalaqatiHeaderStyle.Home) 64.dp else 56.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (avatarName.isNotBlank()) {
                 Box(
                     Modifier
+                        .padding(end = 4.dp)
                         .border(1.5.dp, HalaqatiAntiqueGold, CircleShape)
                         .padding(2.dp),
                 ) {
-                    StudentAvatar(avatarPath, avatarName, 38.dp)
+                    StudentAvatar(avatarPath, avatarName, 36.dp)
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 (kicker ?: shell?.roleLabel)?.takeIf { it.isNotBlank() }?.let {
                     Text(
                         it,
@@ -553,14 +549,26 @@ fun LoadingSkeleton(rows: Int = 3, modifier: Modifier = Modifier) {
  * The first composition shows the value at once (an appearance is not a change); "reduce motion" snaps.
  */
 @Composable
-fun AnimatedLinearProgress(progress: Float, modifier: Modifier = Modifier, label: String = "progress") {
+fun AnimatedLinearProgress(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    label: String = "progress",
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
     val reduced = LocalReducedMotion.current
     val shown by androidx.compose.animation.core.animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = if (reduced) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = label,
     )
-    LinearProgressIndicator(drawStopIndicator = {}, progress = { shown }, modifier = modifier)
+    LinearProgressIndicator(
+        progress = { shown },
+        modifier = modifier,
+        color = color,
+        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        drawStopIndicator = {},
+    )
 }
 
 @Composable

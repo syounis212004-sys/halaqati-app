@@ -194,15 +194,21 @@ internal fun halaqatiColorScheme(preferences: UiPreferences, dark: Boolean): and
     val hardest = base.surfaceContainerHighest
     val primary = readableAccent(selectedPrimary, hardest)
     val accent = readableAccent(selectedAccent, hardest)
+    val isDefaultPrimary = preferences.primaryArgb == HalaqatiPalette.DEFAULT_PRIMARY
+    val lightPrimaryContainer = if (isDefaultPrimary) base.primaryContainer else blend(selectedPrimary, Color.White, .84f)
+    val lightSecondaryContainer = if (preferences.accentArgb == HalaqatiPalette.DEFAULT_ACCENT) base.secondaryContainer else blend(selectedAccent, Color.White, .84f)
+    val resolvedPrimaryContainer = if (dark) blend(selectedPrimary, Color.Black, .5f) else lightPrimaryContainer
+    val resolvedSecondaryContainer = if (dark) blend(selectedAccent, Color.Black, .5f) else lightSecondaryContainer
     return base.copy(
         primary = primary,
         onPrimary = readableOn(primary),
         secondary = accent,
         onSecondary = readableOn(accent),
-        // Containers carry the user's hue but stay in the mode's own value range, so text in `primary` or
-        // `onPrimaryContainer` is readable on them in both light and dark.
-        primaryContainer = if (dark) blend(selectedPrimary, Color.Black, .5f) else base.primaryContainer,
-        onPrimaryContainer = if (dark) Color(0xFFD6F5E8) else base.onPrimaryContainer,
+        // Containers carry the user's hue in both light and dark modes so buttons, chips, and badges never clash.
+        primaryContainer = resolvedPrimaryContainer,
+        onPrimaryContainer = if (dark) Color(0xFFD6F5E8) else readableOn(resolvedPrimaryContainer),
+        secondaryContainer = resolvedSecondaryContainer,
+        onSecondaryContainer = if (dark) Color(0xFFD6F5E8) else readableOn(resolvedSecondaryContainer),
         // RC47: Material's default (filled) card paints surfaceContainerHighest, a dull beige in the light theme.
         // Cards, text fields and menus now sit as clean white sheets on the warm grey page, like iOS grouped lists.
         surfaceContainerHighest = if (dark) base.surfaceContainerHighest else Color.White,

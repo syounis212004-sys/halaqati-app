@@ -3015,15 +3015,6 @@ internal fun SessionRosterScreen(
                                             Icon(Icons.Default.Cancel, contentDescription = "تسجيل غائب")
                                         }
                                     }
-                                    if (studentPage != null) IconButton(
-                                        onClick = { expandedStudentId = if (expandedStudentId == student.id) null else student.id },
-                                        modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
-                                    ) {
-                                        Icon(
-                                            if (expandedStudentId == student.id) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            contentDescription = if (expandedStudentId == student.id) "طي تفاصيل الطالب" else "فتح تفاصيل الطالب",
-                                        )
-                                    }
                                 }
 
                                 if (educational && EducationScoreRules.eligible(status)) {
@@ -6157,36 +6148,63 @@ private fun SmartPlanAccordionCard(
         else -> planAssignmentText(assignment)
     }
 
-    ElevatedCard(
+    val (dotBg, _) = planHealthColors(health.code)
+    Surface(
         modifier = Modifier.fillMaxWidth().calmContentSize(),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val (dotBg, dotFg) = planHealthColors(health.code)
-                val statusSymbol = when (health.code) {
-                    SmartPlanHealthRules.BLUE -> "↑"
-                    SmartPlanHealthRules.GREEN -> "✓"
-                    SmartPlanHealthRules.YELLOW -> "!"
-                    SmartPlanHealthRules.RED -> "!!"
-                    else -> "–"
-                }
-                Surface(shape = RoundedCornerShape(999.dp), color = dotBg, contentColor = dotFg, modifier = Modifier.size(28.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(statusSymbol, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.semantics { contentDescription = health.label })
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(snapshot.student.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, softWrap = true)
-                    if (expanded) {
-                        Text(currentPhase, style = MaterialTheme.typography.labelMedium, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"), fontWeight = FontWeight.SemiBold)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(dotBg),
+                )
+                com.mohammedsamir.halaqati.ui.components.StudentAvatar(snapshot.student.photoPath, snapshot.student.fullName, 38.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        snapshot.student.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         PlanHealthBadge(health.code, health.label)
+                        if (expanded) {
+                            Text(
+                                currentPhase,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onToggle, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                    Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = if (expanded) "طي الخطة" else "عرض الخطة")
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "طي الخطة" else "عرض الخطة",
+                    )
                 }
             }
 
@@ -6200,10 +6218,15 @@ private fun SmartPlanAccordionCard(
                         else -> "مطابق للمطلوب حتى اليوم"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (progress.behindBy > .001) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            AnimatedLinearProgress(progress = monthlyProgress, modifier = Modifier.fillMaxWidth().height(5.dp))
+            AnimatedLinearProgress(
+                progress = monthlyProgress,
+                color = dotBg,
+                modifier = Modifier.fillMaxWidth().height(6.dp),
+            )
 
             if (expanded) {
                 if (snapshot.student.track == "tathbit" || snapshot.plan.type == "tathbit") {
