@@ -84,7 +84,10 @@ do $$begin
     perform public.rc_student_status_change_v1(gen_random_uuid(),'30000000-0000-4000-8000-000000000001',now(),'inactive');
     raise exception 'Other circle could deactivate student';
   exception when insufficient_privilege then null; end;
-  if exists(select 1 from halaqati_student_lifecycle_private.status_receipts) then raise exception 'Other actor could read private receipts'; end if;
+  begin
+    perform 1 from halaqati_student_lifecycle_private.status_receipts;
+    raise exception 'Other actor could read private receipts';
+  exception when insufficient_privilege then null; end;
 end$$;
 reset role;
 do $$begin
