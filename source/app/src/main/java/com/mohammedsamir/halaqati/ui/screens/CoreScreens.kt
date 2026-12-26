@@ -3787,7 +3787,7 @@ private fun SessionSmartPlanCard(
                                     Text(if (hasTathbitPlan) "لا يوجد تثبيت مقرر اليوم" else "لا يوجد حفظ مقرر اليوم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                     val nextHifz = activities.firstOrNull { it.second.key == (if (hasTathbitPlan) "tathbit" else "hifz") }?.second?.nextDuty
                                     Text(
-                                        nextHifz?.let { "غدًا/القادم ${SessionDisplayRules.formatArabicSessionDate(it.date)}: ${planAssignmentText(it.assignment)}" }
+                                        nextHifz?.let { "غدًا/القادم ${SessionDisplayRules.formatArabicSessionDate(it.date.toString())}: ${planAssignmentText(it.assignment)}" }
                                             ?: "سيظهر الحفظ في يومه المعتمد ضمن الخطة الذكية.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3890,7 +3890,7 @@ private fun SessionSmartPlanCard(
         lastRecitation?.let { last ->
             LastRecitationSummaryStrip(
                 title = if (sessionType == "sard") { if (tathbitStudent) "آخر تثبيت" else "آخر سرد" } else "آخر تسميع",
-                rawDate = last.date,
+                rawDate = last.date.toString(),
                 summaryText = "${assignmentKindAr(last.activityType)} · ${smartRecitationRangeText(last)}",
             )
         }
