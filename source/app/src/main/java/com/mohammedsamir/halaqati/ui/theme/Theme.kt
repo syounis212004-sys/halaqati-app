@@ -56,6 +56,9 @@ object HalaqatiDesignColors {
     val Border = Color(0xFFD8E3DA)
     val Gold = Color(0xFF86621F)
     val GoldSoft = Color(0xFFF5EDD9)
+    val AntiqueGold = Color(0xFFC7A765)
+    val GoldCtaBg = Color(0xFFD5B36A)
+    val GoldCtaInk = Color(0xFF0E241C)
     val Hero = Color(0xFF103E32)
 }
 

@@ -2854,7 +2854,7 @@ internal fun SessionRosterScreen(
             LazyColumn(
                 state = if (studentPage == null) rosterListState else studentListState,
                 modifier = Modifier.fillMaxSize().clipToBounds().testTag("session-roster-scroll"),
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 if (studentPage == null) {
@@ -4611,7 +4611,7 @@ fun PlansScreen(
         LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(lastGood.filter { p -> (planScope.selectedId == null || p.halaqaId == planScope.selectedId) &&

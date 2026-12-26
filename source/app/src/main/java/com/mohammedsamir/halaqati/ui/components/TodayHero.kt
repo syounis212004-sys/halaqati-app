@@ -62,7 +62,7 @@ fun TodayHeroCard(
     photoName: String = "",
     heard: Int = 0,
 ) {
-    val antiqueGold = Color(0xFFC7A765)
+    val antiqueGold = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (verse.isNotBlank() || greeting.isNotBlank()) {
             Surface(
@@ -95,7 +95,6 @@ fun TodayHeroCard(
                         Text(
                             verse,
                             style = MaterialTheme.typography.titleMedium,
-                            lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -144,8 +143,8 @@ fun TodayHeroCard(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFD5B36A),
-                            contentColor = Color(0xFF0E241C),
+                            containerColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaBg,
+                            contentColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaInk,
                             disabledContainerColor = Color.White.copy(alpha = .85f),
                             disabledContentColor = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant),
                         ),

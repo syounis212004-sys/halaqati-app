@@ -50,7 +50,7 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
         if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", R.drawable.hq_tile_heart))
     }
     val cs = MaterialTheme.colorScheme
-    val goldBorder = androidx.compose.ui.graphics.Color(0xFFC7A765).copy(alpha = 0.40f)
+    val goldBorder = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.40f)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             Modifier.fillMaxWidth(),

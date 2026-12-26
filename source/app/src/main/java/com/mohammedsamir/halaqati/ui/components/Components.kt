@@ -153,18 +153,18 @@ fun AppTopBar(
                 )
             }
             val iconRing = Modifier
-                .size(38.dp)
-                .border(1.dp, HalaqatiAntiqueGold.copy(alpha = 0.70f), CircleShape)
+                .size(36.dp)
+                .border(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
                 .background(Color.White.copy(alpha = 0.08f), CircleShape)
             shell?.let { chrome ->
-                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                     Box(iconRing, contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
             }
             if (onRefresh != null || shell != null) Box {
-                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                     BadgedBox(badge = {
                         val count = maxOf(pending, shell?.pending ?: 0)
                         if (count > 0) Badge { Text(count.coerceAtMost(99).toString()) }
@@ -193,7 +193,7 @@ fun AppTopBar(
                 }
             }
             if (onBack != null || shell != null) IconButton(
-                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(44.dp),
+                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
             ) {
                 Box(iconRing, contentAlignment = Alignment.Center) {
                     Icon(
