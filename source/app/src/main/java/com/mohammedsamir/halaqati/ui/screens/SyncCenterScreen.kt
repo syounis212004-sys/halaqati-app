@@ -4,8 +4,12 @@ package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.clip
 import com.mohammedsamir.halaqati.ui.presentation.SyncPresentationRules
 import androidx.compose.foundation.lazy.LazyColumn
 import com.mohammedsamir.halaqati.ui.components.items
@@ -98,12 +102,19 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
             SyncMetric("يحتاج مراجعة", blockedRows.toString(), Modifier.weight(1f))
         }
 
-        ElevatedCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 1.dp,
+            border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (sync.online) Icons.Default.CloudDone else Icons.Default.CloudOff,
                         contentDescription = null,
+                        tint = if (sync.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
@@ -193,21 +204,38 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
             EmptyState("لا توجد عمليات معلقة — البيانات متزامنة")
         } else {
             LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
-                contentPadding = PaddingValues(12.dp),
+                state = androidx.compose.foundation.lazy.rememberLazyListState(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(rows, key = { it.id }) { item ->
                     var showTechnicalDetails by remember(item.id) { mutableStateOf(false) }
-                    ElevatedCard(Modifier.fillMaxWidth()) {
+                    val edgeColor = when {
+                        item.conflict -> MaterialTheme.colorScheme.tertiary
+                        item.blocked -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    Modifier
+                                        .width(4.dp)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(edgeColor),
+                                )
                                 Icon(
                                     if (item.blocked) Icons.Default.ErrorOutline else Icons.Default.CloudUpload,
                                     contentDescription = null,
-                                    tint = if (item.blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    tint = edgeColor,
                                 )
-                                Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         SyncPresentationRules.title(item.method, item.path),

@@ -78,15 +78,27 @@ private fun StaffContributeTab(role: UserRole, tick: Int, navigate: (String) -> 
             }
         }.getOrNull()
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("أنشئ مسابقة لحلقتك", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    if (role == UserRole.ADMIN) "تُعتمد مسابقتك فورًا وتظهر لمحفّظي الحلقة ومشرفيها وأولياء أمور طلابها وطلابها."
-                    else "تصل مسابقتك إلى مدير النظام للاعتماد، ثم تظهر لمحفّظي الحلقة ومشرفيها وأولياء أمور طلابها وطلابها.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("أنشئ مسابقة لحلقتك", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (role == UserRole.ADMIN) "تُعتمد مسابقتك فورًا وتظهر لمحفّظي الحلقة ومشرفيها وأولياء أمور طلابها وطلابها."
+                        else "تصل مسابقتك إلى مدير النظام للاعتماد، ثم تظهر لمحفّظي الحلقة ومشرفيها وأولياء أمور طلابها وطلابها.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         line?.let { item { StateNotice(it, "info") } }

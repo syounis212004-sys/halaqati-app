@@ -1977,7 +1977,10 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
         if (loading && rows.isEmpty()) LoadingSkeleton(rows = 4, modifier = Modifier.padding(12.dp))
         if (!loading && shown.isEmpty()) EmptyState("لا توجد إشعارات")
         LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             items(entries, key = { it.first }) { entry ->
                 val list = entry.second
                 if (list.size >= 3) {

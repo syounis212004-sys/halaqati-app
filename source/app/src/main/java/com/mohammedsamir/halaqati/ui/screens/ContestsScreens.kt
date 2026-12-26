@@ -2,6 +2,7 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,24 +95,48 @@ private fun statusKind(s: ContestStatus) = when (s) { ContestStatus.APPROVED -> 
 
 @Composable
 private fun ContestCard(c: Contest, showDonor: Boolean, showStatus: Boolean, actions: (@Composable RowScope.() -> Unit)? = null) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), border = cardHairline(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val accent = when (c.status) {
+        ContestStatus.APPROVED -> MaterialTheme.colorScheme.primary
+        ContestStatus.REJECTED -> MaterialTheme.colorScheme.error
+        ContestStatus.PENDING -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(28.dp)
+                        .background(accent, RoundedCornerShape(999.dp)),
+                )
                 Text(c.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (showStatus) StatusPill(c.status.label, statusKind(c.status))
             }
-            Text(c.title, style = MaterialTheme.typography.titleSmall)
+            Text(c.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             val meta = listOfNotNull(
                 c.halaqaName?.let { "الحلقة: $it" } ?: if (c.halaqaId == null) "الحلقة: لم تُحدَّد بعد" else null,
                 c.donorName?.takeIf { showDonor }?.let { "${ContestRules.creatorLabel(c.creatorRole)}: $it" },
             )
             meta.forEach { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text("الشروط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("الشروط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             Text(c.conditions, style = MaterialTheme.typography.bodyMedium)
-            Text("المكافأة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("المكافأة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             Text(c.reward, style = MaterialTheme.typography.bodyMedium)
             if (c.startsOn != null || c.endsOn != null) {
-                Text(listOfNotNull(c.startsOn?.let { "من $it" }, c.endsOn?.let { "إلى $it" }).joinToString(" "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    listOfNotNull(
+                        c.startsOn?.let { "من ${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(it)}" },
+                        c.endsOn?.let { "إلى ${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(it)}" },
+                    ).joinToString("  ·  "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (c.status == ContestStatus.REJECTED && c.rejectReason != null) {
                 StateNotice("سبب الرفض: ${c.rejectReason}", "danger")
@@ -392,6 +417,24 @@ private fun DecisionDialog(contest: Contest, approve: Boolean, halaqas: List<JSO
                     }
                     Text("بعد الاعتماد تظهر المسابقة لمحفّظي الحلقة ومشرفيها وأولياء أمور طلابها وطلابها للقراءة فقط.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
+                    Text("اختر سببًا سريعًا أو اكتب سببًا مخصصًا:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    val presetReasons = listOf(
+                        "الشروط غير واضحة أو ناقصة",
+                        "المكافأة غير محددة بشكل كافٍ",
+                        "تعارض في التواريخ أو المدة",
+                        "الحلقة المستهدفة غير مطابقة",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presetReasons.forEach { preset ->
+                            ProFilterChip(
+                                selected = reason.trim() == preset,
+                                onClick = { reason = preset },
+                                label = preset,
+                                enabled = !busy,
+                                showCheckIcon = false,
+                            )
+                        }
+                    }
                     OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("سبب الرفض (يظهر لصاحب المسابقة)") }, minLines = 3, enabled = !busy, modifier = Modifier.fillMaxWidth())
                 }
             }

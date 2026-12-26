@@ -111,11 +111,17 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
         AppTopBar(title = "الرئيسية", kicker = "أهلًا بك، " + profile.fullName.trim().substringBefore(' '), onRefresh = { tick++; onRefresh() }, pending = pending)
         LazyColumn(
             state = rememberLazyListState(), modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(28.dp), color = Color.Transparent) {
+                Surface(
+                    Modifier.fillMaxWidth().halaqatiEnter(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                ) {
                     Column(
                         Modifier.nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -136,7 +142,7 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
                                 Text(
                                     donorPhrase.text,
                                     style = MaterialTheme.typography.titleLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.AmiriFamily,
-                                    fontWeight = FontWeight.ExtraBold, lineHeight = 34.sp, color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold, color = Color.White,
                                 )
                                 Text("— " + donorPhrase.source, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = HalaqatiGradients.Gold.b)
                             }
