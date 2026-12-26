@@ -8,13 +8,13 @@ alter policy rc66_assoc_isolation_read on public.smart_plans using (public.assoc
 alter policy rc66_assoc_isolation_write_upd on public.smart_plans using (public.assoc_ok(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by)))) with check (public.assoc_ok(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))));
 alter policy rc66_assoc_write_upd on public.smart_plans using (public.assoc_writable(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by)))) with check (public.assoc_writable(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))));
 create or replace function public.rc23_pause_plans_for_nonactive_student()
-returns trigger language plpgsql set search_path=pg_catalog,public as $
+returns trigger language plpgsql set search_path=pg_catalog,public as $$
 begin
  if old.status='active' and new.status<>'active' then
   update public.smart_plans set status='paused',updated_at=now() where scope_type='student' and student_id=new.id and status='active';
  end if;
  return new;
-end$;
+end$$;
 drop trigger if exists zz_student_status_pause_marker on public.smart_plans;
 drop function if exists halaqati_student_lifecycle_private.derive_status_pause();
 create or replace function public.rc23_guard_smart_plan_consistency()

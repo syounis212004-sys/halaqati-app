@@ -7,7 +7,7 @@ create schema if not exists halaqati_student_lifecycle_private;
 revoke all on schema halaqati_student_lifecycle_private from public, anon;
 grant usage on schema halaqati_student_lifecycle_private to authenticated;
 -- Carefully scoped worker identity, never a JWT role. Fail closed on an unexpected preexisting role.
-do $begin
+do $$begin
   if not exists(select 1 from pg_roles where rolname='halaqati_lifecycle_executor') then
     create role halaqati_lifecycle_executor nologin nosuperuser nocreaterole nocreatedb noreplication nobypassrls inherit;
   end if;
@@ -17,7 +17,7 @@ do $begin
      or pg_has_role('anon','halaqati_lifecycle_executor','MEMBER') then
     raise exception 'Unsafe lifecycle executor role';
   end if;
-end$;
+end$$;
 grant authenticated to halaqati_lifecycle_executor with inherit true, set false;
 grant halaqati_lifecycle_executor to current_user with inherit true, set true;
 grant usage,create on schema halaqati_student_lifecycle_private to halaqati_lifecycle_executor;
@@ -68,14 +68,14 @@ end$$;
 
 -- Keep older status writers scoped to the student's own primary circle.
 create or replace function public.rc23_pause_plans_for_nonactive_student()
-returns trigger language plpgsql set search_path=pg_catalog,public as $
+returns trigger language plpgsql set search_path=pg_catalog,public as $$
 begin
   if old.status='active' and new.status<>'active' then
     update public.smart_plans set status='paused',updated_at=now()
       where scope_type='student' and student_id=new.id and halaqa_id=new.halaqa_id and status='active';
   end if;
   return new;
-end$;
+end$$;
 
 -- Server-derived provenance: clients cannot stamp a manual/legacy pause as status-induced.
 -- Leave same-row metadata intact during an ordinary edit, but invalidate provenance if the
@@ -108,7 +108,7 @@ for each row execute function halaqati_student_lifecycle_private.derive_status_p
 create or replace function halaqati_student_lifecycle_private.change_status(
   p_request_id uuid, p_student_id uuid, p_expected_updated_at timestamptz, p_status text,
   p_resume_plan_id uuid default null, p_expected_plan_updated_at timestamptz default null
-) returns jsonb language plpgsql security definer set search_path='' as $
+) returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   actor uuid:=auth.uid();
   s public.students%rowtype;
@@ -197,9 +197,9 @@ grant execute on function halaqati_student_lifecycle_private.change_status(uuid,
 create or replace function public.rc_student_status_change_v1(
  p_request_id uuid,p_student_id uuid,p_expected_updated_at timestamptz,p_status text,
  p_resume_plan_id uuid default null,p_expected_plan_updated_at timestamptz default null
-) returns jsonb language sql security invoker set search_path='' as $
+) returns jsonb language sql security invoker set search_path='' as $$
  select halaqati_student_lifecycle_private.change_status($1,$2,$3,$4,$5,$6)
-$;
+$$;
 revoke all on function public.rc_student_status_change_v1(uuid,uuid,timestamptz,text,uuid,timestamptz) from public,anon;
 grant execute on function public.rc_student_status_change_v1(uuid,uuid,timestamptz,text,uuid,timestamptz) to authenticated;
 notify pgrst, 'reload schema';

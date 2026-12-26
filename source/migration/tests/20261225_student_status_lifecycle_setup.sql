@@ -25,12 +25,12 @@ create function public.can_manage_halaqa(hid uuid) returns boolean language sql 
   select (auth.uid()='20000000-0000-4000-8000-000000000001'::uuid AND hid='10000000-0000-4000-8000-000000000001'::uuid)
       OR (auth.uid()='20000000-0000-4000-8000-000000000002'::uuid AND hid='10000000-0000-4000-8000-000000000002'::uuid)
 $$;
-create function public.assoc_of_halaqa(h uuid) returns uuid language sql stable as $ select association_id from public.halaqas where id=h $;
-create function public.assoc_of_student(s uuid) returns uuid language sql stable as $ select association_id from public.students where id=s $;
-create function public.assoc_of_profile(u uuid) returns uuid language sql stable as $ select case when u='20000000-0000-4000-8000-000000000002'::uuid then '11111111-0000-4000-8000-000000000001'::uuid end $;
-create function public.assoc_ok(a uuid) returns boolean language sql stable as $ select a is null or a=public.assoc_of_profile(auth.uid()) $;
-create function public.assoc_writable(a uuid) returns boolean language sql stable as $ select a is null or public.assoc_ok(a) $;
-create function public.rc18_guardian_owns_student(s uuid) returns boolean language sql stable as $select auth.uid()='20000000-0000-4000-8000-000000000003'::uuid and s='30000000-0000-4000-8000-000000000001'::uuid$;
+create function public.assoc_of_halaqa(h uuid) returns uuid language sql stable as $$ select association_id from public.halaqas where id=h $$;
+create function public.assoc_of_student(s uuid) returns uuid language sql stable as $$ select association_id from public.students where id=s $$;
+create function public.assoc_of_profile(u uuid) returns uuid language sql stable as $$ select case when u='20000000-0000-4000-8000-000000000002'::uuid then '11111111-0000-4000-8000-000000000001'::uuid end $$;
+create function public.assoc_ok(a uuid) returns boolean language sql stable as $$ select a is null or a=public.assoc_of_profile(auth.uid()) $$;
+create function public.assoc_writable(a uuid) returns boolean language sql stable as $$ select a is null or public.assoc_ok(a) $$;
+create function public.rc18_guardian_owns_student(s uuid) returns boolean language sql stable as $$select auth.uid()='20000000-0000-4000-8000-000000000003'::uuid and s='30000000-0000-4000-8000-000000000001'::uuid$$;
 create table public.attendance_records(id uuid primary key,student_id uuid references public.students(id),status text);
 create table public.recitation_entries(id uuid primary key,student_id uuid references public.students(id),pages_count numeric);
 create table public.smart_plan_phases(id uuid primary key,plan_id uuid references public.smart_plans(id),status text,start_date date,end_date date);
