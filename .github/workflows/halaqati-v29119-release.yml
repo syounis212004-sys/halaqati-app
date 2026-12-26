@@ -1,11 +1,6 @@
 name: Halaqati 2.91.19 signed candidate and public download
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'source/app/build.gradle.kts'
-      - '.github/workflows/halaqati-v29119-release.yml'
   workflow_dispatch:
     inputs:
       publish_candidate:
