@@ -1347,8 +1347,19 @@ fun CommunityNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit)
                                 Icon(if (a.optBoolean("pinned", false)) Icons.Default.PushPin else Icons.Default.Campaign, contentDescription = null, Modifier.size(20.dp), tint = EntityColors.of(Entity.ANNOUNCEMENT).accent)
                                 Spacer(Modifier.width(8.dp))
                                 Text(a.optString("title", "إعلان"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Surface(color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = MaterialTheme.shapes.extraLarge) {
-                                    Text(announcementCategoryAr(a.optString("category")), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                val isUrgent = a.optString("category") == "urgent" || a.optString("priority") == "urgent"
+                                Surface(
+                                    color = if (isUrgent) Color(0xFFA63A32) else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (isUrgent) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                ) {
+                                    Text(
+                                        if (isUrgent) "عاجل" else announcementCategoryAr(a.optString("category")),
+                                        Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
                                 }
                                 if (roleCanManage(profile.role)) {
                                     Box {
@@ -2206,7 +2217,9 @@ private fun notificationTime(value: String): String = com.mohammedsamir.halaqati
 private fun notificationKindAr(v: String) = mapOf(
     "attendance" to "الحضور", "recitation" to "التسميع", "behavior" to "السلوك", "announcement" to "إعلان", "achievement" to "إنجاز",
     "manual" to "رسالة من الإدارة", "system" to "تنبيه النظام", "support_thread" to "محادثة", "support_pledge" to "كفالة",
-    "support_received" to "استلام دعم", "awards_approved" to "التكريم", "observer_request" to "طلب مراقب", "observer_request_result" to "ردّ على طلب",
+    "support_received" to "استلام دعم", "awards_approved" to "التكريم", "observer_request" to "طلب اعتماد",
+    "guardian_link" to "طلب اعتماد", "guardian_request" to "طلب اعتماد", "teacher_request" to "طلب اعتماد",
+    "observer_request_result" to "ردّ على طلب",
 )[v] ?: "أخرى"
 
 /** RC62: ids read on this device whose server copy has not caught up yet, so "مقروء" never bounces back to unread. */
@@ -2230,6 +2243,7 @@ private fun notificationIcon(v: String) = when (v) {
     "support_thread" -> Icons.Default.Forum
     "support_pledge", "support_received" -> Icons.Default.Favorite
     "awards_approved" -> Icons.Default.EmojiEvents
+    "observer_request", "guardian_link", "guardian_request", "teacher_request" -> Icons.Default.VerifiedUser
     "manual" -> Icons.Default.Mail
     else -> Icons.Default.Notifications
 }

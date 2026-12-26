@@ -157,12 +157,13 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                     }
                 }
                 if (!sync.online && pendingRows > 0) {
+                    val pendingLabel = when (pendingRows) { 1 -> "تغيير واحد"; 2 -> "تغييران"; in 3..10 -> "$pendingRows تغييرات"; else -> "$pendingRows تغييرًا" }
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
                         shape = MaterialTheme.shapes.medium,
                     ) {
                         Text(
-                            "تم حفظ ${pendingRows} تغييرات محليًا على هذا الجهاز. لن تضيع عند إغلاق الشاشة، وستُرفع تلقائيًا بعد عودة الاتصال.",
+                            "تم حفظ $pendingLabel محليًا على هذا الجهاز. لن تضيع عند إغلاق الشاشة، وستُرفع تلقائيًا بعد عودة الاتصال.",
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -171,8 +172,9 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                     }
                 }
                 if (blockedRows > 0) {
+                    val blockedLabel = when (blockedRows) { 1 -> "هذه العملية تحتاج"; 2 -> "هاتان العمليتان تحتاجان"; else -> "هذه العمليات تحتاج" }
                     Text(
-                        "هذه العمليات تحتاج مراجعة. افتح التفاصيل، وصحح السجل أو أعد المحاولة بعد معالجة السبب.",
+                        "$blockedLabel مراجعة. افتح التفاصيل، وصحح السجل أو أعد المحاولة بعد معالجة السبب.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -482,6 +484,9 @@ private fun simplifyTransientError(error: String): String {
     }
 }
 
-private fun prettyMillis(value: Long): String = runCatching { com.mohammedsamir.halaqati.ui.components.GazaTime.fromMillis(value) }.getOrDefault("—")
+private fun prettyMillis(value: Long): String = runCatching {
+    com.mohammedsamir.halaqati.ui.components.GazaTime.fromMillis(value).replace(" م", "\u00A0م").replace(" ص", "\u00A0ص")
+}.getOrDefault("—")
 
-private fun prettyInstant(value: String): String = com.mohammedsamir.halaqati.ui.components.GazaTime.dateTime(value)
+private fun prettyInstant(value: String): String =
+    com.mohammedsamir.halaqati.ui.components.GazaTime.dateTime(value).replace(" م", "\u00A0م").replace(" ص", "\u00A0ص")

@@ -522,7 +522,43 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             else message = "اختر يومًا بين $start و$lastRegisterDay."
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(spacing.md), verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
-            if (actions.isNotEmpty() || canOpenManagement) item {
+            if (state == "pending" && contest.optBoolean("can_manage")) item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f),
+                    ),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("قرار الاعتماد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { action = "approve" to "اعتماد المسابقة" },
+                                enabled = online,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            ) { Text("اعتماد المسابقة", fontWeight = FontWeight.Bold, maxLines = 1) }
+                            Button(
+                                onClick = { action = "reject" to "رفض الطلب" },
+                                enabled = online,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = androidx.compose.ui.graphics.Color(0xFFA63A32),
+                                    contentColor = androidx.compose.ui.graphics.Color.White,
+                                ),
+                            ) { Text("رفض الطلب", fontWeight = FontWeight.Bold, maxLines = 1) }
+                        }
+                        if (!online) Text("تحتاج إجراءات الاعتماد والرفض إلى اتصال بالإنترنت.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else if (actions.isNotEmpty() || canOpenManagement) item {
                 var expanded by remember { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إدارة المسابقة") }
@@ -891,15 +927,32 @@ private fun PrayerRecordingDialog(row: JSONObject, saving: Boolean, onDismiss: (
                         Text(prayerState(option), modifier = Modifier.padding(start = 8.dp))
                     }
                 }
-                if (status == "in_mosque") OutlinedTextField(mosque, { mosque = it }, label = { Text("المسجد") }, singleLine = true, enabled = !saving)
+                if (status == "in_mosque") {
+                    OutlinedTextField(mosque, { mosque = it }, label = { Text("اسم المسجد") }, singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
+                    if (mosque.isBlank()) {
+                        Text(
+                            "أدخل اسم المسجد لتفعيل زر حفظ الرصد.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else if (status.isBlank()) {
+                    Text(
+                        "اختر حالة واحدة أولًا لتفعيل زر حفظ الرصد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving && status.isNotBlank() && (status != "in_mosque" || mosque.trim().length in 1..120),
+            Button(
+                enabled = !saving && status.isNotBlank() && (status != "in_mosque" || mosque.trim().length in 1..120),
                 onClick = {
                     val kind = if (status in setOf("excused", "condition_unmet", "none")) "override" else "fact"
                     onSave(kind, status, mosque.trim().takeIf { status == "in_mosque" })
-                }) { Text("حفظ الرصد") }
+                },
+            ) { Text("حفظ الرصد", fontWeight = FontWeight.Bold) }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("إلغاء") } })
 }

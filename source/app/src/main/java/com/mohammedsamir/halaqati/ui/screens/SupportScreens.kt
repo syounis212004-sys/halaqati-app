@@ -149,15 +149,21 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             if (tab == 0) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { editing = null; showEditor = true }, modifier = Modifier.weight(1f)) { Text("بطاقة دعم جديدة") }
-                        OutlinedButton(onClick = { showDefaults = true }, modifier = Modifier.weight(1f)) { Text("حساب الدعم الافتراضي") }
+                        Button(onClick = { editing = null; showEditor = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text("بطاقة دعم جديدة", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = { showDefaults = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text("الحساب الافتراضي", maxLines = 1, softWrap = false)
+                        }
                     }
                 }
                 if (cards.isNotEmpty()) item {
+                    val cardsLabel = when (cards.size) { 1 -> "بطاقة دعم"; 2 -> "بطاقتا دعم"; else -> "بطاقات دعم" }
+                    val donorsLabel = when (donors.size) { 1 -> "مانح"; 2 -> "مانحان"; else -> "مانحون" }
                     com.mohammedsamir.halaqati.ui.components.NourStatStrip(listOf(
-                        Triple(cards.size.toString(), "بطاقات دعم", false),
+                        Triple(cards.size.toString(), cardsLabel, false),
                         Triple((0 until cards.size).count { cards[it].optString("status") == "open" }.toString(), "مفتوحة", false),
-                        Triple(donors.size.toString(), "مانحون", false),
+                        Triple(donors.size.toString(), donorsLabel, false),
                     ))
                 }
                 if (!loading && cards.isEmpty()) item { EmptyState("لا توجد بطاقات دعم بعد. أنشئ بطاقة (ضيافة، دعم المحفّظين...) ليتكفّل بها المانحون.") }
