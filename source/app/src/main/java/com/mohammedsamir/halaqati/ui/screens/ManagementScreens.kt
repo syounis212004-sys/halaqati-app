@@ -1986,38 +1986,63 @@ fun NotificationsNativeScreen(profile: Profile, pending: Int, onRefresh: () -> U
                 if (list.size >= 3) {
                     val open = entry.first in expandedGroups
                     val groupUnread = list.count { notificationUnread(it) }
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                    .clickable { expandedGroups = if (open) expandedGroups - entry.first else expandedGroups + entry.first }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(notificationIcon(list.first().optString("kind")), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f)) {
-                                    Text(notificationGroupTitle(list.first()), fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    Text(
-                                        "${list.size} إشعارًا" + (if (groupUnread > 0) " · $groupUnread غير مقروء" else "") + " · " + entry.first.substringAfter('|'),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                    ElevatedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(
+                                1.dp,
+                                if (groupUnread > 0) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                        .clickable { expandedGroups = if (open) expandedGroups - entry.first else expandedGroups + entry.first }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(notificationIcon(list.first().optString("kind")), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(notificationGroupTitle(list.first()), fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        Text(
+                                            "${list.size} إشعارًا" + (if (groupUnread > 0) " · $groupUnread غير مقروء" else "") + " · " + entry.first.substringAfter('|'),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (groupUnread > 0) TextButton(onClick = { markRead(list) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مقروء", style = MaterialTheme.typography.bodySmall) }
+                                    Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = if (open) "طي" else "توسيع")
                                 }
-                                if (groupUnread > 0) TextButton(onClick = { markRead(list) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مقروء", style = MaterialTheme.typography.bodySmall) }
-                                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = if (open) "طي" else "توسيع")
-                            }
-                            if (open) {
-                                list.forEach { n ->
-                                    HorizontalDivider()
-                                    NotificationCompactRow(n, showSubject = true, onOpen = chatOpener(n)) { markRead(listOf(n)) }
+                                if (open) {
+                                    list.forEach { n ->
+                                        HorizontalDivider()
+                                        NotificationCompactRow(n, showSubject = true, onOpen = chatOpener(n)) { markRead(listOf(n)) }
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
                     list.forEach { n ->
-                        ElevatedCard(Modifier.fillMaxWidth()) { NotificationCompactRow(n, showSubject = false, onOpen = chatOpener(n)) { markRead(listOf(n)) } }
+                        val isUnread = notificationUnread(n)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 1.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isUnread) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) { NotificationCompactRow(n, showSubject = false, onOpen = chatOpener(n)) { markRead(listOf(n)) } }
                     }
                 }
             }

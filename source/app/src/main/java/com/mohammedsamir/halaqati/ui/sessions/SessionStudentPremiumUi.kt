@@ -59,11 +59,10 @@ import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
 import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.components.StatusPill
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import com.mohammedsamir.halaqati.ui.theme.motionMillis
-
-private val AntiqueGoldAccent = Color(0xFFC7A765)
 
 /**
  * Compact emerald Islamic header for the dedicated single-student session page ("جلسة الطالب").
@@ -134,7 +133,7 @@ internal fun SessionStudentPremiumHeader(
                 Icon(
                     imageVector = Icons.Default.CalendarToday,
                     contentDescription = null,
-                    tint = AntiqueGoldAccent,
+                    tint = HalaqatiDesignColors.AntiqueGold,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(

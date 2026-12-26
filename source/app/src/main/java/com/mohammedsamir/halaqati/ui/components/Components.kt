@@ -48,12 +48,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.mohammedsamir.halaqati.R
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 enum class HalaqatiHeaderStyle { Compact, Home, Session }
-
-private val HalaqatiAntiqueGold = Color(0xFFC7A765)
 
 /**
  * Shared themed Islamic header surface used across AppTopBar and dedicated Session headers.
@@ -90,7 +89,7 @@ fun HalaqatiEmeraldHeaderSurface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(HalaqatiAntiqueGold.copy(alpha = 0.75f)),
+                    .background(HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.75f)),
             )
         }
     }
@@ -126,7 +125,7 @@ fun AppTopBar(
                 Box(
                     Modifier
                         .padding(end = 4.dp)
-                        .border(1.5.dp, HalaqatiAntiqueGold, CircleShape)
+                        .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
                         .padding(2.dp),
                 ) {
                     StudentAvatar(avatarPath, avatarName, 36.dp)

@@ -419,7 +419,13 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
 
 @Composable
 private fun SyncMetric(title: String, value: String, modifier: Modifier = Modifier) {
-    ElevatedCard(modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
