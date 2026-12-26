@@ -81,6 +81,13 @@ import com.mohammedsamir.halaqati.ui.components.*
 import com.mohammedsamir.halaqati.ui.sessions.SessionWorkflowRules
 import com.mohammedsamir.halaqati.ui.sessions.EducationScoreRules
 import com.mohammedsamir.halaqati.ui.sessions.SessionScheduleRules
+import com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules
+import com.mohammedsamir.halaqati.ui.sessions.SessionStudentPremiumHeader
+import com.mohammedsamir.halaqati.ui.sessions.SmartPlanPremiumBanner
+import com.mohammedsamir.halaqati.ui.sessions.StructuredQuranRangeBlock
+import com.mohammedsamir.halaqati.ui.sessions.LastRecitationSummaryStrip
+import com.mohammedsamir.halaqati.ui.sessions.SessionReciteActionButton
+import com.mohammedsamir.halaqati.ui.sessions.StudentSessionQuickActionBar
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1415,6 +1422,7 @@ fun SessionsScreen(
     openTodayOnLaunch: Boolean = false,
     role: String = "",
     onOpenSyncCenter: (() -> Unit)? = null,
+    openStudentProfile: ((String) -> Unit)? = null,
     vm: com.mohammedsamir.halaqati.ui.sessions.SessionsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
 ) {
     val scope = rememberCoroutineScope()
@@ -1602,6 +1610,7 @@ fun SessionsScreen(
             onChanged = { scope.launch { reload() } },
             onSync = onRefresh,
             onOpenSyncCenter = onOpenSyncCenter,
+            openStudentProfile = openStudentProfile,
         )
         return
     }
@@ -2324,6 +2333,7 @@ internal fun SessionRosterScreen(
     onChanged: () -> Unit,
     onSync: () -> Unit,
     onOpenSyncCenter: (() -> Unit)?,
+    openStudentProfile: ((String) -> Unit)? = null,
 ) {
     // RC27.9: the halaqa decides the kind of session; programs never offer hifz/sard/review or smart plans.
     val educational = session.type == "lesson"
@@ -2703,20 +2713,29 @@ internal fun SessionRosterScreen(
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-                Row(
-                    Modifier.fillMaxWidth().testTag("session-roster-toolbar").padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    IconButton(onClick = { if (studentPage != null) expandedStudentId = null else close() }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(if (studentPage != null) "جلسة الطالب" else session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (studentPage != null) Text("${session.date} · ${sessionTypeAr(session.type)} · $displayStatus", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (studentPage == null) {
+            if (studentPage != null) {
+                val (statusText, statusKind) = SessionDisplayRules.sessionStatusBadge(displayStatus, session.archived)
+                SessionStudentPremiumHeader(
+                    sessionDate = session.date,
+                    sessionTypeLabel = sessionTypeAr(session.type),
+                    statusLabel = statusText,
+                    statusKind = statusKind,
+                    enabled = !transitioning,
+                    onBack = { expandedStudentId = null },
+                )
+            } else {
+                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().testTag("session-roster-toolbar").padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(onClick = close, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         IconButton(onClick = { scope.launch {
                             // List motion owns the expansion; request focus only once the field is laid out.
                             rosterListState.animateScrollToItem(0)
@@ -2899,21 +2918,37 @@ internal fun SessionRosterScreen(
                             SessionWorkflowRules.StudentState.RECITED -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.outline
                         }
-                        val cardColor = cardAccent.copy(alpha = .08f).compositeOver(MaterialTheme.colorScheme.surface)
+                        val cardColor = if (studentPage != null) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            cardAccent.copy(alpha = .08f).compositeOver(MaterialTheme.colorScheme.surface)
+                        }
+                        val cardBorderColor = if (studentPage != null) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = .45f)
+                        } else {
+                            cardAccent.copy(alpha = .35f)
+                        }
                         Card(
                             onClick = { if (studentPage == null) expandedStudentId = student.id },
                             modifier = Modifier.fillMaxWidth().calmContentSize(),
                             colors = CardDefaults.cardColors(containerColor = cardColor, contentColor = MaterialTheme.colorScheme.onSurface),
                             shape = RoundedCornerShape(20.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, cardAccent.copy(alpha = .35f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, cardBorderColor),
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 38.dp)
+                            Column(
+                                Modifier.fillMaxWidth().padding(
+                                    horizontal = if (studentPage != null) 14.dp else 10.dp,
+                                    vertical = if (studentPage != null) 12.dp else 4.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (studentPage != null) 10.dp else 4.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (studentPage != null) 10.dp else 6.dp)) {
+                                    com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, if (studentPage != null) 46.dp else 38.dp)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         OneLineName(student.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             listOfNotNull(
+                                                if (studentPage != null && !isProgramSession) SessionDisplayRules.studentTrackLabel(student.track) else null,
                                                 when (state) {
                                                     SessionWorkflowRules.StudentState.UNMARKED -> "لم يُرصد بعد"
                                                     SessionWorkflowRules.StudentState.NOT_RECITED -> activityMissingLabel
@@ -3108,13 +3143,17 @@ internal fun SessionRosterScreen(
                                     }
                                 }
 
-                                if (editable && !transitioning) OutlinedButton(
-                                    onClick = { quickActionsOpen = true },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Default.MoreHoriz, null, Modifier.size(20.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("إجراءات الطالب السريعة")
+                                if (editable && !transitioning) {
+                                    StudentSessionQuickActionBar(
+                                        usesRecitation = usesRecitation,
+                                        canMarkNotRecited = status !in setOf("absent", "excused") && state != SessionWorkflowRules.StudentState.RECITED,
+                                        notRecitedLabel = activityMissingLabel,
+                                        hasProfileAction = openStudentProfile != null,
+                                        onNote = { noteStudent = student },
+                                        onNotRecited = { markNotRecited(student) },
+                                        onOpenProfile = { openStudentProfile?.invoke(student.id) },
+                                        onMore = { quickActionsOpen = true },
+                                    )
                                 }
                                 if (quickActionsOpen && editable && !transitioning) {
                                     androidx.compose.ui.window.Dialog(
@@ -3679,149 +3718,185 @@ private fun SessionSmartPlanCard(
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .30f),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("المقرر الذكي اليوم", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(sessionDate, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+    val bannerTitle = when {
+        anyScheduled.size == 1 && sard != null -> "مقرر السرد اليوم"
+        anyScheduled.size == 1 && tathbit != null -> "مقرر التثبيت اليوم"
+        anyScheduled.size == 1 && hifz != null -> "مقرر الحفظ اليوم"
+        anyScheduled.size == 1 && review != null -> "مقرر المراجعة اليوم"
+        else -> "المقرر الذكي اليوم"
+    }
+    val lastRecitation = (snapshots.mapNotNull { it.lastRecitation } + activities.mapNotNull { (_, activity) -> activity.lastRecitation })
+        .distinctBy { it.id }
+        .filter { SessionWorkflowRules.eligibleStudentLatest(sessionType, it.activityType, it.date, sessionDay, tathbitStudent) }
+        .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
 
-            val lastRecitation = (snapshots.mapNotNull { it.lastRecitation } + activities.mapNotNull { (_, activity) -> activity.lastRecitation })
-                .distinctBy { it.id }
-                .filter { SessionWorkflowRules.eligibleStudentLatest(sessionType, it.activityType, it.date, sessionDay, tathbitStudent) }
-                .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
-            lastRecitation?.let { last ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${if (sessionType == "sard") { if (tathbitStudent) "آخر تثبيت" else "آخر سرد" } else "آخر تسميع"} · ${last.date}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${assignmentKindAr(last.activityType)} · ${smartRecitationRangeText(last)}", style = MaterialTheme.typography.bodySmall)
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
-            }
-            if (sessionType == "sard" && lastRecitation == null) {
-                Text(if (tathbitStudent) "لا يوجد تثبيت سابق ضمن البيانات المتاحة" else "لا يوجد سرد سابق ضمن البيانات المتاحة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            if (tathbit != null) {
-                val (tSnapshot, tState) = tathbit
-                SmartActivityDutyRow(
-                    title = "مقرر التثبيت اليوم",
-                    text = tState.assignment?.let(::planAssignmentText)
-                        ?: if (tState.needsStart) "التثبيت مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة."
-                        else "التثبيت مقرر اليوم؛ اختر النطاق المطلوب.",
-                    icon = Icons.Default.MenuBook,
-                    actionLabel = if (tState.needsStart) "تحديد بداية التثبيت" else "تسميع التثبيت",
-                    primary = primaryKey == "tathbit",
-                    onClick = { onRecite("tathbit", tSnapshot) },
-                )
-            }
-            if ("hifz" in allowedKeys && hifz == null && tathbit == null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = .86f),
-                    shape = RoundedCornerShape(12.dp),
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.50f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                SmartPlanPremiumBanner(title = bannerTitle)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.EventBusy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Column(Modifier.weight(1f)) {
-                            Text(if (hasTathbitPlan) "لا يوجد تثبيت مقرر اليوم" else "لا يوجد حفظ مقرر اليوم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            val nextHifz = activities.firstOrNull { it.second.key == (if (hasTathbitPlan) "tathbit" else "hifz") }?.second?.nextDuty
-                            Text(
-                                nextHifz?.let { "غدًا/القادم ${it.date}: ${planAssignmentText(it.assignment)}" }
-                                    ?: "سيظهر الحفظ في يومه المعتمد ضمن الخطة الذكية.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                    if (tathbit != null) {
+                        val (tSnapshot, tState) = tathbit
+                        SmartActivityDutyRow(
+                            title = "مقرر التثبيت اليوم",
+                            text = tState.assignment?.let(::planAssignmentText)
+                                ?: if (tState.needsStart) "التثبيت مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة."
+                                else "التثبيت مقرر اليوم؛ اختر النطاق المطلوب.",
+                            structuredRange = tState.assignment?.let(::assignmentStructuredRange),
+                            icon = Icons.Default.MenuBook,
+                            actionLabel = if (tState.needsStart) "تحديد بداية التثبيت" else "تسميع التثبيت",
+                            primary = primaryKey == "tathbit",
+                            showTitle = anyScheduled.size > 1,
+                            onClick = { onRecite("tathbit", tSnapshot) },
+                        )
+                    }
+                    if ("hifz" in allowedKeys && hifz == null && tathbit == null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.EventBusy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (hasTathbitPlan) "لا يوجد تثبيت مقرر اليوم" else "لا يوجد حفظ مقرر اليوم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    val nextHifz = activities.firstOrNull { it.second.key == (if (hasTathbitPlan) "tathbit" else "hifz") }?.second?.nextDuty
+                                    Text(
+                                        nextHifz?.let { "غدًا/القادم ${SessionDisplayRules.formatArabicSessionDate(it.date)}: ${planAssignmentText(it.assignment)}" }
+                                            ?: "سيظهر الحفظ في يومه المعتمد ضمن الخطة الذكية.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (hifz != null) {
+                        val (snapshot, state) = hifz
+                        state.assignment?.let { assignment ->
+                            SmartActivityDutyRow(
+                                title = "مقرر الحفظ اليوم",
+                                text = planAssignmentText(assignment),
+                                structuredRange = assignmentStructuredRange(assignment),
+                                icon = Icons.Default.MenuBook,
+                                actionLabel = "تسميع الحفظ",
+                                primary = primaryKey == "hifz",
+                                showTitle = anyScheduled.size > 1,
+                                onClick = { onRecite("new_hifz", snapshot) },
+                            )
+                        } ?: SmartActivityDutyRow(
+                            title = "الحفظ اليوم",
+                            text = com.mohammedsamir.halaqati.plans.PlanRangeRebaseRules.emptyHifzDutyMessage(
+                                latestEnd = state.lastRecitation?.let { r ->
+                                    if (r.endSurah != null && r.endAyah != null) com.mohammedsamir.halaqati.quran.QuranLocation(r.endSurah, r.endAyah) else null
+                                },
+                                rangeEnd = snapshot.plan.let { pl ->
+                                    if (pl.rangeEndSurah != null && pl.rangeEndAyah != null) com.mohammedsamir.halaqati.quran.QuranLocation(pl.rangeEndSurah, pl.rangeEndAyah) else null
+                                },
+                                route = state.routeDirection,
+                                terminal = com.mohammedsamir.halaqati.plans.SmartPlanActivityRules.terminalSurah("hifz", state.routeDirection).let { ts ->
+                                    com.mohammedsamir.halaqati.quran.QuranLocation(ts, com.mohammedsamir.halaqati.quran.QuranMetadata.maxAyah(ts))
+                                },
+                            ),
+                            icon = Icons.Default.MenuBook,
+                            actionLabel = "تسميع حفظ",
+                            primary = primaryKey == "hifz",
+                            showTitle = anyScheduled.size > 1,
+                            onClick = { onRecite("new_hifz", snapshot) },
+                        )
+                    }
+
+                    sard?.let { (snapshot, state) ->
+                        val text = state.assignment?.let(::planAssignmentText)
+                            ?: if (state.needsStart) "السرد مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة."
+                            else "السرد مقرر اليوم؛ اختر النطاق المطلوب."
+                        SmartActivityDutyRow(
+                            title = "مقرر السرد اليوم",
+                            text = text,
+                            structuredRange = state.assignment?.let(::assignmentStructuredRange),
+                            icon = Icons.Default.RecordVoiceOver,
+                            actionLabel = if (state.needsStart) "تحديد بداية ${state.label}" else "تسميع السرد",
+                            primary = primaryKey == "sard",
+                            showTitle = anyScheduled.size > 1,
+                            onClick = { onRecite("sard", snapshot) },
+                        )
+                    }
+
+                    review?.let { (snapshot, state) ->
+                        SmartActivityDutyRow(
+                            title = "مقرر المراجعة اليوم",
+                            text = state.assignment?.let(::planAssignmentText) ?: "المراجعة مقررة اليوم؛ اختر النطاق.",
+                            structuredRange = state.assignment?.let(::assignmentStructuredRange),
+                            icon = Icons.Default.Replay,
+                            actionLabel = "تسجيل المراجعة",
+                            primary = primaryKey == "review",
+                            showTitle = anyScheduled.size > 1,
+                            onClick = { onRecite("review_near", snapshot) },
+                        )
+                    }
+
+                    // RC27.9: reciting on an unscheduled day: show what the student would recite and let him start at once.
+                    listOf("hifz", "tathbit", "sard", "review").forEach { key ->
+                        val extra = activities.firstOrNull { (_, a) -> a.key == key && !a.scheduledToday && a.extraAssignment != null }
+                        extra?.let { (xSnapshot, xState) ->
+                            SmartActivityDutyRow(
+                                title = "ورد إضافي اليوم — ${xState.label}",
+                                text = xState.extraAssignment?.let(::planAssignmentText).orEmpty(),
+                                structuredRange = xState.extraAssignment?.let(::assignmentStructuredRange),
+                                icon = Icons.Default.Add,
+                                actionLabel = "سمّع الآن",
+                                primary = anyScheduled.isEmpty() && primaryKey == key,
+                                onClick = { onRecite(when (key) { "hifz" -> "new_hifz"; "review" -> "review_near"; else -> key }, xSnapshot) },
                             )
                         }
                     }
+
+                    if (anyScheduled.isEmpty()) {
+                        Text(
+                            if (sessionType == "sard") { if (tathbitStudent) "لا يوجد تثبيت مقرر اليوم." else "لا يوجد سرد مقرر اليوم." } else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            } else if (hifz != null) {
-                val (snapshot, state) = hifz
-                state.assignment?.let { assignment ->
-                    SmartActivityDutyRow(
-                        title = "مقرر الحفظ اليوم",
-                        text = planAssignmentText(assignment),
-                        icon = Icons.Default.MenuBook,
-                        actionLabel = "تسميع الحفظ",
-                        primary = primaryKey == "hifz",
-                        onClick = { onRecite("new_hifz", snapshot) },
-                    )
-                } ?: SmartActivityDutyRow(
-                    title = "الحفظ اليوم",
-                    text = com.mohammedsamir.halaqati.plans.PlanRangeRebaseRules.emptyHifzDutyMessage(
-                        latestEnd = state.lastRecitation?.let { r ->
-                            if (r.endSurah != null && r.endAyah != null) com.mohammedsamir.halaqati.quran.QuranLocation(r.endSurah, r.endAyah) else null
-                        },
-                        rangeEnd = snapshot.plan.let { pl ->
-                            if (pl.rangeEndSurah != null && pl.rangeEndAyah != null) com.mohammedsamir.halaqati.quran.QuranLocation(pl.rangeEndSurah, pl.rangeEndAyah) else null
-                        },
-                        route = state.routeDirection,
-                        terminal = com.mohammedsamir.halaqati.plans.SmartPlanActivityRules.terminalSurah("hifz", state.routeDirection).let { ts ->
-                            com.mohammedsamir.halaqati.quran.QuranLocation(ts, com.mohammedsamir.halaqati.quran.QuranMetadata.maxAyah(ts))
-                        },
-                    ),
-                    icon = Icons.Default.MenuBook,
-                    actionLabel = "تسميع حفظ",
-                    primary = primaryKey == "hifz",
-                    onClick = { onRecite("new_hifz", snapshot) },
-                )
-            }
-
-            sard?.let { (snapshot, state) ->
-                val text = state.assignment?.let(::planAssignmentText)
-                    ?: if (state.needsStart) "السرد مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة."
-                    else "السرد مقرر اليوم؛ اختر النطاق المطلوب."
-                SmartActivityDutyRow(
-                    title = "مقرر السرد اليوم",
-                    text = text,
-                    icon = Icons.Default.RecordVoiceOver,
-                    actionLabel = if (state.needsStart) "تحديد بداية ${state.label}" else "تسميع السرد",
-                    primary = primaryKey == "sard",
-                    onClick = { onRecite("sard", snapshot) },
-                )
-            }
-
-            review?.let { (snapshot, state) ->
-                SmartActivityDutyRow(
-                    title = "مقرر المراجعة اليوم",
-                    text = state.assignment?.let(::planAssignmentText) ?: "المراجعة مقررة اليوم؛ اختر النطاق.",
-                    icon = Icons.Default.Replay,
-                    actionLabel = "تسجيل المراجعة",
-                    primary = primaryKey == "review",
-                    onClick = { onRecite("review_near", snapshot) },
-                )
-            }
-
-            // RC27.9: reciting on an unscheduled day: show what the student would recite and let him start at once.
-            listOf("hifz", "tathbit", "sard", "review").forEach { key ->
-                val extra = activities.firstOrNull { (_, a) -> a.key == key && !a.scheduledToday && a.extraAssignment != null }
-                extra?.let { (xSnapshot, xState) ->
-                    SmartActivityDutyRow(
-                        title = "ورد إضافي اليوم — ${xState.label}",
-                        text = xState.extraAssignment?.let(::planAssignmentText).orEmpty(),
-                        icon = Icons.Default.Add,
-                        actionLabel = "سمّع الآن",
-                        primary = anyScheduled.isEmpty() && primaryKey == key,
-                        onClick = { onRecite(when (key) { "hifz" -> "new_hifz"; "review" -> "review_near"; else -> key }, xSnapshot) },
-                    )
-                }
-            }
-
-            if (anyScheduled.isEmpty()) {
-                Text(
-                    if (sessionType == "sard") { if (tathbitStudent) "لا يوجد تثبيت مقرر اليوم." else "لا يوجد سرد مقرر اليوم." } else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
+
+        lastRecitation?.let { last ->
+            LastRecitationSummaryStrip(
+                title = if (sessionType == "sard") { if (tathbitStudent) "آخر تثبيت" else "آخر سرد" } else "آخر تسميع",
+                rawDate = last.date,
+                summaryText = "${assignmentKindAr(last.activityType)} · ${smartRecitationRangeText(last)}",
+            )
+        }
+        if (sessionType == "sard" && lastRecitation == null) {
+            Text(
+                if (tathbitStudent) "لا يوجد تثبيت سابق ضمن البيانات المتاحة" else "لا يوجد سرد سابق ضمن البيانات المتاحة",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
+}
+
+private fun assignmentStructuredRange(assignment: SmartPlanEngine.Assignment): SessionDisplayRules.StructuredRange? {
+    val exact = assignment.exactRange ?: assignment.lineKeys.takeIf { it.isNotEmpty() }?.let { keys ->
+        runCatching { QuranCore.engine().endpointsForLineKeys(keys) }.getOrNull()
+    } ?: return null
+    return SessionDisplayRules.structuredQuranRange(
+        startSurah = exact.first.surah,
+        startAyah = exact.first.ayah,
+        endSurah = exact.second.surah,
+        endAyah = exact.second.ayah,
+        surahName = QuranMetadata::surahName,
+    )
 }
 
 @Composable
@@ -3831,31 +3906,33 @@ private fun SmartActivityDutyRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     actionLabel: String,
     primary: Boolean = false,
+    structuredRange: SessionDisplayRules.StructuredRange? = null,
+    showTitle: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Column {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (structuredRange != null) {
+            if (showTitle) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            StructuredQuranRangeBlock(range = structuredRange)
+        } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showTitle) Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 3)
                 }
             }
-            if (primary) {
-                Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Icon(Icons.Default.Mic, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(actionLabel)
-                }
-            } else {
-                TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Default.Mic, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(actionLabel)
-                }
-            }
         }
+        SessionReciteActionButton(
+            label = actionLabel,
+            primary = primary,
+            onClick = onClick,
+        )
     }
 }
 
@@ -3942,19 +4019,46 @@ private fun SessionChoiceMenu(
     var expanded by remember { mutableStateOf(false) }
     val currentLabel = options.firstOrNull { it.first == selected }?.second
         ?: if (selected == "unmarked") "لم يُرصد" else selected
+    val iconBadgeBg = when (selected) {
+        "absent", "warning" -> MaterialTheme.colorScheme.errorContainer
+        "excused", "late", "needs_attention" -> MaterialTheme.colorScheme.tertiaryContainer
+        "present", "excellent", "good" -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val iconBadgeFg = when (selected) {
+        "absent", "warning" -> MaterialTheme.colorScheme.onErrorContainer
+        "excused", "late", "needs_attention" -> MaterialTheme.colorScheme.onTertiaryContainer
+        "present", "excellent", "good" -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Box(modifier) {
-        OutlinedButton(
+        Surface(
             onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-            contentPadding = PaddingValues(horizontal = 10.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         ) {
-            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(currentLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = iconBadgeBg,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(leadingIcon, contentDescription = null, tint = iconBadgeFg, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(currentLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
         }
         if (expanded) {
             QuickActionSheet(onDismissRequest = { expanded = false }) {
