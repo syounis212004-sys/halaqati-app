@@ -8,6 +8,21 @@ ALTER TABLE public.smart_plans ENABLE ROW LEVEL SECURITY;
 CREATE POLICY combined_students_staff ON public.students FOR ALL TO authenticated USING(public.can_manage_halaqa(halaqa_id)) WITH CHECK(public.can_manage_halaqa(halaqa_id));
 CREATE POLICY combined_plans_staff ON public.smart_plans FOR ALL TO authenticated USING(public.can_manage_halaqa(halaqa_id)) WITH CHECK(public.can_manage_halaqa(halaqa_id));
 GRANT SELECT, UPDATE, INSERT ON public.students, public.smart_plans TO authenticated;
+GRANT SELECT ON public.halaqas TO authenticated;
+create function public.assoc_of_halaqa(h uuid) returns uuid language sql stable as $ select association_id from public.halaqas where id=h $;
+create function public.assoc_of_student(s uuid) returns uuid language sql stable as $ select association_id from public.students where id=s $;
+create function public.assoc_of_profile(u uuid) returns uuid language sql stable as $ select null::uuid $;
+create function public.rc18_guardian_owns_student(s uuid) returns boolean language sql stable as $select false$;
+-- Mirror the production restrictive plan policies, including creator association fallback.
+create policy rc66_assoc_isolation_read on public.smart_plans as restrictive for select to authenticated
+using(public.assoc_ok(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))) or public.rc18_guardian_owns_student(student_id));
+create policy rc66_assoc_isolation_write_upd on public.smart_plans as restrictive for update to authenticated
+using(public.assoc_ok(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))))
+with check(public.assoc_ok(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))));
+create policy rc66_assoc_write_upd on public.smart_plans as restrictive for update to authenticated
+using(public.assoc_writable(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))))
+with check(public.assoc_writable(coalesce(public.assoc_of_halaqa(halaqa_id),public.assoc_of_student(student_id),public.assoc_of_profile(created_by))));
+
 CREATE FUNCTION public.combined_touch_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.updated_at=clock_timestamp(); RETURN NEW; END$$;
 CREATE TRIGGER combined_students_touch BEFORE UPDATE ON public.students FOR EACH ROW EXECUTE FUNCTION public.combined_touch_updated_at();
 CREATE TRIGGER combined_plans_touch BEFORE UPDATE ON public.smart_plans FOR EACH ROW EXECUTE FUNCTION public.combined_touch_updated_at();

@@ -33,6 +33,9 @@ jobs:
           persist-credentials: false
       - run: psql -X -v ON_ERROR_STOP=1 -d status_lifecycle_fixture -f source/migration/tests/20261225_student_status_lifecycle.sql
       - run: psql -X -v ON_ERROR_STOP=1 -d status_lifecycle_fixture -f source/migration/tests/20261225_lifecycle_security.sql
+      - run: bash source/migration/tests/20261225_lifecycle_concurrency.sh
+        env:
+          PGDATABASE: status_lifecycle_fixture
   khatm-history-sql:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

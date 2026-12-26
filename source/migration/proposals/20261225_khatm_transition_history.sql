@@ -173,22 +173,32 @@ BEGIN
        AND public.assoc_ok(h.association_id) AND public.assoc_writable(h.association_id)) THEN
    RAISE EXCEPTION 'plan access denied' USING ERRCODE='42501';
  END IF;
- IF p.scope_type='student' AND NOT coalesce(p.legacy,false) THEN
+ IF p.scope_type='student' THEN
    SELECT * INTO s FROM public.students WHERE id=p.student_id FOR UPDATE;
    IF NOT FOUND OR s.halaqa_id IS DISTINCT FROM p.halaqa_id
-      OR NOT coalesce(public.assoc_ok(s.association_id),false)
+      OR s.association_id IS DISTINCT FROM (SELECT h.association_id FROM public.halaqas h WHERE h.id=s.halaqa_id)
+       OR NOT coalesce(public.assoc_ok(s.association_id),false)
       OR NOT coalesce(public.assoc_writable(s.association_id),false) THEN
      RAISE EXCEPTION 'plan access denied' USING ERRCODE='42501';
    END IF;
    PERFORM 1 FROM public.smart_plans sp WHERE sp.id=p_plan_id AND sp.student_id=s.id AND sp.halaqa_id=s.halaqa_id
-      AND sp.scope_type='student' AND NOT coalesce(sp.legacy,false) FOR UPDATE;
+      AND sp.scope_type='student' AND coalesce(sp.legacy,false)=coalesce(p.legacy,false) FOR UPDATE;
    IF NOT FOUND THEN RAISE EXCEPTION 'plan changed; refresh' USING ERRCODE='PT409'; END IF;
-   RETURN halaqati_stability_private.archive_individual_plan(p_plan_id,(clock_timestamp() AT TIME ZONE 'Asia/Gaza')::date)
-     || jsonb_build_object('archive_pass',jsonb_build_object('targeted',true));
+   IF NOT coalesce(p.legacy,false) THEN
+     RETURN halaqati_stability_private.archive_individual_plan(p_plan_id,(clock_timestamp() AT TIME ZONE 'Asia/Gaza')::date)
+       || jsonb_build_object('archive_pass',jsonb_build_object('targeted',true));
+   END IF;
  END IF;
- -- Backwards compatibility for shared/legacy plans: unchanged rollover semantics;
- -- refuse silent current-month archive if it has no frozen row (requires follow-up).
- v_archive:=public.rc18_archive_finished_plans(current_date);
+ -- A target-specific archive must not run a global rollover that rewrites unrelated history.
+ -- Shared/legacy plans require already captured evidence; otherwise return an explicit review error.
+ PERFORM 1 FROM public.smart_plans sp WHERE sp.id=p_plan_id AND sp.halaqa_id=p.halaqa_id
+   AND sp.scope_type=p.scope_type AND sp.student_id IS NOT DISTINCT FROM p.student_id
+   AND sp.updated_at IS NOT DISTINCT FROM p.updated_at FOR UPDATE;
+ IF NOT FOUND OR public.can_manage_halaqa(p.halaqa_id) IS NOT TRUE
+   OR NOT EXISTS(SELECT 1 FROM public.halaqas h WHERE h.id=p.halaqa_id
+     AND public.assoc_ok(h.association_id) IS TRUE AND public.assoc_writable(h.association_id) IS TRUE)
+   THEN RAISE EXCEPTION 'plan changed or access denied' USING ERRCODE='PT409'; END IF;
+ v_archive:=jsonb_build_object('targeted',true,'existing_snapshot_only',true);
  SELECT count(*) INTO v_rows FROM public.smart_plan_month_archives ar WHERE ar.source_plan_id=p.id;
  IF p.start_date<=(clock_timestamp() AT TIME ZONE 'Asia/Gaza')::date AND v_rows=0 THEN
    RAISE EXCEPTION 'لا توجد نسخة أرشيف للخطة المشتركة أو القديمة؛ راجعها قبل الأرشفة' USING ERRCODE='PT409';
@@ -196,6 +206,8 @@ BEGIN
  UPDATE public.smart_plans SET status='archived',updated_at=now(),revision=revision+1 WHERE id=p.id AND status<>'archived';
  RETURN jsonb_build_object('plan_id',p.id,'status','archived','snapshot_rows',v_rows,'archive_pass',v_archive);
 END $function$;
+REVOKE ALL ON FUNCTION public.rc201_archive_plan_with_snapshot(uuid) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.rc201_archive_plan_with_snapshot(uuid) TO authenticated;
 
 -- Separate explicit transition leaves a configured plan absent, rather than inventing
 -- start point, direction, quota or schedule. The existing configured RPC stays v1.
@@ -223,6 +235,7 @@ BEGIN
  IF NOT FOUND OR s.status<>'active' OR NOT coalesce(public.can_manage_halaqa(s.halaqa_id),false)
       OR NOT coalesce(public.assoc_ok(s.association_id),false) OR NOT coalesce(public.assoc_writable(s.association_id),false)
       OR NOT EXISTS(SELECT 1 FROM public.halaqas h WHERE h.id=s.halaqa_id
+          AND h.association_id IS NOT DISTINCT FROM s.association_id
           AND coalesce(nullif(h.halaqa_type,''),'regular')='regular'
           AND public.assoc_ok(h.association_id) AND public.assoc_writable(h.association_id)) THEN
    RAISE EXCEPTION 'الطالب خارج نطاق الاعتماد أو غير نشط' USING ERRCODE='42501';
@@ -270,4 +283,5 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $cap$
  SELECT jsonb_build_object('version',1,'enabled',halaqati_stability_private.khatm_enabled(),
                           'transition_only',halaqati_stability_private.khatm_enabled())
 $cap$;
+NOTIFY pgrst, 'reload schema';
 COMMIT;

@@ -213,3 +213,23 @@ DO $$ DECLARE m date:=date_trunc('month',now() AT TIME ZONE 'Asia/Gaza')::date; 
  OR NOT EXISTS(SELECT 1 FROM smart_plans WHERE id=public.fixture_uuid(13) AND status='paused') THEN RAISE EXCEPTION 'configured path regression'; END IF;
  RAISE NOTICE 'GREEN: scoped approval, deferred configuration, explicit snapshots, history immutability, replay and configured v1 path';
 END $$;
+
+-- Shared-plan direct archive must not invoke a bulk rollover or invent snapshots.
+INSERT INTO public.smart_plans(id,halaqa_id,scope_type,plan_type,status,start_date,end_date)
+VALUES(public.fixture_uuid(81),public.fixture_uuid(100),'halaqa','hifz','active',current_date-70,current_date-40);
+SET ROLE authenticated;
+DO $$BEGIN
+ PERFORM set_config('fixture.role','teacher',false);
+ BEGIN
+  PERFORM public.rc201_archive_plan_with_snapshot(public.fixture_uuid(81));
+  RAISE EXCEPTION 'shared archive without prior snapshot accepted';
+ EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
+END$$;
+RESET ROLE;
+DO $$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.smart_plans WHERE id=public.fixture_uuid(81) AND status='active')
+ OR EXISTS(SELECT 1 FROM public.smart_plan_month_archives WHERE source_plan_id=public.fixture_uuid(81)) THEN
+  RAISE EXCEPTION 'shared archive modified history without a snapshot';
+ END IF;
+END$$;
+SELECT 'PASS shared archive requires existing evidence' AS result;
