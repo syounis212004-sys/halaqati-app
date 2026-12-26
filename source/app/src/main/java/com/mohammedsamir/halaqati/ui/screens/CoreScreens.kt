@@ -6925,69 +6925,288 @@ private fun DeleteAccountDialog(name: String, close: () -> Unit, confirm: () -> 
 @Composable
 private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialStudentId: String? = null) {
     val scope = rememberCoroutineScope()
+    val online by AppGraph.connectivity.online.collectAsState()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
+    var guardianAccounts by remember { mutableStateOf<List<StudentGuardianRules.GuardianOption>>(emptyList()) }
     var studentId by remember { mutableStateOf<String?>(null) }
+    var selectedGuardianId by remember { mutableStateOf("") }
     var links by remember { mutableStateOf<List<StudentGuardianRules.GuardianOption>>(emptyList()) }
     var loadedFor by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    var studentsLoading by remember { mutableStateOf(true) }
+    var linksLoading by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<StudentGuardianRules.GuardianOption?>(null) }
-    val admin = remember { AppGraph.repo.cachedProfile()?.role == UserRole.ADMIN }
+    val admin = remember { runCatching { AppGraph.repo.cachedProfile()?.role == UserRole.ADMIN }.getOrDefault(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(initialStudentId) {
+        studentsLoading = true
+        error = null
         try {
-            students = withContext(Dispatchers.IO) { AppGraph.repo.students() }
-            studentId = if (initialStudentId != null) initialStudentId.takeIf { id -> students.any { it.id == id } } else students.singleOrNull()?.id
+            val loaded = withContext(Dispatchers.IO) {
+                val st = AppGraph.repo.students()
+                val ga = AppGraph.repo.guardianAccounts(forceRefresh = false)
+                val opts = (0 until ga.length()).mapNotNull { i -> ga.optJSONObject(i) }.mapNotNull { row ->
+                    val id = row.optString("id")
+                    if (id.isBlank()) null else StudentGuardianRules.GuardianOption(
+                        id = id,
+                        fullName = row.optString("full_name").ifBlank { row.optString("email", "ولي أمر") },
+                        email = row.optString("email").takeIf { it.isNotBlank() && it != "null" },
+                        phone = row.optString("phone").takeIf { it.isNotBlank() && it != "null" },
+                    )
+                }
+                st to opts
+            }
+            students = loaded.first
+            guardianAccounts = loaded.second
+            studentId = if (initialStudentId != null) {
+                initialStudentId.takeIf { id -> students.any { it.id == id } }
+            } else {
+                students.singleOrNull()?.id
+            }
             if (initialStudentId != null && studentId == null) error = "الطالب غير متاح ضمن صلاحياتك"
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "تعذر تحميل الطلاب" }
-        finally { loading = false }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "تعذر تحميل بيانات الطلاب"
+        } finally {
+            studentsLoading = false
+        }
     }
+
     LaunchedEffect(studentId) {
         val id = studentId ?: return@LaunchedEffect
-        loading = true
+        linksLoading = true
         error = null
+        notice = null
         links = emptyList()
         loadedFor = null
         try {
-            links = withContext(Dispatchers.IO) { AppGraph.repo.guardianLinks(id, forceRefresh = true) }
+            links = withContext(Dispatchers.IO) { AppGraph.repo.guardianLinks(id, forceRefresh = online) }
             loadedFor = id
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: "تعذر تحميل الارتباطات" }
-        finally { loading = false }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "تعذر تحميل الارتباطات"
+        } finally {
+            linksLoading = false
+        }
     }
 
-    HalaqatiAlertDialog(
+    val isLoading = studentsLoading || linksLoading
+
+    ModalBottomSheet(
         onDismissRequest = { if (!saving) close() },
-        title = { Text("أولياء الأمور المرتبطون") },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                StateNotice("يمكن ربط عدة أولياء أمور بالطالب. إضافة ارتباط جديد تحتاج طلبًا معتمدًا؛ جميع الارتباطات متساوية.", "info")
-                if (!saving && removing == null) CompactFilterSelect("الطالب", studentId.orEmpty(), students.map { it.id to it.fullName }, { studentId = it })
-                else Text(students.firstOrNull { it.id == studentId }?.fullName.orEmpty())
-                if (loading) LoadingSkeleton(rows = 2)
-                error?.let { StateNotice(it, "error") }
-                if (!loading && error == null && loadedFor == studentId && studentId != null) {
-                    if (links.isEmpty()) Text(if (AppGraph.repo.online()) "لا توجد ارتباطات معتمدة لهذا الطالب." else "لا توجد بيانات ارتباطات محفوظة.")
-                    links.forEach { link ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(link.fullName, fontWeight = FontWeight.SemiBold)
-                                val contact = listOfNotNull(link.phone, link.email).joinToString(" · ")
-                                if (contact.isNotBlank()) Text(contact, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (admin && AppGraph.repo.online() && link.metadataAvailable) TextButton(onClick = { removing = link }, enabled = !saving) { Text("إزالة") }
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("أولياء الأمور والربط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "عرض الارتباطات الحالية أو ربط ولي أمر بالطالب",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = close, enabled = !saving, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                    Icon(Icons.Default.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            if (!saving && removing == null && students.isNotEmpty()) {
+                CompactFilterSelect(
+                    label = "الطالب",
+                    value = studentId.orEmpty(),
+                    options = students.map { it.id to it.fullName },
+                    onSelected = { studentId = it; selectedGuardianId = "" },
+                )
+            } else if (studentId != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Text(
+                        students.firstOrNull { it.id == studentId }?.fullName.orEmpty(),
+                        modifier = Modifier.padding(12.dp),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            error?.let { StateNotice(it, "error") }
+            notice?.let { StateNotice(it, "success") }
+            if (!online) StateNotice("دون اتصال · ستُحفظ عملية الربط محليًا وتُزامن عند عودة الإنترنت.", "warning")
+
+            if (isLoading) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("جارٍ تحميل البيانات…", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            // Current linked guardians list
+            if (!isLoading && error == null && loadedFor == studentId && studentId != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "الارتباطات المعتمدة (${links.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (links.isEmpty()) {
+                            Text(
+                                if (online) "لا توجد ارتباطات معتمدة لهذا الطالب بعد." else "لا توجد بيانات ارتباطات محفوظة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        HorizontalDivider()
+                        links.forEachIndexed { index, link ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(link.fullName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val contact = listOfNotNull(link.phone, link.email).joinToString(" · ")
+                                    if (contact.isNotBlank()) {
+                                        Text(contact, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (admin && online && link.metadataAvailable) {
+                                    OutlinedButton(
+                                        onClick = { removing = link },
+                                        enabled = !saving,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.heightIn(min = 38.dp),
+                                    ) { Text("إزالة", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
+                                }
+                            }
+                        }
+                        if (links.any { !it.metadataAvailable }) {
+                            Text(
+                                "تعذر إظهار بيانات بعض الحسابات؛ حدّث البيانات قبل إزالة أي ارتباط غير محدد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-                if (links.any { !it.metadataAvailable }) Text("تعذر إظهار بيانات بعض الحسابات؛ حدّث البيانات قبل إزالة أي ارتباط غير محدد.", style = MaterialTheme.typography.bodySmall)
-                if (!AppGraph.repo.online()) Text("اتصل بالإنترنت للتحقق من الارتباطات وإدارتها.", style = MaterialTheme.typography.bodySmall)
             }
-        },
-        confirmButton = { TextButton(onClick = close, enabled = !saving) { Text("إغلاق") } },
-    )
+
+            // Admin guardian linking panel (uses existing durable set_student_primary_guardian outbox RPC)
+            if (admin && studentId != null && !studentsLoading) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "ربط ولي أمر بالطالب",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (guardianAccounts.isEmpty()) {
+                            Text(
+                                "لا توجد حسابات أولياء أمور محمّلة. حدّث القائمة وأعد المحاولة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            val guardianOptions = guardianAccounts.map { it.id to StudentGuardianRules.label(it) }
+                            HalaqatiLazySelectField(
+                                label = "حساب ولي الأمر",
+                                selectedKey = selectedGuardianId,
+                                options = guardianOptions,
+                                onSelected = { selectedGuardianId = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                searchable = true,
+                            )
+                            if (links.isNotEmpty()) {
+                                Text(
+                                    "تعيين ولي أمر رئيسي هنا يحدّث الارتباط الرئيسي. لإضافة ولي أمر إضافي دون تغيير الرئيسي استخدم طلبات الاعتماد.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val targetStudent = studentId ?: return@Button
+                                    val targetGuardian = selectedGuardianId.takeIf { it.isNotBlank() } ?: return@Button
+                                    saving = true
+                                    error = null
+                                    notice = null
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AppGraph.repo.linkPrimaryGuardian(targetStudent, targetGuardian)
+                                            }
+                                            AppGraph.connectivity.requestImmediateSync()
+                                            notice = if (online) "تم حفظ ربط ولي الأمر وجارٍ المزامنة." else "تم حفظ ربط ولي الأمر محليًا وسيُرفع عند عودة الاتصال."
+                                            selectedGuardianId = ""
+                                            onSaved()
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "تعذر ربط ولي الأمر"
+                                        } finally {
+                                            saving = false
+                                        }
+                                    }
+                                },
+                                enabled = !saving && selectedGuardianId.isNotBlank(),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(if (saving) "جارٍ الربط…" else "ربط ولي الأمر", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = close,
+                enabled = !saving,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("إغلاق") }
+        }
+    }
+
     removing?.let { link ->
         val id = studentId ?: return@let
         var reason by remember(id, link.id) { mutableStateOf("") }
