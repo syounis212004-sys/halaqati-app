@@ -152,18 +152,26 @@ fun AppTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val iconRing = Modifier
+                .size(38.dp)
+                .border(1.dp, HalaqatiAntiqueGold.copy(alpha = 0.70f), CircleShape)
+                .background(Color.White.copy(alpha = 0.08f), CircleShape)
             shell?.let { chrome ->
-                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(22.dp))
+                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(44.dp)) {
+                    Box(iconRing, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
             if (onRefresh != null || shell != null) Box {
-                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(44.dp)) {
                     BadgedBox(badge = {
                         val count = maxOf(pending, shell?.pending ?: 0)
                         if (count > 0) Badge { Text(count.coerceAtMost(99).toString()) }
                     }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White)
+                        Box(iconRing, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
                 DropdownMenu(expanded = utilitiesOpen, onDismissRequest = { utilitiesOpen = false }) {
@@ -185,13 +193,16 @@ fun AppTopBar(
                 }
             }
             if (onBack != null || shell != null) IconButton(
-                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(48.dp),
+                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(44.dp),
             ) {
-                Icon(
-                    if (onBack != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
-                    contentDescription = if (onBack != null) "رجوع" else "القائمة",
-                    tint = Color.White,
-                )
+                Box(iconRing, contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (onBack != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
+                        contentDescription = if (onBack != null) "رجوع" else "القائمة",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }

@@ -62,67 +62,108 @@ fun TodayHeroCard(
     photoName: String = "",
     heard: Int = 0,
 ) {
-    Surface(
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        color = Color.Transparent,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC7A765).copy(alpha = 0.50f)),
-    ) {
-        Box(Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
-            Column(
-                Modifier.fillMaxWidth().padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    val antiqueGold = Color(0xFFC7A765)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (verse.isNotBlank() || greeting.isNotBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.5.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, antiqueGold.copy(alpha = 0.50f)),
             ) {
-            if (verse.isNotBlank() || greeting.isNotBlank()) {
-                // RC90: the photo sits at the start (right in Arabic), bigger, vertically centred with the verse; the verse uses the app font (Cairo).
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (photoName.isNotBlank() && verse.isNotBlank()) Box(Modifier.background(Color.White, androidx.compose.foundation.shape.CircleShape).padding(3.dp)) { StudentAvatar(photo, photoName, 72.dp) }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (greeting.isNotBlank()) Text(greeting, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .85f))
-                        if (verse.isNotBlank()) Text(verse, style = MaterialTheme.typography.titleMedium, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                        if (verseSource.isNotBlank()) Text(verseSource, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = .75f))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (greeting.isNotBlank()) {
+                        Text(
+                            greeting,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_divider_gold),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth(0.45f).height(8.dp),
+                    )
+                    if (verse.isNotBlank()) {
+                        Text(
+                            verse,
+                            style = MaterialTheme.typography.titleMedium,
+                            lineHeight = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (verseSource.isNotBlank()) {
+                        Text(
+                            verseSource,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .25f)))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                // RC104: with no verse the photo used to sit alone on a full row; it now leads the title row instead.
-                val photoBesideTitle = verse.isBlank() && photoName.isNotBlank()
-                if (photoBesideTitle) Box(Modifier.background(Color.White, androidx.compose.foundation.shape.CircleShape).padding(3.dp)) { StudentAvatar(photo, photoName, 64.dp) }
-                GradientIcon(icon, HalaqatiGradients.Gold, tile = if (photoBesideTitle) 44.dp else 56.dp, glyph = if (photoBesideTitle) 24.dp else 28.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .95f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent,
+            shadowElevation = 2.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, antiqueGold.copy(alpha = 0.55f)),
+        ) {
+            Box(Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        GradientIcon(icon, HalaqatiGradients.Gold, tile = 50.dp, glyph = 26.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (loaded && !offDay) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HeroNumber("حاضر اليوم", present.toString(), Modifier.weight(1f))
+                        HeroNumber("بانتظارك", waiting.toString(), Modifier.weight(1f))
+                        HeroRing(heard, present)
+                    }
+                    Button(
+                        onClick = onStart,
+                        enabled = loaded && !offDay,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFD5B36A),
+                            contentColor = Color(0xFF0E241C),
+                            disabledContainerColor = Color.White.copy(alpha = .85f),
+                            disabledContentColor = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant),
+                        ),
+                    ) {
+                        if (!loaded) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant))
+                        else Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when {
+                                !loaded -> "جارٍ تجهيز بيانات اليوم…"
+                                offDay -> "اليوم إجازة"
+                                waitingForSession -> "ابدأ جلسة اليوم"
+                                else -> "فتح جلسة اليوم"
+                            },
+                            fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
                 }
-            }
-            if (loaded && !offDay) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroNumber("حاضر اليوم", present.toString(), Modifier.weight(1f))
-                HeroNumber("بانتظارك", waiting.toString(), Modifier.weight(1f))
-                HeroRing(heard, present)
-            }
-            Button(
-                onClick = onStart,
-                enabled = loaded && !offDay,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White, contentColor = NourHeroColors.base(MaterialTheme.colorScheme.primary),
-                    disabledContainerColor = Color.White.copy(alpha = .92f), disabledContentColor = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant),
-                ),
-            ) {
-                if (!loaded) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp, color = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant))
-                else Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        !loaded -> "جارٍ تجهيز بيانات اليوم…"
-                        offDay -> "اليوم إجازة"
-                        waitingForSession -> "ابدأ جلسة اليوم"
-                        else -> "فتح جلسة اليوم"
-                    },
-                    fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium,
-                )
-            }
             }
         }
     }

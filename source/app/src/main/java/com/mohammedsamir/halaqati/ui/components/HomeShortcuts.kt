@@ -50,8 +50,17 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
         if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", R.drawable.hq_tile_heart))
     }
     val cs = MaterialTheme.colorScheme
+    val goldBorder = androidx.compose.ui.graphics.Color(0xFFC7A765).copy(alpha = 0.40f)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = cs.onSurface)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            androidx.compose.material3.HorizontalDivider(Modifier.weight(1f), color = goldBorder)
+            Text("الوصول السريع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = cs.onSurface)
+            androidx.compose.material3.HorizontalDivider(Modifier.weight(1f), color = goldBorder)
+        }
         // Nour: 4 columns up to 1.3x font scale, 3 columns beyond it so labels never wrap or clip.
         val cols = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 3 else 4
         items.chunked(cols).forEach { row ->
@@ -60,26 +69,34 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
                 val gap = (cols - row.size) / 2f
                 if (gap > 0f) Spacer(Modifier.weight(gap))
                 row.forEach { item ->
-                    Column(
-                        Modifier.weight(1f).halaqatiEnter().halaqatiPressable { navigate(item.route) }.padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    androidx.compose.material3.Surface(
+                        modifier = Modifier.weight(1f).halaqatiEnter().halaqatiPressable { navigate(item.route) },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        color = cs.surface,
+                        shadowElevation = 1.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, goldBorder),
                     ) {
-                        Image(
-                            painter = painterResource(id = item.tileRes),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(56.dp),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            item.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.onSurface,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Image(
+                                painter = painterResource(id = item.tileRes),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(48.dp),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                item.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 if (gap > 0f) Spacer(Modifier.weight(gap))
