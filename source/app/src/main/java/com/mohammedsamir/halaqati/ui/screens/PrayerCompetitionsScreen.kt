@@ -178,7 +178,7 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
             "الأرشيف",
         )
         com.mohammedsamir.halaqati.ui.components.SegmentedTabs(
-            tabs = filters,
+            options = filters,
             selected = filter,
             onSelect = { filter = it },
             modifier = Modifier.padding(horizontal = spacing.md, vertical = 6.dp),

@@ -111,7 +111,7 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             com.mohammedsamir.halaqati.ui.components.SegmentedTabs(
-                tabs = listOf("الكل (${groupedAll.size})", "غير مقروءة ($unreadGroupCount)"),
+                options = listOf("الكل (${groupedAll.size})", "غير مقروءة ($unreadGroupCount)"),
                 selected = if (onlyUnread) 1 else 0,
                 onSelect = { onlyUnread = it == 1 },
                 modifier = Modifier.weight(1f),
