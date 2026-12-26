@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.R
+import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.components.StatusPill
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
@@ -64,7 +66,7 @@ private val AntiqueGoldAccent = Color(0xFFC7A765)
 
 /**
  * Compact emerald Islamic header for the dedicated single-student session page ("جلسة الطالب").
- * Uses lightweight WebP ornaments with decorative semantics hidden from TalkBack.
+ * Reuses the shared HalaqatiEmeraldHeaderSurface so every header in the app shares one identity.
  */
 @Composable
 internal fun SessionStudentPremiumHeader(
@@ -78,28 +80,10 @@ internal fun SessionStudentPremiumHeader(
     val formattedDate = remember(sessionDate) {
         SessionDisplayRules.formatArabicSessionDate(sessionDate, includeWeekday = true)
     }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("session-roster-toolbar")
-            .background(DeepEmeraldBackdrop),
+    HalaqatiEmeraldHeaderSurface(
+        style = HalaqatiHeaderStyle.Session,
+        modifier = Modifier.testTag("session-roster-toolbar"),
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.hq_header_emerald),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
-        Image(
-            painter = painterResource(id = R.drawable.hq_arch_outline_gold),
-            contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(34.dp),
-            alpha = 0.85f,
-        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()

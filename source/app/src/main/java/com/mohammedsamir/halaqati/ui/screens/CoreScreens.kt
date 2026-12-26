@@ -1633,6 +1633,7 @@ fun SessionsScreen(
                     onRefresh()
                 },
                 pending = pending,
+                headerStyle = HalaqatiHeaderStyle.Session,
             )
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = HalaqatiUiTokens.ScreenHorizontal, vertical = 6.dp),
@@ -2724,30 +2725,47 @@ internal fun SessionRosterScreen(
                     onBack = { expandedStudentId = null },
                 )
             } else {
-                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                HalaqatiEmeraldHeaderSurface(
+                    style = HalaqatiHeaderStyle.Session,
+                    modifier = Modifier.testTag("session-roster-toolbar"),
+                ) {
                     Row(
-                        Modifier.fillMaxWidth().testTag("session-roster-toolbar").padding(horizontal = 8.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         IconButton(onClick = close, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color.White)
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(session.title.ifBlank { sessionTypeAr(session.type) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                session.title.ifBlank { sessionTypeAr(session.type) },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${SessionDisplayRules.formatArabicSessionDate(session.date, includeWeekday = true)} · ${sessionTypeAr(session.type)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.86f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         IconButton(onClick = { scope.launch {
                             // List motion owns the expansion; request focus only once the field is laid out.
                             rosterListState.animateScrollToItem(0)
                             searchFocusRequested = true
                         } }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                            Icon(Icons.Default.Search, contentDescription = "إظهار البحث")
+                            Icon(Icons.Default.Search, contentDescription = "إظهار البحث", tint = Color.White)
                         }
                         IconButton(onClick = { sessionFiltersOpen = true }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                            Icon(Icons.Default.Tune, contentDescription = "تصفية وترتيب")
+                            Icon(Icons.Default.Tune, contentDescription = "تصفية وترتيب", tint = Color.White)
                         }
                         IconButton(onClick = { onEditSession(session) }, enabled = !transitioning, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
-                            Icon(Icons.Default.Edit, contentDescription = "تعديل بيانات الجلسة")
+                            Icon(Icons.Default.Edit, contentDescription = "تعديل بيانات الجلسة", tint = Color.White)
                         }
                     }
                 }

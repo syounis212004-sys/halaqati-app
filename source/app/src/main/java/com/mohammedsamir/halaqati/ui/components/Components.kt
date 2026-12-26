@@ -43,12 +43,67 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
+enum class HalaqatiHeaderStyle { Compact, Home, Session }
+
+private val HalaqatiDeepEmerald = Color(0xFF0D3E33)
+private val HalaqatiAntiqueGold = Color(0xFFC7A765)
+
 /**
- * Shared chrome for the RC17 redesign. Existing screen contracts remain unchanged;
- * the optional kicker lets role-specific screens reproduce the supplied prototype.
+ * Shared emerald-gold Islamic header surface used across AppTopBar and dedicated Session headers.
+ * Decorative WebP ornaments are hidden from TalkBack (`contentDescription = null`).
+ */
+@Composable
+fun HalaqatiEmeraldHeaderSurface(
+    style: HalaqatiHeaderStyle = HalaqatiHeaderStyle.Compact,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val backdropRes = when (style) {
+        HalaqatiHeaderStyle.Home -> R.drawable.hq_header_home
+        HalaqatiHeaderStyle.Session -> R.drawable.hq_header_session
+        HalaqatiHeaderStyle.Compact -> R.drawable.hq_header_compact
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(HalaqatiDeepEmerald),
+    ) {
+        Image(
+            painter = painterResource(id = backdropRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        Image(
+            painter = painterResource(id = R.drawable.hq_arch_outline_gold),
+            contentDescription = null,
+            contentScale = ContentScale.FillWidth,
+            alpha = 0.72f,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(if (style == HalaqatiHeaderStyle.Compact) 22.dp else 30.dp),
+        )
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * Shared chrome for all Halaqati screens, unified with the Emerald-Gold WebP header identity.
+ * Existing screen contracts remain unchanged; optional headerStyle and avatar support Home customization.
  */
 @Composable
 fun AppTopBar(
@@ -57,27 +112,53 @@ fun AppTopBar(
     onRefresh: (() -> Unit)? = null,
     pending: Int = 0,
     kicker: String? = null,
+    headerStyle: HalaqatiHeaderStyle = HalaqatiHeaderStyle.Compact,
+    avatarPath: String? = null,
+    avatarName: String = "",
 ) {
     val shell = LocalGoldenShellActions.current
     var utilitiesOpen by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+    HalaqatiEmeraldHeaderSurface(style = headerStyle) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .padding(horizontal = HalaqatiUiTokens.ScreenHorizontal, vertical = 2.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (headerStyle == HalaqatiHeaderStyle.Home) 68.dp else 60.dp)
+                .padding(horizontal = HalaqatiUiTokens.ScreenHorizontal, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            if (avatarName.isNotBlank()) {
+                Box(
+                    Modifier
+                        .border(1.5.dp, HalaqatiAntiqueGold, CircleShape)
+                        .padding(2.dp),
+                ) {
+                    StudentAvatar(avatarPath, avatarName, 38.dp)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 (kicker ?: shell?.roleLabel)?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 // RC90: the title may take two lines so long page names are never cut on a 360dp screen.
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             shell?.let { chrome ->
                 IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(48.dp)) {
-                    GoldenNavIcon("notifications", "الإشعارات", Modifier.size(24.dp))
+                    Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
             if (onRefresh != null || shell != null) Box {
@@ -86,7 +167,7 @@ fun AppTopBar(
                         val count = maxOf(pending, shell?.pending ?: 0)
                         if (count > 0) Badge { Text(count.coerceAtMost(99).toString()) }
                     }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة")
+                        Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White)
                     }
                 }
                 DropdownMenu(expanded = utilitiesOpen, onDismissRequest = { utilitiesOpen = false }) {
@@ -110,12 +191,14 @@ fun AppTopBar(
             if (onBack != null || shell != null) IconButton(
                 onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(48.dp),
             ) {
-                Icon(if (onBack != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
-                    contentDescription = if (onBack != null) "رجوع" else "القائمة")
+                Icon(
+                    if (onBack != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
+                    contentDescription = if (onBack != null) "رجوع" else "القائمة",
+                    tint = Color.White,
+                )
             }
         }
     }
-    LatticeStrip()
 }
 
 @Composable
@@ -200,6 +283,7 @@ fun MetricCard(
     subtitle: String = "",
     onClick: (() -> Unit)? = null,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    @DrawableRes tileRes: Int? = null,
 ) {
     Surface(
         modifier = Modifier
@@ -214,11 +298,18 @@ fun MetricCard(
     ) {
         Column(
             // RC104: the same quiet Subtle pattern as the empty states, so every metric card carries the identity.
-            Modifier.nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary).padding(horizontal = 12.dp, vertical = 16.dp),
+            Modifier.nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary).padding(horizontal = 12.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (icon != null) {
+            if (tileRes != null) {
+                Image(
+                    painter = painterResource(id = tileRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(38.dp),
+                )
+            } else if (icon != null) {
                 Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                     Icon(icon, contentDescription = null, modifier = Modifier.padding(7.dp).size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }

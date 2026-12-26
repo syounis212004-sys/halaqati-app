@@ -1,7 +1,8 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,61 +10,44 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.Assignment
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.WorkspacePremium
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.ui.navigation.AppDestination
 import com.mohammedsamir.halaqati.ui.navigation.RoleNavigationPolicy
-import com.mohammedsamir.halaqati.ui.theme.cardHairline
 
-private data class Shortcut(val route: String, val label: String, val icon: ImageVector, val grad: GradientPair)
+private data class Shortcut(val route: String, val label: String, @DrawableRes val tileRes: Int)
 
 /**
- * RC67: one calm colour. Every tile is a solid emerald disc with a white icon (no random pastel hues), the label sits
- * below, and only the pages the signed-in role can really open are shown.
+ * Unified V3 emerald-gold octagonal WebP tiles for quick access; only routes the signed-in role can open are shown.
  */
 @Composable
 fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Boolean = false, role: UserRole? = null) {
     fun allowed(d: AppDestination) = role == null || RoleNavigationPolicy.canOpen(role, d)
     val items = buildList {
-        if (allowed(AppDestination.Students)) add(Shortcut("students", "الطلاب", Icons.Rounded.People, HalaqatiGradients.Emerald))
-        if (showPlans && allowed(AppDestination.Plans)) add(Shortcut("plans", "الخطط", Icons.Rounded.Assignment, HalaqatiGradients.Gold))
-        if (allowed(AppDestination.Sessions)) add(Shortcut("sessions", "الجلسات", Icons.Rounded.CalendarMonth, HalaqatiGradients.Blue))
-        if (allowed(AppDestination.Exams)) add(Shortcut("exams", "الاختبارات", Icons.Rounded.Quiz, HalaqatiGradients.Violet))
-        if (allowed(AppDestination.Certificates)) add(Shortcut("certificates", "الشهادات", Icons.Rounded.WorkspacePremium, HalaqatiGradients.Orange))
-        if (allowed(AppDestination.Reports)) add(Shortcut("reports", "التقارير", Icons.Rounded.Assessment, HalaqatiGradients.Teal))
-        if (allowed(AppDestination.Insights)) add(Shortcut("insights", "المتابعة", Icons.Rounded.Insights, HalaqatiGradients.Rose))
-        if (allowed(AppDestination.Rankings)) add(Shortcut("rankings", "الترتيب", Icons.Rounded.EmojiEvents, HalaqatiGradients.Gold))
-        if (allowed(AppDestination.Mushaf)) add(Shortcut(AppDestination.Mushaf.route, "المصحف", Icons.Rounded.MenuBook, HalaqatiGradients.Deep))
-        if (allowed(AppDestination.Org)) add(Shortcut("org", "الهيكل", Icons.Rounded.AccountTree, HalaqatiGradients.Deep))
-        if (allowed(AppDestination.Team)) add(Shortcut("team", "الكادر", Icons.Rounded.Groups, HalaqatiGradients.Slate))
-        if (showAwards && allowed(AppDestination.Awards)) add(Shortcut("awards", "التكريم", Icons.Rounded.Star, HalaqatiGradients.Orange))
-        if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", Icons.Rounded.Favorite, HalaqatiGradients.Rose))
+        if (allowed(AppDestination.Students)) add(Shortcut("students", "الطلاب", R.drawable.hq_tile_students))
+        if (showPlans && allowed(AppDestination.Plans)) add(Shortcut("plans", "الخطط", R.drawable.hq_tile_plans))
+        if (allowed(AppDestination.Sessions)) add(Shortcut("sessions", "الجلسات", R.drawable.hq_tile_calendar))
+        if (allowed(AppDestination.Exams)) add(Shortcut("exams", "الاختبارات", R.drawable.hq_tile_quiz))
+        if (allowed(AppDestination.Certificates)) add(Shortcut("certificates", "الشهادات", R.drawable.hq_tile_certificate))
+        if (allowed(AppDestination.Reports)) add(Shortcut("reports", "التقارير", R.drawable.hq_tile_reports))
+        if (allowed(AppDestination.Insights)) add(Shortcut("insights", "المتابعة", R.drawable.hq_tile_analytics))
+        if (allowed(AppDestination.Rankings)) add(Shortcut("rankings", "الترتيب", R.drawable.hq_tile_trophy))
+        if (allowed(AppDestination.Mushaf)) add(Shortcut(AppDestination.Mushaf.route, "المصحف", R.drawable.hq_tile_book))
+        if (allowed(AppDestination.Org)) add(Shortcut("org", "الهيكل", R.drawable.hq_tile_structure))
+        if (allowed(AppDestination.Team)) add(Shortcut("team", "الكادر", R.drawable.hq_tile_staff))
+        if (showAwards && allowed(AppDestination.Awards)) add(Shortcut("awards", "التكريم", R.drawable.hq_tile_honor))
+        if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", R.drawable.hq_tile_heart))
     }
     val cs = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -80,13 +64,22 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
                         Modifier.weight(1f).halaqatiEnter().halaqatiPressable { navigate(item.route) }.padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Surface(shape = RoundedCornerShape(18.dp), color = cs.primaryContainer, modifier = Modifier.size(56.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(item.icon, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(28.dp))
-                            }
-                        }
+                        Image(
+                            painter = painterResource(id = item.tileRes),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(56.dp),
+                        )
                         Spacer(Modifier.height(6.dp))
-                        Text(item.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1)
+                        Text(
+                            item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 if (gap > 0f) Spacer(Modifier.weight(gap))

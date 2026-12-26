@@ -130,13 +130,16 @@ fun DashboardScreen(
             onRefresh = { orgRefreshKey++; vm.refresh(force = true) },
             pending = sync.pending,
             kicker = if (state.today.isBlank()) "لوحة اليوم · متابعة الحلقة" else "${state.today} · ${hijriToday()}",
+            headerStyle = com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle.Home,
+            avatarPath = p.avatarPath.takeIf { it.isNotBlank() && it != "null" },
+            avatarName = p.fullName.ifBlank { "؟" },
         )
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(
                 start = HalaqatiUiTokens.ScreenHorizontal,
                 end = HalaqatiUiTokens.ScreenHorizontal,
-                top = 4.dp,
+                top = 8.dp,
                 bottom = HalaqatiUiTokens.SpaceXl,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -175,9 +178,9 @@ fun DashboardScreen(
             } else {
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", todayPresent.toString(), icon = Icons.Default.HowToReg, onClick = { navigate("session_today") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", state.progress.heardStudents.toString(), icon = Icons.Default.TaskAlt, onClick = { navigate("reports") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", waitingCount.toString(), icon = Icons.Default.HourglassTop, onClick = { navigate("follow_up") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", todayPresent.toString(), icon = Icons.Default.HowToReg, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_attendance, onClick = { navigate("session_today") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", state.progress.heardStudents.toString(), icon = Icons.Default.TaskAlt, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_check, onClick = { navigate("reports") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", waitingCount.toString(), icon = Icons.Default.HourglassTop, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_hourglass, onClick = { navigate("follow_up") }) }
                     }
                 }
             }

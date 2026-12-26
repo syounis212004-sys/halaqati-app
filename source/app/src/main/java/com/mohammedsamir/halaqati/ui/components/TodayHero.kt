@@ -62,11 +62,24 @@ fun TodayHeroCard(
     photoName: String = "",
     heard: Int = 0,
 ) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = Color.Transparent) {
-        Column(
-            Modifier.nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC7A765).copy(alpha = 0.50f)),
+    ) {
+        Box(Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_card_emerald),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = 0.28f,
+                modifier = Modifier.matchParentSize(),
+            )
+            Column(
+                Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             if (verse.isNotBlank() || greeting.isNotBlank()) {
                 // RC90: the photo sits at the start (right in Arabic), bigger, vertically centred with the verse; the verse uses the app font (Cairo).
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -116,6 +129,7 @@ fun TodayHeroCard(
                     },
                     fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium,
                 )
+            }
             }
         }
     }
