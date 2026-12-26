@@ -240,7 +240,13 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
 
 @Composable
 private fun SummaryCard(title: String, action: String, onAction: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
+    Surface(
+        Modifier.fillMaxWidth().halaqatiEnter(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.5.dp,
+        border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.35f)),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.mohammedsamir.halaqati.ui.components.NourSectionTitle(title, Modifier.weight(1f), entity = com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA)

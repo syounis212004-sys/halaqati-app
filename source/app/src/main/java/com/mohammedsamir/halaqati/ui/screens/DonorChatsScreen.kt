@@ -92,21 +92,23 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val totalUnread = threads.sumOf { it.optInt("unread") }
     val shown = if (onlyUnread) threads.filter { it.optInt("unread") > 0 } else threads
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(donorTone.container), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Forum, null, tint = donorTone.onContainer)
-            }
-            Column(Modifier.weight(1f)) {
-                Text("المحادثات", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Text(if (totalUnread > 0) "$totalUnread رسالة غير مقروءة" else "لا رسائل جديدة", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            }
-            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.heightIn(min = 44.dp)) {
-                Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("محادثة جديدة")
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.mohammedsamir.halaqati.ui.components.AppTopBar(
+            title = "المحادثات",
+            kicker = if (totalUnread > 0) "$totalUnread رسالة غير مقروءة" else "لا رسائل جديدة",
+            onRefresh = { load(); onRefresh() },
+            pending = pending,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             com.mohammedsamir.halaqati.ui.components.ProFilterChip(!onlyUnread, { onlyUnread = false }, "الكل (${threads.size})")
             com.mohammedsamir.halaqati.ui.components.ProFilterChip(onlyUnread, { onlyUnread = true }, "غير مقروءة ($totalUnread)")
+            Spacer(Modifier.weight(1f))
+            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("جديدة")
+            }
         }
         error?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         if (loading) LoadingSkeleton(rows = 4, modifier = Modifier.padding(16.dp))
@@ -116,7 +118,7 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     Icon(Icons.Default.Forum, null, tint = donorTone.onContainer, modifier = Modifier.size(36.dp))
                 }
                 Text(if (onlyUnread) "لا توجد رسائل غير مقروءة" else "لا توجد محادثات بعد", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Text(if (onlyUnread) "كل المحادثات مقروءة." else "اضغط «محادثة جديدة» لمراسلة أحد المانحين.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Text(if (onlyUnread) "كل المحادثات مقروءة." else "اضغط «جديدة» لمراسلة أحد المانحين.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
         }
         LazyColumn(
@@ -127,17 +129,19 @@ fun DonorChatsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 val unread = t.optInt("unread")
                 val name = t.chatStr("donor_name").ifBlank { "مانح" }
                 val kind = t.chatStr("kind")
-                val kindIcon = when (kind) { "reward" -> Icons.Default.EmojiEvents; "pledge" -> Icons.Default.Favorite; else -> Icons.Default.Forum }
+                val donorId = t.chatStr("donor_id")
                 val preview = (if (t.chatStr("last_role") == "admin") "أنت: " else "") + t.chatStr("last_body")
                 val time = listOf("last_at", "last_message_at", "updated_at").map { t.chatStr(it) }.firstOrNull { it.isNotBlank() }?.take(10).orEmpty()
-                Column(Modifier.fillMaxWidth().background(if (unread > 0) cs.primaryContainer.copy(alpha = .35f) else Color.Transparent)) {
+                Column(Modifier.fillMaxWidth().background(if (unread > 0) cs.primaryContainer.copy(alpha = .28f) else Color.Transparent)) {
                     Row(
-                        Modifier.fillMaxWidth().clickable { open = t.chatStr("id") to "$name · ${chatKindLabel(kind)}" }.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().clickable { open = t.chatStr("id") to "$name · ${chatKindLabel(kind)}" }.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(donorTone.container), contentAlignment = Alignment.Center) {
-                            Icon(kindIcon, contentDescription = chatKindLabel(kind), tint = donorTone.accent, modifier = Modifier.size(22.dp))
-                        }
+                        com.mohammedsamir.halaqati.ui.components.StudentAvatar(
+                            avatars[donorId],
+                            name,
+                            com.mohammedsamir.halaqati.ui.components.NourAvatarSize.Medium,
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (t.chatStr("last_body").isNotBlank()) Text(preview, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

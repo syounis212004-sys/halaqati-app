@@ -28,10 +28,12 @@ import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.components.HalaqatiDatePickerDialog
 import com.mohammedsamir.halaqati.ui.theme.LocalHalaqatiSpacing
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -155,6 +157,10 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
         }, copying = copying) }
         return
     }
+    val activeCount = contests.count { it.optString("run_status") in setOf("active", "paused", "in_review") }
+    val upcomingCount = contests.count { it.optString("run_status") == "upcoming" }
+    val requestCount = contests.count { it.optString("approval_status") == "pending" || it.optString("approval_status") == "rejected" }
+    val archiveCount = contests.count { it.optString("run_status") in setOf("finalized", "archived", "cancelled") }
     val shown = contests.filter { c ->
         val status = c.optString("run_status")
         when (filter) {
@@ -166,22 +172,107 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
     }
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "مسابقات الصلاة", onRefresh = { tick++ })
-        val filters = listOf("نشطة", "قادمة", "الطلبات", "الأرشيف")
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = spacing.md), horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
-            filters.forEachIndexed { index, label ->
-                FilterChip(selected = filter == index, onClick = { filter = index }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
-            }
-        }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { StateNotice(it, if (contests.isEmpty()) "danger" else "info") }
         if (!online && message == null) StateNotice("دون اتصال · تُعرض المسابقات المحفوظة على الجهاز.")
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(spacing.md), verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = spacing.sm, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.sm),
+        ) {
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
-                    if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.OBSERVER)) {
-                        Button(onClick = { creating = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء مسابقة") }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    shadowElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f),
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .nourHeroFill(MaterialTheme.colorScheme.primary)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "متابعة الصلوات والتنافس",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                )
+                                Text(
+                                    "لوحة موحّدة لمتابعة المسابقات النشطة والطلبات والأرشيف",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("نشطة" to activeCount, "قادمة" to upcomingCount, "طلبات" to requestCount).forEach { (label, count) ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
+                                ) {
+                                    Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            count.toString(),
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaBg,
+                                        )
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White)
+                                    }
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.OBSERVER)) {
+                                Button(
+                                    onClick = { creating = true },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaBg,
+                                        contentColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaInk,
+                                    ),
+                                ) { Text("إنشاء مسابقة", fontWeight = FontWeight.Bold) }
+                            }
+                            OutlinedButton(
+                                onClick = onLegacy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.45f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.ui.graphics.Color.White),
+                            ) { Text("المسابقات السابقة") }
+                        }
                     }
-                    TextButton(onClick = onLegacy, modifier = Modifier.heightIn(min = 48.dp)) { Text("الإعلانات والمسابقات السابقة") }
+                }
+            }
+            item {
+                val filters = listOf(
+                    "نشطة ($activeCount)",
+                    "قادمة ($upcomingCount)",
+                    "الطلبات ($requestCount)",
+                    "الأرشيف ($archiveCount)",
+                )
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(spacing.xs),
+                ) {
+                    filters.forEachIndexed { index, label ->
+                        com.mohammedsamir.halaqati.ui.components.ProFilterChip(
+                            selected = filter == index,
+                            onClick = { filter = index },
+                            label = label,
+                            showCheckIcon = false,
+                        )
+                    }
                 }
             }
             if (!busy && shown.isEmpty()) item {
@@ -189,14 +280,48 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
             }
             items(shown, key = { it.getString("id") }) { contest ->
                 val status = contest.optString("run_status").takeUnless { it.isBlank() || it == "null" } ?: contest.optString("approval_status")
-                Card(onClick = { selection = contest }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(spacing.md), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                        CompetitionStatusLabel(competitionState(status))
-                        Text(contest.optString("name"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        contest.optString("title").takeIf { it.isNotBlank() && it != contest.optString("name") }?.let {
-                            Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val accent = when (status) {
+                    "active", "finalized" -> MaterialTheme.colorScheme.primary
+                    "rejected", "cancelled" -> MaterialTheme.colorScheme.error
+                    else -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                }
+                val startAr = com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(contest.optString("starts_on"))
+                val endAr = com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(contest.optString("ends_on"))
+                Surface(
+                    onClick = { selection = contest },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (status == "active") com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(4.dp)
+                                .height(54.dp)
+                                .background(accent, RoundedCornerShape(999.dp)),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            CompetitionStatusLabel(competitionState(status))
+                            Text(contest.optString("name"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            contest.optString("title").takeIf { it.isNotBlank() && it != contest.optString("name") }?.let {
+                                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                "من $startAr  ·  إلى $endAr",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Text("${contest.optString("starts_on")} — ${contest.optString("ends_on")}", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

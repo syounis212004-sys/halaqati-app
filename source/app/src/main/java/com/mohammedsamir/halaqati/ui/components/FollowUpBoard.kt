@@ -194,7 +194,7 @@ fun FollowUpBoard(admin: Boolean, showPlans: Boolean, reloadKey: Int, navigate: 
     val tiles = buildList {
         add(FuTile("absence", "غياب متكرر", Icons.Default.PersonOff, "danger", null, null))
         add(FuTile("inactive", "طلاب لم يسمّعوا منذ فترة", Icons.Default.HourglassEmpty, "warning", null, null))
-        add(FuTile("guardian", "طلاب بلا ولي أمر", Icons.Default.FamilyRestroom, "info", "فتح الطلاب", "students"))
+        add(FuTile("guardian", "طلاب بلا ولي أمر", Icons.Default.FamilyRestroom, "warning", "فتح الطلاب", "students"))
         if (admin) add(FuTile("session", "حلقات لم تسجّل جلسة اليوم", Icons.Default.EventBusy, "warning", "فتح الجلسات", "sessions"))
         add(FuTile("teacher", "حلقات بلا محفّظ", Icons.Default.SupervisorAccount, "danger", "إدارة الحلقات", "halaqas"))
         if (showPlans) add(FuTile("noplan", "طلاب بلا خطة هذا الشهر", Icons.Default.AssignmentLate, "info", "فتح الخطط", "plans"))
@@ -262,23 +262,33 @@ private fun FuTileCard(t: FuTile, count: Int?, loading: Boolean, modifier: Modif
     }
     Surface(
         modifier = modifier.heightIn(min = 128.dp).clickable { onClick() },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cs.surface,
-        border = BorderStroke(1.5.dp, accent),
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, cs.outlineVariant),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(42.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
-                    Icon(if (clear) Icons.Default.CheckCircle else t.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                Text(count?.toString() ?: "–", style = MaterialTheme.typography.displaySmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, color = accent)
-            }
-            Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                when { count == null -> if (loading) "جارٍ التحديث…" else "غير متاح الآن"; clear -> "كل شيء سليم"; else -> "اضغط للتفاصيل" },
-                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent),
             )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
+                        Icon(if (clear) Icons.Default.CheckCircle else t.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(count?.toString() ?: "–", style = MaterialTheme.typography.displaySmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, color = accent)
+                }
+                Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when { count == null -> if (loading) "جارٍ التحديث…" else "غير متاح الآن"; clear -> "كل شيء سليم"; else -> "اضغط للتفاصيل" },
+                    style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                )
+            }
         }
     }
 }

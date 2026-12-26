@@ -260,15 +260,43 @@ private fun SupportCardAdmin(
     val pledges = c.optJSONArray("pledges")?.objs().orEmpty()
     val periods = c.optJSONArray("periods")?.objs().orEmpty()
     val open = c.optString("status") == "open"
-    Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copiedRef by remember { mutableStateOf<String?>(null) }
+    val accent = if (open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    Surface(
+        Modifier.fillMaxWidth().halaqatiEnter(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.5.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (open) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(36.dp)
+                        .background(accent, RoundedCornerShape(999.dp)),
+                )
                 Column(Modifier.weight(1f)) {
-                    Text(kindLabel(c.optString("kind")) + " · " + recurrenceLabel(c.optString("recurrence")), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-                    Text(c.optString("title"), style = MaterialTheme.typography.titleLarge)
+                    Text(kindLabel(c.optString("kind")) + " · " + recurrenceLabel(c.optString("recurrence")), style = MaterialTheme.typography.labelMedium, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold)
+                    Text(c.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                Surface(shape = RoundedCornerShape(10.dp), color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
-                    Text(if (open) "مفتوحة" else "مغلقة", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        if (open) "مفتوحة" else "مغلقة",
+                        Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (open) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             c.str("description").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -279,24 +307,54 @@ private fun SupportCardAdmin(
                 c.str("halaqa_name").takeIf { it.isNotBlank() },
             ).joinToString(" · ")
             if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                periods.forEach { p ->
-                    val full = p.optInt("taken") >= c.optInt("slots", 1)
-                    AssistChipLike("${p.optString("period")} · ${p.optInt("taken")}/${c.optInt("slots", 1)}", full)
+            if (periods.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    periods.forEach { p ->
+                        val full = p.optInt("taken") >= c.optInt("slots", 1)
+                        AssistChipLike("${p.optString("period")} · ${p.optInt("taken")}/${c.optInt("slots", 1)}", full)
+                    }
                 }
             }
             pledges.forEach { pl ->
-                Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "", fontWeight = FontWeight.SemiBold)
-                        Text(pl.optString("period") + " · " + pledgeStatusLabel(pl.optString("status")), style = MaterialTheme.typography.bodySmall)
+                val ref = pl.str("transfer_ref")
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "", fontWeight = FontWeight.Bold)
+                        Text(pl.optString("period") + " · " + pledgeStatusLabel(pl.optString("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (pl.str("transfer_submitted_at").isNotBlank()) {
-                            Text("إثبات التحويل: " + (pl.str("transfer_ref").ifBlank { "صورة مرفقة" }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "إثبات التحويل: " + ref.ifBlank { "صورة مرفقة" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (ref.isNotBlank()) {
+                                    TextButton(
+                                        onClick = {
+                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(ref))
+                                            copiedRef = pl.optString("id")
+                                        },
+                                        modifier = Modifier.heightIn(min = 36.dp),
+                                    ) {
+                                        Text(if (copiedRef == pl.optString("id")) "تم النسخ" else "نسخ الرقم", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
                         } else if (pl.optString("status") == "pledged") {
                             Text("لم يرسل المانح إثبات التحويل بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         pl.str("proof_text").takeIf { it.isNotBlank() }?.let { Text("الإثبات: $it", style = MaterialTheme.typography.bodySmall) }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val st = pl.optString("status")
                             if (st == "pledged") TextButton(onClick = { onConfirm(pl.optString("id")) }) { Text("تأكيد الاستلام") }
                             if (st == "pledged" || st == "received") TextButton(onClick = { onDeliver(pl) }) { Text("إثبات التسليم") }
@@ -309,8 +367,8 @@ private fun SupportCardAdmin(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onEdit) { Text("تعديل") }
-                OutlinedButton(onClick = onToggle) { Text(if (open) "إغلاق" else "إعادة فتح") }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) { Text("تعديل") }
+                OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "إغلاق" else "إعادة فتح") }
             }
         }
     }

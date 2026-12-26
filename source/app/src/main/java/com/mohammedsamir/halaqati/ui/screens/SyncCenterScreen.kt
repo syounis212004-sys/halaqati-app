@@ -270,12 +270,38 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                                 Text(if (showTechnicalDetails) "إخفاء التفاصيل التقنية" else "التفاصيل التقنية")
                                 Icon(if (showTechnicalDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
                             }
-                            if (showTechnicalDetails) SelectionContainer {
-                                Text(
-                                    "${item.method} ${item.path.substringBefore('?')}\n${item.lastError.orEmpty()}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            if (showTechnicalDetails) {
+                                val techText = "${item.method} ${item.path.substringBefore('?')}\n${item.lastError.orEmpty()}"
+                                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                                var copiedTech by remember(item.id) { mutableStateOf(false) }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("تقرير تقني (LTR)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                            TextButton(
+                                                onClick = {
+                                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(techText))
+                                                    copiedTech = true
+                                                },
+                                                modifier = Modifier.heightIn(min = 36.dp),
+                                            ) { Text(if (copiedTech) "تم النسخ" else "نسخ", style = MaterialTheme.typography.labelMedium) }
+                                        }
+                                        CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                                            SelectionContainer {
+                                                Text(
+                                                    techText,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if (item.blocked && !item.lastError.isNullOrBlank()) {
                                 Surface(
@@ -328,7 +354,7 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                                 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مراجعة النسخة الحالية") }
                             } else if (item.conflict) {
                                 Text(
-                                    "تم العثور على تعديل أحدث في الخادم. اختر صراحة أي نسخة تريد اعتمادها؛ لن يحذف RC7 أي نسخة تلقائيًا.",
+                                    "تم العثور على تعديل أحدث في الخادم. اختر صراحة أي نسخة تريد اعتمادها؛ لن يُحذف أي تعديل تلقائيًا.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
