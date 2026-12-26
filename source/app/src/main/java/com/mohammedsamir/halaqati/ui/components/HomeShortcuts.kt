@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,10 +34,12 @@ private data class Shortcut(val route: String, val label: String, @DrawableRes v
 
 /**
  * Unified V3 emerald-gold octagonal WebP tiles for quick access; only routes the signed-in role can open are shown.
+ * Support is presented as a full-width banner card below the grid so the 4-column layout stays balanced (3x4).
  */
 @Composable
 fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Boolean = false, role: UserRole? = null) {
     fun allowed(d: AppDestination) = role == null || RoleNavigationPolicy.canOpen(role, d)
+    val showSupportBanner = showAwards && allowed(AppDestination.Support)
     val items = buildList {
         if (allowed(AppDestination.Students)) add(Shortcut("students", "الطلاب", R.drawable.hq_tile_students))
         if (showPlans && allowed(AppDestination.Plans)) add(Shortcut("plans", "الخطط", R.drawable.hq_tile_plans))
@@ -47,10 +53,9 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
         if (allowed(AppDestination.Org)) add(Shortcut("org", "الهيكل", R.drawable.hq_tile_structure))
         if (allowed(AppDestination.Team)) add(Shortcut("team", "الكادر", R.drawable.hq_tile_staff))
         if (showAwards && allowed(AppDestination.Awards)) add(Shortcut("awards", "التكريم", R.drawable.hq_tile_honor))
-        if (showAwards && allowed(AppDestination.Support)) add(Shortcut("support", "الدعم", R.drawable.hq_tile_heart))
     }
     val cs = MaterialTheme.colorScheme
-    val goldBorder = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.40f)
+    val goldBorder = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -65,7 +70,6 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
         val cols = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 3 else 4
         items.chunked(cols).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Nour: an incomplete last row is centred instead of leaving one orphan on the reading side.
                 val gap = (cols - row.size) / 2f
                 if (gap > 0f) Spacer(Modifier.weight(gap))
                 row.forEach { item ->
@@ -84,7 +88,7 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
                                 painter = painterResource(id = item.tileRes),
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier.size(46.dp),
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -100,6 +104,50 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
                     }
                 }
                 if (gap > 0f) Spacer(Modifier.weight(gap))
+            }
+        }
+        if (showSupportBanner) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier.fillMaxWidth().halaqatiEnter().halaqatiPressable { navigate("support") },
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = cs.surface,
+                shadowElevation = 1.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, goldBorder),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.hq_tile_heart),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "الدعم",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            "متابعة الدعم والمساهمات والرعاية",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
         }
     }

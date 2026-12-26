@@ -3982,13 +3982,13 @@ private fun SessionSummaryStrip(
     ResponsiveChipGrid(
         items = listOf(
             Triple("غير مرصود", summary.unmarked.toString(), Icons.Default.PendingActions),
-            Triple(if (educational) "بانتظار التقييم" else if (programSession) "بلا نشاط" else "لم يُسمّع", summary.notRecited.toString(), Icons.Default.PendingActions),
-            Triple(if (educational) "تم تقييمه" else if (programSession) "نشاط مسجل" else "سمّع", summary.recited.toString(), Icons.Default.CheckCircle),
-            Triple("حاضر / متأخر", summary.present.toString(), Icons.Default.CheckCircle),
+            Triple(if (educational) "بانتظار" else if (programSession) "بلا نشاط" else "لم يُسمّع", summary.notRecited.toString(), Icons.Default.PendingActions),
+            Triple(if (educational) "تم التقييم" else if (programSession) "مسجل" else "سمّع", summary.recited.toString(), Icons.Default.CheckCircle),
+            Triple("حاضر", summary.present.toString(), Icons.Default.CheckCircle),
             Triple("غائب", summary.absent.toString(), Icons.Default.Cancel),
             Triple("معذور", summary.excused.toString(), Icons.Default.Info),
         ),
-        minItemWidth = 108.dp,
+        minItemWidth = 98.dp,
         maxColumns = 3,
         modifier = modifier,
     ) { item, itemModifier ->
@@ -4000,18 +4000,29 @@ private fun SessionSummaryStrip(
 private fun SessionMetricChip(label: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(value, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

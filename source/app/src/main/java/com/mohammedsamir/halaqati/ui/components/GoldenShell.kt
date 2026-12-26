@@ -129,17 +129,16 @@ fun GoldenBottomBar(
         AppDestination.Sessions.route else currentRoute
     val selectedRoute = if (drawerOpen || normalizedRoute !in coreRoutes)
         AppDestination.More.route else normalizedRoute
-    // Nour: a floating capsule with permanent labels under every icon.
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    // Nour: a floating capsule with permanent labels under every icon over edge-to-edge content.
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            // Lighter bar: a soft shadow and a hairline border instead of a heavy floating slab.
-            shadowElevation = 3.dp,
+            shadowElevation = 6.dp,
             tonalElevation = 0.dp,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).selectableGroup(),

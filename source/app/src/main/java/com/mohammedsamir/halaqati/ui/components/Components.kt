@@ -113,63 +113,74 @@ fun AppTopBar(
     val shell = LocalGoldenShellActions.current
     var utilitiesOpen by remember { mutableStateOf(false) }
     HalaqatiEmeraldHeaderSurface(style = headerStyle) {
+        val isHome = headerStyle == HalaqatiHeaderStyle.Home
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (headerStyle == HalaqatiHeaderStyle.Home) 64.dp else 56.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .heightIn(min = if (isHome) 64.dp else 56.dp)
+                .padding(horizontal = if (isHome) 10.dp else 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isHome) 2.dp else 4.dp),
         ) {
             if (avatarName.isNotBlank()) {
                 Box(
                     Modifier
-                        .padding(end = 4.dp)
+                        .padding(end = if (isHome) 6.dp else 4.dp)
                         .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
                         .padding(2.dp),
                 ) {
-                    StudentAvatar(avatarPath, avatarName, 36.dp)
+                    StudentAvatar(avatarPath, avatarName, if (isHome) 36.dp else 36.dp)
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 (kicker ?: shell?.roleLabel)?.takeIf { it.isNotBlank() }?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (isHome) {
+                    OneLineName(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                    )
+                } else {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // RC90: the title may take two lines so long page names are never cut on a 360dp screen.
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
+            val ringSize = if (isHome) 34.dp else 36.dp
+            val tapSize = if (isHome) 42.dp else HalaqatiUiTokens.TouchTarget
             val iconRing = Modifier
-                .size(36.dp)
+                .size(ringSize)
                 .border(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
                 .background(Color.White.copy(alpha = 0.08f), CircleShape)
             shell?.let { chrome ->
-                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(tapSize)) {
                     Box(iconRing, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Notifications, contentDescription = "الإشعارات", tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 }
             }
             if (onRefresh != null || shell != null) Box {
-                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
+                IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(tapSize)) {
                     BadgedBox(badge = {
                         val count = maxOf(pending, shell?.pending ?: 0)
                         if (count > 0) Badge { Text(count.coerceAtMost(99).toString()) }
                     }) {
                         Box(iconRing, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
@@ -192,14 +203,14 @@ fun AppTopBar(
                 }
             }
             if (onBack != null || shell != null) IconButton(
-                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                onClick = onBack ?: shell?.openDrawer ?: {}, modifier = Modifier.size(tapSize),
             ) {
                 Box(iconRing, contentAlignment = Alignment.Center) {
                     Icon(
                         if (onBack != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
                         contentDescription = if (onBack != null) "رجوع" else "القائمة",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }

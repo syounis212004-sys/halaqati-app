@@ -28,11 +28,20 @@ import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.components.HalaqatiDatePickerDialog
 import com.mohammedsamir.halaqati.ui.theme.LocalHalaqatiSpacing
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -331,6 +340,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var actionBusy by remember { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var unrecordedOnly by rememberSaveable { mutableStateOf(false) }
+    var selectedPrayer by rememberSaveable { mutableStateOf("fajr") }
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
@@ -447,11 +457,12 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         if(live) {
             val labels = if (staff) listOf("الترتيب", "كشف اليوم", "مهام الرصد") else if (role == UserRole.OBSERVER) listOf("نظرة عامة") else listOf("الترتيب", "كشف اليوم")
             if (labels.size > 1) {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = spacing.md), horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                    labels.forEachIndexed { index, label ->
-                        FilterChip(selected = index == viewTab, onClick = { viewTab = index }, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
-                    }
-                }
+                SegmentedTabs(
+                    options = labels,
+                    selected = viewTab.coerceIn(0, labels.lastIndex),
+                    onSelect = { viewTab = it },
+                    modifier = Modifier.padding(horizontal = spacing.md, vertical = 6.dp),
+                )
             }
         }
         val canOpenManagement = (contest.optBoolean("can_manage") || role == UserRole.SUPERVISOR) && live
@@ -482,14 +493,18 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             if (chosen in start..lastRegisterDay) dayValue = chosen.toString()
             else message = "اختر يومًا بين $start و$lastRegisterDay."
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(spacing.md), verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = 6.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (state == "pending" && contest.optBoolean("can_manage")) item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 1.dp,
-                    border = androidx.compose.foundation.BorderStroke(
+                    border = BorderStroke(
                         1.dp,
                         com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f),
                     ),
@@ -501,6 +516,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 onClick = { action = "approve" to "اعتماد المسابقة" },
                                 enabled = online,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -510,6 +526,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 onClick = { action = "reject" to "رفض الطلب" },
                                 enabled = online,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = androidx.compose.ui.graphics.Color(0xFFA63A32),
                                     contentColor = androidx.compose.ui.graphics.Color.White,
@@ -521,8 +538,18 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 }
             } else if (actions.isNotEmpty() || canOpenManagement) item {
                 var expanded by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إدارة المسابقة") }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    OutlinedButton(
+                        onClick = { expanded = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("إدارة المسابقة", fontWeight = FontWeight.Bold)
+                    }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         if (canOpenManagement) DropdownMenuItem(
                             text = { Text("المشاركون والتصحيحات والتفويض") },
@@ -539,37 +566,197 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             message?.let { warning -> item { StateNotice(warning, if (rows.isEmpty() && results.isEmpty()) "danger" else "info") } }
             if (!online) item { StateNotice("دون اتصال · قد يُعرض آخر كشف محفوظ. عرض تقدم الطالب والإدارة يحتاجان اتصالًا.") }
             if (live && viewTab != 0) item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { dayValue = day.minusDays(1).toString() }, enabled = day > start, modifier = Modifier.heightIn(min = 48.dp)) { Text("السابق") }
-                    OutlinedButton(onClick = { showCalendar = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(day.toString()) }
-                    TextButton(onClick = { dayValue = day.plusDays(1).toString() }, enabled = day < lastRegisterDay, modifier = Modifier.heightIn(min = 48.dp)) { Text("التالي") }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { dayValue = day.minusDays(1).toString() }, enabled = day > start, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "اليوم السابق")
+                        }
+                        TextButton(onClick = { showCalendar = true }, modifier = Modifier.heightIn(min = 44.dp)) {
+                            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(day.toString(), includeWeekday = true),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { dayValue = day.plusDays(1).toString() }, enabled = day < lastRegisterDay, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "اليوم التالي")
+                        }
+                    }
+                }
+            }
+            if (live && viewTab == 1) item {
+                // Connected 5-prayer bar for fast single-prayer bulk recording
+                val availablePrayers = prayerOrder.filter { p -> rows.isEmpty() || rows.any { it.optString("prayer") == p } }
+                    .ifEmpty { prayerOrder }
+                if (selectedPrayer != "all" && selectedPrayer !in availablePrayers) {
+                    selectedPrayer = availablePrayers.first()
+                }
+                val prayerOptions = availablePrayers + listOf("all")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "اختر الصلاة للرصد السريع",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            prayerOptions.forEach { p ->
+                                val isSelected = selectedPrayer == p
+                                val label = if (p == "all") "الكل" else prayerName(p)
+                                Surface(
+                                    onClick = { selectedPrayer = p },
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
+                                        Text(
+                                            label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (finalized || (live && viewTab != 0)) item {
-                OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth(), label = { Text("بحث باسم الطالب") }, singleLine = true)
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("بحث باسم الطالب") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    singleLine = true,
+                )
             }
             if (live && viewTab != 0 && rows.isNotEmpty()) item {
-                val notYetRecorded = rows.count(::isUnrecordedPrayerCell)
-                val pending = rows.count { it.has("local_proposals") || it.has("local_ack") }
-                Text("غير مرصودة: $notYetRecorded · بانتظار التحديث: $pending", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                    FilterChip(selected = unrecordedOnly, onClick = { unrecordedOnly = !unrecordedOnly }, label = { Text("غير المرصودة فقط") }, modifier = Modifier.heightIn(min = 48.dp))
-                    if (rows.any(::editable)) OutlinedButton(onClick = { bulkMode = !bulkMode; selectedCells = emptySet() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (bulkMode) "إلغاء التحديد" else "رصد جماعي")
+                val activeRows = if (viewTab == 1 && selectedPrayer != "all") rows.filter { it.optString("prayer") == selectedPrayer } else rows
+                val notYetRecorded = activeRows.count(::isUnrecordedPrayerCell)
+                val pending = activeRows.count { it.has("local_proposals") || it.has("local_ack") }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("غير مرصودة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(notYetRecorded.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("بانتظار التحديث", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(pending.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = unrecordedOnly,
+                                onClick = { unrecordedOnly = !unrecordedOnly },
+                                label = { Text("غير المرصودة فقط", maxLines = 1) },
+                                modifier = Modifier.heightIn(min = 44.dp),
+                            )
+                            if (activeRows.any(::editable)) {
+                                OutlinedButton(
+                                    onClick = { bulkMode = !bulkMode; selectedCells = emptySet() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.heightIn(min = 44.dp),
+                                ) {
+                                    Text(if (bulkMode) "إلغاء التحديد" else "رصد جماعي", maxLines = 1)
+                                }
+                            }
+                        }
+                        if (bulkMode) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("حد المجموعة 100 سجل.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                Button(
+                                    onClick = { bulkDialog = true },
+                                    enabled = selectedCells.isNotEmpty() && !saving && !loading,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.heightIn(min = 44.dp),
+                                ) { Text("رصد المحدد (${selectedCells.size})", maxLines = 1) }
+                            }
+                        }
                     }
-                    if (bulkMode) Button(onClick = { bulkDialog = true }, enabled = selectedCells.isNotEmpty() && !saving && !loading,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("رصد المحدد (${selectedCells.size})") }
                 }
-                if (bulkMode) Text("حد المجموعة 100 سجل. البحث لا يلغي التحديد السابق.", style = MaterialTheme.typography.bodySmall)
             }
             if (live && viewTab == 0) {
                 item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            Text(contest.optString("title"),style=MaterialTheme.typography.titleMedium)
-                            Text("${start} — ${end}",style=MaterialTheme.typography.bodySmall)
-                            Text("الشروط: "+contest.optString("conditions"),style=MaterialTheme.typography.bodyMedium)
-                            Text("التكريم: "+contest.optString("reward"),style=MaterialTheme.typography.bodyMedium)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(contest.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            ) {
+                                Text(
+                                    "${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(start.toString())} — ${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(end.toString())}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text("الشروط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(contest.optString("conditions"), style = MaterialTheme.typography.bodyMedium)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text("التكريم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(contest.optString("reward"), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -578,59 +765,132 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 val data=overview
                 if(data?.optBoolean("available")==true) {
                     item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                Text(if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى "+data.optString("through"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics{heading()})
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى " + com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(data.optString("through")),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.semantics { heading() },
+                                )
                                 if(data.optBoolean("offline_snapshot")) StateNotice("نسخة محفوظة من آخر اتصال، لا تشمل التغييرات الجديدة.","warning")
-                                if (data.optBoolean("offline_snapshot")) Text("آخر ملخص محفوظ", style = MaterialTheme.typography.labelLarge)
-                                Text("المشاركون: "+data.optInt("participant_count"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                    ) {
+                                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(data.optInt("participant_count").toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                            Text("المشاركون", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    if(data.optString("mode")=="live") {
+                                        Surface(
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        ) {
+                                            Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(data.optLong("unrecorded").toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                                Text("غير مرصود", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
                                 if(data.optString("mode")=="live") {
-                                    Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}")
+                                    Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                     val enrolled=data.optLong("enrolled")
                                     if(enrolled>0) {
                                         val fraction=(data.optLong("recorded").toDouble()/enrolled).toFloat().coerceIn(0f,1f)
-                                        LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth())
-                                        Text("الرصد المكتمل: ${data.optLong("recorded")} من $enrolled")
+                                        LinearProgressIndicator(progress={fraction}, modifier = Modifier.fillMaxWidth())
+                                        Text("الرصد المكتمل: ${data.optLong("recorded")} من $enrolled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text("غير مرصود: "+data.optLong("unrecorded"))
-                                    Text("الترتيب مرحلي ولا يعني اعتماد التكريم.",style=MaterialTheme.typography.labelMedium)
-                                    if(data.optString("scope")=="visible")Text("المراكز ضمن نطاقك المرئي فقط.",style=MaterialTheme.typography.labelMedium)
-                                    if(data.optInt("participant_count")>100)Text("صفحات الترتيب المرحلي تتحدث عند كل طلب.",style=MaterialTheme.typography.labelMedium)
+                                    Text("الترتيب مرحلي ولا يعني اعتماد التكريم.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if(data.optString("scope")=="visible") Text("المراكز ضمن نطاقك المرئي فقط.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if(data.optInt("participant_count")>100) Text("صفحات الترتيب المرحلي تتحدث عند كل طلب.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                     val arr=data.optJSONArray("rows")
                     val scores=if(arr==null)emptyList() else (0 until arr.length()).map{arr.getJSONObject(it)}
-                    if(scores.isNotEmpty()) item { Text("الترتيب المرحلي",style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics{heading()}) }
-                    items(scores,key={it.getString("student_key")}){ score ->
-                        Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),border=cardHairline(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                                    Text(score.optString("name_snapshot"),modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold)
-                                    if(!score.isNull("rank")) Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.secondaryContainer,contentColor=MaterialTheme.colorScheme.onSecondaryContainer){Text("المركز "+score.optInt("rank"),modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp),style=MaterialTheme.typography.labelLarge)}
+                    if(scores.isNotEmpty()) item { Text("الترتيب المرحلي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }) }
+                    items(scores, key = { it.getString("student_key") }) { score ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (!score.isNull("rank")) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            if (!score.isNull("rank")) score.optInt("rank").toString() else "—",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (!score.isNull("rank")) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
-                                Text("${score.optInt("points")} / ${score.optInt("counted")} نقطة")
-                                Text(if(score.optBoolean("ready"))"مستوفٍ مرحليًا" else if(score.optInt("unrecorded")>0)"رصد غير مكتمل" else "لا يستوفي الشروط حاليًا",style=MaterialTheme.typography.labelMedium)
-                                TextButton(onClick={openProgress(score.getString("student_key"),score.optString("name_snapshot"))}, enabled = online, modifier=Modifier.heightIn(min=48.dp)){Text("تقويم الطالب")}
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(score.optString("name_snapshot"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${score.optInt("points")} / ${score.optInt("counted")} نقطة · " +
+                                            (if (score.optBoolean("ready")) "مستوفٍ مرحليًا" else if (score.optInt("unrecorded") > 0) "رصد غير مكتمل" else "لا يستوفي الشروط"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { openProgress(score.getString("student_key"), score.optString("name_snapshot")) },
+                                    enabled = online,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 38.dp),
+                                ) { Text("التقويم", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                             }
                         }
                     }
                     if(data.optString("mode")=="live" && (overviewOffset>0 || !data.isNull("next_offset"))) item {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                            TextButton(onClick={overviewOffset=(overviewOffset-100).coerceAtLeast(0)},enabled=overviewOffset>0&&!overviewLoading,modifier=Modifier.heightIn(min=48.dp)){Text("السابقة")}
-                            Text("صفحة ${overviewOffset/100+1}",style=MaterialTheme.typography.labelMedium)
-                            TextButton(onClick={overviewOffset=data.getInt("next_offset")},enabled=!data.isNull("next_offset")&&!overviewLoading,modifier=Modifier.heightIn(min=48.dp)){Text("التالية")}
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { overviewOffset = (overviewOffset - 100).coerceAtLeast(0) }, enabled = overviewOffset > 0 && !overviewLoading, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("السابقة") }
+                            Text("صفحة ${overviewOffset / 100 + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            OutlinedButton(onClick = { overviewOffset = data.getInt("next_offset") }, enabled = !data.isNull("next_offset") && !overviewLoading, shape = RoundedCornerShape(12.dp), modifier = Modifier.heightIn(min = 44.dp)) { Text("التالية") }
                         }
                     }
                 }else if(!overviewLoading && overviewError==null) item {
                     Text(if(overview?.optBoolean("offline_snapshot")==true)"لا توجد نسخة محفوظة لهذه الصفحة؛ اتصل بالإنترنت." else "لا تتوفر إحصائيات ضمن صلاحيات هذا الحساب.")
-                    if(overviewOffset>0)TextButton(onClick={overviewOffset=0}){Text("العودة إلى أول صفحة")}
+                    if(overviewOffset>0) TextButton(onClick={overviewOffset=0}){Text("العودة إلى أول صفحة")}
                 }
             } else if (finalized) {
-                item { Text("النتائج المعتمدة", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
+                item { Text("النتائج المعتمدة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }) }
                 items(results.filter { it.optString("name_snapshot").contains(search, true) }, key = { it.getString("student_key") }) { result ->
-                    Card(Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(result.optString("name_snapshot"), fontWeight = FontWeight.Bold)
                             Text("النقاط: ${result.optInt("points")} من ${result.optInt("counted")}")
@@ -648,14 +908,44 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     }
                 }
             } else {
-                val assigned = if(viewTab==2) rows.filter{it.has("fact_revision") && (it.optString("status")=="unrecorded" || it.has("local_proposals") || it.has("local_ack"))} else rows
-                if(viewTab==2) item {
-                    Card(Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text("مهام الرصد لهذا اليوم",style=MaterialTheme.typography.titleMedium)
-                            Text("تحتاج رصدًا: "+assigned.count{editable(it)&&it.optString("status")=="unrecorded"})
-                            Text("محفوظة أو قيد المراجعة: "+assigned.count{it.has("local_proposals")||it.has("local_ack")})
-                            if(assigned.isEmpty()&&!loading)Text("لا توجد مهام معلقة ضمن نطاقك.")
+                val baseRows = if (viewTab == 2) rows.filter { it.has("fact_revision") && (it.optString("status") == "unrecorded" || it.has("local_proposals") || it.has("local_ack")) } else rows
+                val assigned = if (viewTab == 1 && selectedPrayer != "all") baseRows.filter { it.optString("prayer") == selectedPrayer } else baseRows
+                if (viewTab == 2) item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("مهام الرصد لهذا اليوم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+                                ) {
+                                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(assigned.count { editable(it) && it.optString("status") == "unrecorded" }.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                                        Text("تحتاج رصدًا", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                ) {
+                                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(assigned.count { it.has("local_proposals") || it.has("local_ack") }.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                        Text("محفوظة أو مراجعة", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            if (assigned.isEmpty() && !loading) {
+                                Text("لا توجد مهام معلقة ضمن نطاقك.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
