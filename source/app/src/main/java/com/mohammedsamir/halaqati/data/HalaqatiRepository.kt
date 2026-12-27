@@ -271,11 +271,12 @@ class HalaqatiRepository(
         if (maxAge != null && !LocalCache.isUsable(java.time.Instant.ofEpochMilli(savedAt), maxAge)) return null
         val memoKey = "$owner|$key"
         tableRawMemo.get(memoKey)?.takeIf { it.owner == owner && it.savedAt == savedAt }?.let { memo ->
+            PerfLog.record("cache: memory-hit $key", 0L)
             return memo.savedAt to memo.rawJson
         }
-        val entry = cache.entry(owner, key) ?: return null
+        val entry = PerfLog.time("cache: disk-load $key") { cache.entry(owner, key) } ?: return null
         if (maxAge != null && !LocalCache.isUsable(java.time.Instant.ofEpochMilli(entry.savedAt), maxAge)) return null
-        if (entry.jsonValue.length <= maxTableMemoEntryChars) {
+        if (entry.jsonValue.length <= maxTableMemoEntryChars && currentUserId() == owner) {
             tableRawMemo.put(memoKey, TableMemo(owner, entry.savedAt, entry.jsonValue))
         }
         return entry.savedAt to entry.jsonValue

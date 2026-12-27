@@ -147,9 +147,17 @@ class ProfileLockAndTableMemoTest {
         assertNotNull("Expected Smart Plan phases key in LRU memo", memoCache.get("$ownerA|plans:phases"))
         assertTrue(memoCache.size() > 0)
 
-        // Ensure updated timestamp invalidates memo transparently.
-        Thread.sleep(5)
+        // Advance savedAt deterministically to verify memo refreshes when disk timestamp changes.
+        val oldSavedAt = cache.savedAt(ownerA, "plans:phases")!!
         cache.put(ownerA, "plans:phases", """[{"id":"p-2"}]""")
+        if (cache.savedAt(ownerA, "plans:phases") == oldSavedAt) {
+            field(cache, "db").get(cache).let { db ->
+                (db as HalaqatiOfflineDatabase).openHelper.writableDatabase.execSQL(
+                    "UPDATE cache_entries SET savedAt = ? WHERE ownerUserId = ? AND cacheKey = ?",
+                    arrayOf<Any>(oldSavedAt + 1L, ownerA, "plans:phases"),
+                )
+            }
+        }
         @Suppress("UNCHECKED_CAST")
         val updated = cachedRaw.invoke(repo, ownerA, "plans:phases", null) as? Pair<Long, String>
         assertEquals("""[{"id":"p-2"}]""", updated?.second)

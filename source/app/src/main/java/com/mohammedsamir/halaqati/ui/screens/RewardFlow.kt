@@ -161,7 +161,15 @@ internal fun RewardRequestDialog(winner: JSONObject, month: String, onDismiss: (
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("اختر نوع المكافأة. يراجع المدير الطلب ثم تظهر لك الخطوات التالية وتتابعها في «طلبات المكافآت».", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SegmentedTabs(listOf("مبلغ مالي", "هدية عينية"), if (kind == "cash") 0 else 1, { kind = if (it == 0) "cash" else "inkind"; selected = null; error = null })
-                if (!loaded) LoadingSkeleton(rows = 2)
+                if (!loaded) Row(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("جارٍ التحميل…", style = MaterialTheme.typography.bodySmall)
+                }
                 shown.forEach { o ->
                     val on = selected == o.rs("id")
                     Surface(

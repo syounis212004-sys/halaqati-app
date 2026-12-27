@@ -992,7 +992,7 @@ private fun StudentDetailSheet(
     if (showGuardianLink) {
         GuardianLinkDialog(
             close = { showGuardianLink = false },
-            onSaved = { showGuardianLink = false; onChanged(); scope.launch { reloadDetail() } },
+            onSaved = { onChanged(); scope.launch { reloadDetail() } },
             initialStudentId = student.id,
         )
     }
@@ -6833,7 +6833,6 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         GuardianLinkDialog(
             close = { linkGuardian = false },
             onSaved = {
-                linkGuardian = false
                 message = "تم تحديث ربط ولي الأمر"
                 onRefresh()
             },
@@ -7239,6 +7238,7 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                         try {
                             withContext(Dispatchers.IO) { AppGraph.repo.unlinkGuardian(id, link.id, reason) }
                             removing = null
+                            linksReloadTick++
                             onSaved()
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { error = e.message ?: "تعذر إزالة الارتباط" }
