@@ -53,3 +53,5 @@ jobs:
           git ls-remote --heads origin
           test "$(git ls-remote --heads origin | wc -l | tr -d ' ')" = 1
           test "$(git ls-remote --heads origin refs/heads/main | cut -f1)" = "$expected"
+
+# Authorized one-time maintenance; no changes to main.
