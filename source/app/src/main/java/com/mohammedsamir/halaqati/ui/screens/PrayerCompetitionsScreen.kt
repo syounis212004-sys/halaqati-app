@@ -43,12 +43,18 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import com.mohammedsamir.halaqati.ui.components.NourSectionTitle
+import com.mohammedsamir.halaqati.ui.components.NourStar
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
+import com.mohammedsamir.halaqati.ui.components.nourPattern
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -685,19 +691,31 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            PrayerCompletionRing(percent = pct, modifier = Modifier.size(56.dp))
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PrayerKpiTile("الإجمالي", totalActive.toString(), MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.outlineVariant, Modifier.weight(1f))
-                                PrayerKpiTile("مرصود", recordedCount.toString(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                                PrayerKpiTile("متبقٍ", notYetRecorded.toString(), MaterialTheme.colorScheme.tertiaryContainer, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold, Modifier.weight(1f))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .nourPattern(PatternLevel.Strip, androidx.compose.ui.graphics.Color.White),
+                        )
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PrayerCompletionRing(percent = pct, modifier = Modifier.size(56.dp))
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PrayerKpiTile("الإجمالي", totalActive.toString(), MaterialTheme.colorScheme.surfaceContainerLow, Modifier.weight(1f))
+                                    PrayerKpiTile("مرصود", recordedCount.toString(), MaterialTheme.colorScheme.primaryContainer, Modifier.weight(1f))
+                                    PrayerKpiTile("متبقٍ", notYetRecorded.toString(), MaterialTheme.colorScheme.tertiaryContainer, Modifier.weight(1f))
+                                }
                             }
-                        }
                         if (lastMosque.isNotBlank()) {
                             Text(
                                 "المسجد الافتراضي للرصد السريع: $lastMosque",
@@ -754,6 +772,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 ) { Text("رصد المحدد (${selectedCells.size})", maxLines = 1) }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -763,28 +782,40 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold),
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(contest.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
-                            ) {
-                                Text(
-                                    "${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(start.toString())} — ${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(end.toString())}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
+                        Column(Modifier.fillMaxWidth()) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .background(com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold)
+                                    .nourPattern(PatternLevel.Strip, androidx.compose.ui.graphics.Color.White),
+                            )
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    NourStar(size = 14.dp, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold)
+                                    Text(contest.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                ) {
+                                    Text(
+                                        "${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(start.toString())} — ${com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(end.toString())}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text("الشروط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(contest.optString("conditions"), style = MaterialTheme.typography.bodyMedium)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text("التكريم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(contest.optString("reward"), style = MaterialTheme.typography.bodyMedium)
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text("الشروط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text(contest.optString("conditions"), style = MaterialTheme.typography.bodyMedium)
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text("التكريم", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text(contest.optString("reward"), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -799,81 +830,112 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى " + com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(data.optString("through")),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.semantics { heading() },
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .nourPattern(PatternLevel.Strip, androidx.compose.ui.graphics.Color.White),
                                 )
-                                if(data.optBoolean("offline_snapshot")) StateNotice("نسخة محفوظة من آخر اتصال، لا تشمل التغييرات الجديدة.","warning")
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Surface(
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                    ) {
-                                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(data.optInt("participant_count").toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                                            Text("المشاركون", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    if(data.optString("mode")=="live") {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    NourSectionTitle(
+                                        text = if(data.optString("mode")=="aggregate")"ملخص المشاركة" else "التقدم المرحلي حتى " + com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules.formatArabicSessionDate(data.optString("through")),
+                                    )
+                                    if(data.optBoolean("offline_snapshot")) StateNotice("نسخة محفوظة من آخر اتصال، لا تشمل التغييرات الجديدة.","warning")
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Surface(
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
                                         ) {
-                                            Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(data.optLong("unrecorded").toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                                Text("غير مرصود", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(data.optInt("participant_count").toString(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold)
+                                                Text("المشاركون", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        if(data.optString("mode")=="live") {
+                                            Surface(
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            ) {
+                                                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(data.optLong("unrecorded").toString(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold)
+                                                    Text("غير مرصود", style = MaterialTheme.typography.labelSmall)
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                if(data.optString("mode")=="live") {
-                                    Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    val enrolled=data.optLong("enrolled")
-                                    if(enrolled>0) {
-                                        val fraction=(data.optLong("recorded").toDouble()/enrolled).toFloat().coerceIn(0f,1f)
-                                        LinearProgressIndicator(progress={fraction}, modifier = Modifier.fillMaxWidth())
-                                        Text("الرصد المكتمل: ${data.optLong("recorded")} من $enrolled", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if(data.optString("mode")=="live") {
+                                        Text("النقاط: ${data.optLong("points")} من ${data.optLong("counted")}", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
+                                        val enrolled=data.optLong("enrolled")
+                                        if(enrolled>0) {
+                                            val fraction=(data.optLong("recorded").toDouble()/enrolled).toFloat().coerceIn(0f,1f)
+                                            LinearProgressIndicator(
+                                                progress={fraction},
+                                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)),
+                                            )
+                                            Text("الرصد المكتمل: ${data.optLong("recorded")} من $enrolled", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text("الترتيب مرحلي ولا يعني اعتماد التكريم.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if(data.optString("scope")=="visible") Text("المراكز ضمن نطاقك المرئي فقط.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if(data.optInt("participant_count")>100) Text("صفحات الترتيب المرحلي تتحدث عند كل طلب.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text("الترتيب مرحلي ولا يعني اعتماد التكريم.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if(data.optString("scope")=="visible") Text("المراكز ضمن نطاقك المرئي فقط.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    if(data.optInt("participant_count")>100) Text("صفحات الترتيب المرحلي تتحدث عند كل طلب.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                     val arr=data.optJSONArray("rows")
                     val scores=if(arr==null)emptyList() else (0 until arr.length()).map{arr.getJSONObject(it)}
-                    if(scores.isNotEmpty()) item { Text("الترتيب المرحلي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }) }
+                    if(scores.isNotEmpty()) item { NourSectionTitle("الترتيب المرحلي") }
                     items(scores, key = { it.getString("student_key") }) { score ->
+                        val rankNum = if (!score.isNull("rank")) score.optInt("rank") else 0
+                        val isTopOne = rankNum == 1
+                        val medalBg = when (rankNum) {
+                            1 -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                            2 -> MaterialTheme.colorScheme.secondaryContainer
+                            3 -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.primaryContainer
+                        }
+                        val medalFg = when (rankNum) {
+                            1 -> androidx.compose.ui.graphics.Color.White
+                            2 -> MaterialTheme.colorScheme.onSecondaryContainer
+                            3 -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isTopOne) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                            ),
                             color = MaterialTheme.colorScheme.surface,
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { if (isTopOne) it.nourPattern(PatternLevel.Subtle, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold) else it }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (!score.isNull("rank")) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(34.dp),
+                                    color = if (rankNum > 0) medalBg else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
-                                            if (!score.isNull("rank")) score.optInt("rank").toString() else "—",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            if (rankNum > 0) rankNum.toString() else "—",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = if (!score.isNull("rank")) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (rankNum > 0) medalFg else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -882,7 +944,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                     Text(
                                         "${score.optInt("points")} / ${score.optInt("counted")} نقطة · " +
                                             (if (score.optBoolean("ready")) "مستوفٍ مرحليًا" else if (score.optInt("unrecorded") > 0) "رصد غير مكتمل" else "لا يستوفي الشروط"),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -945,34 +1007,45 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("مهام الرصد لهذا اليوم", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
-                                ) {
-                                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(assigned.count { editable(it) && it.optString("status") == "unrecorded" }.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                        Text("تحتاج رصدًا", style = MaterialTheme.typography.labelSmall)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .nourPattern(PatternLevel.Strip, androidx.compose.ui.graphics.Color.White),
+                            )
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                NourSectionTitle("مهام الرصد لهذا اليوم")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    ) {
+                                        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(assigned.count { editable(it) && it.optString("status") == "unrecorded" }.toString(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold)
+                                            Text("تحتاج رصدًا", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(assigned.count { it.has("local_proposals") || it.has("local_ack") }.toString(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold)
+                                            Text("محفوظة أو مراجعة", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                ) {
-                                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(assigned.count { it.has("local_proposals") || it.has("local_ack") }.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                                        Text("محفوظة أو مراجعة", style = MaterialTheme.typography.labelSmall)
-                                    }
+                                if (assigned.isEmpty() && !loading) {
+                                    Text("لا توجد مهام معلقة ضمن نطاقك.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                            }
-                            if (assigned.isEmpty() && !loading) {
-                                Text("لا توجد مهام معلقة ضمن نطاقك.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -1409,12 +1482,13 @@ private fun PrayerCompletionRing(percent: Int, modifier: Modifier = Modifier) {
     val safePct = percent.coerceIn(0, 100)
     val track = MaterialTheme.colorScheme.outlineVariant
     val active = MaterialTheme.colorScheme.primary
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = "نسبة الإنجاز $safePct بالمئة" },
-        ) {
+    Box(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "نسبة الإنجاز $safePct بالمئة"
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
             val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
             drawArc(color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
             drawArc(color = active, startAngle = -90f, sweepAngle = (safePct / 100f) * 360f, useCenter = false, style = stroke)
@@ -1424,6 +1498,7 @@ private fun PrayerCompletionRing(percent: Int, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -1433,22 +1508,26 @@ private fun PrayerKpiTile(
     label: String,
     value: String,
     containerColor: androidx.compose.ui.graphics.Color,
-    borderColor: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
