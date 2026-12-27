@@ -1,0 +1,55 @@
+name: One-time authorized branch cleanup with verified archive
+on:
+  push:
+    branches: [maintenance/one-time-branch-cleanup-20261227]
+    paths: ['.github/workflows/one-time-branch-cleanup-20261227.yml']
+permissions:
+  contents: write
+jobs:
+  archive-and-clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Archive all branch tips and delete only after verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=e56631b163b0dd96f0e5605d052e754913959269
+          tag=archive/branches-before-cleanup-20261227
+          git ls-remote --heads origin | sort -k2 > "$RUNNER_TEMP/branches.tsv"
+          test "$(awk '$2=="refs/heads/main"{print $1}' "$RUNNER_TEMP/branches.tsv")" = "$expected"
+          git fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          git config user.name 'Halaqati maintenance'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w "$RUNNER_TEMP/branches.tsv")
+          tree=$(printf '100644 blob %s\tbranches.tsv\n' "$blob" | git mktree)
+          parents=()
+          while read -r sha; do
+            git cat-file -e "$sha^{commit}"
+            parents+=(-p "$sha")
+          done < <(cut -f1 "$RUNNER_TEMP/branches.tsv" | sort -u)
+          archive=$(git commit-tree "$tree" "${parents[@]}" -m 'Archive all pre-cleanup branch tips and their names (not merged into main)')
+          git tag "$tag" "$archive"
+          git push origin "refs/tags/$tag"
+          test "$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)" = "$archive"
+          git show "$archive:branches.tsv" | cmp - "$RUNNER_TEMP/branches.tsv"
+          git ls-remote --heads origin | sort -k2 | cmp - "$RUNNER_TEMP/branches.tsv"
+          leases=()
+          deletes=()
+          while read -r sha ref; do
+            if [[ "$ref" != refs/heads/main ]]; then
+              leases+=("--force-with-lease=$ref:$sha")
+              deletes+=(":$ref")
+            fi
+          done < "$RUNNER_TEMP/branches.tsv"
+          echo "Archive tag: $tag ($archive)"
+          echo "Branches planned for deletion: ${#deletes[@]}"
+          if (( ${#deletes[@]} )); then
+            git push --atomic "${leases[@]}" origin "${deletes[@]}"
+          fi
+          git ls-remote --heads origin
+          test "$(git ls-remote --heads origin | wc -l | tr -d ' ')" = 1
+          test "$(git ls-remote --heads origin refs/heads/main | cut -f1)" = "$expected"
