@@ -10,3 +10,8 @@ When the task is to study, compare approaches, find alternatives, estimate feasi
 - Pick one skill per stage; do not load many. See `.claude/skills/engineering-discovery/references/skill-map.md`.
 - Third-party skills are vendored unmodified; provenance and licences are in `.claude/skills-vendor/`.
 - Separate facts, measurements, and assumptions. Never claim a test or source that was not actually run.
+
+## Central skills index (ChatGPT, Codex, Gemini, Claude)
+- Use [`SKILLS_INDEX.md`](SKILLS_INDEX.md) to discover all skills and load them progressively (read only the needed `SKILL.md`).
+- Newly consolidated UI skills live in `.claude/skills/anti-slop-ui/` and `.claude/skills/ui-design-pipeline/` (symlinked into `.agents/skills/`).
+- Newly added workflow, engineering, and motion skills live in `.agents/skills/` (`ecc`, `antigravity-mastery`, `to-spec`, `to-tickets`, `implement-spec`, `diagnosing-bugs`, `writing-for-agents`, `emil-design-eng`, `animate`, `review-animations`, `break-ui`, `fix-layout-shift`, `learn-taste`).

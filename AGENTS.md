@@ -85,3 +85,11 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+
+## Skills index and cross-agent discovery
+
+See [`SKILLS_INDEX.md`](SKILLS_INDEX.md) for the single canonical catalog compatible with **ChatGPT**, **Codex**, **Gemini** ([`GEMINI.md`](GEMINI.md)), and **Claude** ([`CLAUDE.md`](CLAUDE.md)):
+- **Workflow & Engineering (`.agents/skills/`):** `ecc`, `antigravity-mastery`, `to-spec`, `to-tickets`, `implement-spec`, `diagnosing-bugs`, `writing-for-agents`, plus symlinks `grill-me` and `improve-codebase-architecture`.
+- **UI & Anti-Slop (canonical in `.claude/skills/`, symlinked in `.agents/skills/`):** `anti-slop-ui` (consolidates 9 anti-slop repos with zero broken links) and `ui-design-pipeline` (consolidates `ui-master` + 14 stage modules with fixed dependencies and Halaqati `HalaqatiTheme`/`Cairo`/RTL precedence).
+- **Motion & UI Craft (`.agents/skills/`):** `emil-design-eng`, `animate`, `review-animations`, `break-ui`, `fix-layout-shift`, `learn-taste`.
+- **Load progressively:** read `SKILLS_INDEX.md` first, then open only the required `SKILL.md`. Do not edit the 49 hash-verified vendored skills tracked by `.claude/skills-vendor/manifest.json`.
