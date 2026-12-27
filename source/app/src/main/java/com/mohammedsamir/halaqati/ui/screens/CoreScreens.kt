@@ -6938,7 +6938,9 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<StudentGuardianRules.GuardianOption?>(null) }
-    val admin = remember { runCatching { AppGraph.repo.cachedProfile()?.role == UserRole.ADMIN }.getOrDefault(false) }
+    val observedProfile by AppGraph.repo.observedProfile.collectAsState()
+    val admin = observedProfile?.role == UserRole.ADMIN || runCatching { AppGraph.repo.cachedProfile()?.role == UserRole.ADMIN }.getOrDefault(false)
+    var linksReloadTick by remember { mutableIntStateOf(0) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(initialStudentId) {
@@ -6947,7 +6949,7 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
         try {
             val loaded = withContext(Dispatchers.IO) {
                 val st = AppGraph.repo.students()
-                val ga = AppGraph.repo.guardianAccounts(forceRefresh = false)
+                val ga = AppGraph.repo.guardianAccounts(forceRefresh = online)
                 val opts = (0 until ga.length()).mapNotNull { i -> ga.optJSONObject(i) }.mapNotNull { row ->
                     val id = row.optString("id")
                     if (id.isBlank()) null else StudentGuardianRules.GuardianOption(
@@ -7123,8 +7125,10 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                 }
             }
 
-            // Admin guardian linking panel (uses existing durable set_student_primary_guardian outbox RPC)
+            // Admin guardian linking panel (adds an additional equal guardian link via rc_admin_link_guardian)
             if (admin && studentId != null && !studentsLoading) {
+                val linkedIds = links.map { it.id }.toSet()
+                val availableGuardians = guardianAccounts.filterNot { it.id in linkedIds }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -7133,19 +7137,20 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            "ربط ولي أمر بالطالب",
+                            if (links.isEmpty()) "ربط ولي أمر بالطالب" else "إضافة ولي أمر إضافي للطالب",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        if (guardianAccounts.isEmpty()) {
+                        if (availableGuardians.isEmpty()) {
                             Text(
-                                "لا توجد حسابات أولياء أمور محمّلة. حدّث القائمة وأعد المحاولة.",
+                                if (guardianAccounts.isEmpty()) "لا توجد حسابات أولياء أمور محمّلة. حدّث القائمة وأعد المحاولة."
+                                else "جميع حسابات أولياء الأمور المتاحة مرتبطة بهذا الطالب بالفعل.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            val guardianOptions = guardianAccounts.map { it.id to StudentGuardianRules.label(it) }
+                            val guardianOptions = availableGuardians.map { it.id to StudentGuardianRules.label(it) }
                             HalaqatiLazySelectField(
                                 label = "حساب ولي الأمر",
                                 selectedKey = selectedGuardianId,
@@ -7154,13 +7159,11 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                                 modifier = Modifier.fillMaxWidth(),
                                 searchable = true,
                             )
-                            if (links.isNotEmpty()) {
-                                Text(
-                                    "تعيين ولي أمر رئيسي هنا يحدّث الارتباط الرئيسي. لإضافة ولي أمر إضافي دون تغيير الرئيسي استخدم طلبات الاعتماد.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                "يُضاف ولي الأمر بصلاحيات متساوية مع الارتباطات الحالية دون حذف أو استبدال أي ولي أمر مرتبط مسبقًا.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Button(
                                 onClick = {
                                     val targetStudent = studentId ?: return@Button
@@ -7171,11 +7174,11 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                                     scope.launch {
                                         try {
                                             withContext(Dispatchers.IO) {
-                                                AppGraph.repo.linkPrimaryGuardian(targetStudent, targetGuardian)
+                                                AppGraph.repo.adminLinkGuardian(targetStudent, targetGuardian)
                                             }
-                                            AppGraph.connectivity.requestImmediateSync()
-                                            notice = if (online) "تم حفظ ربط ولي الأمر وجارٍ المزامنة." else "تم حفظ ربط ولي الأمر محليًا وسيُرفع عند عودة الاتصال."
+                                            notice = "تم ربط ولي الأمر بنجاح."
                                             selectedGuardianId = ""
+                                            linksReloadTick++
                                             onSaved()
                                         } catch (e: CancellationException) {
                                             throw e
@@ -7186,11 +7189,18 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                                         }
                                     }
                                 },
-                                enabled = !saving && selectedGuardianId.isNotBlank(),
+                                enabled = !saving && online && selectedGuardianId.isNotBlank(),
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) {
-                                Text(if (saving) "جارٍ الربط…" else "ربط ولي الأمر", fontWeight = FontWeight.Bold)
+                                Text(if (saving) "جارٍ الربط…" else "إضافة ولي الأمر", fontWeight = FontWeight.Bold)
+                            }
+                            if (!online) {
+                                Text(
+                                    "إضافة ارتباط جديد تحتاج اتصالًا بالإنترنت لتأكيد الخادم.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
                             }
                         }
                     }

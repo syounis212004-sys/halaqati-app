@@ -5387,6 +5387,20 @@ class HalaqatiRepository(
         currentUserId()?.let { cache.invalidate(it, CACHE_GUARDIAN_ACCOUNTS) }
     }
 
+    /** Administrative addition of an additional equal guardian link; requires server confirmation. */
+    fun adminLinkGuardian(studentId: String, guardianId: String, reason: String = "") {
+        requireConfirmedMutationConnection()
+        require(studentId.isNotBlank() && guardianId.isNotBlank()) { "بيانات الطالب أو ولي الأمر غير صالحة" }
+        val args = JSONObject()
+            .put("p_student_id", studentId)
+            .put("p_guardian_id", guardianId)
+            .put("p_reason", reason.trim().ifBlank { "ربط مباشر من مسؤول النظام" })
+        val result = rpcObject("rc_admin_link_guardian", args)
+        check(result.optBoolean("ok", false)) { result.optString("error").ifBlank { "تعذر ربط ولي الأمر" } }
+        invalidateTableCache("student_guardians")
+        currentUserId()?.let { cache.invalidate(it, CACHE_GUARDIAN_ACCOUNTS) }
+    }
+
     private fun pendingPrimaryGuardianId(studentId: String): Pair<Boolean, String?> {
         val pending = queueSnapshot(2_000)
             .asSequence()
