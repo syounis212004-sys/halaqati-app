@@ -29,6 +29,7 @@ import com.mohammedsamir.halaqati.ui.components.HalaqatiDatePickerDialog
 import com.mohammedsamir.halaqati.ui.theme.LocalHalaqatiSpacing
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,9 +37,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
@@ -708,7 +714,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     modifier = Modifier.heightIn(min = 44.dp),
                                 ) {
-                                    Icon(Icons.Default.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("وضع التركيز", fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
