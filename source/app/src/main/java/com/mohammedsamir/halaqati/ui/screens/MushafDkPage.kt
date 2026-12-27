@@ -70,6 +70,7 @@ import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
 import com.mohammedsamir.halaqati.quran.QuranMetadata
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.quran.dk.DkBitmaps
 import com.mohammedsamir.halaqati.quran.dk.DkColors
 import com.mohammedsamir.halaqati.quran.dk.DkData
@@ -126,15 +127,40 @@ internal fun DkReadyPage(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(first?.let { "سورة " + QuranMetadata.surahName(it.first) } ?: "", color = pal.frame, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text(if (p.wordIds.isEmpty() || inside == 0) "" else if (inside == p.wordIds.size) "ضمن المقرر" else "جزء من المقرر", color = pal.accent, fontSize = 12.sp)
-            Text(juz?.let { "الجزء ${digits(it)}" } ?: "", color = pal.frame, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                first?.let { "سورة " + QuranMetadata.surahName(it.first) } ?: "",
+                color = pal.frame,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+            if (p.wordIds.isNotEmpty() && inside > 0) {
+                Text(
+                    if (inside == p.wordIds.size) "ضمن المقرر" else "جزء من المقرر",
+                    color = if (pal.dark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                juz?.let { "الجزء ${digits(it)}" } ?: "",
+                color = pal.frame,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
         }
         if (missingMarks > 0) Text("تعذر مطابقة $missingMarks علامة مع نسخة المصحف الحالية", modifier = Modifier.padding(horizontal = 6.dp), color = pal.frame, fontSize = 11.sp)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // equal breathing room inside the page frame on every side (the printed text block never touches the border)
-            val areaW = constraints.maxWidth * 0.965f; val areaH = constraints.maxHeight * 0.955f
+            // Reclaim inner whitespace safely inside the 14:20 frame without clipping glyphs
+            val areaW = constraints.maxWidth * 0.985f; val areaH = constraints.maxHeight * 0.975f
             val rowsPitch = areaH / 15f
             val wPx = min(areaW, rowsPitch / 0.11f)
             val pitch = min(rowsPitch, DkRender.lineHeight(wPx))

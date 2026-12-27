@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -35,8 +39,12 @@ import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.contestV2AllowsStaleRead
 import com.mohammedsamir.halaqati.ui.components.HalaqatiDatePickerDialog
+import com.mohammedsamir.halaqati.ui.components.NourHeroColors
+import com.mohammedsamir.halaqati.ui.components.NourStar
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.components.nourPattern
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
@@ -1225,32 +1233,129 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                 }
                 3 -> if(data.optBoolean("available")){
                     item {
+                        val colors = MaterialTheme.colorScheme
+                        val emeraldGradient = remember(colors.primary) { NourHeroColors.stops(colors.primary) }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("تعليق فرص صلاة يوم محدد أو استئنافها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                CompetitionDateField("يوم التعليق أو الاستئناف", day) { dateField = "day" }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Text("اختر الصلوات", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                data.optJSONArray("prayers")?.strings()?.toList().orEmpty().forEach { p ->
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (p in prayerSet) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = BorderStroke(1.dp, if (p in prayerSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                                    ) {
-                                        CompetitionCheckRow(prayers[p].orEmpty(), p in prayerSet) { checked -> prayerSet = if (checked) prayerSet + p else prayerSet - p }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .nourPattern(PatternLevel.Subtle, colors.primary)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    NourStar(
+                                        size = 16.dp,
+                                        color = HalaqatiDesignColors.AntiqueGold,
+                                        hole = colors.surface,
+                                    )
+                                    Text(
+                                        "تعليق فرص صلاة يوم محدد أو استئنافها",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                CompetitionDateTile("يوم التعليق أو الاستئناف", day, Modifier.fillMaxWidth()) { dateField = "day" }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                Text("اختر الصلوات", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.primary)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    data.optJSONArray("prayers")?.strings()?.toList().orEmpty().forEach { p ->
+                                        val isSelected = p in prayerSet
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) HalaqatiDesignColors.AntiqueGold else colors.outlineVariant,
+                                            ),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                                    .toggleable(
+                                                        value = isSelected,
+                                                        role = Role.Checkbox,
+                                                        onValueChange = { checked -> prayerSet = if (checked) prayerSet + p else prayerSet - p },
+                                                    )
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                if (isSelected) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(30.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Brush.linearGradient(emeraldGradient)),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Surface(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            shape = CircleShape,
+                                                            color = Color.Transparent,
+                                                            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.CheckCircle,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Surface(
+                                                        modifier = Modifier.size(30.dp),
+                                                        shape = CircleShape,
+                                                        color = colors.surfaceContainerHigh,
+                                                        border = BorderStroke(1.5.dp, colors.outlineVariant),
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                painter = painterResource(R.drawable.ic_halaqati_mosque),
+                                                                contentDescription = null,
+                                                                tint = colors.onSurfaceVariant,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    prayers[p].orEmpty(),
+                                                    modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) colors.onPrimaryContainer else colors.onSurface,
+                                                )
+                                                if (isSelected) {
+                                                    NourStar(
+                                                        size = 14.dp,
+                                                        color = HalaqatiDesignColors.AntiqueGold,
+                                                        hole = colors.primaryContainer,
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     val canSuspend = prayerSet.isNotEmpty() && runCatching { LocalDate.parse(day) }.isSuccess
                                     Button(
                                         enabled = canSuspend,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         onClick = {
                                             val selected = prayerSet.sorted(); val target = day
@@ -1259,8 +1364,8 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                     ) { Text("تعليق", fontWeight = FontWeight.Bold) }
                                     OutlinedButton(
                                         enabled = canSuspend,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, if (canSuspend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, if (canSuspend) colors.primary else colors.outlineVariant),
                                         modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         onClick = {
                                             val selected = prayerSet.sorted(); val target = day

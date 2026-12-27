@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -431,34 +433,83 @@ internal fun MushafScreenContent(
             Surface(Modifier.fillMaxSize(), color = pal.chromeBg, contentColor = pal.chromeInk) {
                 Box(Modifier.systemBarsPadding().fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        // ---- one slim bar: close, previous / page / next, jump to the assigned range
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onDismiss, enabled = !tilawahBusy, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف") }
-                            val marked = page in bookmarks
-                            if (!demoMode && followupHeader == null) IconButton(onClick = { bookmarks = MushafBookmarks.toggle(context, page) }, modifier = Modifier.size(48.dp)) {
-                                Icon(
-                                    if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                    contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية", tint = if (marked) pal.chromeAccent else pal.chromeInk,
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { page = MushafEngine.clampPage(page - 1) }, enabled = page > 1, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الصفحة السابقة", tint = if (page > 1) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
-                            }
-                            TextButton(onClick = { jumpDialog = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("${digits(page)} / ٦٠٤", fontWeight = FontWeight.Bold, color = pal.chromeInk, maxLines = 1, softWrap = false)
-                            }
-                            IconButton(onClick = { page = MushafEngine.clampPage(page + 1) }, enabled = page < MushafEngine.TOTAL_PAGES, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة التالية", tint = if (page < MushafEngine.TOTAL_PAGES) pal.chromeAccent else pal.chromeInk.copy(alpha = 0.3f))
-                            }
-                            Spacer(Modifier.weight(1f))
-                            if (rangeStartPage != null && rangeStartPage != page && followupHeader == null) {
-                                TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلى المقرر", color = pal.chromeAccent, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
-                            } else if (followupHeader != null && rangeStartPage != null) {
-                                IconButton(onClick = { if (!gestures.blocked) page = rangeStartPage }) {
-                                    Icon(Icons.Default.BookmarkBorder, "بداية التسميع", tint = pal.chromeAccent)
+                        // ---- one slim emerald patterned bar: close, bookmark, previous / page / next, jump to the assigned range
+                        Column(Modifier.fillMaxWidth().nourHeroFill(MaterialTheme.colorScheme.primary)) {
+                            Row(
+                                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = onDismiss, enabled = !tilawahBusy, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "إغلاق المصحف", tint = Color.White)
                                 }
-                            } else Spacer(Modifier.width(48.dp))
+                                val marked = page in bookmarks
+                                if (!demoMode && followupHeader == null) IconButton(
+                                    onClick = { bookmarks = MushafBookmarks.toggle(context, page) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        if (marked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = if (marked) "إزالة العلامة المرجعية" else "إضافة علامة مرجعية",
+                                        tint = if (marked) HalaqatiDesignColors.AntiqueGold else Color.White,
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { page = MushafEngine.clampPage(page - 1) },
+                                    enabled = page > 1,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "الصفحة السابقة",
+                                        tint = if (page > 1) HalaqatiDesignColors.AntiqueGold else Color.White.copy(alpha = 0.35f),
+                                    )
+                                }
+                                Surface(
+                                    onClick = { jumpDialog = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                ) {
+                                    Text(
+                                        "${digits(page)} / ٦٠٤",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = HalaqatiDesignColors.GoldCtaInk,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { page = MushafEngine.clampPage(page + 1) },
+                                    enabled = page < MushafEngine.TOTAL_PAGES,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "الصفحة التالية",
+                                        tint = if (page < MushafEngine.TOTAL_PAGES) HalaqatiDesignColors.AntiqueGold else Color.White.copy(alpha = 0.35f),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (rangeStartPage != null && rangeStartPage != page && followupHeader == null) {
+                                    TextButton(onClick = { page = rangeStartPage }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text(
+                                            "إلى المقرر",
+                                            color = HalaqatiDesignColors.AntiqueGold,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                } else if (followupHeader != null && rangeStartPage != null) {
+                                    IconButton(onClick = { if (!gestures.blocked) page = rangeStartPage }) {
+                                        Icon(Icons.Default.BookmarkBorder, "بداية التسميع", tint = HalaqatiDesignColors.AntiqueGold)
+                                    }
+                                } else Spacer(Modifier.width(48.dp))
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.5.dp).background(HalaqatiDesignColors.AntiqueGold))
                         }
                         if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
                         followupHeader?.invoke()
@@ -712,21 +763,62 @@ internal fun MushafScreenContent(
 @Composable
 private fun ScoreStrip(session: MushafEngine.Session, tick: Int, c: Pair<Int, Int>, s: MushafScore?, pal: MushafPalette) {
     val over = remember(tick) { session.overLimitPages() }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).background(pal.chromeLine.copy(alpha = 0.28f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        if (s == null) {
-            Text("اختر المقرر أولاً ليظهر التقدير.", style = MaterialTheme.typography.bodySmall)
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${digits(s.safety)}٪ ${s.label}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                Spacer(Modifier.weight(1f))
-                // the full rule is one tap away in the accessibility text; on screen only what changes the score
-                Text("${digits(c.first)} أخطاء · ${digits(c.second)} تلقين · ${digits((s.pages * 100).roundToInt() / 100.0)} ص", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            }
-            if (over.isNotEmpty()) {
-                Text(
-                    "صفحة " + over.joinToString("، ") { "${digits(it.page)} (${digits(it.mistakes)} أخطاء، ${digits(it.prompts)} تلقين)" } + " فوق الحد: النتيجة إعادة",
-                    style = MaterialTheme.typography.labelMedium, color = pal.chromeMistake, fontWeight = FontWeight.SemiBold,
-                )
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (over.isNotEmpty()) cs.error else cs.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 3.dp)) {
+            if (s == null) {
+                Text("اختر المقرر أولاً ليظهر التقدير.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            } else {
+                val (pillBg, pillFg) = when {
+                    over.isNotEmpty() || s.label.contains("إعادة") -> cs.error to cs.onError
+                    s.label.contains("ممتاز") -> cs.primary to cs.onPrimary
+                    s.label.contains("جيد") -> cs.tertiary to cs.onTertiary
+                    else -> cs.secondary to cs.onSecondary
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(shape = RoundedCornerShape(50), color = pillBg) {
+                        Text(
+                            s.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = pillFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        "${digits(s.safety)}٪",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    // the full rule is one tap away in the accessibility text; on screen only what changes the score
+                    Text(
+                        "${digits(c.first)} أخطاء · ${digits(c.second)} تلقين · ${digits((s.pages * 100).roundToInt() / 100.0)} ص",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                if (over.isNotEmpty()) {
+                    Text(
+                        "صفحة " + over.joinToString("، ") { "${digits(it.page)} (${digits(it.mistakes)} أخطاء، ${digits(it.prompts)} تلقين)" } + " فوق الحد: النتيجة إعادة",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = pal.chromeMistake,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
@@ -804,7 +896,8 @@ private fun MushafPage(
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
-            .border(1.dp, pal.frame, RoundedCornerShape(5.dp)).padding(1.dp).border(1.dp, pal.rule, RoundedCornerShape(4.dp)).padding(1.dp),
+            .border(1.dp, pal.frame, RoundedCornerShape(6.dp)).padding(1.dp)
+            .border(1.dp, HalaqatiDesignColors.AntiqueGold, RoundedCornerShape(5.dp)).padding(1.dp),
     ) {
         when (state) {
             is PageState.Loading -> Text("جارٍ تحميل صفحة ${digits(page)}…", color = pal.pageInk, modifier = Modifier.align(Alignment.Center).semantics { role = Role.Image })

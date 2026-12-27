@@ -66,6 +66,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlin.math.min
 
@@ -174,7 +177,7 @@ private fun BottomDock(expanded: Boolean, a: DockActions, modifier: Modifier) {
         Column(
             Modifier.width(width).padding(horizontal = 0.dp)
                 .shadow(8.dp, shape, clip = false)
-                .background(a.pal.dockBg, shape).border(1.dp, a.pal.chromeLine, shape)
+                .background(a.pal.dockBg, shape).border(1.dp, HalaqatiDesignColors.AntiqueGold, shape)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { drag = 0f },
@@ -194,7 +197,7 @@ private fun BottomDock(expanded: Boolean, a: DockActions, modifier: Modifier) {
             // the strip: the handle (tap / drag), and — when the row is too narrow for 48dp cells — undo, redo and the chevron
             DockStrip(expanded, single, a)
             AnimatedVisibility(visible = expanded, enter = enter, exit = exit, label = "dock-tools") {
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
                     TypeCells(a, btn, cell)
                     DockDivider(vertical = true)
                     ToolCells(a, btn, cell)
@@ -214,12 +217,12 @@ private fun DockStrip(expanded: Boolean, single: Boolean, a: DockActions) {
     val label = if (expanded) "طي شريط الأدوات" else "توسيع شريط الأدوات"
     if (expanded && single) {
         Box(
-            Modifier.fillMaxWidth().height(28.dp).clickable(role = Role.Button, onClickLabel = label) { a.toggle(false) }.semantics { contentDescription = label },
+            Modifier.fillMaxWidth().height(24.dp).clickable(role = Role.Button, onClickLabel = label) { a.toggle(false) }.semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) { HandlePill(a.pal) }
         return
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (!expanded) {
             MiniType(a, MarkType.Mistake)
             MiniType(a, MarkType.Prompt)
@@ -237,7 +240,8 @@ private fun DockStrip(expanded: Boolean, single: Boolean, a: DockActions) {
 
 @Composable
 private fun HandlePill(pal: MushafPalette) {
-    Box(Modifier.width(40.dp).height(4.dp).background(pal.chromeInk.copy(alpha = 0.32f), RoundedCornerShape(2.dp)))
+    val pillColor = if (pal.dark) HalaqatiDesignColors.AntiqueGold else pal.chromeAccent
+    Box(Modifier.width(40.dp).height(4.dp).background(pillColor, RoundedCornerShape(2.dp)))
 }
 
 // ------------------------------------------------------------------ landscape: side rail
@@ -259,7 +263,7 @@ private fun SideRail(expanded: Boolean, a: DockActions, modifier: Modifier) {
         val animW by animateDpAsState(w, if (reduced) tween(0) else spring(0.82f, Spring.StiffnessMediumLow), label = "rail-width")
         Column(
             Modifier.width(animW).fillMaxHeight().shadow(8.dp, shape, clip = false)
-                .background(a.pal.dockBg, shape).border(1.dp, a.pal.chromeLine, shape)
+                .background(a.pal.dockBg, shape).border(1.dp, HalaqatiDesignColors.AntiqueGold, shape)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { drag = 0f },
@@ -369,29 +373,64 @@ private fun SquircleCell(
     description: String, selectable: Boolean, badge: Int?, onClick: () -> Unit, icon: @Composable (Color) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
-    val tint = if (selected) accent else pal.chromeInk
-    val corner by animateDpAsState(if (selected) btn * 0.30f else btn / 2, if (reduced) tween(0) else tween(160), label = "dock-corner")
+    val cs = MaterialTheme.colorScheme
+    val isMarkType = badge != null
+    val isMistake = isMarkType && accent == pal.chromeMistake
+    val isPrompt = isMarkType && accent == pal.chromePrompt
+    val shapeCorner by animateDpAsState(if (selected) btn * 0.30f else btn / 2, if (reduced) tween(0) else tween(160), label = "dock-corner")
+    val shape = RoundedCornerShape(shapeCorner)
+    val labelTint = if (selected) accent else pal.chromeInk
+    val plateBrush = when {
+        selected && isMistake -> Brush.linearGradient(
+            listOf(cs.errorContainer, cs.surfaceContainerHigh),
+        )
+        selected && isPrompt -> Brush.linearGradient(
+            listOf(pal.prompt.copy(alpha = if (pal.dark) 0.28f else 0.16f), cs.surfaceContainerHigh),
+        )
+        selected -> Brush.linearGradient(
+            listOf(cs.primary, HalaqatiDesignColors.Gold),
+        )
+        else -> Brush.linearGradient(
+            listOf(cs.surfaceContainerLow, cs.surfaceContainerLow),
+        )
+    }
+    val plateBorder = when {
+        selected && (isMistake || isPrompt) -> accent
+        selected -> HalaqatiDesignColors.AntiqueGold
+        else -> cs.outlineVariant
+    }
+    val iconTint = when {
+        selected && !isMarkType -> Color.White
+        selected -> accent
+        else -> pal.chromeInk
+    }
     Column(
         Modifier.width(cellW).heightIn(min = DockSpec.Touch).padding(vertical = 2.dp).alpha(if (enabled) 1f else 0.38f),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         BadgedBox(badge = {
-            if (badge != null) Badge(containerColor = accent, contentColor = Color.White) { Text(digits(badge), fontWeight = FontWeight.ExtraBold) }
+            if (badge != null) Badge(containerColor = accent, contentColor = Color.White) {
+                Text(digits(badge), fontWeight = FontWeight.ExtraBold)
+            }
         }) {
-            FilledTonalIconToggleButton(
-                checked = selected, onCheckedChange = { onClick() }, enabled = enabled, shape = RoundedCornerShape(corner),
-                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
-                    containerColor = pal.chromeLine.copy(alpha = 0.32f), contentColor = pal.chromeInk,
-                    checkedContainerColor = accent.copy(alpha = if (pal.dark) 0.30f else 0.20f), checkedContentColor = accent,
-                ),
-                modifier = Modifier.size(btn).semantics(mergeDescendants = true) {
-                    contentDescription = description
-                    role = if (selectable) Role.RadioButton else Role.Button
-                    if (selectable) this.selected = selected
-                },
-            ) { icon(tint) }
+            Box(
+                modifier = Modifier
+                    .size(btn)
+                    .clip(shape)
+                    .background(plateBrush, shape)
+                    .border(if (selected) 1.5.dp else 1.dp, plateBorder, shape)
+                    .clickable(enabled = enabled, onClick = onClick)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = description
+                        role = if (selectable) Role.RadioButton else Role.Button
+                        if (selectable) this.selected = selected
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                icon(iconTint)
+            }
         }
-        Text(label, color = tint, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false)
+        Text(label, color = labelTint, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
 
@@ -424,13 +463,20 @@ private fun MiniTool(a: DockActions) {
 
 @Composable
 private fun MiniAction(label: String, icon: ImageVector, enabled: Boolean, pal: MushafPalette, rotate: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(13.dp)
     Box(
         Modifier.size(DockSpec.Touch).alpha(if (enabled) 1f else 0.38f)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(40.dp).background(pal.chromeLine.copy(alpha = 0.32f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(40.dp)
+                .background(cs.surfaceContainerLow, shape)
+                .border(1.dp, cs.outlineVariant, shape),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(icon, contentDescription = null, tint = pal.chromeInk, modifier = Modifier.size(22.dp).graphicsLayer { if (rotate) rotationZ = 0f })
         }
     }

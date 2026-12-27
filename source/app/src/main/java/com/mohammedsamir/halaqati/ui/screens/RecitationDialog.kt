@@ -137,13 +137,33 @@ internal fun RecitationDialog(
     val originalMushafPayload = remember(student.id, session.id, recordKey) { existing?.mushafMarks?.let { JSONObject(it.toString()) } }
     val initialOverLimitPages = remember(student.id, session.id, recordKey) { existing?.overLimitPages.orEmpty() }
     var showStudentFollowup by remember(student.id, session.id, recordKey) { mutableStateOf(false) }
-    val decodedMushaf = remember(student.id, session.id, recordKey) { com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(originalMushafPayload) }
-    val unsupportedMushaf = originalMushafPayload != null && decodedMushaf == null
+    var decodedMushaf by remember(student.id, session.id, recordKey) {
+        mutableStateOf<List<com.mohammedsamir.halaqati.quran.MushafEngine.Mark>?>(null)
+    }
+    var decodedMushafLoaded by remember(student.id, session.id, recordKey) {
+        mutableStateOf(originalMushafPayload == null)
+    }
+    val unsupportedMushaf = originalMushafPayload != null && decodedMushafLoaded && decodedMushaf == null
     val initialMarks = decodedMushaf.orEmpty()
     var marksTouched by remember(student.id, session.id, recordKey) { mutableStateOf(false) }
     val mushafSession = remember(student.id, session.id, recordKey, mushafEpoch) {
         com.mohammedsamir.halaqati.quran.MushafEngine.Session(mushafStartPage).apply {
-            if (mushafEpoch == 0) restore(initialMarks)
+            if (mushafEpoch == 0 && decodedMushafLoaded) restore(initialMarks)
+        }
+    }
+    LaunchedEffect(student.id, session.id, recordKey) {
+        if (originalMushafPayload == null) {
+            decodedMushafLoaded = true
+            return@LaunchedEffect
+        }
+        val parsed = withContext(Dispatchers.Default) {
+            com.mohammedsamir.halaqati.quran.MushafMarkJson.decode(originalMushafPayload)
+        }
+        decodedMushaf = parsed
+        decodedMushafLoaded = true
+        if (parsed != null && mushafEpoch == 0 && !marksTouched && mushafSession.isEmpty) {
+            mushafSession.restore(parsed)
+            mushafTick++
         }
     }
     var selectedQuranRange by remember(student.id, session.id, recordKey) {
@@ -258,15 +278,44 @@ internal fun RecitationDialog(
         tilawahScore >= 70.0 -> "good"
         else -> "repeat"
     } else evaluation
-    val prefillEndpoints = remember(recordKey, effectiveQcfLineKeys, prefillExactRange, qcfLineKeys) {
+    val exactPrefillEndpoints = remember(recordKey, effectiveQcfLineKeys, prefillExactRange, qcfLineKeys) {
         prefillExactRange?.takeIf { existing == null && effectiveQcfLineKeys == qcfLineKeys && qcfLineKeys.isNotEmpty() }
-            ?: effectiveQcfLineKeys.takeIf { it.isNotEmpty() }?.let { keys ->
+    }
+    var asyncEndpoints by remember(recordKey, effectiveQcfLineKeys) {
+        mutableStateOf<Pair<QuranLocation, QuranLocation>?>(null)
+    }
+    LaunchedEffect(exactPrefillEndpoints, effectiveQcfLineKeys) {
+        if (exactPrefillEndpoints != null || effectiveQcfLineKeys.isEmpty()) {
+            asyncEndpoints = null
+            return@LaunchedEffect
+        }
+        val keys = effectiveQcfLineKeys
+        asyncEndpoints = withContext(Dispatchers.Default) {
             runCatching { QuranCore.engine().endpointsForLineKeys(keys) }.getOrNull()
         }
     }
+    val prefillEndpoints = exactPrefillEndpoints ?: asyncEndpoints
     val mushafRangeStartPage = selectedQuranRange?.startPage
         ?: prefillEndpoints?.first?.let { runCatching { QuranMetadata.pageFor(it.surah, it.ayah) }.getOrNull() }
         ?: manualPageRange?.startPage ?: start.toIntOrNull()?.takeIf { it in 1..604 }
+    val prewarmCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    LaunchedEffect(mushafRangeStartPage) {
+        val pg = mushafRangeStartPage ?: return@LaunchedEffect
+        if (pg in 1..604) {
+            withContext(Dispatchers.IO) {
+                try {
+                    if (com.mohammedsamir.halaqati.quran.dk.DkPack.supports(prewarmCtx, pg)) {
+                        val data = com.mohammedsamir.halaqati.quran.dk.DkPack.data(prewarmCtx)
+                        data.loadPage(pg)
+                        com.mohammedsamir.halaqati.quran.dk.DkPack.idsOf(prewarmCtx, pg)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
     val visibleRangeLabel = selectedQuranRange?.displayLabel ?: prefillEndpoints?.let { (a, b) ->
         RecitationParityRules.quranRangeLabel(a.surah, a.ayah, b.surah, b.ayah, start.toIntOrNull(), end.toIntOrNull())
     } ?: manualPageRange?.displayLabel

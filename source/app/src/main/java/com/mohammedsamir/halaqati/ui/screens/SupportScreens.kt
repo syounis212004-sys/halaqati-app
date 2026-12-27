@@ -8,17 +8,44 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Image as ImageIcon
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MailOutline
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.mohammedsamir.halaqati.R
+import com.mohammedsamir.halaqati.ui.components.GradientIcon
 import com.mohammedsamir.halaqati.ui.components.HalaqatiGradients
 import com.mohammedsamir.halaqati.ui.components.PatternLevel
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.components.nourPattern
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -190,7 +217,7 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 }
             } else {
                 item {
-                    Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
+                    Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, border = cardHairline()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("خبر جديد للمانحين", style = MaterialTheme.typography.titleMedium)
                             OutlinedTextField(newsTitle, { newsTitle = it }, label = { Text("العنوان") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -204,7 +231,7 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 }
                 items(news.size) { i ->
                     val n = news[i]
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = cardHairline()) {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = cardHairline()) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(n.optString("title"), style = MaterialTheme.typography.titleSmall)
@@ -222,7 +249,7 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 if (suggestions.isEmpty()) item { EmptyState("لا توجد اقتراحات بعد.") }
                 items(suggestions.size) { i ->
                     val sg = suggestions[i]
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = cardHairline()) {
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = cardHairline()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(sg.optString("donor_name"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
                             Text(sg.optString("body"), style = MaterialTheme.typography.bodyMedium)
@@ -268,161 +295,402 @@ private fun SupportCardAdmin(
     val open = c.optString("status") == "open"
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var copiedRef by remember { mutableStateOf<String?>(null) }
-    val accent = if (open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val kind = c.optString("kind")
+    val headerIcon = when (kind) {
+        "award" -> Icons.Default.CardGiftcard
+        "teacher", "admin" -> Icons.Default.Groups
+        else -> Icons.Default.Favorite
+    }
     Surface(
         Modifier.fillMaxWidth().halaqatiEnter(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.5.dp,
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             1.dp,
-            if (open) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)
+            if (open) HalaqatiDesignColors.AntiqueGold
             else MaterialTheme.colorScheme.outlineVariant,
         ),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    Modifier
-                        .width(4.dp)
-                        .height(36.dp)
-                        .background(accent, RoundedCornerShape(999.dp)),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(kindLabel(c.optString("kind")) + " · " + recurrenceLabel(c.optString("recurrence")), style = MaterialTheme.typography.labelMedium, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold)
-                    Text(c.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                ) {
+        Column(Modifier.fillMaxWidth()) {
+            // Emerald-crowned hero header when open; calm muted header when closed
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (open) Modifier.nourHeroFill(MaterialTheme.colorScheme.primary)
+                        else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (open) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(HalaqatiGradients.Gold.brush())
+                                    .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.hq_tile_heart),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                        } else {
+                            GradientIcon(
+                                icon = headerIcon,
+                                pair = HalaqatiGradients.Slate,
+                                tile = 44.dp,
+                                glyph = 22.dp,
+                            )
+                        }
+                        Text(
+                            kindLabel(kind) + " · " + recurrenceLabel(c.optString("recurrence")),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (open) HalaqatiDesignColors.GoldCtaBg else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (open) HalaqatiDesignColors.GoldCtaBg else MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                if (open) "مفتوحة" else "مغلقة",
+                                Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (open) HalaqatiDesignColors.GoldCtaInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     Text(
-                        if (open) "مفتوحة" else "مغلقة",
-                        Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelMedium,
+                        c.optString("title"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        color = if (open) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (open) Color.White else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            c.str("description").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            val meta = listOfNotNull(
-                c.amountOrNull(),
-                c.str("amount_text").takeIf { it.isNotBlank() },
-                c.optInt("beneficiaries", -1).takeIf { it >= 0 }?.let { "$it طالبًا مستفيدًا" },
-                c.str("halaqa_name").takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (periods.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    periods.forEach { p ->
-                        val full = p.optInt("taken") >= c.optInt("slots", 1)
-                        AssistChipLike("${p.optString("period")} · ${p.optInt("taken")}/${c.optInt("slots", 1)}", full)
-                    }
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (open) {
+                    Image(
+                        painter = painterResource(id = R.drawable.hq_divider_gold),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth(0.42f).height(8.dp).align(Alignment.CenterHorizontally),
+                    )
                 }
-            }
-            val groupedPledges = pledges.groupBy { pl ->
-                pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
-            }.values.toList()
-            var expandedPledgeGroup by remember { mutableStateOf<String?>(null) }
-            groupedPledges.forEach { group ->
-                val pl = group.first()
-                val groupKey = pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
-                val ref = group.map { it.str("transfer_ref") }.firstOrNull { it.isNotBlank() }.orEmpty()
-                val shortRef = if (ref.length > 10) "${ref.take(4)}…${ref.takeLast(4)}" else ref
-                val isGroupExpanded = expandedPledgeGroup == groupKey
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "", fontWeight = FontWeight.Bold)
-                                Text(
-                                    if (group.size > 1) "غطّى ${group.size} فترات · " + pledgeStatusLabel(pl.optString("status"))
-                                    else pl.optString("period") + " · " + pledgeStatusLabel(pl.optString("status")),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (group.size > 1) {
-                                Surface(
-                                    onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+
+                c.str("description").takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                val metaItems = listOfNotNull(
+                    c.amountOrNull()?.let { Triple(Icons.Default.Verified, HalaqatiGradients.Gold, it) },
+                    c.str("amount_text").takeIf { it.isNotBlank() }?.let { Triple(Icons.Default.CardGiftcard, HalaqatiGradients.Emerald, it) },
+                    c.optInt("beneficiaries", -1).takeIf { it >= 0 }?.let { Triple(Icons.Default.Groups, HalaqatiGradients.Teal, "$it طالبًا مستفيدًا") },
+                    c.str("halaqa_name").takeIf { it.isNotBlank() }?.let { Triple(Icons.Default.Favorite, HalaqatiGradients.Rose, it) },
+                )
+                if (metaItems.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        metaItems.forEach { (icon, gradient, label) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    GradientIcon(icon = icon, pair = gradient, tile = 22.dp, glyph = 13.dp)
                                     Text(
-                                        "×${group.size}",
-                                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                        label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
                                     )
                                 }
                             }
                         }
-                        if (ref.isNotBlank() || group.any { it.str("transfer_submitted_at").isNotBlank() }) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "المرجع: " + shortRef.ifBlank { "صورة مرفقة" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
+                    }
+                }
+
+                if (periods.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        periods.forEach { p ->
+                            val full = p.optInt("taken") >= c.optInt("slots", 1)
+                            AssistChipLike("${p.optString("period")} · ${p.optInt("taken")}/${c.optInt("slots", 1)}", full)
+                        }
+                    }
+                }
+
+                val groupedPledges = pledges.groupBy { pl ->
+                    pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
+                }.values.toList()
+                var expandedPledgeGroup by remember { mutableStateOf<String?>(null) }
+                groupedPledges.forEach { group ->
+                    val pl = group.first()
+                    val groupKey = pl.optString("donor_name") + "|" + pl.optBoolean("anonymous")
+                    val ref = group.map { it.str("transfer_ref") }.firstOrNull { it.isNotBlank() }.orEmpty()
+                    val shortRef = if (ref.length > 10) "${ref.take(4)}…${ref.takeLast(4)}" else ref
+                    val isGroupExpanded = expandedPledgeGroup == groupKey
+                    val st = pl.optString("status")
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                GradientIcon(
+                                    icon = Icons.Default.Person,
+                                    pair = when (st) {
+                                        "delivered" -> HalaqatiGradients.Emerald
+                                        "received" -> HalaqatiGradients.Blue
+                                        else -> HalaqatiGradients.Gold
+                                    },
+                                    tile = 38.dp,
+                                    glyph = 20.dp,
                                 )
-                                if (ref.isNotBlank()) {
-                                    TextButton(
-                                        onClick = {
-                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(ref))
-                                            copiedRef = pl.optString("id")
-                                        },
-                                        modifier = Modifier.heightIn(min = 36.dp),
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        pl.optString("donor_name") + if (pl.optBoolean("anonymous")) " (يظهر مجهولًا)" else "",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        if (group.size > 1) "غطّى ${group.size} فترات · " + pledgeStatusLabel(st)
+                                        else pl.optString("period") + " · " + pledgeStatusLabel(st),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (group.size > 1) {
+                                    Surface(
+                                        onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = HalaqatiDesignColors.GoldSoft,
+                                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                                     ) {
-                                        Text(if (copiedRef == pl.optString("id")) "تم النسخ" else "نسخ", style = MaterialTheme.typography.labelMedium)
+                                        Text(
+                                            "×${group.size}",
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = HalaqatiDesignColors.Gold,
+                                        )
                                     }
                                 }
                             }
-                        } else if (pl.optString("status") == "pledged") {
-                            Text("لم يرسل المانح إثبات التحويل بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        pl.str("proof_text").takeIf { it.isNotBlank() }?.let { Text("الإثبات: $it", style = MaterialTheme.typography.bodySmall) }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            val st = pl.optString("status")
-                            if (st == "pledged") TextButton(onClick = { onConfirm(pl.optString("id")) }) { Text("تأكيد الاستلام") }
-                            if (st == "pledged" || st == "received") TextButton(onClick = { onDeliver(pl) }) { Text("إثبات التسليم") }
-                            if (pl.optBoolean("has_transfer_image")) TextButton(onClick = { onProof(pl.optString("id"), "transfer") }) { Text("صورة الحوالة") }
-                            if (pl.optBoolean("has_image")) TextButton(onClick = { onProof(pl.optString("id"), "delivery") }) { Text("صورة التسليم") }
-                            TextButton(onClick = { onThread(pl.optString("id"), pl.optString("donor_name") + " · " + pl.optString("period")) }) { Text("المحادثة") }
-                            if (st == "pledged" || st == "received") TextButton(onClick = { onCancel(pl.optString("id")) }) { Text("إلغاء") }
-                            if (group.size > 1) {
-                                TextButton(onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey }) {
-                                    Text(if (isGroupExpanded) "إخفاء الفترات" else "تفاصيل الفترات (${group.size})")
+                            if (ref.isNotBlank() || group.any { it.str("transfer_submitted_at").isNotBlank() }) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            "المرجع: " + shortRef.ifBlank { "صورة مرفقة" },
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (ref.isNotBlank()) {
+                                            IconButton(
+                                                onClick = {
+                                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(ref))
+                                                    copiedRef = pl.optString("id")
+                                                },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    if (copiedRef == pl.optString("id")) Icons.Default.Check else Icons.Default.ContentCopy,
+                                                    contentDescription = if (copiedRef == pl.optString("id")) "تم النسخ" else "نسخ المرجع",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (st == "pledged") {
+                                Text("لم يرسل المانح إثبات التحويل بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            pl.str("proof_text").takeIf { it.isNotBlank() }?.let {
+                                Text("الإثبات: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (st == "pledged") {
+                                    Button(
+                                        onClick = { onConfirm(pl.optString("id")) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("تأكيد الاستلام")
+                                    }
+                                }
+                                if (st == "pledged" || st == "received") {
+                                    FilledTonalButton(
+                                        onClick = { onDeliver(pl) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Default.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("إثبات التسليم")
+                                    }
+                                }
+                                if (pl.optBoolean("has_transfer_image")) {
+                                    OutlinedButton(
+                                        onClick = { onProof(pl.optString("id"), "transfer") },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Default.ImageIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("صورة الحوالة")
+                                    }
+                                }
+                                if (pl.optBoolean("has_image")) {
+                                    OutlinedButton(
+                                        onClick = { onProof(pl.optString("id"), "delivery") },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Default.ImageIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("صورة التسليم")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onThread(pl.optString("id"), pl.optString("donor_name") + " · " + pl.optString("period")) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("المحادثة")
+                                }
+                                if (st == "pledged" || st == "received") {
+                                    TextButton(
+                                        onClick = { onCancel(pl.optString("id")) },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("إلغاء")
+                                    }
+                                }
+                                if (group.size > 1) {
+                                    TextButton(
+                                        onClick = { expandedPledgeGroup = if (isGroupExpanded) null else groupKey },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(
+                                            if (isGroupExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isGroupExpanded) "إخفاء الفترات" else "تفاصيل الفترات (${group.size})")
+                                    }
                                 }
                             }
-                        }
-                        if (isGroupExpanded && group.size > 1) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            group.forEach { sub ->
-                                val st = sub.optString("status")
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(sub.optString("period") + " · " + pledgeStatusLabel(st), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-                                    if (st == "pledged") TextButton(onClick = { onConfirm(sub.optString("id")) }) { Text("استلام") }
-                                    if (st == "pledged" || st == "received") TextButton(onClick = { onDeliver(sub) }) { Text("تسليم") }
+                            if (isGroupExpanded && group.size > 1) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                group.forEach { sub ->
+                                    val subStatus = sub.optString("status")
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            sub.optString("period") + " · " + pledgeStatusLabel(subStatus),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (subStatus == "pledged") {
+                                            TextButton(onClick = { onConfirm(sub.optString("id")) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استلام") }
+                                        }
+                                        if (subStatus == "pledged" || subStatus == "received") {
+                                            TextButton(onClick = { onDeliver(sub) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسليم") }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) { Text("تعديل") }
-                OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "إغلاق" else "إعادة فتح") }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تعديل", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = onToggle, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                        Icon(if (open) Icons.Default.Lock else Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (open) "إغلاق" else "إعادة فتح", maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -430,8 +698,35 @@ private fun SupportCardAdmin(
 
 @Composable
 private fun AssistChipLike(text: String, full: Boolean) {
-    Surface(shape = RoundedCornerShape(999.dp), color = if (full) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer) {
-        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (full) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(
+            1.dp,
+            if (full) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (full) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (full) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+                fontWeight = if (full) FontWeight.Medium else FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -627,39 +922,114 @@ internal fun DonorSupportTab(refreshTick: Int) {
                 val st = p.optString("status")
                 val submitted = p.str("transfer_submitted_at").isNotBlank()
                 val step = when { st == "delivered" -> 4; st == "received" -> 3; submitted -> 2; else -> 1 }
-                Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(p.optString("title"), style = MaterialTheme.typography.titleMedium)
-                        Text(listOfNotNull(p.optString("period"), p.amountOrNull()).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
+                    Modifier.fillMaxWidth().halaqatiEnter(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (st == "delivered") HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GradientIcon(
+                                icon = if (st == "delivered") Icons.Default.TaskAlt else Icons.Default.Favorite,
+                                pair = if (st == "delivered") HalaqatiGradients.Emerald else HalaqatiGradients.Gold,
+                                tile = 40.dp,
+                                glyph = 20.dp,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(p.optString("title"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    listOfNotNull(p.optString("period"), p.amountOrNull()).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         LinearProgressIndicator(
                             drawStopIndicator = {}, progress = { step / 4f },
-                            modifier = Modifier.fillMaxWidth().height(6.dp), trackColor = MaterialTheme.colorScheme.surfaceVariant, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant, color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
                             listOf("تعهّدت", "أرسلت الإثبات", "استلمنا الدعم", "وصل إلى مستحقيه").mapIndexed { idx, t -> if (idx + 1 <= step) "✓ $t" else t }.joinToString("  ·  "),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (st != "delivered") PaymentInfoCard(p.optJSONObject("pay"), p.amountOrNull())
-                        if (submitted) Text("إثبات التحويل: " + p.str("transfer_ref").ifBlank { "صورة مرفقة" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        p.optInt("beneficiaries", -1).takeIf { it >= 0 && st == "delivered" }?.let { Text("استفاد منها $it طالبًا", style = MaterialTheme.typography.bodySmall) }
-                        p.str("proof_text").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        if (submitted) Text("إثبات التحويل: " + p.str("transfer_ref").ifBlank { "صورة مرفقة" }, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.primary)
+                        p.optInt("beneficiaries", -1).takeIf { it >= 0 && st == "delivered" }?.let { Text("استفاد منها $it طالبًا", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+                        p.str("proof_text").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)) }
                         p.str("thanks_text").takeIf { it.isNotBlank() }?.let {
-                            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = .6f)) {
-                                Text("💌 $it", Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = HalaqatiDesignColors.GoldSoft,
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    GradientIcon(
+                                        icon = Icons.Default.MailOutline,
+                                        pair = HalaqatiGradients.Gold,
+                                        tile = 34.dp,
+                                        glyph = 18.dp,
+                                    )
+                                    Text(
+                                        it,
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             }
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (st == "pledged" || st == "received") Button(onClick = { transferFor = p.optString("id") }) { Text(if (submitted) "تحديث الإثبات" else "أرسل إثبات التحويل") }
-                            if (p.optBoolean("has_image")) OutlinedButton(onClick = { proofFor = p.optString("id") to "delivery" }) { Text("صورة التسليم") }
-                            OutlinedButton(onClick = { threadFor = p.optString("id") to p.optString("title") }) { Text("المحادثة") }
-                            if (st == "delivered") OutlinedButton(onClick = { cards.firstOrNull { it.optString("id") == p.optString("card_id") }?.let { pledgeFor = it } }) { Text("كفّل مرة أخرى") }
-                            if (st == "pledged") TextButton(onClick = {
-                                scope.launch {
-                                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.supportCancel(p.optString("id")) } }
-                                        .onSuccess { message = "أُلغيت الكفالة"; isError = false; reload(true) }
-                                        .onFailure { message = it.message; isError = true }
+                            if (st == "pledged" || st == "received") {
+                                Button(onClick = { transferFor = p.optString("id") }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                    Text(if (submitted) "تحديث الإثبات" else "أرسل إثبات التحويل")
                                 }
-                            }) { Text("إلغاء الكفالة") }
+                            }
+                            if (p.optBoolean("has_image")) {
+                                OutlinedButton(onClick = { proofFor = p.optString("id") to "delivery" }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                    Icon(Icons.Default.ImageIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("صورة التسليم")
+                                }
+                            }
+                            OutlinedButton(onClick = { threadFor = p.optString("id") to p.optString("title") }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("المحادثة")
+                            }
+                            if (st == "delivered") {
+                                OutlinedButton(onClick = { cards.firstOrNull { it.optString("id") == p.optString("card_id") }?.let { pledgeFor = it } }, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
+                                    Text("كفّل مرة أخرى")
+                                }
+                            }
+                            if (st == "pledged") {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.supportCancel(p.optString("id")) } }
+                                                .onSuccess { message = "أُلغيت الكفالة"; isError = false; reload(true) }
+                                                .onFailure { message = it.message; isError = true }
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("إلغاء الكفالة")
+                                }
+                            }
                         }
                     }
                 }
@@ -671,24 +1041,99 @@ internal fun DonorSupportTab(refreshTick: Int) {
             val c = cards[i]
             val periods = c.optJSONArray("periods")?.objs().orEmpty()
             val anyFree = periods.any { it.optInt("taken") < c.optInt("slots", 1) && it.str("mine").isBlank() }
-            Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.mohammedsamir.halaqati.ui.components.EntityHeader(com.mohammedsamir.halaqati.ui.theme.Entity.DONOR, c.optString("title"), subtitle = kindLabel(c.optString("kind")) + " · " + recurrenceLabel(c.optString("recurrence")))
-                    c.str("description").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    val meta = listOfNotNull(c.amountOrNull(), c.str("amount_text").takeIf { it.isNotBlank() }, c.optInt("beneficiaries", -1).takeIf { it >= 0 }?.let { "$it طالبًا مستفيدًا" }, c.str("halaqa_name").takeIf { it.isNotBlank() }).joinToString(" · ")
-                    if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        periods.forEach { p ->
-                            val taken = p.optInt("taken") >= c.optInt("slots", 1)
-                            AssistChipLike(p.optString("period") + if (p.str("mine").isNotBlank()) " ✓ كفالتك" else if (taken) " · مكتملة" else "", taken)
+            Surface(
+                Modifier.fillMaxWidth().halaqatiEnter(),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourHeroFill(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(HalaqatiGradients.Gold.brush())
+                                        .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.hq_tile_heart),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(28.dp),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                }
+                                Text(
+                                    kindLabel(c.optString("kind")) + " · " + recurrenceLabel(c.optString("recurrence")),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HalaqatiDesignColors.GoldCtaBg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Text(
+                                c.optString("title"),
+                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
-                    val covered = periods.count { it.optInt("taken") >= c.optInt("slots", 1) }
-                    if (periods.isNotEmpty()) {
-                        LinearProgressIndicator(drawStopIndicator = {}, progress = { covered.toFloat() / periods.size }, modifier = Modifier.fillMaxWidth().height(6.dp), trackColor = MaterialTheme.colorScheme.surfaceVariant, color = MaterialTheme.colorScheme.primary)
-                        Text("غُطّيت $covered من ${periods.size} فترات", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.hq_divider_gold),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth(0.42f).height(8.dp).align(Alignment.CenterHorizontally),
+                        )
+                        c.str("description").takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp))
+                        }
+                        val meta = listOfNotNull(c.amountOrNull(), c.str("amount_text").takeIf { it.isNotBlank() }, c.optInt("beneficiaries", -1).takeIf { it >= 0 }?.let { "$it طالبًا مستفيدًا" }, c.str("halaqa_name").takeIf { it.isNotBlank() }).joinToString(" · ")
+                        if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            periods.forEach { p ->
+                                val taken = p.optInt("taken") >= c.optInt("slots", 1)
+                                AssistChipLike(p.optString("period") + if (p.str("mine").isNotBlank()) " ✓ كفالتك" else if (taken) " · مكتملة" else "", taken)
+                            }
+                        }
+                        val covered = periods.count { it.optInt("taken") >= c.optInt("slots", 1) }
+                        if (periods.isNotEmpty()) {
+                            LinearProgressIndicator(drawStopIndicator = {}, progress = { covered.toFloat() / periods.size }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)), trackColor = MaterialTheme.colorScheme.surfaceVariant, color = MaterialTheme.colorScheme.primary)
+                            Text("غُطّيت $covered من ${periods.size} فترات", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(
+                            enabled = anyFree,
+                            onClick = { pledgeFor = c },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(if (anyFree) Icons.Default.Favorite else Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (anyFree) "أتكفّل" else "اكتملت الكفالات")
+                        }
                     }
-                    Button(enabled = anyFree, onClick = { pledgeFor = c }, modifier = Modifier.fillMaxWidth()) { Text(if (anyFree) "أتكفّل" else "اكتملت الكفالات") }
                 }
             }
         }

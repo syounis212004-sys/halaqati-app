@@ -1384,60 +1384,180 @@ fun CommunityNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit)
                 items(announcements, key = { it.optString("id") }) { a ->
                     val aid = a.optString("id")
                     val open = aid in expandedItems
-                    ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
+                    val isPinned = a.optBoolean("pinned", false)
+                    val isUrgent = a.optString("category") == "urgent" || a.optString("priority") == "urgent"
+                    val annDate = a.optString("publish_at").takeIf { it.isNotBlank() && it != "null" }?.take(10).orEmpty()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().animateContentSize(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isUrgent -> Color(0xFFA63A32)
+                                isPinned -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                    ) {
                         Column(
-                            Modifier.clickable { if (open) expandedItems.remove(aid) else expandedItems.add(aid) }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                                .clickable { if (open) expandedItems.remove(aid) else expandedItems.add(aid) },
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (a.optBoolean("pinned", false)) Icons.Default.PushPin else Icons.Default.Campaign, contentDescription = null, Modifier.size(20.dp), tint = EntityColors.of(Entity.ANNOUNCEMENT).accent)
-                                Spacer(Modifier.width(8.dp))
-                                Text(a.optString("title", "إعلان"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                val isUrgent = a.optString("category") == "urgent" || a.optString("priority") == "urgent"
-                                Surface(
-                                    color = if (isUrgent) Color(0xFFA63A32) else MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = if (isUrgent) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
-                                    shape = MaterialTheme.shapes.extraLarge,
+                            if (isPinned || isUrgent) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .then(
+                                            if (isUrgent) Modifier.background(HalaqatiGradients.Red.brush())
+                                            else Modifier.nourHeroFill(MaterialTheme.colorScheme.primary)
+                                        ),
+                                )
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(
+                                                when {
+                                                    isUrgent -> androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFA63A32), Color(0xFFD96459)))
+                                                    isPinned -> HalaqatiGradients.Gold.brush()
+                                                    else -> HalaqatiGradients.Emerald.brush()
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (isPinned) Icons.Default.PushPin else Icons.Default.Campaign,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = Color.White,
+                                        )
+                                    }
+                                    Surface(
+                                        color = if (isUrgent) Color(0xFFA63A32) else MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = if (isUrgent) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = MaterialTheme.shapes.extraLarge,
+                                    ) {
+                                        Text(
+                                            if (isUrgent) "عاجل" else announcementCategoryAr(a.optString("category")),
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (isPinned) {
+                                        Surface(
+                                            color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                            contentColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                            shape = MaterialTheme.shapes.extraLarge,
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                Text("مثبّت", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (roleCanManage(profile.role)) {
+                                        Box {
+                                            IconButton(onClick = { itemMenuId = aid }, modifier = Modifier.size(48.dp)) {
+                                                Icon(Icons.Default.MoreVert, contentDescription = "خيارات الإعلان")
+                                            }
+                                            DropdownMenu(expanded = itemMenuId == aid, onDismissRequest = { itemMenuId = null }) {
+                                                DropdownMenuItem(
+                                                    text = { Text("تعديل الإعلان") },
+                                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                                    onClick = { itemMenuId = null; announcementDialogError = null; editAnnouncement = a },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("حذف الإعلان", color = MaterialTheme.colorScheme.error) },
+                                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                                    onClick = { itemMenuId = null; deleteAnnouncement = a },
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                }
+                                Text(
+                                    a.optString("title", "إعلان"),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = if (open) Int.MAX_VALUE else 3,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                )
+                                if (isPinned || isUrgent) {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_divider_gold),
+                                        contentDescription = null,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth(0.42f).height(8.dp),
+                                    )
+                                }
+                                val bodyText = a.optString("body")
+                                if (bodyText.isNotBlank()) {
+                                    Text(
+                                        bodyText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (open) Int.MAX_VALUE else 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        if (isUrgent) "عاجل" else announcementCategoryAr(a.optString("category")),
-                                        Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        listOfNotNull(
+                                            audienceAr(a.optString("audience")),
+                                            priorityAr(a.optString("priority")),
+                                            annDate.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        if (open) "طي التفاصيل" else "عرض المزيد",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isUrgent) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                     )
                                 }
-                                if (roleCanManage(profile.role)) {
-                                    Box {
-                                        IconButton(onClick = { itemMenuId = aid }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات الإعلان")
-                                        }
-                                        DropdownMenu(expanded = itemMenuId == aid, onDismissRequest = { itemMenuId = null }) {
-                                            DropdownMenuItem(
-                                                text = { Text("تعديل الإعلان") },
-                                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                                onClick = { itemMenuId = null; announcementDialogError = null; editAnnouncement = a },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("حذف الإعلان", color = MaterialTheme.colorScheme.error) },
-                                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                                onClick = { itemMenuId = null; deleteAnnouncement = a },
-                                            )
-                                        }
-                                    }
-                                } else Spacer(Modifier.width(8.dp))
                             }
-                            Text(
-                                a.optString("body"), style = MaterialTheme.typography.bodyMedium,
-                                maxLines = if (open) Int.MAX_VALUE else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                            Text(
-                                "${audienceAr(a.optString("audience"))} · ${priorityAr(a.optString("priority"))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
@@ -1448,73 +1568,198 @@ fun CommunityNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit)
                 state = forumListState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = FabClearance),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(posts, key = { it.optString("id") }) { p ->
                     val pid = p.optString("id")
                     val open = pid in expandedItems
+                    val isPinned = p.optBoolean("pinned", false)
+                    val postDate = p.optString("created_at").takeIf { it.isNotBlank() && it != "null" }?.take(10).orEmpty()
                     val postComments = comments.filter { it.optString("post_id") == pid }
-                    ElevatedCard(Modifier.fillMaxWidth().animateContentSize()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().animateContentSize(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isPinned) com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
                         Column(
-                            Modifier.clickable { if (open) expandedItems.remove(pid) else expandedItems.add(pid) }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                                .clickable { if (open) expandedItems.remove(pid) else expandedItems.add(pid) },
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (p.optBoolean("pinned", false)) Icons.Default.PushPin else Icons.Default.Forum, null, Modifier.size(20.dp), tint = EntityColors.of(Entity.ANNOUNCEMENT).accent)
-                                Spacer(Modifier.width(8.dp))
-                                Text(p.optString("title", "منشور"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Surface(color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = MaterialTheme.shapes.extraLarge) {
-                                    Text(postTypeAr(p.optString("post_type")), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
-                                if (p.optString("author_id") == profile.id || roleCanAdmin(profile.role)) {
-                                    Box {
-                                        IconButton(onClick = { itemMenuId = pid }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "خيارات المنشور")
-                                        }
-                                        DropdownMenu(expanded = itemMenuId == pid, onDismissRequest = { itemMenuId = null }) {
-                                            DropdownMenuItem(
-                                                text = { Text("تعديل المنشور") },
-                                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                                onClick = { itemMenuId = null; editPost = p },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("حذف المنشور", color = MaterialTheme.colorScheme.error) },
-                                                leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                                onClick = { itemMenuId = null; deletePost = p },
-                                            )
+                            if (isPinned) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .nourHeroFill(MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(
+                                                if (isPinned) HalaqatiGradients.Gold.brush()
+                                                else HalaqatiGradients.Teal.brush(),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (isPinned) Icons.Default.PushPin else Icons.Default.Forum,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = Color.White,
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shape = MaterialTheme.shapes.extraLarge,
+                                    ) {
+                                        Text(
+                                            postTypeAr(p.optString("post_type")),
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (isPinned) {
+                                        Surface(
+                                            color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
+                                            contentColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                            shape = MaterialTheme.shapes.extraLarge,
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                Text("مثبّت", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
                                         }
                                     }
-                                } else Spacer(Modifier.width(8.dp))
-                            }
-                            Text(
-                                p.optString("body"), style = MaterialTheme.typography.bodyMedium,
-                                maxLines = if (open) Int.MAX_VALUE else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                            Text(
-                                "${p.optString("author_name", "عضو الحلقة")} · ${postComments.size} تعليق",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            if (open) {
-                                Column(Modifier.padding(end = 8.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    postComments.take(3).forEach { c ->
-                                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
-                                            Row(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Column(Modifier.weight(1f)) {
-                                                    Text(c.optString("author_name", "عضو"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                                                    Text(c.optString("body"), style = MaterialTheme.typography.bodyMedium)
-                                                }
-                                                if (c.optString("author_id") == profile.id || roleCanAdmin(profile.role)) {
-                                                    IconButton(onClick = { deleteComment = c }, modifier = Modifier.size(48.dp)) {
-                                                        Icon(Icons.Default.DeleteOutline, contentDescription = "حذف التعليق")
+                                    Spacer(Modifier.weight(1f))
+                                    if (p.optString("author_id") == profile.id || roleCanAdmin(profile.role)) {
+                                        Box {
+                                            IconButton(onClick = { itemMenuId = pid }, modifier = Modifier.size(48.dp)) {
+                                                Icon(Icons.Default.MoreVert, contentDescription = "خيارات المنشور")
+                                            }
+                                            DropdownMenu(expanded = itemMenuId == pid, onDismissRequest = { itemMenuId = null }) {
+                                                DropdownMenuItem(
+                                                    text = { Text("تعديل المنشور") },
+                                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                                    onClick = { itemMenuId = null; editPost = p },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("حذف المنشور", color = MaterialTheme.colorScheme.error) },
+                                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                                    onClick = { itemMenuId = null; deletePost = p },
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                }
+                                Text(
+                                    p.optString("title", "منشور"),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = if (open) Int.MAX_VALUE else 3,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                )
+                                if (isPinned) {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_divider_gold),
+                                        contentDescription = null,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                        modifier = Modifier.fillMaxWidth(0.42f).height(8.dp),
+                                    )
+                                }
+                                val bodyText = p.optString("body")
+                                if (bodyText.isNotBlank()) {
+                                    Text(
+                                        bodyText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (open) Int.MAX_VALUE else 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        listOfNotNull(
+                                            p.optString("author_name", "عضو الحلقة"),
+                                            "${postComments.size} تعليق",
+                                            postDate.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        if (open) "طي التعليقات" else "عرض المزيد",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (open) {
+                                    Column(Modifier.padding(end = 8.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        postComments.take(3).forEach { c ->
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                shape = MaterialTheme.shapes.medium,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            ) {
+                                                Row(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(c.optString("author_name", "عضو"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                                        Text(c.optString("body"), style = MaterialTheme.typography.bodyMedium)
+                                                    }
+                                                    if (c.optString("author_id") == profile.id || roleCanAdmin(profile.role)) {
+                                                        IconButton(onClick = { deleteComment = c }, modifier = Modifier.size(48.dp)) {
+                                                            Icon(Icons.Default.DeleteOutline, contentDescription = "حذف التعليق")
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                    if (p.optBoolean("comments_enabled", true)) {
-                                        TextButton(onClick = { commentPost = p }, modifier = Modifier.align(Alignment.End)) { Text("إضافة تعليق") }
+                                        if (p.optBoolean("comments_enabled", true)) {
+                                            TextButton(onClick = { commentPost = p }, modifier = Modifier.align(Alignment.End)) { Text("إضافة تعليق") }
+                                        }
                                     }
                                 }
                             }
