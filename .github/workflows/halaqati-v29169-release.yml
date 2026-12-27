@@ -1,11 +1,10 @@
 name: Halaqati 2.91.69 — Parallel verify and sign release APK
 on:
   push:
-    branches: [feat/recitation-two-step-redesign-29167]
+    branches: [main]
     paths:
       - 'source/app/**'
       - 'source/scripts/**'
-      - '.github/workflows/halaqati-v29169-release.yml'
   workflow_dispatch:
 permissions:
   contents: read
