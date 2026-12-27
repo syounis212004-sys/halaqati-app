@@ -3,28 +3,40 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import com.mohammedsamir.halaqati.ui.components.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.EmptyState
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
+import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.components.items
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +63,32 @@ internal fun medalColor(rank: Int): Color = when (rank) {
     2 -> Color(0xFF8E9AAF)
     3 -> Color(0xFFB87333)
     else -> Color(0xFF6B7280)
+}
+
+@Composable
+internal fun AwardRankMedallion(rank: Int, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val (bg, fg) = when (rank) {
+        1 -> HalaqatiDesignColors.GoldCtaBg to HalaqatiDesignColors.GoldCtaInk
+        2 -> Color(0xFFD5DCE4) to HalaqatiDesignColors.GoldCtaInk
+        3 -> Color(0xFFD49A6A) to HalaqatiDesignColors.GoldCtaInk
+        else -> cs.secondaryContainer to cs.onSecondaryContainer
+    }
+    Surface(
+        modifier = modifier.size(36.dp),
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = rank.toString(),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 internal fun awardMonthLabel(month: String): String {
@@ -128,15 +166,15 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
     val isDraft = false
     val groups = data?.optJSONArray("groups")?.awardObjects().orEmpty()
     val tathbit = data?.optJSONArray("tathbit")?.awardObjects().orEmpty()
-
+    val isDark = MaterialTheme.colorScheme.background.luminance() < .5f
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "أرشيف التكريم", onRefresh = { loadMonths(); onRefresh() }, pending = pending)
         LazyColumn(
             state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             message?.let { item { StateNotice(it, if (isError) "danger" else "success") } }
             item { StateNotice("النتائج المعتمدة سابقًا للعرض فقط. الحساب الجديد من شاشة التكريم الشهري.", "info") }
@@ -158,9 +196,20 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
                     ProFilterChip(scopeKind == "category", { if (!busy) scopeKind = "category" }, "الفئة عبر كل الحلقات")
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (status == "approved") Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.secondaryContainer) { Text("معتمد · ظاهر للمانح", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge) }
+            if (status == "approved") item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDark) MaterialTheme.colorScheme.tertiaryContainer else HalaqatiDesignColors.GoldSoft,
+                    contentColor = if (isDark) MaterialTheme.colorScheme.onTertiaryContainer else HalaqatiDesignColors.Gold,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("معتمد · ظاهر للمانح", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             if (loading) item { LoadingSkeleton(rows = 3) }
@@ -173,23 +222,57 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
             when (tab) {
                 0 -> if (!loading && data != null) {
                     item {
-                        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = cardHairline()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("ملخص الحفظ والسرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("سجلات النطاق: ${groups.sumOf { it.optInt("students") }}")
-                                Text("المراكز الظاهرة: ${groups.sumOf { it.optJSONArray("winners")?.length() ?: 0 }}")
-                                Text("المجموعات دون مراكز: ${groups.count { (it.optJSONArray("winners")?.length() ?: 0) == 0 }}")
-                                TextButton(onClick = { tab = 1 }) { Text("عرض الترتيب") }
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            border = cardHairline(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.hq_tile_trophy),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(44.dp),
+                                    )
+                                    Text("ملخص الحفظ والسرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ArchiveMetricTile("سجلات النطاق", groups.sumOf { it.optInt("students") }.toString(), Modifier.weight(1f))
+                                    ArchiveMetricTile("المراكز الظاهرة", groups.sumOf { it.optJSONArray("winners")?.length() ?: 0 }.toString(), Modifier.weight(1f), highlight = true)
+                                }
+                                ArchiveMetricTile("المجموعات دون مراكز", groups.count { (it.optJSONArray("winners")?.length() ?: 0) == 0 }.toString(), Modifier.fillMaxWidth())
+                                TextButton(onClick = { tab = 1 }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) {
+                                    Text("عرض الترتيب")
+                                }
                             }
                         }
                     }
                     item {
-                        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = cardHairline()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            border = cardHairline(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("مسار التثبيت", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("${tathbit.size} سجلًا بلغ حد الإنجاز الحالي (90٪)")
-                                Text("هذا عرض لبيانات التثبيت الحالية، وليس ترتيبًا مستقلًا معتمدًا.", style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { tab = 1 }) { Text("عرض النتائج") }
+                                Text(
+                                    "${tathbit.size} سجلًا بلغ حد الإنجاز الحالي (90٪)",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                )
+                                Text(
+                                    "هذا عرض لبيانات التثبيت الحالية، وليس ترتيبًا مستقلًا معتمدًا.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { tab = 1 }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) {
+                                    Text("عرض النتائج")
+                                }
                             }
                         }
                     }
@@ -203,13 +286,21 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
                     if (tathbit.isNotEmpty()) {
                         item { Text("إنجاز مسار التثبيت", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                         items(tathbit) { row ->
-                            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(row.optString("name"), fontWeight = FontWeight.SemiBold)
-                                        Text(row.optString("halaqa_name"), style = MaterialTheme.typography.bodySmall)
+                                        Text(row.optString("halaqa_name"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Text("${awardNum(row.optDouble("pct"))}٪")
+                                    Text(
+                                        "${awardNum(row.optDouble("pct"))}٪",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
                         }
@@ -218,31 +309,41 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
                 2 -> if (!loading && data != null) {
                     item {
                         Text("مراجعة الأهلية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("يعرض الخادم الحالي أقرب سجل غير مصنف في كل مجموعة فقط؛ القائمة الكاملة تحتاج تطوير محرك التكريم.", style = MaterialTheme.typography.bodySmall)
+                        Text("يعرض الخادم الحالي أقرب سجل غير مصنف في كل مجموعة فقط؛ القائمة الكاملة تحتاج تطوير محرك التكريم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     items(groups) { g ->
-                        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), border = cardHairline()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            border = cardHairline(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(awardGroupTitle(g), fontWeight = FontWeight.Bold)
                                 val miss = g.optJSONObject("best_miss")
                                 if (miss != null) {
                                     Text(miss.optString("name"), style = MaterialTheme.typography.bodyMedium)
                                     Text(miss.optString("reason").ifBlank { "سبب عدم التصنيف غير متاح" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
-                                    Text("لا يوجد سجل غير مصنف متاح في هذه المجموعة.", style = MaterialTheme.typography.bodySmall)
+                                    Text("لا يوجد سجل غير مصنف متاح في هذه المجموعة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
                 3 -> item {
-                    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), border = cardHairline()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        border = cardHairline(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("معايير الحساب الحالية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("الدرجة من ١٠٠")
+                            Text("الدرجة من ١٠٠", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                             Text("حفظ ٤٠ · سرد ٣٠ · حضور ١٠ · سلوك ١٠ · جودة التسميع ١٠.")
-                            Text("الشروط الحالية: حفظ أكثر من ٩٠٪، سرد ١٠٠٪، غياب بلا عذر لا يزيد على جلستين.", style = MaterialTheme.typography.bodySmall)
-                            Text("عند التساوي: الصفحات ثم الجودة ثم السلوك ثم الحضور.", style = MaterialTheme.typography.bodySmall)
+                            Text("الشروط الحالية: حفظ أكثر من ٩٠٪، سرد ١٠٠٪، غياب بلا عذر لا يزيد على جلستين.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("عند التساوي: الصفحات ثم الجودة ثم السلوك ثم الحضور.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             StateNotice("هذه المعايير للعرض فقط. التخصيص يحتاج إصدار محرك الحساب الجديد.", "info")
                         }
                     }
@@ -253,6 +354,39 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
 
 }
 
+@Composable
+private fun ArchiveMetricTile(label: String, value: String, modifier: Modifier = Modifier, highlight: Boolean = false) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < .5f
+    val bg = when {
+        highlight && isDark -> cs.tertiaryContainer
+        highlight -> HalaqatiDesignColors.GoldSoft
+        else -> cs.surfaceContainerHigh
+    }
+    val fg = when {
+        highlight && isDark -> cs.onTertiaryContainer
+        highlight -> HalaqatiDesignColors.Gold
+        else -> cs.onSurface
+    }
+    Surface(modifier = modifier, shape = RoundedCornerShape(16.dp), color = bg, contentColor = fg) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (highlight) fg else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private fun awardGroupTitle(g: JSONObject): String =
     listOf(g.optString("halaqa_name").takeIf { it.isNotBlank() && it != "null" }, g.optString("category_name")).filterNotNull().joinToString(" · ")
 
@@ -261,43 +395,110 @@ private fun AwardGroupCard(
     g: JSONObject, isDraft: Boolean, approved: Boolean, month: String?,
     navigate: (String) -> Unit, onExclude: (JSONObject) -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val winners = g.optJSONArray("winners")?.awardObjects().orEmpty()
     val title = awardGroupTitle(g)
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), border = cardHairline(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${g.optInt("students")} طالبًا", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (winners.isEmpty()) {
-                val miss = g.optJSONObject("best_miss")
-                StateNotice("لا شهادة لهذه المجموعة: لم يستوفِ أي طالب الشروط." + (miss?.let { " أقرب طالب: ${it.optString("name")} (${awardNum(it.optDouble("score"))}) — ${it.optString("reason")}" } ?: ""), "warning")
-            }
-            winners.forEach { w ->
-                val rank = w.optInt("rank")
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f), border = BorderStroke(1.dp, medalColor(rank).copy(alpha = .5f))) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(medalLabel(rank), style = MaterialTheme.typography.titleLarge)
-                            Column(Modifier.weight(1f)) {
-                                Text(w.optString("name"), fontWeight = FontWeight.SemiBold)
-                                Text("${awardNum(w.optDouble("score"))} / 100 · ${awardNum(w.optDouble("pages"))} صفحة", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        border = cardHairline(),
+        colors = CardDefaults.cardColors(containerColor = cs.surface),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .nourHeroFill(cs.primary)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = HalaqatiDesignColors.GoldCtaBg,
+                        contentColor = HalaqatiDesignColors.GoldCtaInk,
+                    ) {
                         Text(
-                            "حفظ ${awardNum(w.optDouble("hifz_pct"))}٪ · سرد ${awardNum(w.optDouble("sard_pct").coerceAtMost(100.0))}٪ · حضور ${awardNum(w.optDouble("attendance_pct").coerceAtMost(100.0))}٪ · سلوك ${awardNum(w.optDouble("behavior").coerceAtMost(100.0))}٪ · جودة ${awardNum(w.optDouble("quality").coerceAtMost(100.0))}٪",
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "${g.optInt("students")} طالبًا",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            maxLines = 1,
                         )
-                        // Do not grant sharing consent from the admin UI; owner consent needs a server contract.
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (isDraft) TextButton(onClick = { onExclude(w) }) { Text("استبعاد") }
-                            if (approved && rank == 1 && month != null) TextButton(onClick = {
-                                AwardCertificateBus.pending = AwardCertificateBus.Request(
-                                    month, w.optString("student_id"), g.optString("category_id").takeIf { it.isNotBlank() && it != "null" }, rank,
+                    }
+                }
+                Image(
+                    painter = painterResource(id = R.drawable.hq_divider_gold),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                )
+            }
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (winners.isEmpty()) {
+                    val miss = g.optJSONObject("best_miss")
+                    StateNotice("لا شهادة لهذه المجموعة: لم يستوفِ أي طالب الشروط." + (miss?.let { " أقرب طالب: ${it.optString("name")} (${awardNum(it.optDouble("score"))}) — ${it.optString("reason")}" } ?: ""), "warning")
+                }
+                winners.forEach { w ->
+                    val rank = w.optInt("rank")
+                    Surface(shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerLow) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                AwardRankMedallion(rank)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(w.optString("name"), fontWeight = FontWeight.Bold, color = cs.onSurface)
+                                    Text(
+                                        "المركز $rank · ${awardNum(w.optDouble("pages"))} صفحة",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = "${awardNum(w.optDouble("score"))} / 100",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = cs.primary,
+                                    maxLines = 1,
                                 )
-                                navigate("certificates")
-                            }) { Text("إصدار شهادة") }
+                            }
+                            Text(
+                                "حفظ ${awardNum(w.optDouble("hifz_pct"))}٪ · سرد ${awardNum(w.optDouble("sard_pct").coerceAtMost(100.0))}٪ · حضور ${awardNum(w.optDouble("attendance_pct").coerceAtMost(100.0))}٪ · سلوك ${awardNum(w.optDouble("behavior").coerceAtMost(100.0))}٪ · جودة ${awardNum(w.optDouble("quality").coerceAtMost(100.0))}٪",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = cs.onSurfaceVariant,
+                            )
+                            // Do not grant sharing consent from the admin UI; owner consent needs a server contract.
+                            if (isDraft || (approved && rank == 1 && month != null)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isDraft) TextButton(
+                                        onClick = { onExclude(w) },
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) { Text("استبعاد") }
+                                    if (approved && rank == 1 && month != null) TextButton(
+                                        onClick = {
+                                            AwardCertificateBus.pending = AwardCertificateBus.Request(
+                                                month, w.optString("student_id"), g.optString("category_id").takeIf { it.isNotBlank() && it != "null" }, rank,
+                                            )
+                                            navigate("certificates")
+                                        },
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) { Text("إصدار شهادة") }
+                                }
+                            }
                         }
                     }
                 }

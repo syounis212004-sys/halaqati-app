@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -12,27 +13,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.contestV2AllowsStaleRead
-import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.HalaqatiDatePickerDialog
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
-import com.mohammedsamir.halaqati.ui.theme.LocalHalaqatiSpacing
+import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalHalaqatiSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -200,9 +208,12 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
             if (!validDates) add("مدة صالحة (1–365 يومًا)")
             if (chosenPrayers.isEmpty()) add("صلاة واحدة على الأقل")
         }
-        AppTopBar(
+        CompetitionEmeraldHeader(
             title = if (ready && !permissionDenied) stepTitles[step] else "إنشاء مسابقة صلاة",
-            kicker = "إنشاء مسابقة صلاة",
+            subtitle = if (ready && !permissionDenied) "إعداد مسابقة صلاة جديدة" else null,
+            badgeText = if (ready && !permissionDenied) "خطوة ${step + 1} من 3" else null,
+            badgeStatusKey = "pending",
+            iconRes = R.drawable.ic_halaqati_mosque,
             onBack = { if (!busy) { if (ready && !permissionDenied) persist(true) else onBack() } },
             onRefresh = { if (!busy) retry++ },
         )
@@ -211,7 +222,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "الخطوة ${step + 1} من 3 · ${stepTitles[step]}",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -219,28 +230,38 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         modifier = Modifier.weight(1f).semantics { heading() },
                     )
                     if (!submitted) {
-                        TextButton(enabled = !busy, onClick = { discardDialog = true }, modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { discardDialog = true },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
                             Text("حذف المسودة", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     } else if (canSubmitOnline) {
-                        TextButton(enabled = !busy, onClick = { discardDialog = true }, modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { discardDialog = true },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
                             Text("تعديل الطلب", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(3) { i ->
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(5.dp)
+                                .height(6.dp)
                                 .background(
                                     color = when {
                                         i < step -> MaterialTheme.colorScheme.primary
-                                        i == step -> com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+                                        i == step -> HalaqatiDesignColors.AntiqueGold
                                         else -> MaterialTheme.colorScheme.outlineVariant
                                     },
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                 ),
                         )
                     }
@@ -286,10 +307,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         item {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     listOf(
@@ -321,8 +341,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     CompetitionSetupHeading("الصلوات المطلوبة *")
@@ -330,25 +349,25 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                     val isAllFive = chosenPrayers.size == prayers.size
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (isFajrOnly) {
-                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget), shape = RoundedCornerShape(999.dp)) {
                                                 Text("فرسان الفجر", fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         } else {
-                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(listOf("fajr"))) }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget), shape = RoundedCornerShape(999.dp)) {
                                                 Text("فرسان الفجر", maxLines = 1)
                                             }
                                         }
                                         if (isAllFive) {
-                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                            Button(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget), shape = RoundedCornerShape(999.dp)) {
                                                 Text("الصلوات الخمس", fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         } else {
-                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)) {
+                                            OutlinedButton(onClick = { editPart("p_rules", "prayers", JSONArray(prayers.keys.toList())) }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget), shape = RoundedCornerShape(999.dp)) {
                                                 Text("الصلوات الخمس", maxLines = 1)
                                             }
                                         }
                                     }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         prayers.entries.forEach { (k, v) ->
                                             val active = k in chosenPrayers
                                             Surface(
@@ -356,9 +375,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                                     editPart("p_rules", "prayers", JSONArray((if (!active) chosenPrayers + k else chosenPrayers - k).sorted()))
                                                 },
                                                 modifier = Modifier.weight(1f).heightIn(min = 58.dp),
-                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                                                color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                             ) {
                                                 Column(
                                                     Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 2.dp),
@@ -369,7 +388,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                                     Text(
                                                         if (active) "مختارة ✓" else "—",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                     )
                                                 }
@@ -382,13 +401,11 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         item {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                                color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
-                                border = androidx.compose.foundation.BorderStroke(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primaryContainer else HalaqatiDesignColors.GoldSoft,
+                                border = BorderStroke(
                                     1.dp,
-                                    if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                    else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.6f),
+                                    if (missingStep0.isEmpty()) MaterialTheme.colorScheme.primary else HalaqatiDesignColors.AntiqueGold,
                                 ),
                             ) {
                                 Text(
@@ -396,7 +413,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                     else "لتفعيل زر «التالي» أكمل: " + missingStep0.joinToString(" · "),
                                     modifier = Modifier.padding(12.dp),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                    color = if (missingStep0.isEmpty()) MaterialTheme.colorScheme.onPrimaryContainer else HalaqatiDesignColors.Gold,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -406,10 +423,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         item {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     CompetitionSetupHeading("1. حدد مستوى النطاق")
@@ -423,11 +439,11 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                                         draft = JSONObject(draft.toString()).put("p_scope_kind", k).put("p_scope_ids", JSONArray()).put("p_student_ids", JSONObject.NULL)
                                                     }
                                                 },
-                                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
                                                 contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                                border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                             ) {
                                                 Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
                                                     Text(v, style = MaterialTheme.typography.labelMedium, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
@@ -443,18 +459,17 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                             val scopeRows = options.optJSONArray(source)?.objects().orEmpty()
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         CompetitionSetupHeading("2. اختر ${scopes[kind].orEmpty()}")
                                         Spacer(Modifier.weight(1f))
                                         if (ids.isNotEmpty()) {
-                                            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                                                Text("تم التحديد (${ids.size})", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                            Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                                                Text("تم التحديد (${ids.size})", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                                             }
                                         }
                                     }
@@ -467,10 +482,10 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                                 roster = JSONObject()
                                                 draft = JSONObject(draft.toString()).put("p_scope_ids", JSONArray(chosen.sorted())).put("p_student_ids", JSONObject.NULL)
                                             },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isPicked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                         ) {
                                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Checkbox(checked = isPicked, onCheckedChange = null)
@@ -484,10 +499,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                         item {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 1.dp,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CompetitionSetupHeading("3. المشاركون المؤهلون (${roster.optInt("participant_count")})")
@@ -515,10 +529,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                             item {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    shadowElevation = 1.dp,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         CompetitionSetupHeading("التكريم والأهلية")
@@ -550,10 +563,9 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                 item {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                        shape = RoundedCornerShape(20.dp),
                                         color = MaterialTheme.colorScheme.surface,
-                                        shadowElevation = 1.dp,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     ) {
                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             CompetitionSetupHeading("الرصد والأعذار")
@@ -594,32 +606,39 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                             if (!validRules) item { Text("راجع حدود التكريم ومهل الرصد والموعد المتأخر ضمن مدة المسابقة.", color = MaterialTheme.colorScheme.error) }
                         } else {
                             item {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shadowElevation = 1.dp,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)),
+                                CompetitionHeroCrownCard(
+                                    title = meta.optString("name"),
+                                    crownColor = MaterialTheme.colorScheme.primary,
+                                    borderColor = HalaqatiDesignColors.AntiqueGold,
+                                    iconRes = R.drawable.ic_halaqati_mosque,
+                                    badgeText = "ملخص الطلب",
+                                    badgeStatusKey = "pending",
                                 ) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("ملخص الطلب النهائي", style = MaterialTheme.typography.labelLarge, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold, fontWeight = FontWeight.Bold)
-                                        Text(meta.optString("name"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        Text("المدة الموحّدة: ${rules.optString("starts_on")} ← ${rules.optString("ends_on")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("الصلوات: ${chosenPrayers.joinToString("، ") { prayers[it].orEmpty() }}", style = MaterialTheme.typography.bodyMedium)
-                                        Text("النطاق والمشاركون: ${scopes[kind]} (${ids.size}) · ${selected?.size ?: "الجميع"}", style = MaterialTheme.typography.bodyMedium)
-                                        Text("الشروط: ${meta.optString("conditions")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("التكريم: ${meta.optString("reward")} · عدد المكرمين: ${rules.optString("winners_count")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
+                                    Text(
+                                        "المدة الموحّدة: ${rules.optString("starts_on")} ← ${rules.optString("ends_on")}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text("الصلوات: ${chosenPrayers.joinToString("، ") { prayers[it].orEmpty() }}", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "النطاق والمشاركون: ${scopes[kind]} (${ids.size}) · ${selected?.size ?: "الجميع"}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Text("الشروط: ${meta.optString("conditions")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "التكريم: ${meta.optString("reward")} · عدد المكرمين: ${rules.optString("winners_count")}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             item {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    shadowElevation = 1.dp,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         CompetitionSetupHeading("المهل والضوابط المعتمدة")
@@ -631,11 +650,11 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                                             ).forEach { (lbl, value) ->
                                                 Surface(
                                                     modifier = Modifier.weight(1f),
-                                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                 ) {
                                                     Column(Modifier.padding(vertical = 10.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                                        Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                                                         Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                                     }
                                                 }
@@ -647,15 +666,15 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                             item {
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                                    color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldSoft,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                                 ) {
                                     Text(
                                         if (submitted) "طلب محفوظ للإعادة بنفس المعرّف؛ لا يُنشأ طلب آخر." else "لن تُنشر المسابقة قبل اعتماد مسؤول النظام.",
                                         modifier = Modifier.padding(12.dp),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                        color = HalaqatiDesignColors.Gold,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
@@ -670,7 +689,6 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -737,14 +755,35 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
 private fun CompetitionDateTile(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 60.dp),
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        modifier = modifier.heightIn(min = 56.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarToday,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -756,14 +795,14 @@ private fun CompetitionSetupHeading(text: String) {
 
 @Composable
 private fun CompetitionDateField(label: String, value: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
-        Text("$label: $value", modifier = Modifier.fillMaxWidth())
+    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget), shape = RoundedCornerShape(14.dp)) {
+        Text("$label: $value", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), modifier = Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun CompetitionCheckRow(label: String, checked: Boolean, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked),
+    Row(Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onCheckedChange = null, enabled = enabled)
         Text(label, modifier = Modifier.padding(start = 12.dp))
@@ -772,7 +811,7 @@ private fun CompetitionCheckRow(label: String, checked: Boolean, enabled: Boolea
 
 @Composable
 private fun CompetitionRadioRow(label: String, selected: Boolean, onSelect: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onSelect),
+    Row(Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget).selectable(selected, role = Role.RadioButton, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onClick = null)
         Text(label, modifier = Modifier.padding(start = 12.dp))
@@ -803,6 +842,9 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
     var staffId by remember { mutableStateOf("") }
     var halaqaId by remember { mutableStateOf("") }
     var prayerSet by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mosques by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var selectedMosqueIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showAddMosqueDialog by remember { mutableStateOf(false) }
     var from by remember { mutableStateOf(contest.optString("starts_on")) }
     var until by remember { mutableStateOf(contest.optString("ends_on")) }
     var day by remember { mutableStateOf(contest.optString("server_day")) }
@@ -810,7 +852,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
         val a=LocalDate.parse(from);val b=LocalDate.parse(until)
         a<=b && a>=LocalDate.parse(contest.getString("starts_on")) && b<=LocalDate.parse(contest.getString("ends_on"))
     }.getOrDefault(false)
-    BackHandler(enabled = !busy && command == null && dateField == null, onBack = onBack)
+    BackHandler(enabled = !busy && command == null && dateField == null && !showAddMosqueDialog, onBack = onBack)
     dateField?.let { field ->
         val value = when (field) { "from" -> from; "until" -> until; else -> day }
         val initial = runCatching { LocalDate.parse(value) }.getOrElse { LocalDate.now(ZoneId.of("Asia/Gaza")) }
@@ -823,6 +865,12 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
         loading=true
         message=null
         data=JSONObject();corrections=emptyList();next=null
+        if (tab == 2) {
+            val cachedMosques = runCatchingCancellable {
+                withContext(Dispatchers.IO) { repo.mosquesListCached() }
+            }.getOrDefault(emptyList())
+            mosques = cachedMosques.filter { it.optBoolean("active", true) }
+        }
         if (!online) { loading = false; return@LaunchedEffect }
         runCatchingCancellable { withContext(Dispatchers.IO) {
             if(tab==0) repo.contestV2Corrections(id) else repo.contestV2Manage(id)
@@ -832,28 +880,51 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                 next=it.optString("next_after").takeUnless { token->token.isBlank()||token=="null" }
             } else data=it
         }.onFailure { message="تعذر تحميل الإدارة؛ تحقق من صلاحياتك والاتصال." }
+        if (tab == 2) {
+            val remoteMosques = runCatchingCancellable {
+                withContext(Dispatchers.IO) { repo.mosquesList(forceRefresh = true) }
+            }.getOrNull()
+            if (remoteMosques != null) {
+                mosques = remoteMosques.filter { it.optBoolean("active", true) }
+            }
+        }
         loading=false
     }
     fun selectAction(title: String, reason: Boolean, execute: (String,String)->JSONObject) {
         command=ManagementCommand(title,reason,execute)
     }
+    val mosqueNameById = remember(mosques) {
+        mosques.mapNotNull { m ->
+            val mid = m.optString("id").takeUnless { it.isBlank() || it == "null" }
+            val mname = m.optString("name").takeUnless { it.isBlank() || it == "null" }
+            if (mid != null && mname != null) mid to mname else null
+        }.toMap()
+    }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "إدارة المسابقة", onBack = { if (!busy) onBack() }, onRefresh = { if (!busy) tick++ }, kicker = contest.optString("name"))
+        CompetitionEmeraldHeader(
+            title = "إدارة المسابقة",
+            subtitle = contest.optString("name"),
+            badgeText = "إدارة",
+            badgeStatusKey = "active",
+            iconRes = R.drawable.ic_halaqati_mosque,
+            onBack = { if (!busy) onBack() },
+            onRefresh = { if (!busy) tick++ },
+        )
         if(owner) {
             SegmentedTabs(
                 options = listOf("التصحيحات", "المشاركون", "الراصدون", "التعليق"),
                 selected = tab.coerceIn(0, 3),
-                onSelect = { if (!busy) { tab = it; query = ""; prayerSet = emptySet() } },
-                modifier = Modifier.padding(horizontal = spacing.md, vertical = 6.dp),
+                onSelect = { if (!busy) { tab = it; query = ""; prayerSet = emptySet(); selectedMosqueIds = emptySet() } },
+                modifier = Modifier.padding(horizontal = spacing.md, vertical = 12.dp),
             )
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+        message?.let { StateNotice(it, "danger", modifier = Modifier.padding(horizontal = spacing.md, vertical = 4.dp)) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!online) Text("إدارة المسابقة تحتاج اتصالًا للتحقق من الصلاحيات.", modifier = Modifier.padding(spacing.md))
+        if (!online) StateNotice("إدارة المسابقة تحتاج اتصالًا للتحقق من الصلاحيات.", "warning", modifier = Modifier.padding(horizontal = spacing.md, vertical = 4.dp))
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = 6.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = 4.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (online && !loading && tab != 3) item {
                 OutlinedTextField(
@@ -861,7 +932,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                     onValueChange = { query = it },
                     label = { Text(if (tab == 2) "بحث باسم الراصد" else "بحث باسم الطالب") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -881,11 +952,11 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(q.optString("name_snapshot"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     q.optString("day") + " · " + prayers[q.optString("prayer")].orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text("المقترح: " + when(q.optString("proposed_status")){
@@ -895,24 +966,24 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                 if(q.optBoolean("can_decide")) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick={selectAction("اعتماد التصحيح",false){op,_->repo.contestV2DecideCorrection(q.getString("id"),op,true,q.getInt("current_revision"))}},
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                     ){Text("اعتماد", fontWeight = FontWeight.Bold)}
                                     OutlinedButton(
                                         onClick={selectAction("رفض التصحيح",false){op,_->repo.contestV2DecideCorrection(q.getString("id"),op,false,q.getInt("current_revision"))}},
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
-                                    ){Text("رفض", color = MaterialTheme.colorScheme.error)}
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                        modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ){Text("رفض", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)}
                                 }
                             }
                         }
                     }
                     if(corrections.isEmpty()) item {
-                        com.mohammedsamir.halaqati.ui.components.StateNotice("لا توجد تصحيحات معلقة مرئية.", "info")
+                        StateNotice("لا توجد تصحيحات معلقة مرئية.", "info")
                     }
                     if(next!=null) item {
-                        OutlinedButton(enabled=!busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), onClick={
+                        OutlinedButton(enabled=!busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget), onClick={
                             busy=true
                             scope.launch {
                                 runCatchingCancellable { withContext(Dispatchers.IO){repo.contestV2Corrections(id,next)} }.onSuccess {
@@ -929,7 +1000,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                     items(data.optJSONArray("participants")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={"p:"+it.getString("id")}) { student ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -942,18 +1013,18 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                     Text(student.optString("name"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         if(student.isNull("left_on")) "انضم: " + student.optString("joined_on") else "انسحب: " + student.optString("left_on"),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 if(student.isNull("left_on") && student.optBoolean("live")) {
                                     OutlinedButton(
                                         onClick={selectAction("انسحاب "+student.optString("name"),true){op,reason->repo.contestV2Participation(id,op,listOf(student.getString("id")),"withdraw",reason)}},
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 38.dp),
-                                    ){Text("انسحاب", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium, maxLines = 1)}
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ){Text("انسحاب", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)}
                                 }
                             }
                         }
@@ -965,7 +1036,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                     items(data.optJSONArray("eligible")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={"e:"+it.getString("id")}) { student ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
@@ -977,9 +1048,9 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                 Text(student.optString("name"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Button(
                                     onClick={selectAction("إضافة "+student.optString("name"),true){op,reason->repo.contestV2Participation(id,op,listOf(student.getString("id")),"enroll",reason)}},
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 38.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                                 ){Text("إضافة", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)}
                             }
                         }
@@ -988,27 +1059,30 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                 2 -> if(data.optBoolean("available")) {
                     item { Text("التفويضات الحالية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }) }
                     items(data.optJSONArray("recorders")?.objects().orEmpty().filter{it.optString("name").contains(query,true)},key={it.getString("actor_id")+it.getString("halaqa_id")}) { recorder ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(recorder.optString("name"), fontWeight = FontWeight.Bold)
-                                Text(recorder.optString("from") + " — " + recorder.optString("until"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(if(recorder.optBoolean("active")) "مفعّل" else "مسحوب", style = MaterialTheme.typography.labelMedium, color = if (recorder.optBoolean("active")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                                if(recorder.optBoolean("active")) OutlinedButton(
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                                    onClick={
-                                        selectAction("سحب تفويض الراصد",false){op,_->repo.contestV2Assign(id,op,recorder.getString("actor_id"),recorder.getString("halaqa_id"),recorder.getJSONArray("prayers").strings().sorted(),recorder.getString("from"),recorder.getString("until"),false)}
-                                    },
-                                ){Text("سحب التفويض", color = MaterialTheme.colorScheme.error)}
+                        val assignedMosqueNames = buildList {
+                            recorder.optJSONArray("mosque_names")?.let { arr ->
+                                for (i in 0 until arr.length()) {
+                                    arr.optString(i).takeUnless { it.isBlank() || it == "null" }?.let(::add)
+                                }
+                            }
+                            if (isEmpty()) {
+                                recorder.optJSONArray("mosque_ids")?.let { arr ->
+                                    for (i in 0 until arr.length()) {
+                                        val mid = arr.optString(i).takeUnless { it.isBlank() || it == "null" } ?: continue
+                                        add(mosqueNameById[mid] ?: mid)
+                                    }
+                                }
+                            }
+                            if (isEmpty()) {
+                                recorder.optJSONArray("mosques")?.let { arr ->
+                                    for (i in 0 until arr.length()) {
+                                        val obj = arr.optJSONObject(i)
+                                        if (obj != null) obj.optString("name").takeUnless { it.isBlank() || it == "null" }?.let(::add)
+                                        else arr.optString(i).takeUnless { it.isBlank() || it == "null" }?.let(::add)
+                                    }
+                                }
                             }
                         }
-                    }
-                    item {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
@@ -1016,6 +1090,52 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(recorder.optString("name"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    CompetitionBadgePill(
+                                        text = if (recorder.optBoolean("active")) "مفعّل" else "مسحوب",
+                                        statusKey = if (recorder.optBoolean("active")) "active" else "danger",
+                                    )
+                                }
+                                Text(
+                                    recorder.optString("from") + " — " + recorder.optString("until"),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (assignedMosqueNames.isNotEmpty()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_halaqati_mosque),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            "المساجد المسندة: ${assignedMosqueNames.joinToString("، ")}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                                if(recorder.optBoolean("active")) OutlinedButton(
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    onClick={
+                                        selectAction("سحب تفويض الراصد",false){op,_->repo.contestV2Assign(id,op,recorder.getString("actor_id"),recorder.getString("halaqa_id"),recorder.getJSONArray("prayers").strings().sorted(),recorder.getString("from"),recorder.getString("until"),false)}
+                                    },
+                                ){Text("سحب التفويض", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)}
+                            }
+                        }
+                    }
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("تعيين راصد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text("اختر الحلقة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 data.optJSONArray("scopes")?.objects().orEmpty().filter{!it.isNull("id")}.forEach { h ->
@@ -1032,6 +1152,52 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                     CompetitionCheckRow(prayers[p].orEmpty(), p in prayerSet) { checked -> prayerSet = if (checked) prayerSet + p else prayerSet - p }
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        "المساجد المسندة للراصد (اتركه فارغًا لجميع مساجد المسابقة)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { showAddMosqueDialog = true },
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("إضافة مسجد", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                val assignableMosques = mosques.filter { m ->
+                                    val mid = m.optString("id")
+                                    mid.isNotBlank() && mid != "null" && m.optString("name").isNotBlank()
+                                }
+                                if (assignableMosques.isEmpty()) {
+                                    StateNotice("لا توجد مساجد مسجلة على الخادم بعد. يمكنك إضافة مسجد أو تركه فارغًا للسماح بجميع المساجد.", "info")
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        assignableMosques.forEach { m ->
+                                            val mid = m.getString("id")
+                                            val isChecked = mid in selectedMosqueIds
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isChecked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                            ) {
+                                                CompetitionCheckRow(m.optString("name"), isChecked) { checked ->
+                                                    selectedMosqueIds = if (checked) selectedMosqueIds + mid else selectedMosqueIds - mid
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CompetitionDateTile("من تاريخ", from, Modifier.weight(1f)) { dateField = "from" }
                                     CompetitionDateTile("حتى تاريخ", until, Modifier.weight(1f)) { dateField = "until" }
@@ -1040,11 +1206,18 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                 Spacer(Modifier.height(4.dp))
                                 Button(
                                     enabled = staffId.isNotBlank() && halaqaId.isNotBlank() && prayerSet.isNotEmpty() && validWindow,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                                     onClick = {
-                                        val actor = staffId; val h = halaqaId; val selected = prayerSet.sorted(); val a = from; val b = until
-                                        selectAction("تأكيد تفويض الراصد", false) { op, _ -> repo.contestV2Assign(id, op, actor, h, selected, a, b, true) }
+                                        val actor = staffId
+                                        val h = halaqaId
+                                        val selected = prayerSet.sorted()
+                                        val a = from
+                                        val b = until
+                                        val assignedMosques = selectedMosqueIds.takeIf { it.isNotEmpty() }?.sorted()
+                                        selectAction("تأكيد تفويض الراصد", false) { op, _ ->
+                                            repo.contestV2Assign(id, op, actor, h, selected, a, b, true, mosqueIds = assignedMosques)
+                                        }
                                     },
                                 ) { Text("تعيين الراصد", fontWeight = FontWeight.Bold) }
                             }
@@ -1068,8 +1241,8 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (p in prayerSet) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                        border = BorderStroke(1.dp, if (p in prayerSet) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
+                                        color = if (p in prayerSet) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, if (p in prayerSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                                     ) {
                                         CompetitionCheckRow(prayers[p].orEmpty(), p in prayerSet) { checked -> prayerSet = if (checked) prayerSet + p else prayerSet - p }
                                     }
@@ -1079,7 +1252,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                     Button(
                                         enabled = canSuspend,
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         onClick = {
                                             val selected = prayerSet.sorted(); val target = day
                                             selectAction("تعليق الصلوات المحددة", true) { op, reason -> repo.contestV2Suspend(id, op, target, selected, true, reason) }
@@ -1089,7 +1262,7 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
                                         enabled = canSuspend,
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, if (canSuspend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         onClick = {
                                             val selected = prayerSet.sorted(); val target = day
                                             selectAction("استئناف الصلوات المحددة", true) { op, reason -> repo.contestV2Suspend(id, op, target, selected, false, reason) }
@@ -1103,23 +1276,81 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
             }
         }
     }
+    if (showAddMosqueDialog) {
+        var newName by remember { mutableStateOf("") }
+        var savingMosque by remember { mutableStateOf(false) }
+        var addError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!savingMosque) showAddMosqueDialog = false },
+            title = { Text("إضافة مسجد جديد") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it; addError = null },
+                        label = { Text("اسم المسجد") },
+                        singleLine = true,
+                        enabled = !savingMosque,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    addError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !savingMosque && online && newName.trim().length >= 2,
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    onClick = {
+                        savingMosque = true
+                        scope.launch {
+                            runCatchingCancellable { withContext(Dispatchers.IO) { repo.mosqueUpsert(newName.trim()) } }
+                                .onSuccess { added ->
+                                    val addedId = added.optString("id").takeUnless { it.isBlank() || it == "null" }
+                                    mosques = (listOf(added) + mosques.filterNot { it.optString("id") == addedId })
+                                    if (addedId != null) selectedMosqueIds = selectedMosqueIds + addedId
+                                    showAddMosqueDialog = false
+                                }
+                                .onFailure { err ->
+                                    val m = err.message.orEmpty()
+                                    addError = if (m.contains("PGRST202", true) || m.contains("rc_mosque_upsert", true) || m.contains("Could not find", true)) {
+                                        "ميزة قائمة المساجد لم تُفعّل على الخادم بعد."
+                                    } else {
+                                        err.message ?: "تعذر حفظ المسجد"
+                                    }
+                                }
+                            savingMosque = false
+                        }
+                    },
+                ) { Text(if (savingMosque) "جارٍ الحفظ…" else "حفظ") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !savingMosque,
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    onClick = { showAddMosqueDialog = false },
+                ) { Text("إلغاء") }
+            },
+        )
+    }
     command?.let { action ->
         val op=remember(action){UUID.randomUUID().toString()}
         var reason by remember(action){mutableStateOf("")}
         var error by remember(action){mutableStateOf<String?>(null)}
         AlertDialog(onDismissRequest={if(!busy)command=null},title={Text(action.title)},text={
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("سيتم التحقق من القرار والصلاحيات على الخادم.")
-                if(action.reasonRequired) OutlinedTextField(reason,{reason=it},label={Text("سبب الإجراء")},enabled=!busy)
+                if(action.reasonRequired) OutlinedTextField(reason,{reason=it},label={Text("سبب الإجراء")},enabled=!busy, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             }
-        },confirmButton={TextButton(enabled=!busy&&(!action.reasonRequired||reason.trim().length in 3..500),onClick={
+        },confirmButton={TextButton(enabled=!busy&&(!action.reasonRequired||reason.trim().length in 3..500), modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget), onClick={
             busy=true
             scope.launch{
                 runCatchingCancellable { withContext(Dispatchers.IO){action.execute(op,reason.trim())} }.onSuccess{command=null;tick++}
                     .onFailure{error=it.message?:"تعذر تنفيذ الإجراء"}
                 busy=false
             }
-        }){Text(if(busy)"جارٍ التحقق…" else "تأكيد")}},dismissButton={TextButton(onClick={command=null},enabled=!busy){Text("إلغاء")}})
+        }){Text(if(busy)"جارٍ التحقق…" else "تأكيد")}},dismissButton={TextButton(onClick={command=null},enabled=!busy, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)){Text("إلغاء")}})
     }
 }
+

@@ -92,6 +92,8 @@ import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -650,56 +652,107 @@ private fun StudentDetailSheet(
     var khatmNotice by remember(student.id) { mutableStateOf<String?>(null) }
 
     suspend fun reloadDetail() {
-        loading = true
+        val owner = AppGraph.repo.currentUserId()
+        loading = raw == null && monthRow == null && recitations.isEmpty() && attendance.isEmpty()
         try {
             val today = LocalDate.now()
             val from = today.withDayOfMonth(1).toString()
             val to = today.toString()
-            online = withContext(Dispatchers.IO) { AppGraph.repo.online() }
-            monthRow = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    val summary = AppGraph.repo.reportSummary(from, to, "all", detailScopeId, "all")
-                    (0 until summary.length()).mapNotNull { summary.optJSONObject(it) }.firstOrNull { it.optString("student_id") == student.id }
+            val recitationQuery = "select=id,activity_type,start_page,end_page,pages_count,evaluation,points,mistakes,prompts,created_at," +
+                "sessions!inner(session_date,session_type,title,halaqa_id)" +
+                "&student_id=eq.${student.id}&sessions.halaqa_id=eq.$detailScopeId&sessions.session_date=gte.$from&sessions.session_date=lte.$to" +
+                "&order=created_at.desc&limit=1000"
+            val attendanceQuery = "select=status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date,halaqa_id)" +
+                "&student_id=eq.${student.id}&sessions.halaqa_id=eq.$detailScopeId&sessions.session_date=gte.$from&sessions.session_date=lte.$to" +
+                "&order=recorded_at.desc&limit=1000"
+            coroutineScope {
+                val onlineDeferred = async(Dispatchers.IO) { AppGraph.repo.online() }
+                val monthDeferred = async(Dispatchers.IO) {
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                        val summary = AppGraph.repo.reportSummary(from, to, "all", detailScopeId, "all")
+                        (0 until summary.length()).mapNotNull { summary.optJSONObject(it) }
+                            .firstOrNull { it.optString("student_id") == student.id }
+                    }.getOrNull()
                 }
-            }.getOrNull()
-            val gateKey = "student:${student.id}:$detailScopeId"
-            val netDue = online && com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
-            val result = withContext(Dispatchers.IO) {
-                val studentRaw = AppGraph.repo.studentRaw(student.id)
-                    ?: AppGraph.repo.table("students", "select=*&id=eq.${student.id}&limit=1").optJSONObject(0)
-                val recitationArray = AppGraph.repo.table(
-                    "recitation_entries",
-                    "select=id,activity_type,start_page,end_page,pages_count,evaluation,points,mistakes,prompts,created_at," +
-                        "sessions!inner(session_date,session_type,title,halaqa_id)" +
-                        "&student_id=eq.${student.id}&sessions.halaqa_id=eq.$detailScopeId&sessions.session_date=gte.$from&sessions.session_date=lte.$to" +
-                        "&order=created_at.desc&limit=1000",
-                    forceRefresh = netDue, preferCache = !netDue,
-                )
-                val attendanceArray = AppGraph.repo.table(
-                    "attendance_records",
-                    "select=status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date,halaqa_id)" +
-                        "&student_id=eq.${student.id}&sessions.halaqa_id=eq.$detailScopeId&sessions.session_date=gte.$from&sessions.session_date=lte.$to" +
-                        "&order=recorded_at.desc&limit=1000",
-                    forceRefresh = netDue, preferCache = !netDue,
-                )
+                val snapshotDeferred = async(Dispatchers.IO) {
+                    if (programScope) null else com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                        AppGraph.repo.planSnapshots(today)
+                    }.getOrNull()?.firstOrNull { it.student.id == student.id && it.plan.halaqaId == detailScopeId }
+                }
+                val localRawDeferred = async(Dispatchers.IO) { AppGraph.repo.studentRaw(student.id) }
+                val cachedRecDeferred = async(Dispatchers.IO) {
+                    AppGraph.repo.table("recitation_entries", recitationQuery, forceRefresh = false, preferCache = true)
+                }
+                val cachedAttDeferred = async(Dispatchers.IO) {
+                    AppGraph.repo.table("attendance_records", attendanceQuery, forceRefresh = false, preferCache = true)
+                }
+
+                // Paint cached student and records immediately before slower summary/plan/network calls settle.
+                val localRaw = localRawDeferred.await()
+                val cachedRecList = cachedRecDeferred.await().let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                }
+                val cachedAttList = cachedAttDeferred.await().let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                }
+                if (AppGraph.repo.currentUserId() == owner) {
+                    if (localRaw != null) {
+                        raw = localRaw
+                        track = localRaw.optString("track_code").orEmpty().ifBlank { student.track }
+                        status = localRaw.optString("status").orEmpty().ifBlank { student.status }
+                    }
+                    if (cachedRecList.isNotEmpty() || recitations.isEmpty()) recitations = cachedRecList
+                    if (cachedAttList.isNotEmpty() || attendance.isEmpty()) attendance = cachedAttList
+                    if (localRaw != null || cachedRecList.isNotEmpty() || cachedAttList.isNotEmpty()) {
+                        loading = false
+                    }
+                }
+
+                val isOnline = onlineDeferred.await()
+                online = isOnline
+                val gateKey = "student:${student.id}:$detailScopeId"
+                val netDue = isOnline && com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
+
+                val freshRawDeferred = if (localRaw == null && isOnline) {
+                    async(Dispatchers.IO) {
+                        AppGraph.repo.table("students", "select=*&id=eq.${student.id}&limit=1").optJSONObject(0)
+                    }
+                } else null
+                val freshRecDeferred = if (netDue) {
+                    async(Dispatchers.IO) {
+                        AppGraph.repo.table("recitation_entries", recitationQuery, forceRefresh = true, preferCache = false)
+                    }
+                } else null
+                val freshAttDeferred = if (netDue) {
+                    async(Dispatchers.IO) {
+                        AppGraph.repo.table("attendance_records", attendanceQuery, forceRefresh = true, preferCache = false)
+                    }
+                } else null
+
+                val freshMonth = monthDeferred.await()
+                if (AppGraph.repo.currentUserId() == owner && freshMonth != null) {
+                    monthRow = freshMonth
+                    loading = false
+                }
+                val planSnapshot = snapshotDeferred.await()
+                val finalRaw = freshRawDeferred?.await() ?: localRaw
+                val finalRecList = freshRecDeferred?.await()?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                } ?: cachedRecList
+                val finalAttList = freshAttDeferred?.await()?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                } ?: cachedAttList
+                if (AppGraph.repo.currentUserId() != owner) return@coroutineScope
                 if (netDue) com.mohammedsamir.halaqati.data.RefreshGate.mark(gateKey)
-                val planSnapshot = if (programScope) null else runCatching { AppGraph.repo.planSnapshots(today) }
-                    .getOrDefault(emptyList())
-                    .firstOrNull { it.student.id == student.id && it.plan.halaqaId == detailScopeId }
-                Quadruple(
-                    studentRaw,
-                    (0 until recitationArray.length()).mapNotNull { recitationArray.optJSONObject(it) },
-                    (0 until attendanceArray.length()).mapNotNull { attendanceArray.optJSONObject(it) },
-                    planSnapshot,
-                )
+
+                raw = finalRaw
+                recitations = finalRecList
+                attendance = finalAttList
+                snapshot = planSnapshot
+                track = finalRaw?.optString("track_code").orEmpty().ifBlank { student.track }
+                status = finalRaw?.optString("status").orEmpty().ifBlank { student.status }
+                error = null
             }
-            raw = result.first
-            recitations = result.second
-            attendance = result.third
-            snapshot = result.fourth
-            track = result.first?.optString("track_code").orEmpty().ifBlank { student.track }
-            status = result.first?.optString("status").orEmpty().ifBlank { student.status }
-            error = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -769,9 +822,10 @@ private fun StudentDetailSheet(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
-            if (loading) LoadingSkeleton(rows = 3, modifier = Modifier.padding(16.dp))
+            val showLoading = loading && raw == null && !hasMonthData
+            if (showLoading) LoadingSkeleton(rows = 3, modifier = Modifier.padding(16.dp))
 
-            if (!loading) {
+            if (!showLoading) {
                 LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),
                     modifier = Modifier.weight(1f, fill = false).heightIn(max = 620.dp),

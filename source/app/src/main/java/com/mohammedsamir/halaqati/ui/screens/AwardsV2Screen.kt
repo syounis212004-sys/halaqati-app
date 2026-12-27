@@ -3,32 +3,67 @@ package com.mohammedsamir.halaqati.ui.screens
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.documents.DocumentExportManager
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
-import com.mohammedsamir.halaqati.ui.components.PlatformOwnerState
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
+import com.mohammedsamir.halaqati.ui.components.PlatformOwnerState
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
-import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.components.StatusPill
 import com.mohammedsamir.halaqati.ui.components.items
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,6 +81,13 @@ internal fun awardV2State(state: String): String = when (state) {
     "excluded" -> "مستبعد"
     else -> "غير معروف"
 }
+private fun awardStateKind(state: String): String = when (state) {
+    "eligible" -> "success"
+    "ineligible" -> "warning"
+    "incomplete" -> "warning"
+    "excluded" -> "danger"
+    else -> "neutral"
+}
 private fun trackLabel(track: String): String = when (track) {
     "general_hifz" -> "الحفظ والسرد"
     "tathbit" -> "التثبيت"
@@ -59,6 +101,16 @@ private fun nullableLong(row: JSONObject?, key: String): Long? =
     row?.takeUnless { it.isNull(key) }?.optLong(key, -1L)?.takeIf { it > 0 }
 private fun nullableText(row: JSONObject, key: String): String =
     if (row.isNull(key)) "" else row.optString(key)
+private fun categoryMismatchWarning(row: JSONObject): String? {
+    val saved = nullableText(row, "category_name").trim()
+    val current = nullableText(row, "current_category_name").trim()
+    val stale = row.optBoolean("category_stale", false)
+    return when {
+        current.isNotBlank() && current != saved -> "تغيّرت الفئة الحالية إلى: $current — أعد الحساب"
+        stale -> "تغيّرت الفئة الحالية — أعد الحساب"
+        else -> null
+    }
+}
 private fun reasonText(g: JSONObject): String {
     val missing = g.optJSONArray("missing")
     val unmet = g.optJSONArray("unmet")
@@ -80,27 +132,178 @@ fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @
         AwardsV2Screen(profile, pending, onRefresh, onOpenArchive = { archive = true })
     } else {
         Column(Modifier.fillMaxSize()) {
-            TextButton(onClick = { archive = false }, modifier = Modifier.align(Alignment.End)) { Text("العودة إلى التكريم الشهري") }
+            TextButton(
+                onClick = { archive = false },
+                modifier = Modifier.align(Alignment.End).heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) { Text("العودة إلى التكريم الشهري") }
             Box(Modifier.weight(1f)) { legacy() }
         }
     }
 }
 
 @Composable
-private fun AwardSelection(label: String, selected: String, choices: List<Pair<String, String>>, enabled: Boolean = true, onSelect: (String) -> Unit) {
+private fun AwardSelection(
+    label: String,
+    selected: String,
+    choices: List<Pair<String, String>>,
+    leadingIcon: ImageVector = Icons.Default.Category,
+    tone: String = "primary",
+    enabled: Boolean = true,
+    onSelect: (String) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Box {
-            OutlinedButton(onClick = { open = true }, enabled = enabled && choices.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(choices.firstOrNull { it.first == selected }?.second ?: "اختر", Modifier.weight(1f), maxLines = 2)
-                Text("▾")
+    val cs = MaterialTheme.colorScheme
+    val interactive = enabled && choices.isNotEmpty()
+    val currentLabel = choices.firstOrNull { it.first == selected }?.second ?: "اختر"
+    val (iconBg, iconFg) = when (tone) {
+        "danger" -> cs.errorContainer to cs.onErrorContainer
+        "warning", "tertiary" -> cs.tertiaryContainer to cs.onTertiaryContainer
+        "secondary" -> cs.secondaryContainer to cs.onSecondaryContainer
+        "neutral" -> cs.surfaceContainerHighest to cs.onSurfaceVariant
+        else -> cs.primaryContainer to cs.onPrimaryContainer
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            onClick = { open = true },
+            enabled = interactive,
+            shape = RoundedCornerShape(16.dp),
+            color = if (interactive) cs.surfaceContainerLow else cs.surfaceContainer,
+            border = BorderStroke(1.dp, cs.outlineVariant),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (interactive) iconBg else cs.surfaceContainerHighest,
+                    contentColor = if (interactive) iconFg else cs.onSurfaceVariant,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = currentLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (interactive) cs.onSurface else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = cs.onSurfaceVariant)
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 360.dp)) {
-                choices.forEach { (key, title) ->
-                    DropdownMenuItem(text = { Text(title) }, onClick = { open = false; onSelect(key) })
+        }
+        if (open) {
+            QuickActionSheet(onDismissRequest = { open = false }) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    choices.forEach { (key, title) ->
+                        TextButton(
+                            onClick = { open = false; onSelect(key) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Icon(
+                                imageVector = if (key == selected) Icons.Default.CheckCircle else leadingIcon,
+                                contentDescription = null,
+                                tint = if (key == selected) cs.primary else cs.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = title,
+                                modifier = Modifier.weight(1f),
+                                color = if (key == selected) cs.primary else cs.onSurface,
+                                fontWeight = if (key == selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CategoryMismatchBadge(text: String, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = cs.tertiaryContainer,
+        contentColor = cs.onTertiaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(Icons.Default.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun AwardKpiTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    tone: String = "neutral",
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < .5f
+    val (bg, fg) = when (tone) {
+        "success" -> cs.primaryContainer to cs.onPrimaryContainer
+        "gold" -> if (isDark) cs.tertiaryContainer to cs.onTertiaryContainer else HalaqatiDesignColors.GoldSoft to HalaqatiDesignColors.Gold
+        "warning" -> cs.tertiaryContainer to cs.onTertiaryContainer
+        "danger" -> cs.errorContainer to cs.onErrorContainer
+        else -> cs.surfaceContainerHigh to cs.onSurface
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = bg,
+        contentColor = fg,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (tone == "neutral") cs.onSurfaceVariant else fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -110,6 +313,7 @@ private data class ReviewRequest(val action: String, val student: String? = null
 @Composable
 fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpenArchive: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val prefs = remember(profile.id) { context.getSharedPreferences("awards_v2_" + profile.id, Context.MODE_PRIVATE) }
     val repo = AppGraph.repo
     val scope = rememberCoroutineScope()
@@ -181,6 +385,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
         val grade = row.optJSONObject("grade")
         grade == null || (grade.optString("state") != "excluded" && (grade.optString("state") !in setOf("eligible", "ineligible") || (grade.optJSONArray("missing")?.length() ?: 0) > 0))
     }
+    val staleCategoryCount = rows.count { categoryMismatchWarning(it) != null }
     var eligibilityFilter by remember(profile.id, month, halaqa, track) { mutableStateOf("all") }
     val currentRun = nullableLong(snapshot, "run_id")
     val status = snapshot?.optString("status").orEmpty()
@@ -248,7 +453,11 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
     }
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "التكريم الشهري", pending = pending, onRefresh = { if (!busy) changeSelection { revision++; onRefresh() } })
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (!online) item { StateNotice("آخر نسخة محلية مصرح بها سابقًا. التعديلات تحتاج الإنترنت.", "warning") }
             message?.let { item { StateNotice(it, "info") } }
             contextError?.let { item { StateNotice(it, "warning") } }
@@ -256,42 +465,226 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
             if (!contextLoading && contextError == null && scopes.isEmpty()) item { Text("لا توجد حلقات مصرح بها.") }
             if (scopes.isNotEmpty()) {
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = !busy && YearMonth.parse(month).year > 2000, onClick = { changeSelection { month = YearMonth.parse(month).minusMonths(1).toString() } }) { Text("السابق") }
-                        Text(awardMonthLabel(month), fontWeight = FontWeight.Bold)
-                        TextButton(enabled = !busy && YearMonth.parse(month) < YearMonth.now(), onClick = { changeSelection { month = YearMonth.parse(month).plusMonths(1).toString() } }) { Text("التالي") }
+                    val prevEnabled = !busy && YearMonth.parse(month).year > 2000
+                    val nextEnabled = !busy && YearMonth.parse(month) < YearMonth.now()
+                    val disabledArrowTint = Color(0xFFB0B8B5)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .nourHeroFill(cs.primary)
+                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // RTL: right arrow navigates to the previous month (matches MonthPicker).
+                            IconButton(
+                                enabled = prevEnabled,
+                                onClick = { changeSelection { month = YearMonth.parse(month).minusMonths(1).toString() } },
+                                modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "الشهر السابق",
+                                    tint = if (prevEnabled) Color.White else disabledArrowTint,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = awardMonthLabel(month),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                selected?.optString("name")?.takeIf { it.isNotBlank() }?.let { scopeName ->
+                                    Text(
+                                        text = "$scopeName · ${trackLabel(track)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = HalaqatiDesignColors.GoldSoft,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                enabled = nextEnabled,
+                                onClick = { changeSelection { month = YearMonth.parse(month).plusMonths(1).toString() } },
+                                modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ChevronLeft,
+                                    contentDescription = "الشهر التالي",
+                                    tint = if (nextEnabled) Color.White else disabledArrowTint,
+                                )
+                            }
+                        }
+                        Image(
+                            painter = painterResource(id = R.drawable.hq_divider_gold),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                        )
+                        val heroStatus = when {
+                            staleDraft -> Triple("تحتاج إعادة حساب", Icons.Default.WarningAmber, cs.errorContainer to cs.onErrorContainer)
+                            status == "approved" -> Triple("معتمد", Icons.Default.Verified, HalaqatiDesignColors.GoldCtaBg to HalaqatiDesignColors.GoldCtaInk)
+                            status == "draft" -> Triple("مسودة", Icons.Default.HourglassEmpty, cs.surfaceContainerLowest to cs.onSurface)
+                            status == "unavailable" -> Triple("غير محسوب", Icons.Default.HourglassEmpty, cs.surfaceContainerHighest to cs.onSurfaceVariant)
+                            loading -> Triple("جارٍ التحميل", Icons.Default.HourglassEmpty, cs.surfaceContainerLowest to cs.onSurface)
+                            else -> null
+                        }
+                        heroStatus?.let { (badgeText, badgeIcon, colors) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.first,
+                                    contentColor = colors.second,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(badgeIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(badgeText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (!loading && snapshot != null && status != "unavailable") {
+                                    Text(
+                                        text = "${rows.size} طالبًا",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AwardSelection("الحلقة أو البرنامج", halaqa, scopes.map { it.optString("id") to it.optString("name") }, !busy) { value ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = cs.surface,
+                        border = cardHairline(),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AwardSelection(
+                                label = "الحلقة أو البرنامج",
+                                selected = halaqa,
+                                choices = scopes.map { it.optString("id") to it.optString("name") },
+                                leadingIcon = Icons.Default.Groups,
+                                tone = "primary",
+                                enabled = !busy,
+                            ) { value ->
                                 changeSelection { halaqa = value; category = "" }
                             }
-                            AwardSelection("نوع التكريم", track, allowedTracks.map { it to trackLabel(it) }, !busy) { value ->
+                            AwardSelection(
+                                label = "نوع التكريم",
+                                selected = track,
+                                choices = allowedTracks.map { it to trackLabel(it) },
+                                leadingIcon = Icons.Default.EmojiEvents,
+                                tone = "tertiary",
+                                enabled = !busy,
+                            ) { value ->
                                 changeSelection { track = value; category = "" }
                             }
-                            AwardSelection("العرض", tab.toString(), listOf("0" to "الملخص", "1" to "الترتيب", "2" to "الأهلية", "3" to "الإعدادات", "4" to "الإدارة"), !busy) { value ->
+                            AwardSelection(
+                                label = "العرض",
+                                selected = tab.toString(),
+                                choices = listOf("0" to "الملخص", "1" to "الترتيب", "2" to "الأهلية", "3" to "الإعدادات", "4" to "الإدارة"),
+                                leadingIcon = Icons.Default.Visibility,
+                                tone = "secondary",
+                                enabled = !busy,
+                            ) { value ->
                                 changeSelection { tab = value.toInt() }
                             }
                         }
                     }
                 }
                 if (admin && (tab in 0..2 || staleDraft)) item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = writable, onClick = {
-                            if (status == "approved") { review = ReviewRequest("reopen"); reason = "" } else perform("compute")
-                        }) { Text(if (status == "approved") "إعادة فتح" else if (currentRun != null) "إعادة حساب النتائج" else "حساب النتائج") }
-                        Button(enabled = approvalReady, onClick = {
-                            review = ReviewRequest("approve"); reason = ""
-                        }) { Text("اعتماد النطاق") }
+                    val recomputeLabel = if (status == "approved") "إعادة فتح" else if (currentRun != null) "إعادة حساب النتائج" else "حساب النتائج"
+                    val recomputePrimary = staleDraft || currentRun == null
+                    val ctaPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (recomputePrimary) {
+                            Button(
+                                enabled = writable,
+                                onClick = {
+                                    if (status == "approved") { review = ReviewRequest("reopen"); reason = "" } else perform("compute")
+                                },
+                                shape = CircleShape,
+                                contentPadding = ctaPadding,
+                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(recomputeLabel, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                enabled = approvalReady,
+                                onClick = { review = ReviewRequest("approve"); reason = "" },
+                                shape = CircleShape,
+                                contentPadding = ctaPadding,
+                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("اعتماد النطاق", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            OutlinedButton(
+                                enabled = writable,
+                                onClick = {
+                                    if (status == "approved") { review = ReviewRequest("reopen"); reason = "" } else perform("compute")
+                                },
+                                shape = CircleShape,
+                                contentPadding = ctaPadding,
+                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(recomputeLabel, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                enabled = approvalReady,
+                                onClick = { review = ReviewRequest("approve"); reason = "" },
+                                shape = CircleShape,
+                                contentPadding = ctaPadding,
+                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("اعتماد النطاق", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
                 if (staleDraft) item { StateNotice("تغيرت بيانات الشهر بعد حساب المسودة. أعد الحساب لعرض النتائج الصحيحة؛ لا يمكن اعتماد المسودة القديمة.", "warning") }
                 if (tab == 4 && selected != null) item {
                     AwardOperationsPanel(month, halaqa, track, admin, online, busy, onChanged = { revision++ })
                 }
-                if (tab == 4 && onOpenArchive != null) item { TextButton(onClick = { changeSelection { onOpenArchive() } }, modifier = Modifier.fillMaxWidth()) { Text("التكريم المعتمد سابقًا") } }
+                if (tab == 4 && onOpenArchive != null) item {
+                    TextButton(
+                        onClick = { changeSelection { onOpenArchive() } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    ) { Text("التكريم المعتمد سابقًا") }
+                }
                 if (loading && tab in 0..2) item { LoadingSkeleton(rows = 3) }
                 if (!loading && status == "unavailable" && tab in 0..2) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
                 if (tab == 3 && selected != null) item {
@@ -299,17 +692,53 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                     else Text("لا تملك صلاحية تعديل المعايير.")
                 }
                 if (!loading && !staleDraft && snapshot != null && status != "unavailable" && tab in 0..2) {
-                    item { Text(if (status == "approved") "نتائج معتمدة" else "مسودة · نتائج أولية", fontWeight = FontWeight.Bold) }
+                    if (staleCategoryCount > 0 && (admin || staff)) item {
+                        StateNotice("تغيّرت الفئة الحالية لـ $staleCategoryCount من الطلاب بعد حساب النتائج — أعد الحساب لتحديث الترتيب.", "warning")
+                    }
                     if (tab == 0) {
                         item {
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("الطلاب الظاهرون: ${rows.size}")
-                                    Text("المؤهلون: ${rows.count { it.optJSONObject("grade")?.optString("state") == "eligible" }}")
-                                    Text("المكرّمون: ${rows.count { it.optBoolean("winner") }}")
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp),
+                                border = cardHairline(),
+                                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.hq_tile_trophy),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(48.dp),
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "ملخص النتائج",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Text(
+                                                text = if (status == "approved") "نتائج معتمدة · ${trackLabel(track)}" else "مسودة · نتائج أولية · ${trackLabel(track)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        AwardKpiTile("الطلاب الظاهرون", rows.size.toString(), Modifier.weight(1f), tone = "neutral")
+                                        AwardKpiTile("المؤهلون", rows.count { it.optJSONObject("grade")?.optString("state") == "eligible" }.toString(), Modifier.weight(1f), tone = "success")
+                                    }
+                                    AwardKpiTile("المكرّمون", rows.count { it.optBoolean("winner") }.toString(), Modifier.fillMaxWidth(), tone = "gold")
                                     if (admin || staff) {
-                                        Text("البيانات الناقصة: $incompleteCount")
-                                        Text("المستبعدون: ${rows.count { it.optJSONObject("grade")?.optString("state") == "excluded" }}")
+                                        val excludedCount = rows.count { it.optJSONObject("grade")?.optString("state") == "excluded" }
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            AwardKpiTile("البيانات الناقصة", incompleteCount.toString(), Modifier.weight(1f), tone = if (incompleteCount > 0) "warning" else "neutral")
+                                            AwardKpiTile("المستبعدون", excludedCount.toString(), Modifier.weight(1f), tone = if (excludedCount > 0) "danger" else "neutral")
+                                        }
                                         if (incompleteCount > 0 && status == "draft") StateNotice("راجع البيانات الناقصة في تبويب الأهلية قبل الاعتماد.", "warning")
                                     }
                                 }
@@ -317,37 +746,193 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                         }
                         if (admin && status == "approved") item {
                             val entitled = filtered.filter { it.optBoolean("certificate") && it.optBoolean("winner") }
-                            Button(enabled = writable && entitled.isNotEmpty(), onClick = { issueCertificates(entitled) }) { Text("إصدار ${entitled.size} شهادة للمستحقين الظاهرين") }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp),
+                                border = cardHairline(),
+                                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.hq_tile_certificate),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(44.dp),
+                                        )
+                                        Text(
+                                            text = "الشهادات المعتمدة للمستحقين الظاهرين (${entitled.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    Button(
+                                        enabled = writable && entitled.isNotEmpty(),
+                                        onClick = { issueCertificates(entitled) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    ) {
+                                        Text("إصدار ${entitled.size} شهادة للمستحقين الظاهرين")
+                                    }
+                                }
+                            }
                         }
                         if (admin || staff) item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(enabled = online && !busy && rows.isNotEmpty() && exportData == null, onClick = {
-                                    exportData = AwardsV2Export.table(snapshot!!, filtered); xlsxLauncher.launch("Halaqati-awards-$month.xlsx")
-                                }) { Text("Excel") }
-                                OutlinedButton(enabled = online && !busy && rows.isNotEmpty() && exportData == null, onClick = {
-                                    exportData = AwardsV2Export.table(snapshot!!, filtered); exportTitle = "تكريم ${awardMonthLabel(month)} · ${selected?.optString("name").orEmpty()}"; pdfLauncher.launch("Halaqati-awards-$month.pdf")
-                                }) { Text("PDF") }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedButton(
+                                    enabled = online && !busy && rows.isNotEmpty() && exportData == null,
+                                    onClick = {
+                                        exportData = AwardsV2Export.table(snapshot!!, filtered); xlsxLauncher.launch("Halaqati-awards-$month.xlsx")
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                ) {
+                                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Excel")
+                                }
+                                OutlinedButton(
+                                    enabled = online && !busy && rows.isNotEmpty() && exportData == null,
+                                    onClick = {
+                                        exportData = AwardsV2Export.table(snapshot!!, filtered); exportTitle = "تكريم ${awardMonthLabel(month)} · ${selected?.optString("name").orEmpty()}"; pdfLauncher.launch("Halaqati-awards-$month.pdf")
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("PDF")
+                                }
                             }
                         }
                     } else {
-                        item { OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("البحث بالاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
                         item {
-                            AwardSelection("الفئة", category, listOf("" to "كل الفئات") + categories.entries.filter { it.key.isNotBlank() }.map { it.key to it.value }) { category = it }
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                label = { Text("البحث بالاسم") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            )
+                        }
+                        item {
+                            AwardSelection(
+                                label = "الفئة",
+                                selected = category,
+                                choices = listOf("" to "كل الفئات") + categories.entries.filter { it.key.isNotBlank() }.map { it.key to it.value },
+                                leadingIcon = Icons.Default.Category,
+                                tone = "secondary",
+                            ) { category = it }
                         }
                         if (tab == 2) item {
-                            AwardSelection("حالة الأهلية", eligibilityFilter, listOf("all" to "الجميع", "eligible" to "مؤهل", "ineligible" to "غير مستوفٍ", "incomplete" to "بيانات ناقصة", "excluded" to "مستبعد")) { eligibilityFilter = it }
+                            val filterTone = when (eligibilityFilter) {
+                                "eligible" -> "primary"
+                                "ineligible", "incomplete" -> "tertiary"
+                                "excluded" -> "danger"
+                                else -> "neutral"
+                            }
+                            AwardSelection(
+                                label = "حالة الأهلية",
+                                selected = eligibilityFilter,
+                                choices = listOf("all" to "الجميع", "eligible" to "مؤهل", "ineligible" to "غير مستوفٍ", "incomplete" to "بيانات ناقصة", "excluded" to "مستبعد"),
+                                leadingIcon = Icons.Default.Tune,
+                                tone = filterTone,
+                            ) { eligibilityFilter = it }
                         }
                         if (tab == 1) {
                             val groups = filtered.filter { it.optBoolean("winner") && it.optInt("rank") in 1..3 }.groupBy { nullableText(it, "category_id") }
                             items(groups.values.toList()) { group ->
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(nullableText(group.first(), "category_name").ifBlank { "غير مصنف" }, fontWeight = FontWeight.Bold)
-                                        group.sortedBy { it.optInt("rank") }.forEach { row ->
-                                            Row(Modifier.fillMaxWidth().clickable { detail = row }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Text("المركز ${row.optInt("rank")}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                                                Text(row.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                                Text(awardNum(row.optJSONObject("grade")?.optDouble("score") ?: Double.NaN))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(24.dp),
+                                    border = cardHairline(),
+                                    colors = CardDefaults.cardColors(containerColor = cs.surface),
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                                                .nourHeroFill(cs.primary)
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = nullableText(group.first(), "category_name").ifBlank { "غير مصنف" },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = HalaqatiDesignColors.GoldCtaBg,
+                                                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                                                ) {
+                                                    Text(
+                                                        text = "${group.size} طالبًا",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                            Image(
+                                                painter = painterResource(id = R.drawable.hq_divider_gold),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                                            )
+                                        }
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            group.sortedBy { it.optInt("rank") }.forEach { row ->
+                                                val rank = row.optInt("rank")
+                                                val mismatch = categoryMismatchWarning(row)
+                                                Surface(
+                                                    onClick = { detail = row },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = cs.surfaceContainerLow,
+                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    ) {
+                                                        AwardRankMedallion(rank)
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Text(row.optString("name"), fontWeight = FontWeight.Bold, color = cs.onSurface)
+                                                            Text(
+                                                                text = "المركز $rank",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                                color = cs.primary,
+                                                            )
+                                                            mismatch?.let { CategoryMismatchBadge(it) }
+                                                        }
+                                                        Text(
+                                                            text = awardNum(row.optJSONObject("grade")?.optDouble("score") ?: Double.NaN),
+                                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = cs.primary,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -364,14 +949,45 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                         }
                         items(visibleRows) { row ->
                             val g = row.optJSONObject("grade") ?: JSONObject()
-                            Card(Modifier.fillMaxWidth().clickable { detail = row }) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(row.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                                        Text(awardNum(g.optDouble("score")))
+                            val state = g.optString("state")
+                            val mismatch = categoryMismatchWarning(row)
+                            Card(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { detail = row },
+                                shape = RoundedCornerShape(16.dp),
+                                border = cardHairline(),
+                                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(row.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+                                        Text(
+                                            text = awardNum(g.optDouble("score")),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = cs.primary,
+                                        )
                                     }
-                                    Text(awardV2State(g.optString("state")) + (if (row.isNull("rank")) "" else " · المركز ${row.optInt("rank")}"), style = MaterialTheme.typography.bodySmall)
-                                    reasonText(g).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        StatusPill(text = awardV2State(state), kind = awardStateKind(state))
+                                        if (!row.isNull("rank")) {
+                                            Text(
+                                                text = "المركز ${row.optInt("rank")}",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    mismatch?.let { CategoryMismatchBadge(it) }
+                                    reasonText(g).takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -383,39 +999,65 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
     detail?.let { row ->
         val grade = row.optJSONObject("grade") ?: JSONObject()
         val breakdown = grade.optJSONObject("breakdown") ?: JSONObject()
+        val mismatch = categoryMismatchWarning(row)
         HalaqatiAlertDialog(onDismissRequest = { detail = null }, title = { Text(row.optString("name")) }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${awardV2State(grade.optString("state"))} · ${awardNum(grade.optDouble("score"))} / 100")
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "${awardV2State(grade.optString("state"))} · ${awardNum(grade.optDouble("score"))} / 100",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                )
+                mismatch?.let { StateNotice(it, "warning") }
                 awardMetricLabels.forEach { (key, label) -> breakdown.optJSONObject(key)?.let { item ->
-                    Text("$label: ${awardNum(item.optDouble("value"))}٪ · ${awardNum(item.optDouble("points"))} / ${awardNum(item.optDouble("weight"))}")
+                    Text(
+                        text = "$label: ${awardNum(item.optDouble("value"))}٪ · ${awardNum(item.optDouble("points"))} / ${awardNum(item.optDouble("weight"))}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    )
                 } }
                 reasonText(grade).takeIf { it.isNotBlank() }?.let { Text(it) }
                 if (status == "approved" && admin && row.optBoolean("certificate") && row.optBoolean("winner")) {
-                    TextButton(enabled = writable, onClick = { detail = null; issueCertificates(listOf(row)) }) { Text("إصدار شهادة الطالب") }
+                    TextButton(
+                        enabled = writable,
+                        onClick = { detail = null; issueCertificates(listOf(row)) },
+                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    ) { Text("إصدار شهادة الطالب") }
                 }
                 if (status == "approved" && row.optBoolean("winner") && access in setOf("guardian","donor")) {
                     AwardContactPanel(access, row.optString("student_id"), halaqa, month, track, online)
                 }
             }
         }, confirmButton = {
-            TextButton(onClick = { detail = null }) { Text("إغلاق") }
+            TextButton(onClick = { detail = null }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) { Text("إغلاق") }
         }, dismissButton = {
-            if (writable && currentRun != null && (staff || admin && status == "draft")) TextButton(onClick = {
-                review = ReviewRequest(if (staff) "suggest" else if (grade.optString("state") == "excluded") "restore" else "exclude", row.optString("student_id")); reason = ""; detail = null
-            }) { Text(if (staff) "اقتراح تصحيح" else if (grade.optString("state") == "excluded") "إلغاء الاستبعاد" else "استبعاد") }
+            if (writable && currentRun != null && (staff || admin && status == "draft")) TextButton(
+                onClick = {
+                    review = ReviewRequest(if (staff) "suggest" else if (grade.optString("state") == "excluded") "restore" else "exclude", row.optString("student_id")); reason = ""; detail = null
+                },
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) { Text(if (staff) "اقتراح تصحيح" else if (grade.optString("state") == "excluded") "إلغاء الاستبعاد" else "استبعاد") }
         })
     }
     review?.let { req ->
         HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text(if (req.action == "approve") "اعتماد نتائج الشهر" else "تأكيد العملية") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (req.action == "approve") Text("${awardMonthLabel(month)} · ${rows.size} طالبًا · ${rows.count { it.optBoolean("winner") }} مكرّمًا")
+                if (req.action == "approve") Text(
+                    text = "${awardMonthLabel(month)} · ${rows.size} طالبًا · ${rows.count { it.optBoolean("winner") }} مكرّمًا",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                )
                 OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("السبب") }, modifier = Modifier.fillMaxWidth())
             }
         }, confirmButton = {
-            TextButton(enabled = writable && (req.action != "approve" || approvalReady) && reason.trim().length in 3..1000, onClick = {
-                review = null; perform(req.action, req.student, reason.trim())
-            }) { Text("تأكيد") }
-        }, dismissButton = { TextButton(onClick = { review = null }) { Text("إلغاء") } })
+            TextButton(
+                enabled = writable && (req.action != "approve" || approvalReady) && reason.trim().length in 3..1000,
+                onClick = { review = null; perform(req.action, req.student, reason.trim()) },
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) { Text("تأكيد") }
+        }, dismissButton = {
+            TextButton(onClick = { review = null }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) { Text("إلغاء") }
+        })
     }
 }
 
@@ -470,7 +1112,7 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
         }
         error?.let { StateNotice(it,"warning") }
         if (payload == null) { if (error == null) LoadingSkeleton(rows = 2); return@Column }
-        Text("مجموع الأوزان: $total / 100", fontWeight = FontWeight.Bold)
+        Text("مجموع الأوزان: $total / 100", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
         Text("الحد الفارغ يعني عدم اشتراطه، باستثناء الخطط المطلوبة للمسار. البيانات غير المرصودة لا تُقدّر تلقائيًا.", style = MaterialTheme.typography.bodySmall)
         keys.forEach { key ->
             Text(awardMetricLabels[key] ?: key, fontWeight = FontWeight.SemiBold)
@@ -482,17 +1124,22 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
         OutlinedTextField(value = absences, onValueChange = { absences = it.take(4) }, label = { Text("أقصى غياب دون عذر") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
         OutlinedTextField(value = winners, onValueChange = { winners = it.take(4) }, label = { Text("عدد المكرمين") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
         OutlinedTextField(value = certificates, onValueChange = { certificates = it.take(4) }, label = { Text("عدد المستحقين للشهادات") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = online && !busy && !parentBusy)
-        Button(enabled = online && valid && !busy && !parentBusy, onClick = {
-            val p = JSONObject().put("weights", JSONObject().apply { weights.forEach { (k,v) -> put(k,v.toInt()) } })
-                .put("minimums", JSONObject().apply { thresholds.filterValues { it.isNotBlank() }.forEach { (k,v) -> put(k,v.toDouble()) } })
-                .put("max_absences", absences.toInt()).put("winner_count", winners.toInt()).put("certificate_count", certificates.toInt())
-            val expected = nullableLong(payload, "local_version")
-            busy = true
-            scope.launch {
-                runCatchingCancellable { withContext(Dispatchers.IO) { repo.saveAwardV2Policy(target, track, p, expected) } }
-                    .onSuccess { onSaved() }.onFailure { error = it.message ?: "تعذر حفظ المعايير" }
-                busy = false
-            }
-        }) { Text("حفظ المعايير") }
+        Button(
+            enabled = online && valid && !busy && !parentBusy,
+            shape = CircleShape,
+            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            onClick = {
+                val p = JSONObject().put("weights", JSONObject().apply { weights.forEach { (k,v) -> put(k,v.toInt()) } })
+                    .put("minimums", JSONObject().apply { thresholds.filterValues { it.isNotBlank() }.forEach { (k,v) -> put(k,v.toDouble()) } })
+                    .put("max_absences", absences.toInt()).put("winner_count", winners.toInt()).put("certificate_count", certificates.toInt())
+                val expected = nullableLong(payload, "local_version")
+                busy = true
+                scope.launch {
+                    runCatchingCancellable { withContext(Dispatchers.IO) { repo.saveAwardV2Policy(target, track, p, expected) } }
+                        .onSuccess { onSaved() }.onFailure { error = it.message ?: "تعذر حفظ المعايير" }
+                    busy = false
+                }
+            },
+        ) { Text("حفظ المعايير") }
     }
 }

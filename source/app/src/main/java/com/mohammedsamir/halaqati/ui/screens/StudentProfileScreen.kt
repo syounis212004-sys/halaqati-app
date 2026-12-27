@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +28,8 @@ import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.IncompletePlanEvidenceException
 import com.mohammedsamir.halaqati.data.TrackActivityPolicy
 import com.mohammedsamir.halaqati.ui.components.GazaTime
+import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.data.PlanEvidenceState
 import com.mohammedsamir.halaqati.data.PlanSnapshot
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
@@ -41,8 +44,11 @@ import com.mohammedsamir.halaqati.ui.components.EmptyState
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
 import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.dashboard.DailyOperationStateEngine
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -50,6 +56,67 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 private data class StudentProfileActivity(val id: String, val name: String, val program: Boolean, val primary: Boolean)
+
+@Composable
+private fun StudentProfileEmeraldHeader(
+    title: String,
+    pending: Int,
+    onBack: () -> Unit,
+    onRefresh: (() -> Unit)? = null,
+) {
+    HalaqatiEmeraldHeaderSurface(style = HalaqatiHeaderStyle.Session) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "رجوع",
+                    tint = Color.White,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (pending > 0) {
+                    Text(
+                        text = "$pending عملية بانتظار المزامنة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (onRefresh != null) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "تحديث",
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, navigate: (String) -> Unit, initialActivityId: String? = null) {
@@ -60,40 +127,117 @@ fun StudentProfileScreen(studentId: String, pending: Int, onBack: () -> Unit, na
     var refreshScopes by remember(studentId) { mutableIntStateOf(0) }
     val epoch by AppGraph.connectivity.syncEpoch.collectAsState()
     LaunchedEffect(studentId, initialActivityId, epoch, refreshScopes) {
-        try {
-            val available = withContext(Dispatchers.IO) {
-                val repo = AppGraph.repo
-                val online = repo.online()
-                val st = repo.students(forceRefresh = online).firstOrNull { it.id == studentId }
-                    ?: error("ملف الطالب غير متاح")
-                val ids = repo.activeSecondaryHalaqaIds(studentId, forceRefresh = online) + listOfNotNull(st.halaqaId)
-                val rows = repo.table("halaqas", "select=id,name,halaqa_type,active&order=name.asc&limit=400", forceRefresh = online)
-                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.filter { it.optString("id") in ids }
-                    .map { row -> StudentProfileActivity(row.optString("id"), row.optString("name"),
-                        com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(row.optString("halaqa_type")), row.optString("id") == st.halaqaId) }
-                    .sortedByDescending { it.primary }
-            }
+        val gateKey = "student-scopes:$studentId"
+        val owner = AppGraph.repo.currentUserId()
+        fun applyActivities(available: List<StudentProfileActivity>, reportMissingInitial: Boolean) {
             activities = available
             selected = selected?.takeIf { id -> available.any { it.id == id } }
                 ?: if (initialActivityId == null) available.singleOrNull()?.id ?: available.firstOrNull { it.primary }?.id else null
-            scopeError = if (initialActivityId != null && available.none { it.id == initialActivityId }) "النشاط المطلوب غير متاح لهذا الطالب" else null
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { activities = emptyList(); selected = null; scopeError = e.message ?: "تعذر تحميل العضويات" }
-        finally { loadingScopes = false }
+            scopeError = if (reportMissingInitial && initialActivityId != null && available.none { it.id == initialActivityId }) {
+                "النشاط المطلوب غير متاح لهذا الطالب"
+            } else null
+        }
+        suspend fun fetchScopes(force: Boolean): List<StudentProfileActivity>? = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val repo = AppGraph.repo
+                val stDeferred = async { repo.students(forceRefresh = force).firstOrNull { it.id == studentId } }
+                val secDeferred = async { repo.activeSecondaryHalaqaIds(studentId, forceRefresh = force) }
+                val halaqasDeferred = async {
+                    repo.table(
+                        "halaqas",
+                        "select=id,name,halaqa_type,active&order=name.asc&limit=400",
+                        forceRefresh = force,
+                        preferCache = !force,
+                    )
+                }
+                val st = stDeferred.await()
+                if (st == null) {
+                    secDeferred.cancel()
+                    halaqasDeferred.cancel()
+                    return@coroutineScope null
+                }
+                val ids = secDeferred.await() + listOfNotNull(st.halaqaId)
+                val rows = halaqasDeferred.await()
+                (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                    .filter { it.optString("id") in ids }
+                    .map { row ->
+                        StudentProfileActivity(
+                            id = row.optString("id"),
+                            name = row.optString("name"),
+                            program = com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(row.optString("halaqa_type")),
+                            primary = row.optString("id") == st.halaqaId,
+                        )
+                    }
+                    .sortedByDescending { it.primary }
+            }
+        }
+        try {
+            val online = withContext(Dispatchers.IO) { AppGraph.repo.online() }
+            val shouldRefresh = online && (refreshScopes > 0 || com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey))
+            if (refreshScopes == 0) {
+                val cached = try {
+                    fetchScopes(force = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (AppGraph.repo.currentUserId() != owner) return@LaunchedEffect
+                if (!cached.isNullOrEmpty()) {
+                    applyActivities(cached, reportMissingInitial = !shouldRefresh)
+                    loadingScopes = false
+                }
+            }
+            if (shouldRefresh || activities.isEmpty()) {
+                val fresh = fetchScopes(force = shouldRefresh)
+                if (AppGraph.repo.currentUserId() != owner) return@LaunchedEffect
+                if (fresh == null) {
+                    if (activities.isEmpty()) error("ملف الطالب غير متاح")
+                } else {
+                    if (fresh.isNotEmpty() || activities.isEmpty()) {
+                        applyActivities(fresh, reportMissingInitial = true)
+                    } else {
+                        scopeError = if (initialActivityId != null && activities.none { it.id == initialActivityId }) {
+                            "النشاط المطلوب غير متاح لهذا الطالب"
+                        } else null
+                    }
+                    if (shouldRefresh) com.mohammedsamir.halaqati.data.RefreshGate.mark(gateKey)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (activities.isEmpty()) {
+                selected = null
+                scopeError = e.message ?: "تعذر تحميل العضويات"
+            }
+        } finally {
+            loadingScopes = false
+        }
     }
     val activity = activities.firstOrNull { it.id == selected }
     if (activity == null) {
-        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onBack) { Text("رجوع") }
-            if (loadingScopes) LoadingSkeleton(rows = 3)
-            else {
-                scopeError?.let { StateNotice(it,"warning") }
-                if (activities.isEmpty()) EmptyState("لا يوجد نشاط متاح لهذا الطالب")
+        Column(Modifier.fillMaxSize()) {
+            StudentProfileEmeraldHeader(
+                title = "ملف الطالب",
+                pending = pending,
+                onBack = onBack,
+                onRefresh = { refreshScopes++ },
+            )
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (loadingScopes) LoadingSkeleton(rows = 3)
                 else {
-                    Text("اختر الحلقة أو البرنامج", style = MaterialTheme.typography.titleMedium)
-                    activities.forEach { a -> OutlinedButton(onClick = { selected = a.id }, modifier = Modifier.fillMaxWidth()) { Text(a.name) } }
+                    scopeError?.let { StateNotice(it, "warning") }
+                    if (activities.isEmpty()) EmptyState("لا يوجد نشاط متاح لهذا الطالب")
+                    else {
+                        Text("اختر الحلقة أو البرنامج", style = MaterialTheme.typography.titleMedium)
+                        activities.forEach { a -> OutlinedButton(onClick = { selected = a.id }, modifier = Modifier.fillMaxWidth()) { Text(a.name) } }
+                    }
+                    TextButton(onClick = { refreshScopes++ }) { Text("تحديث العضويات") }
                 }
-                TextButton(onClick = { refreshScopes++ }) { Text("تحديث العضويات") }
             }
         }
         return
@@ -134,54 +278,44 @@ private fun ScopedStudentProfile(
     var refreshing by remember(studentId) { mutableStateOf(false) }
     var error by remember(studentId) { mutableStateOf<String?>(null) }
 
-    suspend fun reload(forceRequested: Boolean) {
-        // RC79: opening the profile reads the copy stored on the device. The server is asked once per cycle
-        // (after 20:00 Gaza time, or after this device saved new session data) or when the user pulls to refresh.
-        val gateKey = "student:$studentId:${activity.id}"
-        val force = forceRequested || com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey)
-        if (forceRequested) refreshing = true else loading = student == null
-        try {
-            val result = withContext(Dispatchers.IO) {
-                val today = LocalDate.now(GazaTime.zone)
-                val monthStartDate = YearMonth.from(today).atDay(1)
-                val currentWeekStart = today.minusDays(SmartPlanEngine.weekday(today).toLong())
-                val historyFrom = minOf(monthStartDate, currentWeekStart.minusWeeks(3)).toString()
-                val monthStart = monthStartDate.toString()
-                val students = AppGraph.repo.students(forceRefresh = force)
-                val st = students.firstOrNull { it.id == studentId } ?: error("لم يتم العثور على الطالب")
-                val allPlans = if (activity.program) emptyList() else AppGraph.repo.plans(forceRefresh = force)
-                val scopePriority = mapOf("halaqa" to 1, "category" to 2, "student" to 3)
-                val currentPlan = allPlans.filter { p ->
-                    val ps = runCatching { LocalDate.parse(p.startDate) }.getOrNull()
-                    val pe = runCatching { LocalDate.parse(p.endDate) }.getOrNull()
-                    st.status == "active" && ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == activity.id && p.type in TrackActivityPolicy.allowedPlanTypes(st.track) &&
-                        when (p.scopeType) {
-                            "student" -> p.studentId == st.id
-                            "category" -> !p.categoryId.isNullOrBlank() && p.categoryId == st.categoryId
-                            "halaqa" -> true
-                            else -> false
-                        }
-                }.maxWithOrNull(compareBy<PlanRow> { it.endDate >= today.toString() }
-                    .thenBy { scopePriority[it.scopeType] ?: 0 }
-                    .thenBy { it.updatedAt.ifBlank { it.createdAt } })
-                currentPlan?.let { runCatching { AppGraph.repo.reconcilePlanPhaseLifecycle(it.id, today) } }
-                val nextPlan = if (st.status == "active") StudentProfilePlanTiming.nextUpcoming(allPlans, st, today, activity.id) else null
-                val batch = if (activity.program || st.status != "active") null else try {
-                    AppGraph.repo.planSnapshotsForDisplay(today, forceRefresh = force)
-                } catch (_: IncompletePlanEvidenceException) {
-                    null
+    fun applyPayload(result: ProfilePayload) {
+        student = result.student
+        snapshots = result.snapshots
+        upcomingPlan = result.upcomingPlan
+        planUnavailable = result.planUnavailable
+        phases = result.phases
+        phaseStates = result.phaseStates
+        recitations = result.recitations
+        attendance = result.attendance
+        weekSessions = result.weekSessions
+        guardians = result.guardians
+        monthlyComment = result.monthlyComment
+    }
+
+    suspend fun fetchPayload(force: Boolean): ProfilePayload = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val today = LocalDate.now(GazaTime.zone)
+            val monthStartDate = YearMonth.from(today).atDay(1)
+            val currentWeekStart = today.minusDays(SmartPlanEngine.weekday(today).toLong())
+            val currentWeekEnd = currentWeekStart.plusDays(6)
+            val historyFrom = minOf(monthStartDate, currentWeekStart.minusWeeks(3)).toString()
+            val monthStart = monthStartDate.toString()
+            val expectActive = earlyStudent == null || earlyStudent?.status == "active"
+
+            val studentsDeferred = async { AppGraph.repo.students(forceRefresh = force) }
+            val plansDeferred = async { if (activity.program) emptyList() else AppGraph.repo.plans(forceRefresh = force) }
+            val phaseStatesDeferred = async { if (activity.program) emptyList() else AppGraph.repo.planPhaseStates(studentId, forceRefresh = force) }
+            val batchDeferred = if (!activity.program && expectActive) {
+                async {
+                    try {
+                        AppGraph.repo.planSnapshotsForDisplay(today, forceRefresh = force)
+                    } catch (_: IncompletePlanEvidenceException) {
+                        null
+                    }
                 }
-                val studentSnapshots = batch?.snapshots.orEmpty().filter {
-                    it.student.id == studentId && it.plan.halaqaId == activity.id && it.plan.type in TrackActivityPolicy.allowedPlanTypes(st.track)
-                }
-                val activeToday = currentPlan?.endDate?.let { it >= today.toString() } == true
-                val unavailable = !activity.program && st.status == "active" && (batch == null || studentId in batch.unavailableStudentIds ||
-                    (activeToday && studentSnapshots.isEmpty()))
-                val studentPhases = currentPlan?.let { AppGraph.repo.planPhases(it.id, forceRefresh = force) }.orEmpty()
-                    .filter { it.phaseType in TrackActivityPolicy.allowedPhaseTypes(st.track) }
-                val studentPhaseStates = if (activity.program) emptyList() else AppGraph.repo.planPhaseStates(studentId, forceRefresh = force)
-                    .filter { state -> studentPhases.any { it.id == state.phaseId } }
-                val recitationArray = AppGraph.repo.table(
+            } else null
+            val recitationDeferred = async {
+                AppGraph.repo.table(
                     "recitation_entries",
                     "select=id,phase_id,plan_id,activity_type,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,safety_percentage,created_at," +
                         "sessions!inner(session_date,session_type,title,halaqa_id,status)" +
@@ -189,59 +323,135 @@ private fun ScopedStudentProfile(
                         "&order=created_at.desc&limit=1000",
                     forceRefresh = force, preferCache = !force,
                 )
-                val attendanceArray = AppGraph.repo.table(
+            }
+            val attendanceDeferred = async {
+                AppGraph.repo.table(
                     "attendance_records",
                     "select=status,arrival_minutes_late,excuse_reason,recorded_at,sessions!inner(session_date,halaqa_id)" +
                         "&student_id=eq.$studentId&sessions.halaqa_id=eq.${activity.id}&sessions.session_date=gte.$historyFrom&sessions.session_date=lte.${today}" +
                         "&order=recorded_at.desc&limit=1000",
                     forceRefresh = force, preferCache = !force,
                 )
-                val currentWeekEnd = currentWeekStart.plusDays(6)
-                val sessionsArray = AppGraph.repo.table(
+            }
+            val sessionsDeferred = async {
+                AppGraph.repo.table(
                     "sessions",
                     "select=id,session_date,session_type,title,status&halaqa_id=eq.${activity.id}" +
                         "&session_date=gte.${currentWeekStart}&session_date=lte.${currentWeekEnd}&order=session_date.asc&limit=100",
-                    forceRefresh = force,
+                    forceRefresh = force, preferCache = !force,
                 )
-                val commentArray = if (!activity.primary) org.json.JSONArray() else AppGraph.repo.table(
+            }
+            val commentDeferred = async {
+                if (!activity.primary) org.json.JSONArray() else AppGraph.repo.table(
                     "monthly_comments",
                     "select=id,student_id,month_start,teacher_comment,supervisor_comment,overall_rating,updated_at" +
                         "&student_id=eq.$studentId&month_start=eq.$monthStart&limit=1",
-                    forceRefresh = force,
-                )
-                val guardianOptions = if (activity.primary) AppGraph.repo.guardianLinks(studentId, forceRefresh = force) else emptyList()
-                val pendingComment = AppGraph.repo.queueSnapshot(500)
-                    .filter { it.dedupe == "student-followup:$studentId:$monthStart" }
-                    .maxByOrNull { it.created }
-                    ?.body
-                    ?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ProfilePayload(
-                    st,
-                    studentSnapshots,
-                    nextPlan.takeUnless { unavailable && activeToday },
-                    unavailable,
-                    studentPhases,
-                    studentPhaseStates,
-                    (0 until recitationArray.length()).mapNotNull { recitationArray.optJSONObject(it) },
-                    (0 until attendanceArray.length()).mapNotNull { attendanceArray.optJSONObject(it) },
-                    (0 until sessionsArray.length()).mapNotNull { sessionsArray.optJSONObject(it) },
-                    guardianOptions,
-                    if (activity.primary) pendingComment ?: commentArray.optJSONObject(0) else null,
+                    forceRefresh = force, preferCache = !force,
                 )
             }
-            student = result.student
-            snapshots = result.snapshots
-            upcomingPlan = result.upcomingPlan
-            planUnavailable = result.planUnavailable
-            phases = result.phases
-            phaseStates = result.phaseStates
-            recitations = result.recitations
-            attendance = result.attendance
-            weekSessions = result.weekSessions
-            guardians = result.guardians
-            monthlyComment = result.monthlyComment
-            if (force) com.mohammedsamir.halaqati.data.RefreshGate.mark(gateKey)
-            error = null
+            val guardiansDeferred = async {
+                if (activity.primary) AppGraph.repo.guardianLinks(studentId, forceRefresh = force) else emptyList()
+            }
+            val queueDeferred = async { AppGraph.repo.queueSnapshot(500) }
+
+            val st = studentsDeferred.await().firstOrNull { it.id == studentId } ?: error("لم يتم العثور على الطالب")
+            val allPlans = plansDeferred.await()
+            val scopePriority = mapOf("halaqa" to 1, "category" to 2, "student" to 3)
+            val currentPlan = allPlans.filter { p ->
+                val ps = runCatching { LocalDate.parse(p.startDate) }.getOrNull()
+                val pe = runCatching { LocalDate.parse(p.endDate) }.getOrNull()
+                st.status == "active" && ps != null && pe != null && p.status == "active" && ps <= today && pe >= monthStartDate && p.halaqaId == activity.id && p.type in TrackActivityPolicy.allowedPlanTypes(st.track) &&
+                    when (p.scopeType) {
+                        "student" -> p.studentId == st.id
+                        "category" -> !p.categoryId.isNullOrBlank() && p.categoryId == st.categoryId
+                        "halaqa" -> true
+                        else -> false
+                    }
+            }.maxWithOrNull(compareBy<PlanRow> { it.endDate >= today.toString() }
+                .thenBy { scopePriority[it.scopeType] ?: 0 }
+                .thenBy { it.updatedAt.ifBlank { it.createdAt } })
+            val phasesDeferred = currentPlan?.let { plan ->
+                async { AppGraph.repo.planPhases(plan.id, forceRefresh = force) }
+            }
+
+            val nextPlan = if (st.status == "active") StudentProfilePlanTiming.nextUpcoming(allPlans, st, today, activity.id) else null
+            val batch = if (activity.program || st.status != "active") null
+            else if (batchDeferred != null) batchDeferred.await()
+            else try {
+                AppGraph.repo.planSnapshotsForDisplay(today, forceRefresh = force)
+            } catch (_: IncompletePlanEvidenceException) {
+                null
+            }
+            if (force && currentPlan != null) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    AppGraph.repo.reconcilePlanPhaseLifecycle(currentPlan.id, today)
+                }
+            }
+            val studentSnapshots = batch?.snapshots.orEmpty().filter {
+                it.student.id == studentId && it.plan.halaqaId == activity.id && it.plan.type in TrackActivityPolicy.allowedPlanTypes(st.track)
+            }
+            val activeToday = currentPlan?.endDate?.let { it >= today.toString() } == true
+            val unavailable = !activity.program && st.status == "active" && (batch == null || studentId in batch.unavailableStudentIds ||
+                (activeToday && studentSnapshots.isEmpty()))
+            val studentPhases = phasesDeferred?.await().orEmpty()
+                .filter { it.phaseType in TrackActivityPolicy.allowedPhaseTypes(st.track) }
+            val studentPhaseStates = phaseStatesDeferred.await()
+                .filter { state -> studentPhases.any { it.id == state.phaseId } }
+            val recitationArray = recitationDeferred.await()
+            val attendanceArray = attendanceDeferred.await()
+            val sessionsArray = sessionsDeferred.await()
+            val commentArray = commentDeferred.await()
+            val guardianOptions = guardiansDeferred.await()
+            val pendingComment = queueDeferred.await()
+                .filter { it.dedupe == "student-followup:$studentId:$monthStart" }
+                .maxByOrNull { it.created }
+                ?.body
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ProfilePayload(
+                st,
+                studentSnapshots,
+                nextPlan.takeUnless { unavailable && activeToday },
+                unavailable,
+                studentPhases,
+                studentPhaseStates,
+                (0 until recitationArray.length()).mapNotNull { recitationArray.optJSONObject(it) },
+                (0 until attendanceArray.length()).mapNotNull { attendanceArray.optJSONObject(it) },
+                (0 until sessionsArray.length()).mapNotNull { sessionsArray.optJSONObject(it) },
+                guardianOptions,
+                if (activity.primary) pendingComment ?: commentArray.optJSONObject(0) else null,
+            )
+        }
+    }
+
+    suspend fun reload(forceRequested: Boolean) {
+        // RC79: opening the profile reads the copy stored on the device. The server is asked once per cycle
+        // (after 20:00 Gaza time, or after this device saved new session data) or when the user pulls to refresh.
+        val gateKey = "student:$studentId:${activity.id}"
+        val owner = AppGraph.repo.currentUserId()
+        if (forceRequested) refreshing = true else loading = student == null
+        try {
+            if (!forceRequested && student == null) {
+                val cached = try {
+                    fetchPayload(force = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (cached != null && AppGraph.repo.currentUserId() == owner) {
+                    applyPayload(cached)
+                    loading = false
+                }
+            }
+            val online = withContext(Dispatchers.IO) { AppGraph.repo.online() }
+            val shouldForce = forceRequested || (online && com.mohammedsamir.halaqati.data.RefreshGate.due(gateKey))
+            if (!shouldForce && student != null) return
+            val result = fetchPayload(force = shouldForce)
+            if (AppGraph.repo.currentUserId() == owner) {
+                applyPayload(result)
+                if (shouldForce && online) com.mohammedsamir.halaqati.data.RefreshGate.mark(gateKey)
+                error = null
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -302,24 +512,12 @@ private fun ScopedStudentProfile(
         // Parent app Scaffold already applies system insets to this nested screen.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = {
-                    Column {
-                        Text(student?.fullName ?: earlyStudent?.fullName ?: "ملف الطالب", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (pending > 0) Text("$pending عملية بانتظار المزامنة", style = MaterialTheme.typography.labelSmall, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
-                },
-                actions = {
-                    IconButton(onClick = { scope.launch { reload(true) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Refresh, contentDescription = "تحديث") }
-                },
+            StudentProfileEmeraldHeader(
+                title = student?.fullName ?: earlyStudent?.fullName ?: "ملف الطالب",
+                pending = pending,
+                onBack = onBack,
+                onRefresh = { scope.launch { reload(true) } },
             )
-            com.mohammedsamir.halaqati.ui.components.LatticeStrip()
-            }
         },
     ) { padding ->
         PullToRefreshBox(

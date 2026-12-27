@@ -4813,10 +4813,63 @@ class HalaqatiRepository(
             .put("p_correction", id).put("p_approve", approve).put("p_expected", revision))
 
     fun contestV2Assign(contest: String, op: String, actor: String, halaqa: String,
-        prayers: List<String>, from: String, until: String, active: Boolean): JSONObject =
-        contestV2OnlineRpc("contest_v2_assign_recorder", JSONObject().put("p_op", op)
+        prayers: List<String>, from: String, until: String, active: Boolean,
+        mosqueIds: List<String>? = null): JSONObject {
+        val body = JSONObject().put("p_op", op)
             .put("p_contest", contest).put("p_actor", actor).put("p_halaqa", halaqa)
-            .put("p_prayers", JSONArray(prayers)).put("p_from", from).put("p_until", until).put("p_active", active))
+            .put("p_prayers", JSONArray(prayers)).put("p_from", from).put("p_until", until).put("p_active", active)
+        if (mosqueIds != null) body.put("p_mosque_ids", JSONArray(mosqueIds))
+        return contestV2OnlineRpc("contest_v2_assign_recorder", body)
+    }
+
+    /** Account-scoped cached list of approved mosques for fast offline prayer recording. */
+    fun mosquesListCached(): List<JSONObject> {
+        val owner = currentUserId() ?: return emptyList()
+        val raw = cachedRawEntry(owner, "mosques:list")?.second ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Fetches visible mosques from server when online, falling back to account-scoped local cache. */
+    fun mosquesList(forceRefresh: Boolean = true): List<JSONObject> {
+        val owner = currentUserId() ?: return emptyList()
+        val cached = mosquesListCached()
+        if (!forceRefresh && cached.isNotEmpty()) return cached
+        if (!online()) return cached
+        return runCatching {
+            val raw = withAuthRetry { api.rpc("rc_mosques_list", JSONObject()) }
+            val arr = JSONArray(raw)
+            if (currentUserId() == owner) {
+                cache.put(owner, "mosques:list", arr.toString())
+                removeTableMemoPrefix("$owner|mosques:list")
+            }
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }.getOrElse { cached }
+    }
+
+    /** Adds or updates a mosque in the caller's association (admin/supervisor/teacher). */
+    fun mosqueUpsert(name: String, centerId: String? = null, id: String? = null, active: Boolean = true): JSONObject {
+        val owner = currentUserId() ?: error("يجب تسجيل الدخول أولًا")
+        val trimmed = name.trim()
+        require(trimmed.length in 2..120) { "اسم المسجد يجب أن يكون بين حرفين و120 حرفًا" }
+        require(online()) { "إضافة المسجد أو تعديله تحتاج اتصالًا بالإنترنت" }
+        val payload = JSONObject()
+            .put("p_id", id ?: JSONObject.NULL)
+            .put("p_name", trimmed)
+            .put("p_center_id", centerId ?: JSONObject.NULL)
+            .put("p_active", active)
+        val raw = withAuthRetry { api.rpc("rc_mosque_upsert", payload) }
+        val row = JSONObject(raw)
+        val existing = mosquesListCached().filterNot { it.optString("id") == row.optString("id") }.toMutableList()
+        if (row.optBoolean("active", true)) existing.add(0, row)
+        if (currentUserId() == owner) {
+            cache.put(owner, "mosques:list", JSONArray(existing).toString())
+            removeTableMemoPrefix("$owner|mosques:list")
+        }
+        return row
+    }
 
     fun contestV2Participation(contest: String, op: String, students: List<String>, action: String, reason: String): JSONObject =
         contestV2OnlineRpc("contest_v2_participation", JSONObject().put("p_op", op)
@@ -5387,6 +5440,19 @@ class HalaqatiRepository(
             api.rpc("rc32_observer_resolve", JSONObject().put("p_id", requestId).put("p_status", if (approved) "approved" else "declined").put("p_note", note.trim().ifBlank { JSONObject.NULL }))
         }.trim()
         if (!raw.equals("true", true)) error("الطلب غير موجود أو تم الرد عليه سابقًا")
+    }
+
+    fun observerDeleteRequest(requestId: String) {
+        require(online()) { "حذف الطلب يحتاج اتصالاً بالخادم" }
+        runCatching {
+            withAuthRetry { api.rpc("rc_observer_delete_request", JSONObject().put("p_id", requestId)) }
+        }.onFailure { err ->
+            val msg = err.message.orEmpty()
+            if (msg.contains("PGRST202", true) || msg.contains("Could not find the function", true)) {
+                error("دالة حذف الطلبات لم تُفعَّل على الخادم بعد. طبّق ترحيل 20261227_observer_delete_request.sql أولًا.")
+            }
+            throw err
+        }
     }
 
     fun rejectAccount(userId: String, reason: String) {

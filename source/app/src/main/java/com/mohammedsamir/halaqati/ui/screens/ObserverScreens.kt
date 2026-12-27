@@ -4,9 +4,11 @@ package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import com.mohammedsamir.halaqati.ui.components.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
@@ -265,44 +268,213 @@ fun ObserverScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, embedd
 }
 
 @Composable
-private fun ObserverRequestCard(r: JSONObject, showObserver: Boolean, onDecide: ((Boolean) -> Unit)?) {
+private fun ObserverRequestCard(
+    r: JSONObject,
+    showObserver: Boolean,
+    onDecide: ((Boolean) -> Unit)?,
+    onDelete: (() -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    val kind = r.optString("kind")
     val status = r.optString("status", "pending")
-    val kindColors = com.mohammedsamir.halaqati.ui.theme.statusColors(
+    val statusBadge = com.mohammedsamir.halaqati.ui.theme.statusColors(
         when (status) { "approved" -> "success"; "declined" -> "danger"; else -> "warning" },
     )
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), border = cardHairline(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val kindIcon = when (kind) {
+        "reward" -> Icons.Default.CardGiftcard
+        "honor" -> Icons.Default.EmojiEvents
+        "follow_up" -> Icons.Default.Visibility
+        else -> Icons.Default.Info
+    }
+    val kindBg = when (kind) {
+        "reward", "honor" -> cs.tertiaryContainer
+        "follow_up" -> cs.primaryContainer
+        else -> cs.surfaceVariant
+    }
+    val kindFg = when (kind) {
+        "reward", "honor" -> cs.onTertiaryContainer
+        "follow_up" -> cs.onPrimaryContainer
+        else -> cs.onSurfaceVariant
+    }
+    val donorName = r.optString("observer_name")
+    val halaqaName = r.optString("halaqa_name")
+    val adminNote = r.optString("admin_note")
+    val createdDate = r.optString("created_at").take(10)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = cs.surface,
+        border = cardHairline(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = kindBg,
+                    contentColor = kindFg,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(kindIcon, contentDescription = null, modifier = Modifier.size(20.dp))
+                    }
+                }
                 Text(
-                    "${kindAr(r.optString("kind"))} · ${r.optString("student_name").ifBlank { "طالب" }}",
-                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
+                    "${kindAr(kind)} · ${r.optString("student_name").ifBlank { "طالب" }}",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Surface(color = kindColors.first, contentColor = kindColors.second, shape = MaterialTheme.shapes.extraLarge) {
-                    Text(statusAr(status), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                Surface(
+                    color = statusBadge.first,
+                    contentColor = statusBadge.second,
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(
+                        statusAr(status),
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
                 }
             }
-            if (showObserver && r.optString("observer_name").isNotBlank()) {
-                Text("المانح: ${r.optString("observer_name")}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if ((showObserver && donorName.isNotBlank()) || (halaqaName.isNotBlank() && halaqaName != "null") || createdDate.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showObserver && donorName.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                                Text(
+                                    "المانح: $donorName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (halaqaName.isNotBlank() && halaqaName != "null") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                                Text(
+                                    halaqaName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (createdDate.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                Text(
+                                    createdDate,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            if (r.optString("halaqa_name").isNotBlank() && r.optString("halaqa_name") != "null") {
-                Text(r.optString("halaqa_name"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (r.optString("note").isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Default.Notes, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+                    Text(r.optString("note"), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, modifier = Modifier.weight(1f))
+                }
             }
-            Text(r.optString("note"), style = MaterialTheme.typography.bodyMedium)
-            if (!r.isNull("admin_note") && r.optString("admin_note").isNotBlank()) {
-                Text("ردّ المدير: ${r.optString("admin_note")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (!r.isNull("admin_note") && adminNote.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = cs.primary, modifier = Modifier.padding(top = 2.dp).size(18.dp))
+                        Text(
+                            "ردّ المدير: $adminNote",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
-            Text(r.optString("created_at").take(10), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
             if (onDecide != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onDecide(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("موافقة") }
-                    OutlinedButton(onClick = { onDecide(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("رفض") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onDecide(true) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("موافقة", fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = { onDecide(false) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text("رفض", fontWeight = FontWeight.SemiBold) }
+                }
+            }
+
+            if (onDelete != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, cs.error),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حذف", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
     }
 }
 
-/** Admin inbox for observer requests: approve or decline with an optional note; the observer is notified. */
+/** Admin inbox for observer requests: approve, decline with an optional note, or delete after confirmation; the observer is notified on decisions. */
 @Composable
 fun ObserverRequestsAdminScreen(profile: Profile) {
     val scope = rememberCoroutineScope()
@@ -311,6 +483,7 @@ fun ObserverRequestsAdminScreen(profile: Profile) {
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     var deciding by remember { mutableStateOf<Pair<JSONObject, Boolean>?>(null) }
+    var deleting by remember { mutableStateOf<JSONObject?>(null) }
 
     suspend fun reload() {
         loading = true
@@ -331,8 +504,8 @@ fun ObserverRequestsAdminScreen(profile: Profile) {
         AppTopBar(title = "طلبات المانحين", onRefresh = { scope.launch { reload() } })
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             message?.let { item { StateNotice(it, if (messageIsError) "danger" else "success") } }
             if (loading && items.isEmpty()) item { LoadingSkeleton(rows = 3) }
@@ -346,7 +519,12 @@ fun ObserverRequestsAdminScreen(profile: Profile) {
                 ))
             }
             items(items, key = { it.optString("id") }) { r ->
-                ObserverRequestCard(r, showObserver = true, onDecide = if (r.optString("status") == "pending") ({ approve: Boolean -> deciding = r to approve }) else null)
+                ObserverRequestCard(
+                    r = r,
+                    showObserver = true,
+                    onDecide = if (r.optString("status") == "pending") ({ approve: Boolean -> deciding = r to approve }) else null,
+                    onDelete = { deleting = r },
+                )
             }
         }
     }
@@ -380,6 +558,71 @@ fun ObserverRequestsAdminScreen(profile: Profile) {
                 ) { Text(if (approve) "موافقة" else "رفض") }
             },
             dismissButton = { TextButton(onClick = { deciding = null }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("إلغاء") } },
+        )
+    }
+
+    deleting?.let { request ->
+        val requestId = request.optString("id")
+        var busy by remember(requestId) { mutableStateOf(false) }
+        var localError by remember(requestId) { mutableStateOf<String?>(null) }
+        val studentName = request.optString("student_name").ifBlank { "طالب" }
+        val kindLabelText = kindAr(request.optString("kind"))
+        HalaqatiAlertDialog(
+            onDismissRequest = { if (!busy) deleting = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text("حذف طلب المانح") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("هل أنت متأكد من حذف طلب «$kindLabelText» للطالب «$studentName» نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.")
+                    localError?.let { StateNotice(it, "danger") }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            localError = null
+                            val result = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                withContext(Dispatchers.IO) {
+                                    AppGraph.repo.observerDeleteRequest(request.optString("id"))
+                                }
+                            }
+                            busy = false
+                            result.onSuccess {
+                                messageIsError = false
+                                message = "تم حذف الطلب بنجاح"
+                                deleting = null
+                                reload()
+                            }.onFailure { err ->
+                                val msg = err.message ?: "تعذر حذف الطلب"
+                                localError = msg
+                                messageIsError = true
+                                message = msg
+                            }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (busy) "جارٍ الحذف…" else "تأكيد الحذف") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleting = null },
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("إلغاء") }
+            },
         )
     }
 }
