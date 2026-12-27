@@ -6978,11 +6978,12 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
         }
     }
 
-    LaunchedEffect(studentId) {
+    LaunchedEffect(studentId, linksReloadTick) {
         val id = studentId ?: return@LaunchedEffect
+        val switchingStudent = loadedFor != id
         linksLoading = true
         error = null
-        notice = null
+        if (switchingStudent) notice = null
         links = emptyList()
         loadedFor = null
         try {
@@ -7135,7 +7136,7 @@ private fun GuardianLinkDialog(close: () -> Unit, onSaved: () -> Unit, initialSt
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             if (links.isEmpty()) "ربط ولي أمر بالطالب" else "إضافة ولي أمر إضافي للطالب",
                             style = MaterialTheme.typography.labelLarge,

@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
@@ -349,6 +350,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     var selectedPrayer by rememberSaveable { mutableStateOf("fajr") }
     var lastMosque by rememberSaveable(id) { mutableStateOf("") }
     var focusMode by rememberSaveable(day) { mutableStateOf(false) }
+    var resumeFocusMode by rememberSaveable(day) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val epoch by repo.contestV2MutationEpoch.collectAsState()
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
@@ -691,9 +693,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                         ) {
                             PrayerCompletionRing(percent = pct, modifier = Modifier.size(56.dp))
                             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PrayerKpiTile("الإجمالي", totalActive.toString(), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), MaterialTheme.colorScheme.outlineVariant, Modifier.weight(1f))
-                                PrayerKpiTile("مرصود", recordedCount.toString(), MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), Modifier.weight(1f))
-                                PrayerKpiTile("متبقٍ", notYetRecorded.toString(), MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f), com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f), Modifier.weight(1f))
+                                PrayerKpiTile("الإجمالي", totalActive.toString(), MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.outlineVariant, Modifier.weight(1f))
+                                PrayerKpiTile("مرصود", recordedCount.toString(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                                PrayerKpiTile("متبقٍ", notYetRecorded.toString(), MaterialTheme.colorScheme.tertiaryContainer, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold, Modifier.weight(1f))
                             }
                         }
                         if (lastMosque.isNotBlank()) {
@@ -705,17 +707,21 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             if (hasUnrecordedEditable) {
                                 Button(
                                     onClick = { focusMode = true },
                                     enabled = !saving,
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text("وضع التركيز", fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
@@ -723,7 +729,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 selected = unrecordedOnly,
                                 onClick = { unrecordedOnly = !unrecordedOnly },
                                 label = { Text("غير المرصودة", maxLines = 1) },
-                                modifier = Modifier.heightIn(min = 44.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             )
                             if (activeRows.any(::editable)) {
                                 OutlinedButton(
@@ -731,7 +737,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(if (bulkMode) "إلغاء" else "جماعي", maxLines = 1)
                                 }
@@ -744,7 +750,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                     onClick = { bulkDialog = true },
                                     enabled = selectedCells.isNotEmpty() && !saving && !loading,
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.heightIn(min = 44.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) { Text("رصد المحدد (${selectedCells.size})", maxLines = 1) }
                             }
                         }
@@ -994,7 +1000,17 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         }
     }
     editing?.let { row ->
-        PrayerRecordingDialog(row, saving = saving, onDismiss = { editing = null }) { kind, status, mosque ->
+        PrayerRecordingDialog(
+            row,
+            saving = saving,
+            onDismiss = {
+                editing = null
+                if (resumeFocusMode) {
+                    resumeFocusMode = false
+                    focusMode = true
+                }
+            },
+        ) { kind, status, mosque ->
             saving = true
             scope.launch {
                 runCatchingCancellable { withContext(Dispatchers.IO) {
@@ -1003,6 +1019,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                 } }.onSuccess {
                     if (!mosque.isNullOrBlank()) lastMosque = mosque.trim()
                     editing = null
+                    if (resumeFocusMode) {
+                        resumeFocusMode = false
+                        focusMode = true
+                    }
                     AppGraph.connectivity.requestImmediateSync()
                 }.onFailure { message = it.message ?: "تعذر حفظ الرصد محليًا" }
                 saving = false
@@ -1022,6 +1042,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             saving = saving,
             onNeedMosqueName = { row ->
                 focusMode = false
+                resumeFocusMode = true
                 editing = row
             },
             onRecord = { row, kind, status, mosque ->
@@ -1389,14 +1410,18 @@ private fun PrayerCompletionRing(percent: Int, modifier: Modifier = Modifier) {
     val track = MaterialTheme.colorScheme.outlineVariant
     val active = MaterialTheme.colorScheme.primary
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .semantics { contentDescription = "نسبة الإنجاز $safePct بالمئة" },
+        ) {
             val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
             drawArc(color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
             drawArc(color = active, startAngle = -90f, sweepAngle = (safePct / 100f) * 360f, useCenter = false, style = stroke)
         }
         Text(
             text = "$safePct%",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1422,8 +1447,8 @@ private fun PrayerKpiTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1462,15 +1487,20 @@ private fun PrayerFocusModeDialog(
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(dateLabel, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f), maxLines = 1)
+                            Text(dateLabel, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color.White, maxLines = 1)
                         }
                         Surface(
                             onClick = { if (!saving) onDismiss() },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             shape = RoundedCornerShape(999.dp),
                             color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.4f)),
+                            border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color.White),
                         ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Icon(Icons.Default.Close, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(16.dp))
                                 Text("خروج", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color.White)
                             }
@@ -1479,7 +1509,7 @@ private fun PrayerFocusModeDialog(
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     // Progress bar card
@@ -1546,7 +1576,7 @@ private fun PrayerFocusModeDialog(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
                                 ) {
                                     Text(
                                         prayerName(current.optString("prayer")),
@@ -1562,10 +1592,10 @@ private fun PrayerFocusModeDialog(
                                     fontWeight = FontWeight.Bold,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 )
-                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Button(
                                         enabled = !saving,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                                         onClick = {
                                             if (defaultMosque.isNotBlank()) onRecord(current, "fact", "in_mosque", defaultMosque)
@@ -1575,15 +1605,15 @@ private fun PrayerFocusModeDialog(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(
                                             enabled = !saving,
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.7f)),
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold),
                                             modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                                             onClick = { onRecord(current, "fact", "outside_mosque", null) },
                                         ) { Text("خارج المسجد", fontWeight = FontWeight.Bold) }
                                         OutlinedButton(
                                             enabled = !saving,
-                                            shape = RoundedCornerShape(14.dp),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                                             modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                                             onClick = { onRecord(current, "fact", "not_prayed", null) },
                                         ) { Text("لم يصلِّ", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
@@ -1591,7 +1621,7 @@ private fun PrayerFocusModeDialog(
                                     if (current.optBoolean("can_override")) {
                                         OutlinedButton(
                                             enabled = !saving,
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = RoundedCornerShape(16.dp),
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                             onClick = { onRecord(current, "override", "excused", null) },
@@ -1599,7 +1629,7 @@ private fun PrayerFocusModeDialog(
                                     }
                                     TextButton(
                                         enabled = !saving,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                         onClick = {
                                             val key = current.getString("student_id") + ":" + current.getString("prayer")
                                             skippedKeys = skippedKeys + key
