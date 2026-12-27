@@ -3,6 +3,7 @@ package com.mohammedsamir.halaqati.data
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.LruCache
 import androidx.room.Room
 import com.mohammedsamir.halaqati.model.UserSession
 import org.json.JSONArray
@@ -23,8 +24,11 @@ import java.util.UUID
 
 /**
  * Regression tests for P0/P1 latency optimizations:
- * 1. tableRawMemo reuses cached JSON offline without cross-account leakage and clears on invalidation.
- * 2. studentsMemo reuses immutable Student lists for the same owner/epoch and clears immediately on local upsert.
+ * 1. Byte-weighted LruCache tableRawMemo reuses cached JSON offline, isolates accounts,
+ *    and evicts cleanly on invalidation without leaking across owners.
+ * 2. studentsMemo (via localStudentsCached) reuses immutable Student lists for the same
+ *    owner/epoch and clears immediately on local upsert or mutation.
+ * 3. cachedRawEntry serves Smart Plan cache keys via tableRawMemo and reacts to savedAt changes.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -69,8 +73,9 @@ class ProfileLockAndTableMemoTest {
         val firstA = repo.table("halaqas", query, forceRefresh = false)
         assertEquals("h-a", firstA.getJSONObject(0).getString("id"))
 
-        val memoMap = field(repo, "tableRawMemo").get(repo) as MutableMap<*, *>
-        assertTrue("Expected tableRawMemo entry for ownerA", memoMap.containsKey("$ownerA|$key"))
+        @Suppress("UNCHECKED_CAST")
+        val memoCache = field(repo, "tableRawMemo").get(repo) as LruCache<String, Any>
+        assertNotNull("Expected tableRawMemo LRU entry for ownerA", memoCache.get("$ownerA|$key"))
 
         // Second read hits memo and returns identical data.
         val secondA = repo.table("halaqas", query, forceRefresh = false)
@@ -81,9 +86,9 @@ class ProfileLockAndTableMemoTest {
         val rowsB = repo.table("halaqas", query, forceRefresh = false)
         assertEquals(0, rowsB.length())
 
-        // Revoking ownerA clears ownerA's memo entry.
+        // Revoking ownerA removes ownerA's memo entry.
         repo.clearRevokedOwner(ownerA)
-        assertFalse("Revoked owner memo must be cleared", memoMap.containsKey("$ownerA|$key"))
+        assertNull("Revoked owner memo must be cleared", memoCache.get("$ownerA|$key"))
     }
 
     @Test
@@ -122,5 +127,31 @@ class ProfileLockAndTableMemoTest {
         assertNotNull(field(repo, "studentsMemo").get(repo))
         repo.javaClass.getDeclaredMethod("signalLocalMutation").apply { isAccessible = true }.invoke(repo)
         assertNull(field(repo, "studentsMemo").get(repo))
+    }
+
+    @Test
+    fun cachedRawEntryServesSmartPlanKeysAndReflectsDiskUpdates() = withRepo { repo, _, cache, _ ->
+        val cachedRaw = repo.javaClass.getDeclaredMethod(
+            "cachedRawEntry",
+            String::class.java,
+            String::class.java,
+            java.time.Duration::class.java,
+        ).apply { isAccessible = true }
+        cache.put(ownerA, "plans:phases", """[{"id":"p-1"}]""")
+        @Suppress("UNCHECKED_CAST")
+        val first = cachedRaw.invoke(repo, ownerA, "plans:phases", null) as? Pair<Long, String>
+        assertEquals("""[{"id":"p-1"}]""", first?.second)
+
+        @Suppress("UNCHECKED_CAST")
+        val memoCache = field(repo, "tableRawMemo").get(repo) as LruCache<String, Any>
+        assertNotNull("Expected Smart Plan phases key in LRU memo", memoCache.get("$ownerA|plans:phases"))
+        assertTrue(memoCache.size() > 0)
+
+        // Ensure updated timestamp invalidates memo transparently.
+        Thread.sleep(5)
+        cache.put(ownerA, "plans:phases", """[{"id":"p-2"}]""")
+        @Suppress("UNCHECKED_CAST")
+        val updated = cachedRaw.invoke(repo, ownerA, "plans:phases", null) as? Pair<Long, String>
+        assertEquals("""[{"id":"p-2"}]""", updated?.second)
     }
 }

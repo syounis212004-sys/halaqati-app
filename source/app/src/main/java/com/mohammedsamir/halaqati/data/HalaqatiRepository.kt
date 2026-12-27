@@ -252,19 +252,49 @@ class HalaqatiRepository(
     }
 
     private class TableMemo(val owner: String, val savedAt: Long, val rawJson: String)
-    private val tableRawMemo = java.util.concurrent.ConcurrentHashMap<String, TableMemo>()
-    private val maxTableMemoEntries = 32
     private val maxTableMemoTotalChars = 2_000_000
+    private val maxTableMemoEntryChars = 512_000
+    private val tableRawMemo = object : android.util.LruCache<String, TableMemo>(maxTableMemoTotalChars) {
+        override fun sizeOf(key: String, value: TableMemo): Int = value.rawJson.length.coerceAtLeast(1)
+    }
     private class StudentsMemo(val owner: String, val mutationEpoch: Long, val rows: List<Student>)
     @Volatile private var studentsMemo: StudentsMemo? = null
 
+    private fun removeTableMemoPrefix(prefix: String) {
+        tableRawMemo.snapshot().keys.forEach { key ->
+            if (key.startsWith(prefix)) tableRawMemo.remove(key)
+        }
+    }
+
+    private fun cachedRawEntry(owner: String, key: String, maxAge: Duration? = null): Pair<Long, String>? {
+        val savedAt = cache.savedAt(owner, key) ?: return null
+        if (maxAge != null && !LocalCache.isUsable(java.time.Instant.ofEpochMilli(savedAt), maxAge)) return null
+        val memoKey = "$owner|$key"
+        tableRawMemo.get(memoKey)?.takeIf { it.owner == owner && it.savedAt == savedAt }?.let { memo ->
+            return memo.savedAt to memo.rawJson
+        }
+        val entry = cache.entry(owner, key) ?: return null
+        if (maxAge != null && !LocalCache.isUsable(java.time.Instant.ofEpochMilli(entry.savedAt), maxAge)) return null
+        if (entry.jsonValue.length <= maxTableMemoEntryChars) {
+            tableRawMemo.put(memoKey, TableMemo(owner, entry.savedAt, entry.jsonValue))
+        }
+        return entry.savedAt to entry.jsonValue
+    }
+
+    private fun localStudentsCached(owner: String): List<Student> {
+        val epoch = _localMutationEpoch.value
+        studentsMemo?.takeIf { it.owner == owner && it.mutationEpoch == epoch }?.let { return it.rows }
+        val rows = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
+        if (rows.isNotEmpty() && _localMutationEpoch.value == epoch && currentUserId() == owner) {
+            studentsMemo = StudentsMemo(owner, epoch, rows)
+        }
+        return rows
+    }
+
     private fun clearMemoryReadCaches(owner: String? = null) {
         if (owner == null || studentsMemo?.owner == owner) studentsMemo = null
-        if (owner == null) tableRawMemo.clear()
-        else {
-            val prefix = "$owner|"
-            tableRawMemo.keys.removeIf { it.startsWith(prefix) }
-        }
+        if (owner == null) tableRawMemo.evictAll()
+        else removeTableMemoPrefix("$owner|")
     }
 
     private fun signalLocalMutation() {
@@ -1059,15 +1089,8 @@ class HalaqatiRepository(
         val owner = currentUserId() ?: return emptyList()
         if (forceRefresh && online()) return refreshStudents()
         val epoch = _localMutationEpoch.value
-        studentsMemo?.takeIf { it.owner == owner && it.mutationEpoch == epoch }?.let { memo ->
-            if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
-            return memo.rows
-        }
-        val local = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
+        val local = localStudentsCached(owner)
         if (local.isNotEmpty()) {
-            if (_localMutationEpoch.value == epoch && currentUserId() == owner) {
-                studentsMemo = StudentsMemo(owner, epoch, local)
-            }
             if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
             return local
         }
@@ -1829,7 +1852,7 @@ class HalaqatiRepository(
     }
 
     fun cachedPlans(ownerId: String, maxAge: Duration? = null): List<PlanRow>? =
-        cache.get(ownerId, CACHE_PLANS, maxAge)?.let(::plansFromJson)
+        cachedRawEntry(ownerId, CACHE_PLANS, maxAge)?.second?.let(::plansFromJson)
 
     fun refreshPlans(): List<PlanRow> = refreshPlans(requireRemote = false)
 
@@ -2858,8 +2881,7 @@ class HalaqatiRepository(
     private fun localPlanInputsForDisplay(owner: String, today: LocalDate, allowLocalContinuation: Boolean): LocalPlanInputs? {
         if (cache.get(owner, CACHE_PLAN_EVIDENCE_REPAIRED) != "verified") return null
         if (cache.savedAt(owner, CACHE_STUDENTS) == null) return null
-        val students = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
-            .filter { it.status == "active" }
+        val students = localStudentsCached(owner).filter { it.status == "active" }
         val plans = cachedPlans(owner) ?: return null
         val enginePlans = plans.mapNotNull { it.toEnginePlan() }
         val bounds = cache.get(owner, CACHE_PLAN_RECITATIONS_RANGE)?.split('|') ?: return null
@@ -2873,14 +2895,14 @@ class HalaqatiRepository(
         // never extend the server coverage watermark or claim that continuation is server-verified.
         val localContinuation = verifiedThrough < today
         if (localContinuation && !allowLocalContinuation) return null
-        val phases = cache.get(owner, CACHE_PLAN_PHASES)?.let(::phasesFromJson) ?: return null
-        val states = cache.get(owner, CACHE_PLAN_PHASE_STATES)?.let(::phaseStatesFromJson) ?: return null
-        val evidence = cache.get(owner, CACHE_PLAN_RECITATIONS)?.let { runCatching { JSONArray(it) }.getOrNull() }
+        val phases = cachedRawEntry(owner, CACHE_PLAN_PHASES)?.second?.let(::phasesFromJson) ?: return null
+        val states = cachedRawEntry(owner, CACHE_PLAN_PHASE_STATES)?.second?.let(::phaseStatesFromJson) ?: return null
+        val evidence = cachedRawEntry(owner, CACHE_PLAN_RECITATIONS)?.second?.let { runCatching { JSONArray(it) }.getOrNull() }
             ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
                 bounds[0], bounds[1]) ?: return null
         val events = cachedPlanEvents(owner) ?: return null
         val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
-        val halaqas = cache.get(owner, "table:halaqas:${query.hashCode()}")?.let(::JSONArray) ?: return null
+        val halaqas = cachedRawEntry(owner, "table:halaqas:${query.hashCode()}")?.second?.let(::JSONArray) ?: return null
         val ineligible = com.mohammedsamir.halaqati.plans.SmartPlanEligibility.ineligibleHalaqaIds(
             (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }.map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } }
         )
@@ -3600,7 +3622,7 @@ class HalaqatiRepository(
     }
 
     private fun cachedPlanEvents(owner: String): JSONArray? =
-        cache.get(owner, CACHE_PLAN_EVENTS, maxAge = null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+        cachedRawEntry(owner, CACHE_PLAN_EVENTS)?.second?.let { runCatching { JSONArray(it) }.getOrNull() }
 
     private fun planEvents(forceRefresh: Boolean = false, cachedOnlyRows: JSONArray? = null, requireRemote: Boolean = false): Map<String, List<SmartPlanEngine.Event>> {
         check(!requireRemote || online()) { "Remote plan refresh requires connectivity" }
@@ -4043,25 +4065,10 @@ class HalaqatiRepository(
             table == "student_halaqa_memberships" && query == CORE_MEMBERSHIP_QUERY -> "memberships"
             else -> null
         }
-        // Read savedAt (single Long PK lookup) first to reuse in-memory raw JSON without chunked SQLite reads.
-        val savedAt = PerfLog.time("table cache: $table") { cache.savedAt(owner, key) }
-        val memo = savedAt?.let { ts -> tableRawMemo[memoKey]?.takeIf { it.owner == owner && it.savedAt == ts } }
-        val rawJson: String?
-        if (memo != null) {
-            PerfLog.record("table: memory-hit $table", 0L)
-            rawJson = memo.rawJson
-        } else {
-            val entry = if (savedAt != null) PerfLog.time("table cache-load: $table") { cache.entry(owner, key) } else null
-            rawJson = entry?.jsonValue
-            if (entry != null && entry.jsonValue.length <= 256_000) {
-                val totalChars = tableRawMemo.values.sumOf { it.rawJson.length }
-                if (tableRawMemo.size >= maxTableMemoEntries || totalChars + entry.jsonValue.length > maxTableMemoTotalChars) {
-                    tableRawMemo.clear()
-                }
-                tableRawMemo[memoKey] = TableMemo(owner, entry.savedAt, entry.jsonValue)
-            }
-        }
-        val cached = rawJson?.let { runCatching { JSONArray(it) }.getOrNull() }
+        // Read savedAt (single Long PK lookup) first to reuse byte-weighted LRU raw JSON without chunked SQLite reads.
+        val cachedPair = PerfLog.time("table cache: $table") { cachedRawEntry(owner, key) }
+        val savedAt = cachedPair?.first
+        val cached = cachedPair?.second?.let { runCatching { JSONArray(it) }.getOrNull() }
         val maxAge = if (online()) {
             if (table in SESSION_DERIVED_TABLES) java.time.Duration.ofSeconds(90)
             else java.time.Duration.ofMinutes(30)
@@ -4114,8 +4121,7 @@ class HalaqatiRepository(
 
     private fun invalidateTableCache(table: String) {
         currentUserId()?.let { owner ->
-            val prefix = "$owner|table:$table:"
-            tableRawMemo.keys.removeIf { it.startsWith(prefix) }
+            removeTableMemoPrefix("$owner|table:$table:")
             cache.invalidate(owner, "table:$table:")
         }
         if (table in setOf("halaqas", "students", "smart_plans", "smart_plan_phases", "smart_plan_phase_states", "student_halaqa_memberships")) invalidatePlanSnapshotMemory()
@@ -4143,13 +4149,13 @@ class HalaqatiRepository(
         }
         owner?.let { owner ->
             SESSION_DERIVED_TABLES.forEach { table ->
-                val prefix = "$owner|table:$table:"
-                tableRawMemo.keys.removeIf { it.startsWith(prefix) }
+                removeTableMemoPrefix("$owner|table:$table:")
                 cache.invalidate(owner, "table:$table:")
             }
             // RC27.23: the plan recitation cache also holds rows saved on this phone that the server has not received yet;
             // it is only dropped when a session was deleted/cancelled/archived/restored/edited, never on an ordinary save.
             if (dropPlanRecitations) {
+                tableRawMemo.remove("$owner|$CACHE_PLAN_RECITATIONS")
                 // A missing projection must never retain a certificate of complete coverage.
                 offlineDb.runInTransaction(Runnable {
                     cache.invalidate(owner, CACHE_PLAN_RECITATIONS)
