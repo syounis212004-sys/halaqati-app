@@ -202,6 +202,7 @@ private fun buildSupBoard(supervisorOnly: Boolean): SupBoard {
     val now = LocalDate.now()
     val today = now.toString()
     val monthStart = now.withDayOfMonth(1).toString()
+    val online = repo.online()
     // Cache-first: local edits/deletes invalidate these tables immediately; delta sync updates remote changes.
     val allActive = repo.table("halaqas", "select=id,name,active,halaqa_type,supervisor_id&active=eq.true&order=name.asc&limit=200", forceRefresh = false).sRows()
     fun isProgramRow(r: JSONObject) = r.optString("halaqa_type", "regular").let { t -> !(t.isBlank() || t == "regular" || t == "null") }

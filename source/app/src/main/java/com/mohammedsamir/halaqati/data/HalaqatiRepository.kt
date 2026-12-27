@@ -253,7 +253,8 @@ class HalaqatiRepository(
 
     private class TableMemo(val owner: String, val savedAt: Long, val rawJson: String)
     private val tableRawMemo = java.util.concurrent.ConcurrentHashMap<String, TableMemo>()
-    private val maxTableMemoEntries = 64
+    private val maxTableMemoEntries = 32
+    private val maxTableMemoTotalChars = 2_000_000
     private class StudentsMemo(val owner: String, val mutationEpoch: Long, val rows: List<Student>)
     @Volatile private var studentsMemo: StudentsMemo? = null
 
@@ -4052,8 +4053,11 @@ class HalaqatiRepository(
         } else {
             val entry = if (savedAt != null) PerfLog.time("table cache-load: $table") { cache.entry(owner, key) } else null
             rawJson = entry?.jsonValue
-            if (entry != null && entry.jsonValue.length <= 512_000) {
-                if (tableRawMemo.size >= maxTableMemoEntries) tableRawMemo.clear()
+            if (entry != null && entry.jsonValue.length <= 256_000) {
+                val totalChars = tableRawMemo.values.sumOf { it.rawJson.length }
+                if (tableRawMemo.size >= maxTableMemoEntries || totalChars + entry.jsonValue.length > maxTableMemoTotalChars) {
+                    tableRawMemo.clear()
+                }
                 tableRawMemo[memoKey] = TableMemo(owner, entry.savedAt, entry.jsonValue)
             }
         }

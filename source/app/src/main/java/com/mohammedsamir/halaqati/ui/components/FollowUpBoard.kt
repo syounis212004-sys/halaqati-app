@@ -119,11 +119,11 @@ private suspend fun fuInactive(fresh: Boolean): List<FuItem>? = withContext(Disp
 }
 
 private suspend fun fuGuardian(): List<FuItem>? = withContext(Dispatchers.IO) {
-    kotlinx.coroutines.coroutineScope {
-        val studentsDef = kotlinx.coroutines.async {
+    coroutineScope {
+        val studentsDef = async {
             AppGraph.repo.students(forceRefresh = false).map { OrgAttentionRules.StudentInput(it.id, it.fullName, it.status, it.halaqaId, it.categoryId) }
         }
-        val arrDef = kotlinx.coroutines.async {
+        val arrDef = async {
             AppGraph.repo.table("student_guardians", "select=student_id&limit=5000", forceRefresh = false)
         }
         val students = studentsDef.await()
