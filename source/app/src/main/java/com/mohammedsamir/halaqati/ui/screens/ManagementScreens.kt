@@ -40,6 +40,8 @@ import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.Entity
 import com.mohammedsamir.halaqati.ui.theme.EntityColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -93,54 +95,83 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
     var halaqaDialogError by remember { mutableStateOf<String?>(null) }
     var showArchivedHalaqas by remember { mutableStateOf(false) }
 
-    suspend fun reload() {
+    suspend fun reload(forceRefresh: Boolean = false) {
+        val owner = AppGraph.repo.currentUserId()
         loading = true
         try {
-            val result = withContext(Dispatchers.IO) {
-                if (AppGraph.repo.online()) AppGraph.repo.syncNow()
-                val h = AppGraph.repo.table("halaqas", "select=*&order=created_at.asc&limit=200", forceRefresh = true).rows()
-                val c = AppGraph.repo.table("student_categories", "select=*&order=name.asc&limit=500", forceRefresh = true).rows()
-                val s = AppGraph.repo.students()
-                val tl = AppGraph.repo.table("halaqa_teachers", "select=*&limit=1000", forceRefresh = true).rows()
-                val sl = AppGraph.repo.table("halaqa_supervisors", "select=*&limit=1000", forceRefresh = true).rows()
-                val p = if (profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR)) {
-                    AppGraph.repo.table("profiles", "select=id,full_name,email,role,approval_status,active&approval_status=eq.approved&active=eq.true&limit=500", forceRefresh = true).rows()
-                } else if (profile.role == UserRole.TEACHER) {
-                    // Only request names of staff assigned to the visible, RLS-scoped halaqas.
-                    // Never broaden profiles RLS or request contact details for this display.
-                    val visibleIds = h.map { it.optString("id") }.toSet()
-                    val linkedIds = (tl.filter { it.optString("halaqa_id") in visibleIds }.map { it.optString("teacher_id") } +
-                        sl.filter { it.optString("halaqa_id") in visibleIds }.map { it.optString("supervisor_id") })
-                        .distinct().filter { id -> id != profile.id && runCatching { java.util.UUID.fromString(id).toString().equals(id, ignoreCase = true) }.getOrDefault(false) }
-                        .sorted()
-                    val scoped = if (linkedIds.isEmpty()) emptyList() else try {
-                        linkedIds.chunked(80).flatMap { ids ->
-                            AppGraph.repo.table("profiles", "select=id,full_name,role&id=in.(${ids.joinToString(",")})&limit=${ids.size}").rows()
-                        }.filter { it.optString("id") in linkedIds }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                    scoped + JSONObject().put("id", profile.id).put("full_name", profile.fullName).put("role", "teacher")
-                } else emptyList()
-                val ml = AppGraph.repo.studentHalaqaMemberships(forceRefresh = true).rows()
-                val display = try { AppGraph.repo.linkedStaffDisplay(h.map { it.optString("id") }.filter { it.isNotBlank() }).rows() }
-                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { emptyList() }
-                listOf(h, c, p, tl, sl, ml, display) to s
+            suspend fun fetchAll(fresh: Boolean): Pair<List<List<JSONObject>>, List<Student>> = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val hDef = async { AppGraph.repo.table("halaqas", "select=*&order=created_at.asc&limit=200", forceRefresh = fresh).rows() }
+                    val cDef = async { AppGraph.repo.table("student_categories", "select=*&order=name.asc&limit=500", forceRefresh = fresh).rows() }
+                    val sDef = async { AppGraph.repo.students(forceRefresh = fresh) }
+                    val tlDef = async { AppGraph.repo.table("halaqa_teachers", "select=*&limit=1000", forceRefresh = fresh).rows() }
+                    val slDef = async { AppGraph.repo.table("halaqa_supervisors", "select=*&limit=1000", forceRefresh = fresh).rows() }
+                    val mlDef = async { AppGraph.repo.studentHalaqaMemberships(forceRefresh = fresh).rows() }
+                    val pAdminDef = if (profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR)) {
+                        async { AppGraph.repo.table("profiles", "select=id,full_name,email,role,approval_status,active&approval_status=eq.approved&active=eq.true&limit=500", forceRefresh = fresh).rows() }
+                    } else null
+                    val h = hDef.await()
+                    val c = cDef.await()
+                    val s = sDef.await()
+                    val tl = tlDef.await()
+                    val sl = slDef.await()
+                    val ml = mlDef.await()
+                    val p = if (pAdminDef != null) {
+                        pAdminDef.await()
+                    } else if (profile.role == UserRole.TEACHER) {
+                        // Only request names of staff assigned to the visible, RLS-scoped halaqas.
+                        // Never broaden profiles RLS or request contact details for this display.
+                        val visibleIds = h.map { it.optString("id") }.toSet()
+                        val linkedIds = (tl.filter { it.optString("halaqa_id") in visibleIds }.map { it.optString("teacher_id") } +
+                            sl.filter { it.optString("halaqa_id") in visibleIds }.map { it.optString("supervisor_id") })
+                            .distinct().filter { id -> id != profile.id && runCatching { java.util.UUID.fromString(id).toString().equals(id, ignoreCase = true) }.getOrDefault(false) }
+                            .sorted()
+                        val scoped = if (linkedIds.isEmpty()) emptyList() else try {
+                            linkedIds.chunked(80).flatMap { ids ->
+                                AppGraph.repo.table("profiles", "select=id,full_name,role&id=in.(${ids.joinToString(",")})&limit=${ids.size}").rows()
+                            }.filter { it.optString("id") in linkedIds }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        scoped + JSONObject().put("id", profile.id).put("full_name", profile.fullName).put("role", "teacher")
+                    } else emptyList()
+                    val display = try { AppGraph.repo.linkedStaffDisplay(h.map { it.optString("id") }.filter { it.isNotBlank() }).rows() }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { emptyList() }
+                    listOf(h, c, p, tl, sl, ml, display) to s
+                }
             }
-            halaqas = result.first[0]
-            categories = result.first[1]
-            val profiles = result.first[2]
-            teachers = profiles.filter { it.optString("role") == "teacher" }
-            supervisors = profiles.filter { it.optString("role") == "supervisor" }
-            teacherLinks = result.first[3]
-            supervisorLinks = result.first[4]
-            memberships = result.first[5]
-            displayStaff = result.first[6].associate { row -> row.optString("halaqa_id") to (row.optJSONArray("staff")?.rows().orEmpty()) }
-            students = result.second
-            message = null
+            fun apply(result: Pair<List<List<JSONObject>>, List<Student>>) {
+                halaqas = result.first[0]
+                categories = result.first[1]
+                val profiles = result.first[2]
+                teachers = profiles.filter { it.optString("role") == "teacher" }
+                supervisors = profiles.filter { it.optString("role") == "supervisor" }
+                teacherLinks = result.first[3]
+                supervisorLinks = result.first[4]
+                memberships = result.first[5]
+                displayStaff = result.first[6].associate { row -> row.optString("halaqa_id") to (row.optJSONArray("staff")?.rows().orEmpty()) }
+                students = result.second
+            }
+            if (AppGraph.repo.online()) AppGraph.repo.scheduleSync()
+            // Room-first: paint cached state immediately, then refresh in parallel when online.
+            if (!forceRefresh) {
+                val cached = fetchAll(fresh = false)
+                if (AppGraph.repo.currentUserId() == owner) {
+                    apply(cached)
+                    message = null
+                    loading = false
+                }
+            }
+            if (forceRefresh || AppGraph.repo.online()) {
+                val fresh = fetchAll(fresh = true)
+                if (AppGraph.repo.currentUserId() == owner) {
+                    apply(fresh)
+                    message = null
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,7 +181,7 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
         }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) { reload(forceRefresh = false) }
     val halaqaListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val expandedHalaqas = remember { mutableStateListOf<String>() }
 
@@ -158,7 +189,7 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
     Column(Modifier.fillMaxSize()) {
         AppTopBar(
             title = if (profile.role == UserRole.ADMIN) "إدارة الحلقات والفئات" else "الحلقات والفئات",
-            onRefresh = { scope.launch { reload() }; onRefresh() },
+            onRefresh = { scope.launch { reload(forceRefresh = true) }; onRefresh() },
             pending = pending,
         )
         message?.let { StateNotice(it, kind = if (it.startsWith("حُفظ") || it.startsWith("أُزيل") || it.startsWith("تمت") || it.startsWith("نُقل")) "success" else "error", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
@@ -1284,26 +1315,41 @@ fun CommunityNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit)
     var commentPost by remember { mutableStateOf<JSONObject?>(null) }
     var deleteComment by remember { mutableStateOf<JSONObject?>(null) }
 
-    suspend fun reload() {
+    suspend fun reload(forceRefresh: Boolean = false) {
+        val owner = AppGraph.repo.currentUserId()
         loading = true
         try {
-            val result = withContext(Dispatchers.IO) {
-                if (AppGraph.repo.online()) AppGraph.repo.syncNow()
-                listOf(
-                    AppGraph.repo.table("announcements", "select=*&order=pinned.desc&order=publish_at.desc&limit=200", forceRefresh = true).rows(),
-                    AppGraph.repo.table("forum_posts", "select=*&order=pinned.desc&order=created_at.desc&limit=200", forceRefresh = true).rows(),
-                    AppGraph.repo.table("forum_comments", "select=*&order=created_at.asc&limit=1000", forceRefresh = true).rows(),
-                    AppGraph.repo.table("halaqas", "select=id,name&active=eq.true&order=name.asc&limit=100", forceRefresh = true).rows(),
-                )
+            suspend fun fetchAll(fresh: Boolean) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val annDef = async { AppGraph.repo.table("announcements", "select=*&order=pinned.desc&order=publish_at.desc&limit=200", forceRefresh = fresh).rows() }
+                    val postsDef = async { AppGraph.repo.table("forum_posts", "select=*&order=pinned.desc&order=created_at.desc&limit=200", forceRefresh = fresh).rows() }
+                    val commentsDef = async { AppGraph.repo.table("forum_comments", "select=*&order=created_at.asc&limit=1000", forceRefresh = fresh).rows() }
+                    val halaqasDef = async { AppGraph.repo.table("halaqas", "select=id,name&active=eq.true&order=name.asc&limit=100", forceRefresh = fresh).rows() }
+                    listOf(annDef.await(), postsDef.await(), commentsDef.await(), halaqasDef.await())
+                }
             }
-            announcements = result[0]; posts = result[1]; comments = result[2]; halaqas = result[3]
-            message = null
+            if (AppGraph.repo.online()) AppGraph.repo.scheduleSync()
+            if (!forceRefresh) {
+                val cached = fetchAll(fresh = false)
+                if (AppGraph.repo.currentUserId() == owner) {
+                    announcements = cached[0]; posts = cached[1]; comments = cached[2]; halaqas = cached[3]
+                    message = null
+                    loading = false
+                }
+            }
+            if (forceRefresh || AppGraph.repo.online()) {
+                val fresh = fetchAll(fresh = true)
+                if (AppGraph.repo.currentUserId() == owner) {
+                    announcements = fresh[0]; posts = fresh[1]; comments = fresh[2]; halaqas = fresh[3]
+                    message = null
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) { message = e.message ?: "تعذر تحميل المجتمع" }
         finally { loading = false }
     }
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) { reload(forceRefresh = false) }
     val annListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val forumListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val expandedItems = remember { mutableStateListOf<String>() }
@@ -1311,7 +1357,7 @@ fun CommunityNativeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit)
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("الإعلانات ومنتدى الحلقة", onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending)
+        AppTopBar("الإعلانات ومنتدى الحلقة", onRefresh = { scope.launch { reload(forceRefresh = true) }; onRefresh() }, pending = pending)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             // RC39: same clarity as the filter chips: the active segment has a strong fill and a brand border.
             val segmentColors = SegmentedButtonDefaults.colors(

@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.plans.OrgAttentionRules
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -30,25 +32,37 @@ fun OrgAttentionCard(
     LaunchedEffect(showGuardians) {
         com.mohammedsamir.halaqati.ui.runCatchingCancellable {
             withContext(Dispatchers.IO) {
-                val ineligible = AppGraph.repo.smartPlanIneligibleHalaqaIds()
-                val students = AppGraph.repo.students(forceRefresh = false).map {
-                    OrgAttentionRules.StudentInput(it.id, it.fullName, it.status, it.halaqaId, it.categoryId)
+                coroutineScope {
+                    val ineligibleDef = async { AppGraph.repo.smartPlanIneligibleHalaqaIds() }
+                    val studentsDef = async {
+                        AppGraph.repo.students(forceRefresh = false).map {
+                            OrgAttentionRules.StudentInput(it.id, it.fullName, it.status, it.halaqaId, it.categoryId)
+                        }
+                    }
+                    val plansDef = async {
+                        AppGraph.repo.plans(forceRefresh = false).map {
+                            OrgAttentionRules.PlanInput(it.scopeType, it.studentId, it.categoryId, it.halaqaId, it.status, it.startDate, it.endDate)
+                        }
+                    }
+                    val guardiansDef = if (showGuardians) async {
+                        AppGraph.repo.table("student_guardians", "select=student_id&limit=5000", forceRefresh = false)
+                    } else null
+                    val ineligible = ineligibleDef.await()
+                    val students = studentsDef.await()
+                    val plans = plansDef.await()
+                    val withoutPlan = OrgAttentionRules.studentsWithoutPlan(
+                        students.filter { com.mohammedsamir.halaqati.plans.SmartPlanEligibility.isEligible(it.halaqaId, ineligible) },
+                        plans, LocalDate.now().toString(),
+                    ).map { it.name }
+                    val withoutGuardian = if (guardiansDef != null) {
+                        val arr = guardiansDef.await()
+                        val linked = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("student_id") }.toSet()
+                        // An empty answer is more likely a failed/blocked read than "nobody has a guardian": stay silent.
+                        if (linked.isEmpty()) emptyList()
+                        else OrgAttentionRules.studentsWithoutGuardian(students, linked).map { it.name }
+                    } else emptyList()
+                    withoutPlan to withoutGuardian
                 }
-                val plans = AppGraph.repo.plans(forceRefresh = false).map {
-                    OrgAttentionRules.PlanInput(it.scopeType, it.studentId, it.categoryId, it.halaqaId, it.status, it.startDate, it.endDate)
-                }
-                val withoutPlan = OrgAttentionRules.studentsWithoutPlan(
-                    students.filter { com.mohammedsamir.halaqati.plans.SmartPlanEligibility.isEligible(it.halaqaId, ineligible) },
-                    plans, LocalDate.now().toString(),
-                ).map { it.name }
-                val withoutGuardian = if (showGuardians && AppGraph.repo.online()) {
-                    val arr = AppGraph.repo.table("student_guardians", "select=student_id&limit=5000", forceRefresh = true)
-                    val linked = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("student_id") }.toSet()
-                    // An empty answer is more likely a failed/blocked read than "nobody has a guardian": stay silent.
-                    if (linked.isEmpty()) emptyList()
-                    else OrgAttentionRules.studentsWithoutGuardian(students, linked).map { it.name }
-                } else emptyList()
-                withoutPlan to withoutGuardian
             }
         }.onSuccess { (p, g) -> noPlan = p; noGuardian = g }
     }

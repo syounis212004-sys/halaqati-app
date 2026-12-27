@@ -119,12 +119,18 @@ private suspend fun fuInactive(fresh: Boolean): List<FuItem>? = withContext(Disp
 }
 
 private suspend fun fuGuardian(): List<FuItem>? = withContext(Dispatchers.IO) {
-    if (!AppGraph.repo.online()) return@withContext null
-    val students = AppGraph.repo.students(forceRefresh = false).map { OrgAttentionRules.StudentInput(it.id, it.fullName, it.status, it.halaqaId, it.categoryId) }
-    val arr = AppGraph.repo.table("student_guardians", "select=student_id&limit=5000", forceRefresh = true)
-    val linked = arr.fuObjs().map { it.optString("student_id") }.toSet()
-    if (linked.isEmpty()) return@withContext null
-    OrgAttentionRules.studentsWithoutGuardian(students, linked).map { FuItem(it.name) }
+    kotlinx.coroutines.coroutineScope {
+        val studentsDef = kotlinx.coroutines.async {
+            AppGraph.repo.students(forceRefresh = false).map { OrgAttentionRules.StudentInput(it.id, it.fullName, it.status, it.halaqaId, it.categoryId) }
+        }
+        val arrDef = kotlinx.coroutines.async {
+            AppGraph.repo.table("student_guardians", "select=student_id&limit=5000", forceRefresh = false)
+        }
+        val students = studentsDef.await()
+        val linked = arrDef.await().fuObjs().map { it.optString("student_id") }.toSet()
+        if (linked.isEmpty()) return@coroutineScope null
+        OrgAttentionRules.studentsWithoutGuardian(students, linked).map { FuItem(it.name) }
+    }
 }
 
 private suspend fun fuNoPlan(): List<FuItem>? = withContext(Dispatchers.IO) {

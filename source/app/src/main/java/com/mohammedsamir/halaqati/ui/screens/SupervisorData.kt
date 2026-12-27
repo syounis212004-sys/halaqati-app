@@ -187,7 +187,8 @@ private fun fetchBatched(table: String, select: String, column: String, ids: Lis
 /** Reads everything the supervisor home needs from the local / server tables (cached tables; works offline). */
 internal fun loadSupBoard(supervisorOnly: Boolean = false): SupBoard {
     val repo = AppGraph.repo
-    val cacheKey = "$supervisorOnly:${repo.localMutationEpoch.value}:${AppGraph.connectivity.syncEpoch.value}:${LocalDate.now()}"
+    val owner = repo.currentUserId().orEmpty()
+    val cacheKey = "$owner:$supervisorOnly:${repo.localMutationEpoch.value}:${AppGraph.connectivity.syncEpoch.value}:${LocalDate.now()}"
     SupBoardStore.board?.let { b ->
         if (SupBoardStore.key == cacheKey && System.currentTimeMillis() - SupBoardStore.at < 30_000L) return b
     }
@@ -201,14 +202,13 @@ private fun buildSupBoard(supervisorOnly: Boolean): SupBoard {
     val now = LocalDate.now()
     val today = now.toString()
     val monthStart = now.withDayOfMonth(1).toString()
-    val online = repo.online()
-    // RC84: the halaqa list and its teachers are read fresh when online (a deleted halaqa must disappear at once).
-    val allActive = repo.table("halaqas", "select=id,name,active,halaqa_type,supervisor_id&active=eq.true&order=name.asc&limit=200", forceRefresh = online).sRows()
+    // Cache-first: local edits/deletes invalidate these tables immediately; delta sync updates remote changes.
+    val allActive = repo.table("halaqas", "select=id,name,active,halaqa_type,supervisor_id&active=eq.true&order=name.asc&limit=200", forceRefresh = false).sRows()
     fun isProgramRow(r: JSONObject) = r.optString("halaqa_type", "regular").let { t -> !(t.isBlank() || t == "regular" || t == "null") }
     // A halaqa supervisor sees only the halaqat assigned to him: either through halaqa_supervisors or halaqas.supervisor_id.
     val myId = repo.currentUserId().orEmpty()
     val mine: Set<String>? = if (!supervisorOnly) null else {
-        val viaLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&supervisor_id=eq.$myId&limit=200", forceRefresh = online)
+        val viaLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&supervisor_id=eq.$myId&limit=200", forceRefresh = false)
             .sRows().map { it.optString("halaqa_id") }
         val viaColumn = allActive.filter { it.optString("supervisor_id") == myId }.map { it.optString("id") }
         (viaLinks + viaColumn).toSet()
@@ -217,7 +217,7 @@ private fun buildSupBoard(supervisorOnly: Boolean): SupBoard {
     val regularRows = scoped.filterNot(::isProgramRow)
     val programRows = scoped.filter(::isProgramRow)
     val scopedIds = scoped.map { it.optString("id") }
-    val links = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=1000", forceRefresh = online).sRows()
+    val links = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=1000", forceRefresh = false).sRows()
     val myTeacherIds = if (mine == null) null else links.filter { it.optString("halaqa_id") in scopedIds }.map { it.optString("teacher_id") }.toSet()
     val staff = staffProfiles().let { all -> if (myTeacherIds == null) all else all.filter { it.optString("id") in myTeacherIds } }
     val staffById = staff.associateBy { it.optString("id") }

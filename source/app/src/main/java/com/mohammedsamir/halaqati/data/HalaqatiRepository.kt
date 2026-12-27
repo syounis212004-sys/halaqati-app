@@ -251,7 +251,23 @@ class HalaqatiRepository(
         if (cachedIds.isNotEmpty()) _mushafSessionChanges.value = (_mushafSessionChanges.value.first + 1) to cachedIds
     }
 
+    private class TableMemo(val owner: String, val savedAt: Long, val rawJson: String)
+    private val tableRawMemo = java.util.concurrent.ConcurrentHashMap<String, TableMemo>()
+    private val maxTableMemoEntries = 64
+    private class StudentsMemo(val owner: String, val mutationEpoch: Long, val rows: List<Student>)
+    @Volatile private var studentsMemo: StudentsMemo? = null
+
+    private fun clearMemoryReadCaches(owner: String? = null) {
+        if (owner == null || studentsMemo?.owner == owner) studentsMemo = null
+        if (owner == null) tableRawMemo.clear()
+        else {
+            val prefix = "$owner|"
+            tableRawMemo.keys.removeIf { it.startsWith(prefix) }
+        }
+    }
+
     private fun signalLocalMutation() {
+        studentsMemo = null
         reportSummaryMemo.clear()
         _localMutationEpoch.value = _localMutationEpoch.value + 1L
     }
@@ -264,9 +280,10 @@ class HalaqatiRepository(
 
     @Volatile private var lastScheduleSyncAt = 0L
 
-    // Keep the last verified own-profile status account scoped. Serialize profile reads and
-    // cache updates so an older response cannot overwrite a newly observed freeze.
+    // Keep the last verified own-profile status account scoped. Serialize only in-memory/cache
+    // state transitions (never network I/O) so an older response cannot overwrite a newly observed freeze.
     private val profileAccessLock = Any()
+    private val profileStateRev = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var signingOut = false
     private val _observedProfile = MutableStateFlow<Profile?>(null)
     val observedProfile = _observedProfile.asStateFlow()
@@ -287,6 +304,7 @@ class HalaqatiRepository(
             mobileDeltaCoordinator.invalidateGeneration()
         }
         _observedProfile.value = profile
+        profileStateRev.incrementAndGet()
         if ((known != null && known.role != profile.role) || !AccountAccessPolicy.allowsOperational(profile)) {
             synchronized(competitionSyncLock) { purgeContestV2Reads(session.userId) }
         }
@@ -326,6 +344,7 @@ class HalaqatiRepository(
             invalidatePlanSnapshotMemory()
             reportSummaryMemo.clear()
         }
+        clearMemoryReadCaches(owner)
         runCatching { cache.clearOwner(owner) }
         runCatching { offlineDb.students().clearClean(owner) }
         if (!loggedIn()) {
@@ -339,6 +358,7 @@ class HalaqatiRepository(
             mobileDeltaCoordinator.reset()
         }
         try {
+        clearMemoryReadCaches()
         reportSummaryMemo.clear()
         // RC18 privacy: never keep role-specific in-memory plan snapshots across an account switch.
         invalidatePlanSnapshotMemory()
@@ -952,27 +972,37 @@ class HalaqatiRepository(
         profile
     }
 
-    fun profile(): Profile = synchronized(profileAccessLock) {
-        val session = store.load() ?: error("not signed in")
-        val cached = cache.get(session.userId, CACHE_PROFILE, maxAge = null)
-            ?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (!online() && cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable")
+    fun profile(): Profile {
+        data class ProfileReadState(val session: UserSession, val cached: JSONObject?, val online: Boolean, val rev: Long)
+        val state = synchronized(profileAccessLock) {
+            val s = store.load() ?: error("not signed in")
+            val c = cache.get(s.userId, CACHE_PROFILE, maxAge = null)
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ProfileReadState(s, c, online(), profileStateRev.get())
+        }
+        if (!state.online && state.cached != null) return cachedProfile() ?: error("Cached profile unavailable")
 
         val json = runCatching {
-            selectOwnProfileRow(session.userId)
+            selectOwnProfileRow(state.session.userId)
         }.getOrElse { error ->
             if (error is kotlinx.coroutines.CancellationException) throw error
-            if (cached != null) return@synchronized cachedProfile() ?: throw error
+            if (state.cached != null) return cachedProfile() ?: throw error
             throw error
-        } ?: if (cached != null) return@synchronized cachedProfile() ?: error("Cached profile unavailable") else JSONObject()
-            .put("id", session.userId)
-            .put("full_name", session.email)
+        } ?: if (state.cached != null) return cachedProfile() ?: error("Cached profile unavailable") else JSONObject()
+            .put("id", state.session.userId)
+            .put("full_name", state.session.email)
             .put("role", "guardian")
             .put("requested_role", "guardian")
             .put("approval_status", "pending")
             .put("active", true)
 
-        rememberProfile(session, json)
+        return synchronized(profileAccessLock) {
+            if (profileStateRev.get() != state.rev) {
+                val latest = _observedProfile.value?.takeIf { it.id == state.session.userId }
+                if (latest != null) return@synchronized latest
+            }
+            rememberProfile(state.session, json)
+        }
     }
 
     fun profileWithRefresh(): Profile = try {
@@ -989,15 +1019,19 @@ class HalaqatiRepository(
      * where an administrator approved a guardian but the client kept showing "بانتظار الاعتماد"
      * until an unrelated profile edit invalidated the cache.
      */
-    fun profileStrictRefresh(): Profile = synchronized(profileAccessLock) {
-        val session = store.load() ?: error("not signed in")
+    fun profileStrictRefresh(): Profile {
+        val session = synchronized(profileAccessLock) {
+            store.load() ?: error("not signed in")
+        }
         require(online()) { "تحديث حالة الاعتماد يحتاج اتصالًا بالخادم" }
         val json = withAuthRetry(allowRestricted = true) { selectOwnProfileRow(session.userId) }
             ?: error("لم يعثر الخادم على ملف الحساب")
         require(listOf("frozen", "active", "approval_status").all { json.has(it) && !json.isNull(it) }) {
             "تعذر التحقق من صلاحية الحساب"
         }
-        rememberProfile(session, json)
+        return synchronized(profileAccessLock) {
+            rememberProfile(session, json)
+        }
     }
 
     private val readCacheFreshness: Duration = Duration.ofMinutes(5)
@@ -1022,15 +1056,29 @@ class HalaqatiRepository(
 
     fun students(forceRefresh: Boolean = false): List<Student> {
         val owner = currentUserId() ?: return emptyList()
-        val local = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
         if (forceRefresh && online()) return refreshStudents()
+        val epoch = _localMutationEpoch.value
+        studentsMemo?.takeIf { it.owner == owner && it.mutationEpoch == epoch }?.let { memo ->
+            if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
+            return memo.rows
+        }
+        val local = projectStudentStatuses(owner, offlineDb.students().all(owner).map { Student.from(it.asJson()) })
         if (local.isNotEmpty()) {
+            if (_localMutationEpoch.value == epoch && currentUserId() == owner) {
+                studentsMemo = StudentsMemo(owner, epoch, local)
+            }
             if (online()) { scheduleSync(); scheduleMobileCoreRefresh(); scheduleStudentPhotoBackfill() }
             return local
         }
         cachedStudents(owner, null)?.let { cached ->
             cached.forEach { student -> upsertStudentLocal(owner, studentToJson(student), dirty = false) }
-            if (!online()) return projectStudentStatuses(owner, cached)
+            if (!online()) {
+                val projected = projectStudentStatuses(owner, cached)
+                if (_localMutationEpoch.value == epoch && currentUserId() == owner) {
+                    studentsMemo = StudentsMemo(owner, epoch, projected)
+                }
+                return projected
+            }
         }
         return if (online()) refreshStudents() else emptyList()
     }
@@ -1695,6 +1743,7 @@ class HalaqatiRepository(
     private fun upsertStudentLocal(owner: String, row: JSONObject, dirty: Boolean) {
         if (row.optString("id").isBlank()) return
         offlineDb.students().upsert(StudentLocalEntity.fromJson(owner, row, dirty))
+        if (studentsMemo?.owner == owner) studentsMemo = null
     }
 
     private fun localStudentsJson(owner: String): JSONArray = JSONArray().apply {
@@ -3986,20 +4035,34 @@ class HalaqatiRepository(
             }
         }
         val key = "table:$table:${query.hashCode()}"
+        val memoKey = "$owner|$key"
         val coreDataset = when {
             table == "halaqas" && query == CORE_HALAQA_QUERY -> "halaqas_summary"
             table == "student_categories" && query == CORE_CATEGORY_QUERY -> "categories_summary"
             table == "student_halaqa_memberships" && query == CORE_MEMBERSHIP_QUERY -> "memberships"
             else -> null
         }
-        // Read and decode one coherent cache snapshot; use its timestamp for the same freshness policy.
-        val entry = PerfLog.time("table cache: $table") { cache.entry(owner, key) }
-        val cached = entry?.let { runCatching { JSONArray(it.jsonValue) }.getOrNull() }
+        // Read savedAt (single Long PK lookup) first to reuse in-memory raw JSON without chunked SQLite reads.
+        val savedAt = PerfLog.time("table cache: $table") { cache.savedAt(owner, key) }
+        val memo = savedAt?.let { ts -> tableRawMemo[memoKey]?.takeIf { it.owner == owner && it.savedAt == ts } }
+        val rawJson: String?
+        if (memo != null) {
+            PerfLog.record("table: memory-hit $table", 0L)
+            rawJson = memo.rawJson
+        } else {
+            val entry = if (savedAt != null) PerfLog.time("table cache-load: $table") { cache.entry(owner, key) } else null
+            rawJson = entry?.jsonValue
+            if (entry != null && entry.jsonValue.length <= 512_000) {
+                if (tableRawMemo.size >= maxTableMemoEntries) tableRawMemo.clear()
+                tableRawMemo[memoKey] = TableMemo(owner, entry.savedAt, entry.jsonValue)
+            }
+        }
+        val cached = rawJson?.let { runCatching { JSONArray(it) }.getOrNull() }
         val maxAge = if (online()) {
             if (table in SESSION_DERIVED_TABLES) java.time.Duration.ofSeconds(90)
             else java.time.Duration.ofMinutes(30)
         } else null
-        val fresh = if (entry != null && LocalCache.isUsable(java.time.Instant.ofEpochMilli(entry.savedAt), maxAge)) cached else null
+        val fresh = if (savedAt != null && LocalCache.isUsable(java.time.Instant.ofEpochMilli(savedAt), maxAge)) cached else null
         if (!forceRefresh && coreDataset != null && cached != null &&
             cachedProfile()?.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER) &&
             mobileDeltaAvailable()) {
@@ -4017,10 +4080,14 @@ class HalaqatiRepository(
             return cached ?: if (requireKnownResult) error("لا توجد نسخة محلية لهذه البيانات") else JSONArray()
         }
         if (coreDataset == null) return runCatching { withAuthRetry { api.select(table, query) } }
-            .onSuccess { cache.putCoreProjection(owner, key, it.toString(), false, dataset = null) }
+            .onSuccess {
+                tableRawMemo.remove(memoKey)
+                cache.putCoreProjection(owner, key, it.toString(), false, dataset = null)
+            }
             .getOrElse { if (it is kotlinx.coroutines.CancellationException || forceRefresh && requireKnownResult) throw it; cached ?: if (requireKnownResult) throw it else JSONArray() }
         return runCatching { mobileDeltaRows(coreDataset) { withAuthRetry { api.select(table, query) } } }
             .map { read -> publishDeltaRead(read) { rows ->
+                tableRawMemo.remove(memoKey)
                 if (cache.putCoreProjection(owner, key, rows.toString(), forceRefresh && requireKnownResult && coreDeltaRunning.get(), dataset = coreDataset)) invalidatePlanSnapshotMemory()
                 rows
             } }
@@ -4042,7 +4109,11 @@ class HalaqatiRepository(
     }
 
     private fun invalidateTableCache(table: String) {
-        currentUserId()?.let { owner -> cache.invalidate(owner, "table:$table:") }
+        currentUserId()?.let { owner ->
+            val prefix = "$owner|table:$table:"
+            tableRawMemo.keys.removeIf { it.startsWith(prefix) }
+            cache.invalidate(owner, "table:$table:")
+        }
         if (table in setOf("halaqas", "students", "smart_plans", "smart_plan_phases", "smart_plan_phase_states", "student_halaqa_memberships")) invalidatePlanSnapshotMemory()
         signalLocalMutation()
     }
@@ -4067,7 +4138,11 @@ class HalaqatiRepository(
             return
         }
         owner?.let { owner ->
-            SESSION_DERIVED_TABLES.forEach { cache.invalidate(owner, "table:$it:") }
+            SESSION_DERIVED_TABLES.forEach { table ->
+                val prefix = "$owner|table:$table:"
+                tableRawMemo.keys.removeIf { it.startsWith(prefix) }
+                cache.invalidate(owner, "table:$table:")
+            }
             // RC27.23: the plan recitation cache also holds rows saved on this phone that the server has not received yet;
             // it is only dropped when a session was deleted/cancelled/archived/restored/edited, never on an ordinary save.
             if (dropPlanRecitations) {
@@ -10166,7 +10241,10 @@ class HalaqatiRepository(
                     val server = try { fetchServerStudent(item.entityId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
                     if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
                     if (server != null) upsertStudentLocal(owner, server, dirty = false)
-                    else if (item.method == "DELETE") offlineDb.students().deleteClean(owner, item.entityId)
+                    else if (item.method == "DELETE") {
+                        offlineDb.students().deleteClean(owner, item.entityId)
+                        if (studentsMemo?.owner == owner) studentsMemo = null
+                    }
                     cache.put(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
                 }
                 // Commit the acknowledgement and outbox retirement in a single Room transaction.
