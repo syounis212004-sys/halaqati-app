@@ -455,9 +455,19 @@ private fun MainShell(
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                GoldenBottomBar(
+                    role = profile.role,
+                    currentRoute = current,
+                    drawerOpen = drawerState.isOpen,
+                    onNavigate = ::selectTab,
+                    onMore = { scope.launch { drawerState.open() } },
+                    onAdd = { if (staffMode) quickAddOpen = true },
+                    mode = workModeState.mode,
+                )
+            },
         ) { padding ->
-            Box(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(top = padding.calculateTopPadding()).fillMaxSize()) {
+            Column(Modifier.padding(padding).fillMaxSize()) {
                 SyncBanner(
                     sync.online,
                     sync.pending,
@@ -560,18 +570,6 @@ private fun MainShell(
                     }
                 }
                 }
-            }
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                GoldenBottomBar(
-                    role = profile.role,
-                    currentRoute = current,
-                    drawerOpen = drawerState.isOpen,
-                    onNavigate = ::selectTab,
-                    onMore = { scope.launch { drawerState.open() } },
-                    onAdd = { if (staffMode) quickAddOpen = true },
-                    mode = workModeState.mode,
-                )
-            }
             }
         }
     }
