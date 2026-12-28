@@ -283,12 +283,12 @@ data class DailyNoteRow(
             id = j.optString("id"),
             sessionId = j.optString("session_id"),
             studentId = j.optString("student_id"),
-            behavior = j.optString("behavior", "normal"),
+            behavior = if (j.isNull("behavior")) "normal" else j.optString("behavior", "normal").ifBlank { "normal" },
             behaviorScore = if (!j.has("behavior_score") || j.isNull("behavior_score")) null else j.optInt("behavior_score").takeIf { it in 1..5 },
-            teacherComment = j.optString("teacher_comment"),
-            homework = j.optString("homework"),
+            teacherComment = if (j.isNull("teacher_comment")) "" else j.optString("teacher_comment").takeUnless { it.equals("null", ignoreCase = true) }.orEmpty(),
+            homework = if (j.isNull("homework")) "" else j.optString("homework").takeUnless { it.equals("null", ignoreCase = true) }.orEmpty(),
             parentVisible = j.optBoolean("parent_visible", true),
-            participation = j.optString("participation"),
+            participation = if (j.isNull("participation")) "" else j.optString("participation").takeUnless { it.equals("null", ignoreCase = true) }.orEmpty(),
         )
     }
 }

@@ -95,6 +95,8 @@ import com.mohammedsamir.halaqati.quran.QuranMetadata
 import com.mohammedsamir.halaqati.quran.QuranRangeRequest
 import com.mohammedsamir.halaqati.quran.QuranSelection
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
+import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.components.latticeOverlay
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.GazaTime
@@ -114,6 +116,10 @@ import com.mohammedsamir.halaqati.ui.components.rememberWorkKind
 import com.mohammedsamir.halaqati.ui.components.ResponsiveChipGrid
 import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.components.StatusPill
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -795,6 +801,8 @@ fun CertificatesScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         if (selectedStudentId.isBlank() || students.none { it.id == selectedStudentId }) selectedStudentId = students.firstOrNull()?.id.orEmpty()
     }
     // RC46: a winner chosen on the awards page pre-fills the rank certificate.
+    var certTab by rememberSaveable { mutableIntStateOf(0) }
+    var certStep by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(students) {
         val req = AwardCertificateBus.pending
         if (req != null && students.any { it.id == req.studentId }) {
@@ -802,6 +810,7 @@ fun CertificatesScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             type = "rank"; rank = req.rank.toString(); month = req.month; track = "general_hifz"
             rankCategoryId = req.categoryId ?: "all"
             selectedStudentId = req.studentId; bulkMode = false; customEdited = false
+            certTab = 0; certStep = 0
         }
     }
     LaunchedEffect(certKind, certMode.selectedId) {
@@ -1002,6 +1011,7 @@ fun CertificatesScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                 introText = restored.intro; duaText = restored.dua; centerName = restored.centerName; halaqaName = restored.halaqaName
                 teacherName = restored.teacherName; supervisorName = restored.supervisorName; number = cert.number.orEmpty()
                 selectedStudentId = cert.studentId; bulkMode = false; editingCertificateId = cert.id; editingRevisionNo = revision.revisionNo
+                certTab = 0; certStep = 0
                 message = "تم تحميل ${cert.number} v${revision.revisionNo}. الحفظ سيُنشئ نسخة مصححة بنفس الرقم."
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1058,515 +1068,692 @@ fun CertificatesScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         number = "سيُخصص عند الإصدار"
         selectedStudentId = students.firstOrNull { it.fullName == item.studentName }?.id.orEmpty()
         bulkMode = false
+        certTab = 0; certStep = 0
         message = "تم تحميل بيانات الشهادة المؤرشفة كنسخة جديدة برقم جديد"
     }
 
-    var certTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         ExamCertHandoff.take()?.let { h ->
-            selectedStudentId = h.studentId; type = "sard"; certTab = 0
+            selectedStudentId = h.studentId; type = "sard"; certTab = 0; certStep = 0
             h.fromJuz?.let { fromJuz = it.toString() }; h.toJuz?.let { toJuz = it.toString() }
         }
     }
-    Column {
-        AppTopBar("الشهادات", onRefresh = {
+
+    val certStepListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val archiveListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val canIssueBulk = selectedStudentIds.isNotEmpty() && runCatching { LocalDate.parse(date) }.isSuccess
+    val canIssueSingle = studentName.isNotBlank() && achievement.isNotBlank() && title.isNotBlank() && runCatching { LocalDate.parse(date) }.isSuccess && !certificatePdfBusy
+    val certTypeLabel = remember(certKind, type) {
+        com.mohammedsamir.halaqati.plans.WorkModeRules.certificateTypes(certKind).firstOrNull { it.first == type }?.second ?: certificateTitle(type)
+    }
+    val templateLabel = when (certificateStyle.template) {
+        "royal" -> "الملكي الأخضر"
+        "gold" -> "الذهبي الفاخر"
+        "blue" -> "الأزرق الرسمي"
+        "minimal" -> "الكلاسيكي الهادئ"
+        "burgundy" -> "العنابي"
+        else -> "الرسمي الفيروزي"
+    }
+
+    fun runBulkIssue() {
+        val chosen = students.filter { it.id in selectedStudentIds }
+            .sortedWith(compareBy({ it.categoryId?.let(categoryNames::get) ?: "zzzz" }, { it.fullName }))
+        DocumentExportManager.launch {
+            if (!AppGraph.repo.online()) { message = "الإصدار الجماعي الرسمي يحتاج اتصالًا قصيرًا لأرقام الشهادات"; return@launch }
+            message = "جاري إصدار ${chosen.size} شهادة مستقلة…"
+            val issued = mutableListOf<NativeCertificateDraft>()
+            var failed = 0
+            for (student in chosen) {
+                try {
+                    val base = draftFor(student.fullName, "", student.id)
+                    val official = issueOfficialCertificate(base)
+                    NativeCertificate.exportToDownloads(context, ownerUserId, official)
+                    issued += official
+                } catch (_: Exception) { failed++ }
+            }
+            NativeCertificate.archive(context, ownerUserId, issued)
             archive = NativeCertificate.listArchive(context, ownerUserId)
-            scope.launch { serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }; certificateSeries = withContext(Dispatchers.IO) { AppGraph.repo.certificateSeries(forceRefresh = true) } }
-            onRefresh()
-        }, pending = pending)
-        LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { SegmentedTabs(listOf("إنشاء شهادة", "الأرشيف (${officialAll.size})"), certTab, { certTab = it }, Modifier.padding(bottom = 4.dp)) }
+            serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }
+            number = "سيُخصص عند الإصدار"
+            selectedStudentIds = emptySet()
+            message = if (failed == 0) "تم إصدار ${issued.size} شهادة PDF مستقلة وحفظها في Downloads/Halaqati/Certificates" else "تم إصدار ${issued.size} شهادة وتعذر $failed"
+        }
+    }
+
+    fun runSingleIssue() {
+        val draft = draftFor(studentName, number)
+        DocumentExportManager.launch {
+            if (certificatePdfBusy) return@launch
+            certificatePdfBusy = true
+            try {
+                val gate = withContext(Dispatchers.Main.immediate) {
+                    LiveDocumentPreview.current()?.let { LiveDocumentPreview.evaluateCertificateGate(it) }
+                } ?: error("المعاينة A4 غير جاهزة؛ انتظر لحظة ثم أعد المحاولة")
+                require(gate.valid) { gate.arabicError() }
+                val original = serverArchive.firstOrNull { it.id == editingCertificateId }
+                message = if (original == null) "جاري اعتماد رقم الشهادة وإنشاء PDF كامل…" else "جاري إنشاء النسخة المصححة v${editingRevisionNo + 1}…"
+                val official = if (original == null) issueOfficialCertificate(draft) else reviseOfficialCertificate(draft, original)
+                NativeCertificate.exportToDownloads(context, ownerUserId, official) { phase ->
+                    message = phase.arabicLabel
+                }
+                NativeCertificate.archive(context, ownerUserId, listOf(official))
+                archive = NativeCertificate.listArchive(context, ownerUserId)
+                serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }
+                number = "سيُخصص عند الإصدار"
+                editingCertificateId = ""
+                editingRevisionNo = 0
+                com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.milestone()
+                message = "تم حفظ ${if (official.revisionNo > 1) "النسخة v${official.revisionNo}" else "الشهادة"} بالرقم الرسمي ${official.number}"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "تعذر حفظ الشهادة: ${e.message ?: "خطأ"}"
+            } finally {
+                certificatePdfBusy = false
+            }
+        }
+    }
+
+    LaunchedEffect(certStep) { certStepListState.scrollToItem(0) }
+
+    Column(Modifier.fillMaxSize()) {
+        CertificateStudioHeader(
+            version = BuildConfig.VERSION_NAME,
+            pending = pending,
+            onRefresh = {
+                archive = NativeCertificate.listArchive(context, ownerUserId)
+                scope.launch {
+                    serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }
+                    certificateSeries = withContext(Dispatchers.IO) { AppGraph.repo.certificateSeries(forceRefresh = true) }
+                }
+                onRefresh()
+            },
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SegmentedTabs(listOf("إنشاء شهادة", "الأرشيف (${officialAll.size})"), certTab, { certTab = it })
             if (certTab == 0) {
-            item { CertificateStudioHeader(version = BuildConfig.VERSION_NAME) }
-            item { WorkScopeBar(profile.role, Modifier.padding(horizontal = 0.dp)) }
-            item {
-                Text("نوع الشهادة", style = MaterialTheme.typography.titleSmall)
-                ResponsiveChipGrid(
-                    items = com.mohammedsamir.halaqati.plans.WorkModeRules.certificateTypes(certKind).filterNot { bulkMode && it.first == "rank" },
-                    minItemWidth = 128.dp,
-                    maxColumns = 2,
-                ) { pair, itemModifier ->
-                    ProFilterChip(selected = type == pair.first, onClick = { type = pair.first; resetAutoText() }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                SegmentedTabs(listOf("البيانات", "التصميم", "النصوص", "المعاينة"), certStep, { certStep = it })
+                if (editingCertificateId.isNotBlank()) {
+                    StateNotice("تعديل نسخة مصححة من الشهادة $number (v${editingRevisionNo + 1}) بنفس الرقم الرسمي", "info")
                 }
             }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column(Modifier.weight(1f)) {
-                            Text("الإصدار الجماعي", style = MaterialTheme.typography.titleSmall)
-                            Text("الطلاب مرتّبون حسب الفئة؛ لكل طالب رقم رسمي وملف PDF مستقل محليًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = bulkMode, onCheckedChange = { enabled ->
-                            bulkMode = enabled
-                            if (enabled && type == "rank") type = com.mohammedsamir.halaqati.plans.WorkModeRules.certificateTypes(certKind).first { it.first != "rank" }.first
-                            if (!enabled) selectedStudentIds = emptySet()
-                        })
-                    }
-                }
-            }
-            if (studentsLoading) {
-                item { LoadingSkeleton(rows = 2) }
-            } else if (students.isEmpty()) {
-                item { StateNotice("لا يوجد طلاب نشطون لإصدار شهادة", "warning") }
-            } else if (bulkMode) {
-                item {
-                    OutlinedTextField(
-                        value = studentSearch,
-                        onValueChange = { studentSearch = it },
-                        label = { Text("بحث باسم الطالب") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    HalaqatiLazySelectField(
-                        label = "الفئة",
-                        selectedKey = studentCategoryFilter,
-                        options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
-                        onSelected = { studentCategoryFilter = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        searchable = categories.size > 8,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { selectedStudentIds = selectedStudentIds + studentCandidates.map { it.id } },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) { Text("تحديد الكل") }
-                        OutlinedButton(
-                            onClick = { selectedStudentIds = emptySet() },
-                            enabled = selectedStudentIds.isNotEmpty(),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) { Text("إلغاء التحديد") }
-                    }
-                    Text("تم تحديد ${selectedStudentIds.size} طالب", style = MaterialTheme.typography.bodyMedium, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                }
-                items(studentCandidates, key = { "cert-bulk:${it.id}" }) { student ->
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = student.id in selectedStudentIds,
-                                onCheckedChange = { checked -> selectedStudentIds = if (checked) selectedStudentIds + student.id else selectedStudentIds - student.id },
-                                modifier = Modifier.size(48.dp),
-                            )
-                            Column(Modifier.weight(1f)) {
-                                OneLineName(student.fullName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                Text(categoryNameOf(student), style = MaterialTheme.typography.bodySmall, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                            }
-                            Text(if (student.track == "tathbit") "التثبيت" else "الحفظ العام", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            } else {
-                item {
-                    HalaqatiLazySelectField(
-                        label = "الفئة",
-                        selectedKey = studentCategoryFilter,
-                        options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
-                        onSelected = { id ->
-                            studentCategoryFilter = id
-                            if (id != "all") students.firstOrNull { it.categoryId == id }?.let { selectedStudentId = it.id }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        searchable = categories.size > 8,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    HalaqatiLazySelectField(
-                        label = "الطالب · مرتب حسب الفئة ثم الاسم",
-                        selectedKey = selectedStudentId,
-                        options = studentCandidates.map { student -> student.id to "${categoryNameOf(student)} · ${student.fullName}" },
-                        onSelected = { selectedStudentId = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        searchable = true,
-                    )
-                }
-            }
-            if (!bulkMode) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = number, onValueChange = { number = normalizeArabicDigits(it).take(40) }, label = { Text("رقم الشهادة") }, modifier = Modifier.weight(1f), singleLine = true)
-                    HalaqatiDateField(
-                        label = "تاريخ الشهادة",
-                        value = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()),
-                        onClick = { showCertificateDatePicker = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            } else item {
-                HalaqatiDateField(
-                    label = "تاريخ الشهادات",
-                    value = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()),
-                    onClick = { showCertificateDatePicker = true },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (type == "sard") item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = fromJuz, onValueChange = { fromJuz = normalizeArabicDigits(it).filter(Char::isDigit).take(2); resetAutoText() }, label = { Text("من الجزء") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = toJuz, onValueChange = { toJuz = normalizeArabicDigits(it).filter(Char::isDigit).take(2); resetAutoText() }, label = { Text("إلى الجزء") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-            }
-            if (type == "monthly" || type == "excellence") item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showCertificateMonthPicker = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("الشهر: ${certificateMonthLabel(month)}", modifier = Modifier.weight(1f)); Icon(Icons.Default.EditCalendar, contentDescription = null)
-                    }
-                    OutlinedTextField(value = monthlyReason, onValueChange = { monthlyReason = it; resetAutoText() }, label = { Text("سبب التميز") }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            if (type == "ideal") item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("معايير الطالب المثالي", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = ethics, onValueChange = { ethics = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الأخلاق") }, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = discipline, onValueChange = { discipline = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الالتزام") }, modifier = Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = attendance, onValueChange = { attendance = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الحضور") }, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = memorization, onValueChange = { memorization = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text(if (certKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) "التلاوة والتجويد" else "الحفظ") }, modifier = Modifier.weight(1f))
-                    }
-                    Text("الدرجة التقديرية: ${formatNumber(idealScore)}/100", fontWeight = FontWeight.Bold, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                }
-            }
-            if (type == "rank") item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = rank, onValueChange = { rank = normalizeArabicDigits(it).filter(Char::isDigit).take(1); resetAutoText() }, label = { Text("المركز 1–3") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    if (certKind != com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ProFilterChip(selected = track == "general_hifz", onClick = { track = "general_hifz"; resetAutoText() }, label = "الحفظ العام")
-                        ProFilterChip(selected = track == "tathbit", onClick = { track = "tathbit"; resetAutoText() }, label = "التثبيت")
-                    }
-                    HalaqatiLazySelectField(
-                        label = "الفئة",
-                        selectedKey = rankCategoryId,
-                        options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
-                        onSelected = { rankCategoryId = it; resetAutoText() },
-                        modifier = Modifier.fillMaxWidth(),
-                        searchable = categories.size > 8,
-                    )
-                }
-            }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(46.dp),
-                            ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("استوديو تصميم الشهادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                                Text("كل تخصيصات v2.44 عادت هنا بشكل مباشر، والملفات والصور تبقى محلية على الجهاز.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        if (certTab == 0) {
+            LazyColumn(
+                state = certStepListState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (certStep) {
+                    0 -> {
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("النطاق ونوع الشهادة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    WorkScopeBar(profile.role, Modifier.padding(horizontal = 0.dp))
+                                    ResponsiveChipGrid(
+                                        items = com.mohammedsamir.halaqati.plans.WorkModeRules.certificateTypes(certKind).filterNot { bulkMode && it.first == "rank" },
+                                        minItemWidth = 128.dp,
+                                        maxColumns = 2,
+                                    ) { pair, itemModifier ->
+                                        ProFilterChip(selected = type == pair.first, onClick = { type = pair.first; resetAutoText() }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                                    }
+                                }
                             }
                         }
-                        ResponsiveChipGrid(items = listOf("templates" to "القوالب", "typography" to "الخط والألوان", "elements" to "العناصر", "assets" to "الشعارات والتوقيعات"), minItemWidth = 135.dp, maxColumns = 2) { pair, itemModifier ->
-                            ProFilterChip(selected = designTab == pair.first, onClick = { designTab = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("الإصدار الجماعي", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("الطلاب مرتّبون حسب الفئة؛ لكل طالب رقم رسمي وملف PDF مستقل محليًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(checked = bulkMode, onCheckedChange = { enabled ->
+                                        bulkMode = enabled
+                                        if (enabled && type == "rank") type = com.mohammedsamir.halaqati.plans.WorkModeRules.certificateTypes(certKind).first { it.first != "rank" }.first
+                                        if (!enabled) selectedStudentIds = emptySet()
+                                    })
+                                }
+                            }
                         }
-                        when (designTab) {
-                            "templates" -> {
-                                Text("اختر قالبًا بصريًا", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text("النصوص لا تتغير عند تبديل القالب؛ الذي يتغير هو الإطار والزخرفة ولوحة الألوان فقط.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                ResponsiveChipGrid(
-                                    items = listOf(
-                                        "emerald" to "الرسمي الفيروزي", "royal" to "الملكي الأخضر", "gold" to "الذهبي الفاخر",
-                                        "blue" to "الأزرق الرسمي", "minimal" to "الكلاسيكي الهادئ", "burgundy" to "العنابي",
-                                    ),
-                                    minItemWidth = 148.dp,
-                                    maxColumns = 2,
-                                    spacing = 10.dp,
-                                ) { pair, itemModifier ->
-                                    val (value, label) = pair
-                                    CertificateTemplateCard(
-                                        template = value,
-                                        label = label,
-                                        selected = certificateStyle.template == value,
-                                        modifier = itemModifier.fillMaxWidth(),
-                                        onClick = {
-                                            val strength = when (value) { "royal" -> .9f; "gold" -> .86f; "blue" -> .76f; "minimal" -> .45f; "burgundy" -> .78f; else -> .8f }
-                                            certificateStyle = certificateStyle.copy(
-                                                template = value, ornamentStrength = strength,
-                                                primaryHex = "", accentHex = "", secondaryHex = "", paperHex = "", inkHex = "",
+                        if (studentsLoading) {
+                            item { LoadingSkeleton(rows = 2) }
+                        } else if (students.isEmpty()) {
+                            item { StateNotice("لا يوجد طلاب نشطون لإصدار شهادة", "warning") }
+                        } else if (bulkMode) {
+                            item {
+                                ElevatedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("اختيار الطلاب", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        OutlinedTextField(
+                                            value = studentSearch,
+                                            onValueChange = { studentSearch = it },
+                                            label = { Text("بحث باسم الطالب") },
+                                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true,
+                                        )
+                                        HalaqatiLazySelectField(
+                                            label = "الفئة",
+                                            selectedKey = studentCategoryFilter,
+                                            options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
+                                            onSelected = { studentCategoryFilter = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            searchable = categories.size > 8,
+                                        )
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = { selectedStudentIds = selectedStudentIds + studentCandidates.map { it.id } },
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                            ) { Text("تحديد الكل") }
+                                            OutlinedButton(
+                                                onClick = { selectedStudentIds = emptySet() },
+                                                enabled = selectedStudentIds.isNotEmpty(),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                            ) { Text("إلغاء التحديد") }
+                                        }
+                                        Text(
+                                            "تم تحديد ${selectedStudentIds.size} طالب",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                            color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"),
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            items(studentCandidates, key = { "cert-bulk:${it.id}" }) { student ->
+                                ElevatedCard(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = student.id in selectedStudentIds,
+                                            onCheckedChange = { checked -> selectedStudentIds = if (checked) selectedStudentIds + student.id else selectedStudentIds - student.id },
+                                            modifier = Modifier.size(48.dp),
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            OneLineName(student.fullName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                            Text(categoryNameOf(student), style = MaterialTheme.typography.bodySmall, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
+                                        }
+                                        Text(if (student.track == "tathbit") "التثبيت" else "الحفظ العام", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        } else {
+                            item {
+                                ElevatedCard(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("المستفيد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        HalaqatiLazySelectField(
+                                            label = "الفئة",
+                                            selectedKey = studentCategoryFilter,
+                                            options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
+                                            onSelected = { id ->
+                                                studentCategoryFilter = id
+                                                if (id != "all") students.firstOrNull { it.categoryId == id }?.let { selectedStudentId = it.id }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            searchable = categories.size > 8,
+                                        )
+                                        HalaqatiLazySelectField(
+                                            label = "الطالب · مرتب حسب الفئة ثم الاسم",
+                                            selectedKey = selectedStudentId,
+                                            options = studentCandidates.map { student -> student.id to "${categoryNameOf(student)} · ${student.fullName}" },
+                                            onSelected = { selectedStudentId = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            searchable = true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("تفاصيل الشهادة والتاريخ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    if (!bulkMode) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = number, onValueChange = { number = normalizeArabicDigits(it).take(40) }, label = { Text("رقم الشهادة") }, modifier = Modifier.weight(1f), singleLine = true)
+                                            HalaqatiDateField(
+                                                label = "تاريخ الشهادة",
+                                                value = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()),
+                                                onClick = { showCertificateDatePicker = true },
+                                                modifier = Modifier.weight(1f),
                                             )
-                                        },
-                                    )
+                                        }
+                                    } else {
+                                        HalaqatiDateField(
+                                            label = "تاريخ الشهادات",
+                                            value = runCatching { LocalDate.parse(date) }.getOrDefault(LocalDate.now()),
+                                            onClick = { showCertificateDatePicker = true },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    if (type == "sard") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = fromJuz, onValueChange = { fromJuz = normalizeArabicDigits(it).filter(Char::isDigit).take(2); resetAutoText() }, label = { Text("من الجزء") }, modifier = Modifier.weight(1f), singleLine = true)
+                                            OutlinedTextField(value = toJuz, onValueChange = { toJuz = normalizeArabicDigits(it).filter(Char::isDigit).take(2); resetAutoText() }, label = { Text("إلى الجزء") }, modifier = Modifier.weight(1f), singleLine = true)
+                                        }
+                                    }
+                                    if (type == "monthly" || type == "excellence") {
+                                        OutlinedButton(onClick = { showCertificateMonthPicker = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                                            Icon(Icons.Default.CalendarMonth, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("الشهر: ${certificateMonthLabel(month)}", modifier = Modifier.weight(1f)); Icon(Icons.Default.EditCalendar, contentDescription = null)
+                                        }
+                                        OutlinedTextField(value = monthlyReason, onValueChange = { monthlyReason = it; resetAutoText() }, label = { Text("سبب التميز") }, modifier = Modifier.fillMaxWidth())
+                                    }
+                                    if (type == "ideal") {
+                                        Text("معايير الطالب المثالي", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = ethics, onValueChange = { ethics = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الأخلاق") }, modifier = Modifier.weight(1f))
+                                            OutlinedTextField(value = discipline, onValueChange = { discipline = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الالتزام") }, modifier = Modifier.weight(1f))
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = attendance, onValueChange = { attendance = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text("الحضور") }, modifier = Modifier.weight(1f))
+                                            OutlinedTextField(value = memorization, onValueChange = { memorization = normalizeArabicDigits(it).filter(Char::isDigit).take(3); resetAutoText() }, label = { Text(if (certKind == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) "التلاوة والتجويد" else "الحفظ") }, modifier = Modifier.weight(1f))
+                                        }
+                                        Text(
+                                            "الدرجة التقديرية: ${formatNumber(idealScore)}/100",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"),
+                                        )
+                                    }
+                                    if (type == "rank") {
+                                        OutlinedTextField(value = rank, onValueChange = { rank = normalizeArabicDigits(it).filter(Char::isDigit).take(1); resetAutoText() }, label = { Text("المركز 1–3") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                        if (certKind != com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            ProFilterChip(selected = track == "general_hifz", onClick = { track = "general_hifz"; resetAutoText() }, label = "الحفظ العام")
+                                            ProFilterChip(selected = track == "tathbit", onClick = { track = "tathbit"; resetAutoText() }, label = "التثبيت")
+                                        }
+                                        HalaqatiLazySelectField(
+                                            label = "الفئة",
+                                            selectedKey = rankCategoryId,
+                                            options = listOf("all" to "جميع الفئات") + categories.map { it.optString("id") to it.optString("name", "فئة") },
+                                            onSelected = { rankCategoryId = it; resetAutoText() },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            searchable = categories.size > 8,
+                                        )
+                                    }
                                 }
-                                CertificateStyleSlider("سماكة الإطار", certificateStyle.borderWidth, 1f..6f) { certificateStyle = certificateStyle.copy(borderWidth = it) }
-                                CertificateStyleSlider("قوة الزخارف", certificateStyle.ornamentStrength, 0f..1f) { certificateStyle = certificateStyle.copy(ornamentStrength = it) }
                             }
-                            "typography" -> {
-                                Text("الخط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                ResponsiveChipGrid(
-                                    items = listOf("Cairo" to "Cairo", "sans-serif" to "Sans", "serif" to "Serif", "monospace" to "Mono", "device" to "خط الجهاز"),
-                                    minItemWidth = 104.dp,
-                                    maxColumns = 3,
-                                ) { (value, label), itemModifier ->
-                                    ProFilterChip(
-                                        selected = certificateStyle.fontFamily == value,
-                                        onClick = { certificateStyle = certificateStyle.copy(fontFamily = value) },
-                                        label = label,
-                                        modifier = itemModifier.fillMaxWidth(),
-                                        showCheckIcon = false,
+                        }
+                    }
+
+                    1 -> {
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(46.dp),
+                                        ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary) } }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("استوديو تصميم الشهادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                            Text("اختر القالب، الألوان، الخطوط والعناصر المحلية على الجهاز.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    ResponsiveChipGrid(items = listOf("templates" to "القوالب", "typography" to "الخط والألوان", "elements" to "العناصر", "assets" to "الشعارات والتوقيعات"), minItemWidth = 135.dp, maxColumns = 2) { pair, itemModifier ->
+                                        ProFilterChip(selected = designTab == pair.first, onClick = { designTab = pair.first }, label = pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                                    }
+                                    when (designTab) {
+                                        "templates" -> {
+                                            Text("اختر قالبًا بصريًا", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            Text("النصوص لا تتغير عند تبديل القالب؛ الذي يتغير هو الإطار والزخرفة ولوحة الألوان فقط.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            ResponsiveChipGrid(
+                                                items = listOf(
+                                                    "emerald" to "الرسمي الفيروزي", "royal" to "الملكي الأخضر", "gold" to "الذهبي الفاخر",
+                                                    "blue" to "الأزرق الرسمي", "minimal" to "الكلاسيكي الهادئ", "burgundy" to "العنابي",
+                                                ),
+                                                minItemWidth = 148.dp,
+                                                maxColumns = 2,
+                                                spacing = 10.dp,
+                                            ) { pair, itemModifier ->
+                                                val (value, label) = pair
+                                                CertificateTemplateCard(
+                                                    template = value,
+                                                    label = label,
+                                                    selected = certificateStyle.template == value,
+                                                    modifier = itemModifier.fillMaxWidth(),
+                                                    onClick = {
+                                                        val strength = when (value) { "royal" -> .9f; "gold" -> .86f; "blue" -> .76f; "minimal" -> .45f; "burgundy" -> .78f; else -> .8f }
+                                                        certificateStyle = certificateStyle.copy(
+                                                            template = value, ornamentStrength = strength,
+                                                            primaryHex = "", accentHex = "", secondaryHex = "", paperHex = "", inkHex = "",
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                            CertificateStyleSlider("سماكة الإطار", certificateStyle.borderWidth, 1f..6f) { certificateStyle = certificateStyle.copy(borderWidth = it) }
+                                            CertificateStyleSlider("قوة الزخارف", certificateStyle.ornamentStrength, 0f..1f) { certificateStyle = certificateStyle.copy(ornamentStrength = it) }
+                                        }
+                                        "typography" -> {
+                                            Text("الخط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            ResponsiveChipGrid(
+                                                items = listOf("Cairo" to "Cairo", "sans-serif" to "Sans", "serif" to "Serif", "monospace" to "Mono", "device" to "خط الجهاز"),
+                                                minItemWidth = 104.dp,
+                                                maxColumns = 3,
+                                            ) { (value, label), itemModifier ->
+                                                ProFilterChip(
+                                                    selected = certificateStyle.fontFamily == value,
+                                                    onClick = { certificateStyle = certificateStyle.copy(fontFamily = value) },
+                                                    label = label,
+                                                    modifier = itemModifier.fillMaxWidth(),
+                                                    showCheckIcon = false,
+                                                )
+                                            }
+                                            if (certificateStyle.fontFamily == "device") {
+                                                OutlinedTextField(
+                                                    value = certificateStyle.customFontName,
+                                                    onValueChange = { certificateStyle = certificateStyle.copy(customFontName = it.take(80)) },
+                                                    label = { Text("اسم الخط المثبت على الجهاز") },
+                                                    placeholder = { Text("مثال: Noto Naskh Arabic") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    singleLine = true,
+                                                )
+                                            }
+                                            CertificateStyleSlider("حجم العنوان", certificateStyle.titleSize, 30f..64f) { certificateStyle = certificateStyle.copy(titleSize = it) }
+                                            CertificateStyleSlider("حجم اسم الطالب", certificateStyle.studentSize, 28f..58f) { certificateStyle = certificateStyle.copy(studentSize = it) }
+                                            CertificateStyleSlider("حجم نص الإنجاز", certificateStyle.bodySize, 15f..28f) { certificateStyle = certificateStyle.copy(bodySize = it) }
+                                            CertificateStyleSlider("حجم الشعارات", certificateStyle.logoSize, 100f..230f) { certificateStyle = certificateStyle.copy(logoSize = it) }
+                                            HorizontalDivider()
+                                            Text("ألوان الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            Text("اضغط اللون الجاهز أو اكتب HEX. ترك الحقل فارغًا يعيد لون القالب.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            CertificateColorField("الرئيسي", certificateStyle.primaryHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(primaryHex = it) }
+                                            CertificateColorField("الذهبي", certificateStyle.accentHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(accentHex = it) }
+                                            CertificateColorField("الثانوي", certificateStyle.secondaryHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(secondaryHex = it) }
+                                            CertificateColorField("الخلفية", certificateStyle.paperHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(paperHex = it) }
+                                            CertificateColorField("النص", certificateStyle.inkHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(inkHex = it) }
+                                        }
+                                        "elements" -> {
+                                            Text("عناصر الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            CertificateToggle("الآية في التذييل", certificateStyle.showVerse) { certificateStyle = certificateStyle.copy(showVerse = it) }
+                                            CertificateToggle("الشعارات", certificateStyle.showLogos) { certificateStyle = certificateStyle.copy(showLogos = it) }
+                                            CertificateToggle("التوقيعات", certificateStyle.showSignatures) { certificateStyle = certificateStyle.copy(showSignatures = it) }
+                                            CertificateToggle("الختم", certificateStyle.showStamp) { certificateStyle = certificateStyle.copy(showStamp = it) }
+                                            CertificateToggle("التاريخ الميلادي والهجري", certificateStyle.showDate) { certificateStyle = certificateStyle.copy(showDate = it) }
+                                            CertificateToggle("رقم الشهادة", certificateStyle.showNumber) { certificateStyle = certificateStyle.copy(showNumber = it) }
+                                            Text("موضع رقم الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            ResponsiveChipGrid(items = listOf("under_logo" to "أسفل شعار المركز", "top" to "أعلى الوسط", "footer_start" to "أسفل يمين", "footer_end" to "أسفل يسار"), minItemWidth = 140.dp, maxColumns = 2) { pair, itemModifier ->
+                                                ProFilterChip(
+                                                    selected = certificateStyle.numberPosition == pair.first,
+                                                    onClick = { certificateStyle = certificateStyle.copy(numberPosition = pair.first) },
+                                                    label = pair.second,
+                                                    modifier = itemModifier.fillMaxWidth(),
+                                                    showCheckIcon = false,
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            Text("الصور محلية فقط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            Text("لا يتم رفع الشعار أو التوقيع أو الختم أو ملف PDF إلى Supabase.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            listOf(
+                                                "center_logo" to "شعار المركز" to Icons.Default.AccountBalance,
+                                                "halaqa_logo" to "شعار الحلقة" to Icons.Default.AutoStories,
+                                                "teacher_signature" to "توقيع المحفظ" to Icons.Default.Draw,
+                                                "supervisor_signature" to "توقيع المشرف" to Icons.Default.Draw,
+                                                "stamp" to "الختم الرسمي" to Icons.Default.Verified,
+                                            ).forEach { triple ->
+                                                val kind = triple.first.first
+                                                val label = triple.first.second
+                                                val icon = triple.second
+                                                CertificateAssetRow(
+                                                    label = label,
+                                                    hasCustom = certificateAssets.value(kind) != null,
+                                                    icon = icon,
+                                                    onPick = { assetPickerTarget = kind; assetPicker.launch("image/*") },
+                                                    onRemove = {
+                                                        NativeCertificate.removeAsset(context, ownerUserId, kind)
+                                                        certificateAssets = NativeCertificate.loadAssets(context, ownerUserId)
+                                                        message = "تمت إزالة $label المخصص"
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { certificateStyle = NativeCertificateStyle() },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    ) { Icon(Icons.Default.RestartAlt, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("استعادة تصميم v2.44 الافتراضي") }
+                                }
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.EditNote, null, tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text("نصوص الشهادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                            Text("كل حقل قابل للتعديل مع إمكانية استعادة النص الافتراضي.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    CertificateEditableTextField(
+                                        label = "عنوان الشهادة",
+                                        value = customTitle.ifBlank { certificateTitle(type) },
+                                        customized = customTitle.isNotBlank(),
+                                        onValueChange = { customTitle = it },
+                                        onReset = { customTitle = "" },
+                                    )
+                                    CertificateEditableTextField(
+                                        label = "المقدمة",
+                                        value = introText,
+                                        customized = introText != "تتشرف حلقة معاوية بن أبي سفيان التابعة لـمركز إبراهيم خليل الرحمن لتحفيظ القرآن الكريم بمنح هذه الشهادة للطالب",
+                                        onValueChange = { introText = it },
+                                        onReset = { introText = "تتشرف حلقة معاوية بن أبي سفيان التابعة لـمركز إبراهيم خليل الرحمن لتحفيظ القرآن الكريم بمنح هذه الشهادة للطالب" },
+                                        minLines = 2,
+                                    )
+                                    CertificateEditableTextField(
+                                        label = "نص الإنجاز",
+                                        value = achievement,
+                                        customized = customEdited,
+                                        onValueChange = { customAchievement = it; customEdited = true },
+                                        onReset = { resetAutoText() },
+                                        minLines = 3,
+                                    )
+                                    CertificateEditableTextField(
+                                        label = "الدعاء / الخاتمة",
+                                        value = duaText,
+                                        customized = duaText != "سائلين الله تعالى أن يثبت القرآن في صدره، وأن يجعله له نورًا وهدًى ورفعةً في الدنيا والآخرة.",
+                                        onValueChange = { duaText = it },
+                                        onReset = { duaText = "سائلين الله تعالى أن يثبت القرآن في صدره، وأن يجعله له نورًا وهدًى ورفعةً في الدنيا والآخرة." },
+                                        minLines = 2,
                                     )
                                 }
-                                if (certificateStyle.fontFamily == "device") {
-                                    OutlinedTextField(
-                                        value = certificateStyle.customFontName,
-                                        onValueChange = { certificateStyle = certificateStyle.copy(customFontName = it.take(80)) },
-                                        label = { Text("اسم الخط المثبت على الجهاز") },
-                                        placeholder = { Text("مثال: Noto Naskh Arabic") },
+                            }
+                        }
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("الجهات والتوقيعات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    OutlinedTextField(centerName, { centerName = it }, label = { Text("اسم المركز") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    OutlinedTextField(halaqaName, { halaqaName = it }, label = { Text("اسم الحلقة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(teacherName, { teacherName = it }, label = { Text("المحفظ") }, modifier = Modifier.weight(1f), singleLine = true)
+                                        OutlinedTextField(supervisorName, { supervisorName = it }, label = { Text("المشرف") }, modifier = Modifier.weight(1f), singleLine = true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Default.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            if (bulkMode) "إصدار جماعي: ${selectedStudentIds.size} طالب" else "المستفيد: ${studentName.ifBlank { "لم يُحدد بعد" }}",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatusPill(certTypeLabel, "success")
+                                    }
+                                    Text(
+                                        "القالب: $templateLabel · التاريخ: $date · الرقم: $previewNumber",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            ElevatedCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("المعاينة A4", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Slider(
+                                            value = previewZoom,
+                                            onValueChange = { previewZoom = it },
+                                            valueRange = 70f..120f,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            "${previewZoom.toInt()}%",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Surface(
                                         modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                    )
-                                }
-                                CertificateStyleSlider("حجم العنوان", certificateStyle.titleSize, 30f..64f) { certificateStyle = certificateStyle.copy(titleSize = it) }
-                                CertificateStyleSlider("حجم اسم الطالب", certificateStyle.studentSize, 28f..58f) { certificateStyle = certificateStyle.copy(studentSize = it) }
-                                CertificateStyleSlider("حجم نص الإنجاز", certificateStyle.bodySize, 15f..28f) { certificateStyle = certificateStyle.copy(bodySize = it) }
-                                CertificateStyleSlider("حجم الشعارات", certificateStyle.logoSize, 100f..230f) { certificateStyle = certificateStyle.copy(logoSize = it) }
-                                HorizontalDivider()
-                                Text("ألوان الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text("اضغط اللون الجاهز أو اكتب HEX. ترك الحقل فارغًا يعيد لون القالب.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                CertificateColorField("الرئيسي", certificateStyle.primaryHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(primaryHex = it) }
-                                CertificateColorField("الذهبي", certificateStyle.accentHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(accentHex = it) }
-                                CertificateColorField("الثانوي", certificateStyle.secondaryHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(secondaryHex = it) }
-                                CertificateColorField("الخلفية", certificateStyle.paperHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(paperHex = it) }
-                                CertificateColorField("النص", certificateStyle.inkHex, Modifier.fillMaxWidth()) { certificateStyle = certificateStyle.copy(inkHex = it) }
-                            }
-                            "elements" -> {
-                                Text("عناصر الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                CertificateToggle("الآية في التذييل", certificateStyle.showVerse) { certificateStyle = certificateStyle.copy(showVerse = it) }
-                                CertificateToggle("الشعارات", certificateStyle.showLogos) { certificateStyle = certificateStyle.copy(showLogos = it) }
-                                CertificateToggle("التوقيعات", certificateStyle.showSignatures) { certificateStyle = certificateStyle.copy(showSignatures = it) }
-                                CertificateToggle("الختم", certificateStyle.showStamp) { certificateStyle = certificateStyle.copy(showStamp = it) }
-                                CertificateToggle("التاريخ الميلادي والهجري", certificateStyle.showDate) { certificateStyle = certificateStyle.copy(showDate = it) }
-                                CertificateToggle("رقم الشهادة", certificateStyle.showNumber) { certificateStyle = certificateStyle.copy(showNumber = it) }
-                                Text("موضع رقم الشهادة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                ResponsiveChipGrid(items = listOf("under_logo" to "أسفل شعار المركز", "top" to "أعلى الوسط", "footer_start" to "أسفل يمين", "footer_end" to "أسفل يسار"), minItemWidth = 140.dp, maxColumns = 2) { pair, itemModifier ->
-                                    ProFilterChip(
-                                        selected = certificateStyle.numberPosition == pair.first,
-                                        onClick = { certificateStyle = certificateStyle.copy(numberPosition = pair.first) },
-                                        label = pair.second,
-                                        modifier = itemModifier.fillMaxWidth(),
-                                        showCheckIcon = false,
-                                    )
-                                }
-                            }
-                            else -> {
-                                Text("الصور محلية فقط", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text("لا يتم رفع الشعار أو التوقيع أو الختم أو ملف PDF إلى Supabase.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                listOf(
-                                    "center_logo" to "شعار المركز" to Icons.Default.AccountBalance,
-                                    "halaqa_logo" to "شعار الحلقة" to Icons.Default.AutoStories,
-                                    "teacher_signature" to "توقيع المحفظ" to Icons.Default.Draw,
-                                    "supervisor_signature" to "توقيع المشرف" to Icons.Default.Draw,
-                                    "stamp" to "الختم الرسمي" to Icons.Default.Verified,
-                                ).forEach { triple ->
-                                    val kind = triple.first.first
-                                    val label = triple.first.second
-                                    val icon = triple.second
-                                    CertificateAssetRow(
-                                        label = label,
-                                        hasCustom = certificateAssets.value(kind) != null,
-                                        icon = icon,
-                                        onPick = { assetPickerTarget = kind; assetPicker.launch("image/*") },
-                                        onRemove = {
-                                            NativeCertificate.removeAsset(context, ownerUserId, kind)
-                                            certificateAssets = NativeCertificate.loadAssets(context, ownerUserId)
-                                            message = "تمت إزالة $label المخصص"
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    ) {
+                                        HtmlDocumentPreview(
+                                            html = certificateHtml,
+                                            zoom = previewZoom / 100f,
+                                            modifier = Modifier.fillMaxWidth().aspectRatio(1122f / 794f),
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        enabled = !layoutCheckBusy,
+                                        onClick = {
+                                            scope.launch {
+                                                layoutCheckBusy = true
+                                                try {
+                                                    val gate = withContext(Dispatchers.Main.immediate) {
+                                                        LiveDocumentPreview.current()?.let { LiveDocumentPreview.evaluateCertificateGate(it) }
+                                                    }
+                                                    message = when {
+                                                        gate == null -> "المعاينة غير جاهزة بعد؛ انتظر لحظة ثم أعد المحاولة"
+                                                        gate.valid -> "تم ضبط التنسيق: كل العناصر داخل حدود A4 بلا تداخل"
+                                                        else -> "تعذر حفظ الشهادة: ${gate.arabicError()}"
+                                                    }
+                                                } finally { layoutCheckBusy = false }
+                                            }
                                         },
-                                    )
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (layoutCheckBusy) "جاري الضبط…" else "إصلاح التنسيق وفحص A4")
+                                    }
                                 }
                             }
                         }
-                        OutlinedButton(
-                            onClick = { certificateStyle = NativeCertificateStyle() },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) { Icon(Icons.Default.RestartAlt, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("استعادة تصميم v2.44 الافتراضي") }
                     }
                 }
             }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.EditNote, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text("نصوص وهوية الشهادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                                Text("كل حقل قابل للتعديل مع استعادة الافتراضي مثل v2.44.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (message.isNotBlank()) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    StateNotice(message, if (message.startsWith("تعذر")) "error" else "success")
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (certStep > 0) {
+                            OutlinedButton(
+                                onClick = { certStep -= 1 },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("السابق", maxLines = 1) }
+                        }
+                        if (certStep < 3) {
+                            OutlinedButton(
+                                onClick = { certStep = 3 },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("إصدار الشهادة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = { certStep += 1 },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) { Text("التالي", maxLines = 1) }
+                        } else {
+                            Button(
+                                onClick = { if (bulkMode) runBulkIssue() else runSingleIssue() },
+                                enabled = if (bulkMode) canIssueBulk else canIssueSingle,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(if (bulkMode) Icons.Default.Groups else Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    when {
+                                        bulkMode -> "إصدار ${selectedStudentIds.size} شهادة PDF"
+                                        certificatePdfBusy -> "جاري إنشاء الشهادة…"
+                                        editingCertificateId.isNotBlank() -> "حفظ نسخة مصححة"
+                                        else -> "إصدار الشهادة"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
-                        CertificateEditableTextField(
-                            label = "عنوان الشهادة",
-                            value = customTitle.ifBlank { certificateTitle(type) },
-                            customized = customTitle.isNotBlank(),
-                            onValueChange = { customTitle = it },
-                            onReset = { customTitle = "" },
-                        )
-                        CertificateEditableTextField(
-                            label = "المقدمة",
-                            value = introText,
-                            customized = introText != "تتشرف حلقة معاوية بن أبي سفيان التابعة لـمركز إبراهيم خليل الرحمن لتحفيظ القرآن الكريم بمنح هذه الشهادة للطالب",
-                            onValueChange = { introText = it },
-                            onReset = { introText = "تتشرف حلقة معاوية بن أبي سفيان التابعة لـمركز إبراهيم خليل الرحمن لتحفيظ القرآن الكريم بمنح هذه الشهادة للطالب" },
-                            minLines = 2,
-                        )
-                        CertificateEditableTextField(
-                            label = "نص الإنجاز",
-                            value = achievement,
-                            customized = customEdited,
-                            onValueChange = { customAchievement = it; customEdited = true },
-                            onReset = { resetAutoText() },
-                            minLines = 3,
-                        )
-                        CertificateEditableTextField(
-                            label = "الدعاء / الخاتمة",
-                            value = duaText,
-                            customized = duaText != "سائلين الله تعالى أن يثبت القرآن في صدره، وأن يجعله له نورًا وهدًى ورفعةً في الدنيا والآخرة.",
-                            onValueChange = { duaText = it },
-                            onReset = { duaText = "سائلين الله تعالى أن يثبت القرآن في صدره، وأن يجعله له نورًا وهدًى ورفعةً في الدنيا والآخرة." },
-                            minLines = 2,
-                        )
-                        HorizontalDivider()
-                        OutlinedTextField(centerName, { centerName = it }, label = { Text("اسم المركز") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        OutlinedTextField(halaqaName, { halaqaName = it }, label = { Text("اسم الحلقة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        OutlinedTextField(teacherName, { teacherName = it }, label = { Text("المحفظ") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        OutlinedTextField(supervisorName, { supervisorName = it }, label = { Text("المشرف") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     }
                 }
             }
-            item {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("المعاينة A4", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Slider(
-                            value = previewZoom,
-                            onValueChange = { previewZoom = it },
-                            valueRange = 70f..120f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("${previewZoom.toInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        HtmlDocumentPreview(
-                            html = certificateHtml,
-                            zoom = previewZoom / 100f,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1122f / 794f),
-                        )
-                    }
-                    OutlinedButton(
-                        enabled = !layoutCheckBusy,
-                        onClick = {
-                            scope.launch {
-                                layoutCheckBusy = true
-                                try {
-                                    val gate = withContext(Dispatchers.Main.immediate) {
-                                        LiveDocumentPreview.current()?.let { LiveDocumentPreview.evaluateCertificateGate(it) }
-                                    }
-                                    message = when {
-                                        gate == null -> "المعاينة غير جاهزة بعد؛ انتظر لحظة ثم أعد المحاولة"
-                                        gate.valid -> "تم ضبط التنسيق: كل العناصر داخل حدود A4 بلا تداخل"
-                                        else -> "تعذر حفظ الشهادة: ${gate.arabicError()}"
-                                    }
-                                } finally { layoutCheckBusy = false }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                    ) {
-                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (layoutCheckBusy) "جاري الضبط…" else "إصلاح التنسيق وفحص A4")
-                    }
-                }
-            }
-            item {
-                if (bulkMode) {
-                    Button(
-                        onClick = {
-                            val chosen = students.filter { it.id in selectedStudentIds }
-                                .sortedWith(compareBy({ it.categoryId?.let(categoryNames::get) ?: "zzzz" }, { it.fullName }))
-                            DocumentExportManager.launch {
-                                if (!AppGraph.repo.online()) { message = "الإصدار الجماعي الرسمي يحتاج اتصالًا قصيرًا لأرقام الشهادات"; return@launch }
-                                message = "جاري إصدار ${chosen.size} شهادة مستقلة…"
-                                val issued = mutableListOf<NativeCertificateDraft>()
-                                var failed = 0
-                                for (student in chosen) {
-                                    try {
-                                        val base = draftFor(student.fullName, "", student.id)
-                                        val official = issueOfficialCertificate(base)
-                                        NativeCertificate.exportToDownloads(context, ownerUserId, official)
-                                        issued += official
-                                    } catch (_: Exception) { failed++ }
-                                }
-                                NativeCertificate.archive(context, ownerUserId, issued)
-                                archive = NativeCertificate.listArchive(context, ownerUserId)
-                                serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }
-                                number = "سيُخصص عند الإصدار"
-                                selectedStudentIds = emptySet()
-                                message = if (failed == 0) "تم إصدار ${issued.size} شهادة PDF مستقلة وحفظها في Downloads/Halaqati/Certificates" else "تم إصدار ${issued.size} شهادة وتعذر $failed"
-                            }
-                        },
-                        enabled = selectedStudentIds.isNotEmpty() && runCatching { LocalDate.parse(date) }.isSuccess,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) { Icon(Icons.Default.Groups, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("إصدار ${selectedStudentIds.size} شهادة PDF") }
-                } else {
-                    Button(
-                        onClick = {
-                            val draft = draftFor(studentName, number)
-                            DocumentExportManager.launch {
-                                if (certificatePdfBusy) return@launch
-                                certificatePdfBusy = true
-                                try {
-                                    val gate = withContext(Dispatchers.Main.immediate) {
-                                        LiveDocumentPreview.current()?.let { LiveDocumentPreview.evaluateCertificateGate(it) }
-                                    } ?: error("المعاينة A4 غير جاهزة؛ انتظر لحظة ثم أعد المحاولة")
-                                    require(gate.valid) { gate.arabicError() }
-                                    val original = serverArchive.firstOrNull { it.id == editingCertificateId }
-                                    message = if (original == null) "جاري اعتماد رقم الشهادة وإنشاء PDF كامل…" else "جاري إنشاء النسخة المصححة v${editingRevisionNo + 1}…"
-                                    val official = if (original == null) issueOfficialCertificate(draft) else reviseOfficialCertificate(draft, original)
-                                    NativeCertificate.exportToDownloads(context, ownerUserId, official) { phase ->
-                                        message = phase.arabicLabel
-                                    }
-                                    NativeCertificate.archive(context, ownerUserId, listOf(official))
-                                    archive = NativeCertificate.listArchive(context, ownerUserId)
-                                    serverArchive = withContext(Dispatchers.IO) { AppGraph.repo.certificates(forceRefresh = true) }
-                                    number = "سيُخصص عند الإصدار"
-                                    editingCertificateId = ""
-                                    editingRevisionNo = 0
-                                    com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.milestone()
-                                    message = "تم حفظ ${if (official.revisionNo > 1) "النسخة v${official.revisionNo}" else "الشهادة"} بالرقم الرسمي ${official.number}"
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-                                    message = "تعذر حفظ الشهادة: ${e.message ?: "خطأ"}"
-                                } finally {
-                                    certificatePdfBusy = false
-                                }
-                            }
-                        },
-                        enabled = studentName.isNotBlank() && achievement.isNotBlank() && title.isNotBlank() && runCatching { LocalDate.parse(date) }.isSuccess && !certificatePdfBusy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) { Icon(Icons.Default.WorkspacePremium, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(if (certificatePdfBusy) "جاري إنشاء الشهادة…" else if (editingCertificateId.isNotBlank()) "حفظ نسخة مصححة بنفس الرقم" else "إنشاء شهادة PDF") }
-                }
-            }
+        } else {
+            LazyColumn(
+                state = archiveListState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             if (message.isNotBlank()) item {
                 StateNotice(message, if (message.startsWith("تعذر")) "error" else "success")
             }
-            }
-            if (certTab == 1) {
             item {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1886,19 +2073,77 @@ fun CertificatesScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
 }
 
 @Composable
-private fun CertificateStudioHeader(version: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        com.mohammedsamir.halaqati.ui.components.NourIconBadge(Icons.Default.WorkspacePremium)
-        Column(Modifier.weight(1f)) {
-            Text("مركز الشهادات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-            Text("تحرير · معاينة A4 · إصدار وأرشفة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-            Text(version, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+private fun CertificateStudioHeader(
+    version: String,
+    pending: Int,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HalaqatiEmeraldHeaderSurface(style = HalaqatiHeaderStyle.Session, modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = HalaqatiDesignColors.Hero,
+                border = BorderStroke(1.5.dp, HalaqatiDesignColors.AntiqueGold),
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(id = R.drawable.hq_tile_certificate),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "مركز الشهادات",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = androidx.compose.ui.graphics.Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (pending > 0) "$pending عملية بانتظار المزامنة" else "إنشاء · تصميم · معاينة وإصدار",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = HalaqatiDesignColors.GoldSoft,
+                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+            ) {
+                Text(
+                    version,
+                    Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = HalaqatiDesignColors.Gold,
+                    maxLines = 1,
+                )
+            }
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "تحديث",
+                    tint = androidx.compose.ui.graphics.Color.White,
+                )
+            }
         }
     }
 }
@@ -2075,7 +2320,7 @@ private fun CertificateStyleSlider(label: String, value: Float, range: ClosedFlo
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(kotlin.math.round(value * 10f).div(10f).toString(), style = MaterialTheme.typography.labelLarge, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
+            Text(kotlin.math.round(value * 10f).div(10f).toString(), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
         }
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange, valueRange = range)
     }
@@ -2083,7 +2328,7 @@ private fun CertificateStyleSlider(label: String, value: Float, range: ClosedFlo
 
 @Composable
 private fun CertificateToggle(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f)) {
+    Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -2099,7 +2344,7 @@ private fun CertificateAssetRow(
     onPick: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .34f), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,

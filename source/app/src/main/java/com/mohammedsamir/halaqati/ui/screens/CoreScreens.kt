@@ -88,6 +88,9 @@ import com.mohammedsamir.halaqati.ui.sessions.StructuredQuranRangeBlock
 import com.mohammedsamir.halaqati.ui.sessions.LastRecitationSummaryStrip
 import com.mohammedsamir.halaqati.ui.sessions.SessionReciteActionButton
 import com.mohammedsamir.halaqati.ui.sessions.StudentSessionQuickActionBar
+import com.mohammedsamir.halaqati.ui.components.HalaqatiDecoratedActionRow
+import com.mohammedsamir.halaqati.ui.components.HalaqatiDecoratedSheetHeader
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1186,7 +1189,7 @@ private fun StudentEditorDialog(
     LaunchedEffect(student?.id) {
         try {
         val master = withContext(Dispatchers.IO) {
-            val h = AppGraph.repo.table("halaqas", "select=id,name,active,halaqa_type,starts_on,ends_on,allow_secondary_members&order=name.asc&limit=200")
+            val h = AppGraph.repo.halaqasCached(query = "select=id,name,active,halaqa_type,starts_on,ends_on,allow_secondary_members&order=name.asc&limit=200")
             val c = AppGraph.repo.table("student_categories", "select=id,halaqa_id,name,active&order=name.asc&limit=500")
             val currentSecondary = student?.id?.let { AppGraph.repo.activeSecondaryHalaqaIds(it) }.orEmpty()
             StudentEditorMasterData(
@@ -1232,12 +1235,19 @@ private fun StudentEditorDialog(
                 }
                 StudentDateField("تاريخ الميلاد", dateOfBirth, onDate = { dateOfBirth = it })
                 OutlinedTextField(schoolGrade, { schoolGrade = it }, label = { Text("المرحلة / الصف") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                if (student == null) StudentNamedDropdown(
-                    label = "الحلقة / البرنامج",
-                    selectedId = halaqaId,
-                    items = halaqas.filter { it.optBoolean("active", true) },
-                    onSelected = { halaqaId = it; categoryId = ""; secondaryHalaqaIds = secondaryHalaqaIds - it },
-                ) else Text("النشاط الأساسي: " + (currentScope?.optString("name") ?: "غير متاح"), style = MaterialTheme.typography.bodyMedium)
+                if (student == null) {
+                    val activeHalaqas = halaqas.filter { it.optBoolean("active", true) }
+                    if (masterReady && activeHalaqas.isEmpty()) {
+                        StateNotice("لم تُحمَّل الحلقات بعد؛ افتح التطبيق مرة بالإنترنت ثم أعد المحاولة.", "warning")
+                    } else {
+                        StudentNamedDropdown(
+                            label = "الحلقة / البرنامج",
+                            selectedId = halaqaId,
+                            items = activeHalaqas,
+                            onSelected = { halaqaId = it; categoryId = ""; secondaryHalaqaIds = secondaryHalaqaIds - it },
+                        )
+                    }
+                } else Text("النشاط الأساسي: " + (currentScope?.optString("name") ?: "غير متاح"), style = MaterialTheme.typography.bodyMedium)
                 if (programScope && currentScope?.optBoolean("allow_secondary_members", true) == true && openExistingEnrollment != null) {
                     OutlinedButton(enabled = !saving, onClick = { openExistingEnrollment(halaqaId) }) { Text("تسجيل طالب موجود") }
                 }
@@ -2558,10 +2568,10 @@ internal fun SessionRosterScreen(
                         studentId = student.id,
                         behavior = behavior,
                         behaviorScore = current?.behaviorScore,
-                        teacherComment = current?.teacherComment.orEmpty(),
-                        homework = current?.homework.orEmpty(),
+                        teacherComment = sanitizeNoteText(current?.teacherComment),
+                        homework = sanitizeNoteText(current?.homework),
                         parentVisible = current?.parentVisible ?: true,
-                        participation = current?.participation.orEmpty(),
+                        participation = sanitizeNoteText(current?.participation),
                     )
                 }
                 notes = notes + (student.id to DailyNoteRow(
@@ -2570,10 +2580,10 @@ internal fun SessionRosterScreen(
                     studentId = student.id,
                     behavior = behavior,
                     behaviorScore = current?.behaviorScore,
-                    teacherComment = current?.teacherComment.orEmpty(),
-                    homework = current?.homework.orEmpty(),
+                    teacherComment = sanitizeNoteText(current?.teacherComment),
+                    homework = sanitizeNoteText(current?.homework),
                     parentVisible = current?.parentVisible ?: true,
-                    participation = current?.participation.orEmpty(),
+                    participation = sanitizeNoteText(current?.participation),
                 ))
                 if (!AppGraph.repo.online()) queuedStudents = queuedStudents + student.id
                 onChanged()
@@ -2597,8 +2607,8 @@ internal fun SessionRosterScreen(
                         studentId = student.id,
                         behavior = currentNote?.behavior ?: "normal",
                         behaviorScore = currentNote?.behaviorScore,
-                        teacherComment = currentNote?.teacherComment.orEmpty(),
-                        homework = currentNote?.homework.orEmpty(),
+                        teacherComment = sanitizeNoteText(currentNote?.teacherComment),
+                        homework = sanitizeNoteText(currentNote?.homework),
                         parentVisible = currentNote?.parentVisible ?: true,
                         participation = SessionWorkflowRules.NOT_RECITED_MARKER,
                     )
@@ -2615,8 +2625,8 @@ internal fun SessionRosterScreen(
                     studentId = student.id,
                     behavior = currentNote?.behavior ?: "normal",
                     behaviorScore = currentNote?.behaviorScore,
-                    teacherComment = currentNote?.teacherComment.orEmpty(),
-                    homework = currentNote?.homework.orEmpty(),
+                    teacherComment = sanitizeNoteText(currentNote?.teacherComment),
+                    homework = sanitizeNoteText(currentNote?.homework),
                     parentVisible = currentNote?.parentVisible ?: true,
                     participation = SessionWorkflowRules.NOT_RECITED_MARKER,
                 ))
@@ -2908,8 +2918,12 @@ internal fun SessionRosterScreen(
             LazyColumn(
                 state = if (studentPage == null) rosterListState else studentListState,
                 modifier = Modifier.fillMaxSize().clipToBounds().testTag("session-roster-scroll"),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                contentPadding = if (studentPage != null) {
+                    PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 24.dp)
+                } else {
+                    PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp)
+                },
+                verticalArrangement = Arrangement.spacedBy(if (studentPage != null) 7.dp else 9.dp),
             ) {
                 if (studentPage == null) {
                     // A real first item moves, clips and fades with the same pixel offset as
@@ -3009,13 +3023,13 @@ internal fun SessionRosterScreen(
                         ) {
                             Column(
                                 Modifier.fillMaxWidth().padding(
-                                    horizontal = if (studentPage != null) 14.dp else 10.dp,
-                                    vertical = if (studentPage != null) 12.dp else 4.dp,
+                                    horizontal = if (studentPage != null) 12.dp else 10.dp,
+                                    vertical = if (studentPage != null) 8.dp else 4.dp,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(if (studentPage != null) 10.dp else 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (studentPage != null) 7.dp else 4.dp),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (studentPage != null) 10.dp else 6.dp)) {
-                                    com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, if (studentPage != null) 46.dp else 38.dp)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (studentPage != null) 8.dp else 6.dp)) {
+                                    com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, if (studentPage != null) 40.dp else 38.dp)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         OneLineName(student.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(
@@ -3106,7 +3120,7 @@ internal fun SessionRosterScreen(
                                     enter = motionEnter(fadeIn() + expandVertically()),
                                     exit = motionExit(fadeOut() + shrinkVertically()),
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (editable && !transitioning) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SessionChoiceMenu(
                                         label = "الحضور",
@@ -3219,58 +3233,84 @@ internal fun SessionRosterScreen(
                                     )
                                 }
                                 if (quickActionsOpen && editable && !transitioning) {
-                                    androidx.compose.ui.window.Dialog(
-                                        onDismissRequest = { quickActionsOpen = false },
-                                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
-                                    ) {
-                                        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                                    QuickActionSheet(onDismissRequest = { quickActionsOpen = false }) {
+                                        val primaryColor = MaterialTheme.colorScheme.primary
+                                        val goldAccent = HalaqatiDesignColors.AntiqueGold
+                                        val emeraldHero = HalaqatiDesignColors.Hero
                                         Column(
-                                            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                                                .padding(16.dp).navigationBarsPadding(),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 16.dp)
+                                                .padding(bottom = 12.dp)
+                                                .navigationBarsPadding(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text("إجراءات الطالب السريعة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                            Text(student.fullName, style = MaterialTheme.typography.titleMedium)
+                                            HalaqatiDecoratedSheetHeader(
+                                                title = "إجراءات الطالب السريعة",
+                                                subtitle = student.fullName,
+                                                avatarPath = student.photoPath,
+                                                avatarName = student.fullName,
+                                                onClose = { quickActionsOpen = false },
+                                            )
                                             val quickActivities = SessionWorkflowRules.quickActivities(
                                                 sessionType = session.type,
                                                 program = isProgramSession,
                                                 tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track),
                                             )
-                                            ResponsiveChipGrid(
-                                                items = quickActivities,
-                                                minItemWidth = 100.dp,
-                                                maxColumns = 2,
-                                            ) { pair, itemModifier ->
-                                                OutlinedButton(
-                                                    onClick = { quickActionsOpen = false; selected = SessionRecitationTarget(student, pair.first, snapshotForActivity(student.id, pair.first)) },
-                                                    modifier = itemModifier.fillMaxWidth().heightIn(min = 48.dp),
-                                                ) { Text(pair.second) }
-                                            }
-                                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                if (usesRecitation) {
-                                                    OutlinedButton(
-                                                        onClick = { quickActionsOpen = false; markNotRecited(student) },
-                                                        enabled = status !in setOf("absent", "excused") && state != SessionWorkflowRules.StudentState.RECITED,
-                                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                                    ) {
-                                                        Icon(Icons.Default.VoiceOverOff, null, Modifier.size(18.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text(activityMissingLabel)
-                                                    }
+                                            quickActivities.forEach { pair ->
+                                                val (actIcon, actSubtitle, actGradient) = when (pair.first) {
+                                                    "new_hifz" -> Triple(Icons.Default.MenuBook, "تسجيل مقدار حفظ جديد", listOf(emeraldHero, primaryColor))
+                                                    "review_near", "review_far" -> Triple(Icons.Default.Replay, "تسجيل مراجعة ضمن الجلسة", listOf(primaryColor, MaterialTheme.colorScheme.tertiary))
+                                                    "sard" -> Triple(Icons.Default.RecordVoiceOver, "تسجيل جلسة سرد للطالب", listOf(emeraldHero, HalaqatiDesignColors.Gold))
+                                                    "tathbit" -> Triple(Icons.Default.MenuBook, "تسجيل ورد التثبيت", listOf(emeraldHero, primaryColor))
+                                                    "tilawah" -> Triple(Icons.Default.AutoStories, "تسجيل تلاوة وتصحيح أحكام", listOf(primaryColor, emeraldHero))
+                                                    "test" -> Triple(Icons.Default.CheckCircle, "رصد اختبار الطالب", listOf(HalaqatiDesignColors.Gold, goldAccent))
+                                                    else -> Triple(Icons.Default.MenuBook, "بدء التسجيل", listOf(emeraldHero, primaryColor))
                                                 }
-                                                FilledTonalButton(
-                                                    onClick = { quickActionsOpen = false; noteStudent = student },
-                                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                                ) {
-                                                    Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("ملاحظة")
-                                                }
+                                                HalaqatiDecoratedActionRow(
+                                                    title = pair.second,
+                                                    subtitle = actSubtitle,
+                                                    iconVector = actIcon,
+                                                    gradientColors = actGradient,
+                                                    onClick = {
+                                                        quickActionsOpen = false
+                                                        selected = SessionRecitationTarget(student, pair.first, snapshotForActivity(student.id, pair.first))
+                                                    },
+                                                )
                                             }
-
-                                            TextButton(onClick = { quickActionsOpen = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إغلاق") }
-                                            Spacer(Modifier.height(16.dp))
-                                        }
+                                            if (usesRecitation) {
+                                                val canMarkMissing = status !in setOf("absent", "excused") && state != SessionWorkflowRules.StudentState.RECITED
+                                                HalaqatiDecoratedActionRow(
+                                                    title = activityMissingLabel,
+                                                    subtitle = if (canMarkMissing) "توثيق عدم التسميع لهذه الجلسة" else "غير متاح لحالة الطالب الحالية",
+                                                    iconVector = Icons.Default.VoiceOverOff,
+                                                    gradientColors = listOf(HalaqatiDesignColors.Gold, MaterialTheme.colorScheme.error),
+                                                    enabled = canMarkMissing,
+                                                    onClick = {
+                                                        quickActionsOpen = false
+                                                        markNotRecited(student)
+                                                    },
+                                                )
+                                            }
+                                            HalaqatiDecoratedActionRow(
+                                                title = "ملاحظة وسلوك الطالب",
+                                                subtitle = "تقييم السلوك والملاحظات والواجب",
+                                                iconVector = Icons.Default.EditNote,
+                                                gradientColors = listOf(primaryColor, goldAccent),
+                                                onClick = {
+                                                    quickActionsOpen = false
+                                                    noteStudent = student
+                                                },
+                                            )
+                                            TextButton(
+                                                onClick = { quickActionsOpen = false },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                            ) {
+                                                Text("إغلاق")
+                                            }
                                         }
                                     }
                                 }
@@ -3512,8 +3552,8 @@ internal fun SessionRosterScreen(
                                     studentId = target.student.id,
                                     behavior = currentNote.behavior,
                                     behaviorScore = currentNote.behaviorScore,
-                                    teacherComment = currentNote.teacherComment,
-                                    homework = currentNote.homework,
+                                    teacherComment = sanitizeNoteText(currentNote.teacherComment),
+                                    homework = sanitizeNoteText(currentNote.homework),
                                     parentVisible = currentNote.parentVisible,
                                     participation = "",
                                 )
@@ -3618,6 +3658,14 @@ private fun AttendanceDetailsDialog(
     }
 }
 
+private fun sanitizeNoteText(value: String?): String =
+    value?.trim()?.takeUnless { it.isBlank() || it.equals("null", ignoreCase = true) }.orEmpty()
+
+private fun parseRecitationInstant(raw: String): java.time.Instant =
+    runCatching { java.time.Instant.parse(raw) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(raw).toInstant() }.getOrNull()
+        ?: java.time.Instant.EPOCH
+
 @Composable
 private fun StudentNoteDialog(
     student: Student,
@@ -3625,35 +3673,74 @@ private fun StudentNoteDialog(
     close: () -> Unit,
     save: (String, Int?, String, String, Boolean) -> Unit,
 ) {
-    var behavior by remember { mutableStateOf(existing?.behavior ?: "normal") }
-    var score by remember { mutableStateOf(existing?.behaviorScore?.toString().orEmpty()) }
-    var comment by remember { mutableStateOf(existing?.teacherComment.orEmpty()) }
-    var homework by remember { mutableStateOf(existing?.homework.orEmpty()) }
-    var visible by remember { mutableStateOf(existing?.parentVisible ?: true) }
-    val behaviors = listOf(
+    var behavior by remember(existing?.id, student.id) { mutableStateOf(existing?.behavior?.takeUnless { it.isBlank() || it.equals("null", ignoreCase = true) } ?: "normal") }
+    var score by remember(existing?.id, student.id) { mutableStateOf(existing?.behaviorScore?.toString().orEmpty()) }
+    var comment by remember(existing?.id, student.id) { mutableStateOf(sanitizeNoteText(existing?.teacherComment)) }
+    var homework by remember(existing?.id, student.id) { mutableStateOf(sanitizeNoteText(existing?.homework)) }
+    var visible by remember(existing?.id, student.id) { mutableStateOf(existing?.parentVisible ?: true) }
+    val behaviorRowTop = listOf(
         "excellent" to "ممتاز",
         "good" to "جيد",
         "normal" to "طبيعي",
+    )
+    val behaviorRowBottom = listOf(
         "needs_attention" to "يحتاج متابعة",
         "warning" to "تنبيه",
     )
-    QuickActionSheet(onDismissRequest = close, modifier = Modifier.fillMaxHeight(.9f)) {
+    QuickActionSheet(onDismissRequest = close) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().imePadding(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
+                .navigationBarsPadding()
+                .imePadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("ملاحظة الطالب", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 48.dp)
-                Text(student.fullName, style = MaterialTheme.typography.titleMedium)
-            }
-            ResponsiveChipGrid(items = behaviors, minItemWidth = 112.dp, maxColumns = 2) { pair, itemModifier ->
-                ProFilterChip(behavior == pair.first, { behavior = pair.first }, pair.second, itemModifier.fillMaxWidth(), showCheckIcon = false)
+            HalaqatiDecoratedSheetHeader(
+                title = student.fullName,
+                subtitle = "تقييم السلوك والملاحظات",
+                avatarPath = student.photoPath,
+                avatarName = student.fullName,
+                badgeText = score.toIntOrNull()?.takeIf { it in 1..5 }?.let { "$it/5" },
+                onClose = close,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    behaviorRowTop.forEach { (key, label) ->
+                        ProFilterChip(
+                            selected = behavior == key,
+                            onClick = { behavior = key },
+                            label = label,
+                            modifier = Modifier.weight(1f),
+                            showCheckIcon = false,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    behaviorRowBottom.forEach { (key, label) ->
+                        ProFilterChip(
+                            selected = behavior == key,
+                            onClick = { behavior = key },
+                            label = label,
+                            modifier = Modifier.weight(1f),
+                            showCheckIcon = false,
+                        )
+                    }
+                }
             }
             OutlinedTextField(
                 value = score,
                 onValueChange = { score = it.filter(Char::isDigit).take(1) },
                 label = { Text("درجة السلوك 1–5 (اختياري)") },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -3661,27 +3748,48 @@ private fun StudentNoteDialog(
                 value = comment,
                 onValueChange = { comment = it },
                 label = { Text("ملاحظة المحفظ") },
-                minLines = 2,
+                minLines = 1,
+                maxLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = homework,
                 onValueChange = { homework = it },
                 label = { Text("الواجب") },
-                minLines = 2,
+                minLines = 1,
+                maxLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Switch(checked = visible, onCheckedChange = { visible = it })
                 Spacer(Modifier.width(8.dp))
-                Text("تظهر الملاحظة لولي الأمر")
+                Text("تظهر الملاحظة لولي الأمر", style = MaterialTheme.typography.bodyMedium)
             }
-            Button(
-                onClick = { save(behavior, score.toIntOrNull()?.takeIf { it in 1..5 }, comment.trim(), homework.trim(), visible) },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("حفظ الملاحظة") }
-            TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
-            Spacer(Modifier.height(16.dp))
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = close,
+                    modifier = Modifier.weight(0.75f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) { Text("إلغاء") }
+                Button(
+                    onClick = {
+                        save(
+                            behavior,
+                            score.toIntOrNull()?.takeIf { it in 1..5 },
+                            sanitizeNoteText(comment),
+                            sanitizeNoteText(homework),
+                            visible,
+                        )
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1.25f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) { Text("حفظ الملاحظة", fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
@@ -3791,20 +3899,26 @@ private fun SessionSmartPlanCard(
     val lastRecitation = (snapshots.mapNotNull { it.lastRecitation } + activities.mapNotNull { (_, activity) -> activity.lastRecitation })
         .distinctBy { it.id }
         .filter { SessionWorkflowRules.eligibleStudentLatest(sessionType, it.activityType, it.date, sessionDay, tathbitStudent) }
-        .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
+        .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { parseRecitationInstant(it.createdAt) })
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val scheduledSardOutsideSession = if (anyScheduled.isEmpty() && sessionType != "sard") {
+        snapshots.firstNotNullOfOrNull { snapshot ->
+            snapshot.activities.firstOrNull { it.key == "sard" && it.scheduledToday }?.let { snapshot to it }
+        }
+    } else null
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.50f)),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.fillMaxWidth()) {
                 SmartPlanPremiumBanner(title = bannerTitle)
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (tathbit != null) {
                         val (tSnapshot, tState) = tathbit
@@ -3922,11 +4036,63 @@ private fun SessionSmartPlanCard(
                     }
 
                     if (anyScheduled.isEmpty()) {
-                        Text(
-                            if (sessionType == "sard") { if (tathbitStudent) "لا يوجد تثبيت مقرر اليوم." else "لا يوجد سرد مقرر اليوم." } else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (scheduledSardOutsideSession != null) {
+                            val (sardSnapshot, sardState) = scheduledSardOutsideSession
+                            val canStartSardHere = SessionWorkflowRules.matchesStudentRecitation(sessionType, "sard", tathbitStudent)
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.RecordVoiceOver,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "مقرر اليوم لهذا الطالب هو السرد، افتح جلسة سرد لعرضه أو تسجيله.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                            sardState.assignment?.let { assignment ->
+                                                Text(
+                                                    text = planAssignmentText(assignment),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (canStartSardHere) {
+                                        SessionReciteActionButton(
+                                            label = "بدء السرد",
+                                            primary = false,
+                                            onClick = { onRecite("sard", sardSnapshot) },
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                if (sessionType == "sard") { if (tathbitStudent) "لا يوجد تثبيت مقرر اليوم." else "لا يوجد سرد مقرر اليوم." } else "لا توجد أنشطة مجدولة من نوع الجلسة لهذا اليوم.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -3973,7 +4139,7 @@ private fun SmartActivityDutyRow(
     showTitle: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (structuredRange != null) {
             if (showTitle) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -4108,30 +4274,30 @@ private fun SessionChoiceMenu(
     Box(modifier) {
         Surface(
             onClick = { expanded = true },
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
                     shape = androidx.compose.foundation.shape.CircleShape,
                     color = iconBadgeBg,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(leadingIcon, contentDescription = null, tint = iconBadgeFg, modifier = Modifier.size(18.dp))
+                        Icon(leadingIcon, contentDescription = null, tint = iconBadgeFg, modifier = Modifier.size(16.dp))
                     }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Text(currentLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         }
         if (expanded) {

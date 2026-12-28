@@ -2,6 +2,10 @@ package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.OfflineQueue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -140,11 +144,16 @@ data class SupBoard(
     val recitationsByTeacher: Map<String, Int> = emptyMap(),
 )
 
-internal fun staffProfiles(): List<JSONObject> {
+internal fun staffProfiles(forceRefresh: Boolean = AppGraph.repo.online()): List<JSONObject> {
     val repo = AppGraph.repo
-    // RC61: the list itself (names, roles) is always read from the server when online, so a newly approved staff member shows up at once.
-    val fresh = repo.online()
-    val people = repo.table("profiles", "select=id,full_name,role,phone,active,updated_at&role=in.(teacher,supervisor)&order=full_name.asc&limit=500", forceRefresh = fresh).sRows()
+    // RC61: the list itself (names, roles) is always read from the server when forceRefresh is true, so a newly approved staff member shows up at once.
+    val fresh = forceRefresh && repo.online()
+    val people = repo.table(
+        "profiles",
+        "select=id,full_name,role,phone,active,updated_at&role=in.(teacher,supervisor)&order=full_name.asc&limit=500",
+        forceRefresh = fresh,
+        preferCache = !fresh,
+    ).sRows()
     // RC79: a person's photo is downloaded ONCE and kept on the device (owner-scoped Room cache). It is downloaded again only when that
     // person's row changed on the server (updated_at differs from the stamp saved with the stored photo).
     val owner = repo.currentUserId() ?: return people
@@ -173,44 +182,124 @@ internal fun staffProfiles(): List<JSONObject> {
 private object SupBoardStore {
     @Volatile var board: SupBoard? = null
     @Volatile var key: String = ""
+    @Volatile var owner: String = ""
+    @Volatile var supervisorOnly: Boolean = false
     @Volatile var at: Long = 0L
 }
 
+/** Returns the last board for the active account and scope immediately, even if older than 30s. */
+internal fun cachedSupBoard(supervisorOnly: Boolean = false): SupBoard? {
+    val owner = AppGraph.repo.currentUserId().orEmpty()
+    val b = SupBoardStore.board ?: return null
+    return if (SupBoardStore.owner == owner && SupBoardStore.supervisorOnly == supervisorOnly) b else null
+}
+
 /** The server cuts any answer at 1000 rows, so id lists are fetched in small batches. */
-private fun fetchBatched(table: String, select: String, column: String, ids: List<String>): List<JSONObject> {
+private fun fetchBatched(
+    table: String,
+    select: String,
+    column: String,
+    ids: List<String>,
+    forceRefresh: Boolean = false,
+): List<JSONObject> {
     val repo = AppGraph.repo
     return ids.chunked(15).flatMap { chunk ->
-        repo.table(table, "select=$select&$column=in.(${chunk.joinToString(",")})&limit=1000").sRows()
+        repo.table(
+            table,
+            "select=$select&$column=in.(${chunk.joinToString(",")})&limit=1000",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
     }
 }
 
-/** Reads everything the supervisor home needs from the local / server tables (cached tables; works offline). */
-internal fun loadSupBoard(supervisorOnly: Boolean = false): SupBoard {
+/** Reads everything the supervisor home needs from the local / server tables (cache-first; parallel remote refresh). */
+internal suspend fun loadSupBoard(supervisorOnly: Boolean = false, forceRefresh: Boolean = false): SupBoard {
     val repo = AppGraph.repo
     val owner = repo.currentUserId().orEmpty()
     val cacheKey = "$owner:$supervisorOnly:${repo.localMutationEpoch.value}:${AppGraph.connectivity.syncEpoch.value}:${LocalDate.now()}"
-    SupBoardStore.board?.let { b ->
-        if (SupBoardStore.key == cacheKey && System.currentTimeMillis() - SupBoardStore.at < 30_000L) return b
+    if (!forceRefresh) {
+        SupBoardStore.board?.let { b ->
+            if (SupBoardStore.key == cacheKey && System.currentTimeMillis() - SupBoardStore.at < 30_000L) return b
+        }
     }
-    val board = buildSupBoard(supervisorOnly)
-    SupBoardStore.board = board; SupBoardStore.key = cacheKey; SupBoardStore.at = System.currentTimeMillis()
+    val board = buildSupBoard(supervisorOnly = supervisorOnly, forceRefresh = forceRefresh)
+    SupBoardStore.board = board
+    SupBoardStore.key = cacheKey
+    SupBoardStore.owner = owner
+    SupBoardStore.supervisorOnly = supervisorOnly
+    SupBoardStore.at = System.currentTimeMillis()
     return board
 }
 
-private fun buildSupBoard(supervisorOnly: Boolean): SupBoard {
+private suspend fun buildSupBoard(supervisorOnly: Boolean, forceRefresh: Boolean = false): SupBoard = coroutineScope {
     val repo = AppGraph.repo
     val now = LocalDate.now()
     val today = now.toString()
     val monthStart = now.withDayOfMonth(1).toString()
     val online = repo.online()
-    // Cache-first: local edits/deletes invalidate these tables immediately; delta sync updates remote changes.
-    val allActive = repo.table("halaqas", "select=id,name,active,halaqa_type,supervisor_id&active=eq.true&order=name.asc&limit=200", forceRefresh = false).sRows()
+    val myId = repo.currentUserId().orEmpty()
+    val studentsDue = forceRefresh && online && com.mohammedsamir.halaqati.data.RefreshGate.due("sup-students")
+
+    // Wave 1: independent reads run concurrently on Dispatchers.IO.
+    val allActiveDeferred = async(Dispatchers.IO) {
+        repo.table(
+            "halaqas",
+            "select=id,name,active,halaqa_type,supervisor_id&active=eq.true&order=name.asc&limit=200",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
+    }
+    val viaLinksDeferred = if (!supervisorOnly) null else async(Dispatchers.IO) {
+        repo.table(
+            "halaqa_supervisors",
+            "select=halaqa_id,supervisor_id&supervisor_id=eq.$myId&limit=200",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows().map { it.optString("halaqa_id") }
+    }
+    val linksDeferred = async(Dispatchers.IO) {
+        repo.table(
+            "halaqa_teachers",
+            "select=halaqa_id,teacher_id&limit=1000",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
+    }
+    val allStaffDeferred = async(Dispatchers.IO) {
+        staffProfiles(forceRefresh = forceRefresh)
+    }
+    val studentsDeferred = async(Dispatchers.IO) {
+        val rows = repo.students(forceRefresh = studentsDue).filter { it.status == "active" }
+        if (studentsDue) com.mohammedsamir.halaqati.data.RefreshGate.mark("sup-students")
+        rows
+    }
+    val visitsRawDeferred = async(Dispatchers.IO) {
+        repo.table(
+            "supervisor_visits",
+            "select=*&order=visit_date.desc&limit=300",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
+    }
+    val queueDeferred = async(Dispatchers.IO) {
+        repo.queueSnapshot(500)
+    }
+    // For admins, sessions do not depend on scopedIds so start them immediately in Wave 1.
+    val adminSessionsDeferred = if (supervisorOnly) null else async(Dispatchers.IO) {
+        repo.table(
+            "sessions",
+            "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$monthStart&order=session_date.desc&limit=1000",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
+    }
+
+    val allActive = allActiveDeferred.await()
     fun isProgramRow(r: JSONObject) = r.optString("halaqa_type", "regular").let { t -> !(t.isBlank() || t == "regular" || t == "null") }
     // A halaqa supervisor sees only the halaqat assigned to him: either through halaqa_supervisors or halaqas.supervisor_id.
-    val myId = repo.currentUserId().orEmpty()
     val mine: Set<String>? = if (!supervisorOnly) null else {
-        val viaLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&supervisor_id=eq.$myId&limit=200", forceRefresh = false)
-            .sRows().map { it.optString("halaqa_id") }
+        val viaLinks = viaLinksDeferred?.await().orEmpty()
         val viaColumn = allActive.filter { it.optString("supervisor_id") == myId }.map { it.optString("id") }
         (viaLinks + viaColumn).toSet()
     }
@@ -218,39 +307,75 @@ private fun buildSupBoard(supervisorOnly: Boolean): SupBoard {
     val regularRows = scoped.filterNot(::isProgramRow)
     val programRows = scoped.filter(::isProgramRow)
     val scopedIds = scoped.map { it.optString("id") }
-    val links = repo.table("halaqa_teachers", "select=halaqa_id,teacher_id&limit=1000", forceRefresh = false).sRows()
-    val myTeacherIds = if (mine == null) null else links.filter { it.optString("halaqa_id") in scopedIds }.map { it.optString("teacher_id") }.toSet()
-    val staff = staffProfiles().let { all -> if (myTeacherIds == null) all else all.filter { it.optString("id") in myTeacherIds } }
-    val staffById = staff.associateBy { it.optString("id") }
-    // logos are fetched only for the halaqat on screen, and only if the column exists in this database
-    val logos: Map<String, String> = if (scopedIds.isEmpty()) emptyMap() else runCatching {
-        repo.table("halaqas", "select=id,logo_path&id=in.(${scopedIds.joinToString(",")})&limit=200").sRows()
-            .mapNotNull { r -> r.supStr("logo_path").takeIf { it.startsWith("data:image/") }?.let { r.optString("id") to it } }.toMap()
-    }.getOrDefault(emptyMap())
-    val programMembers: Map<String, Int> = if (programRows.isEmpty()) emptyMap() else runCatching {
-        repo.table("student_halaqa_memberships", "select=halaqa_id,student_id&limit=1000").sRows()
-            .groupBy { it.optString("halaqa_id") }.mapValues { e -> e.value.map { it.optString("student_id") }.distinct().size }
-    }.getOrDefault(emptyMap())
 
-    val sessionsQuery = if (mine != null && scopedIds.isNotEmpty())
-        "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$monthStart&halaqa_id=in.(${scopedIds.joinToString(",")})&order=session_date.desc&limit=1000"
-    else "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$monthStart&order=session_date.desc&limit=1000"
-    val sessions = (if (mine != null && scopedIds.isEmpty()) emptyList() else repo.table("sessions", sessionsQuery).sRows())
+    // Wave 2: dependent reads run concurrently.
+    val logosDeferred = if (scopedIds.isEmpty()) null else async(Dispatchers.IO) {
+        try {
+            repo.table(
+                "halaqas",
+                "select=id,logo_path&id=in.(${scopedIds.joinToString(",")})&limit=200",
+                forceRefresh = forceRefresh,
+                preferCache = !forceRefresh,
+            ).sRows()
+                .mapNotNull { r -> r.supStr("logo_path").takeIf { it.startsWith("data:image/") }?.let { r.optString("id") to it } }.toMap()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+    val programMembersDeferred = if (programRows.isEmpty()) null else async(Dispatchers.IO) {
+        try {
+            repo.table(
+                "student_halaqa_memberships",
+                "select=halaqa_id,student_id&limit=1000",
+                forceRefresh = forceRefresh,
+                preferCache = !forceRefresh,
+            ).sRows()
+                .groupBy { it.optString("halaqa_id") }.mapValues { e -> e.value.map { it.optString("student_id") }.distinct().size }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+    val sessionsDeferred = adminSessionsDeferred ?: if (scopedIds.isEmpty()) null else async(Dispatchers.IO) {
+        repo.table(
+            "sessions",
+            "select=id,halaqa_id,session_date,status,created_by&session_date=gte.$monthStart&halaqa_id=in.(${scopedIds.joinToString(",")})&order=session_date.desc&limit=1000",
+            forceRefresh = forceRefresh,
+            preferCache = !forceRefresh,
+        ).sRows()
+    }
+
+    val sessions = (sessionsDeferred?.await().orEmpty())
         .filter { it.optString("status") != "cancelled" }
         .distinctBy { it.optString("id") }
     val todaySessions = sessions.filter { it.optString("session_date") == today }
     // month attendance / recitation, batched; for the administrator on a very large month the per-teacher indicators are skipped
     val withIndicators = sessions.size <= 150
     val monthIds = if (withIndicators) sessions.map { it.optString("id") }.filter { it.isNotBlank() } else todaySessions.map { it.optString("id") }.filter { it.isNotBlank() }
-    val attendance = if (monthIds.isEmpty()) emptyList() else fetchBatched("attendance_records", "session_id,student_id,status", "session_id", monthIds)
-    val recitations = if (monthIds.isEmpty()) emptyList() else fetchBatched("recitation_entries", "session_id,student_id", "session_id", monthIds)
-    // RC84: the student list is refreshed from the server once per cycle (a stale copy showed 14 students instead of 44).
-    val studentsDue = online && com.mohammedsamir.halaqati.data.RefreshGate.due("sup-students")
-    val students = repo.students(forceRefresh = studentsDue).filter { it.status == "active" }
-    if (studentsDue) com.mohammedsamir.halaqati.data.RefreshGate.mark("sup-students")
+
+    // Wave 3: attendance and recitation batches run concurrently.
+    val attendanceDeferred = if (monthIds.isEmpty()) null else async(Dispatchers.IO) {
+        fetchBatched("attendance_records", "session_id,student_id,status", "session_id", monthIds, forceRefresh = forceRefresh)
+    }
+    val recitationsDeferred = if (monthIds.isEmpty()) null else async(Dispatchers.IO) {
+        fetchBatched("recitation_entries", "session_id,student_id", "session_id", monthIds, forceRefresh = forceRefresh)
+    }
+
+    val links = linksDeferred.await()
+    val myTeacherIds = if (mine == null) null else links.filter { it.optString("halaqa_id") in scopedIds }.map { it.optString("teacher_id") }.toSet()
+    val staff = allStaffDeferred.await().let { all -> if (myTeacherIds == null) all else all.filter { it.optString("id") in myTeacherIds } }
+    val staffById = staff.associateBy { it.optString("id") }
+    val logos: Map<String, String> = logosDeferred?.await().orEmpty()
+    val programMembers: Map<String, Int> = programMembersDeferred?.await().orEmpty()
+    val attendance = attendanceDeferred?.await().orEmpty()
+    val recitations = recitationsDeferred?.await().orEmpty()
+    val students = studentsDeferred.await()
     val visits = VisitOverlay.apply(
-        repo.table("supervisor_visits", "select=*&order=visit_date.desc&limit=300", forceRefresh = repo.online()).sRows(),
-        repo.queueSnapshot(500),
+        visitsRawDeferred.await(),
+        queueDeferred.await(),
     ).let { all -> if (mine == null) all else all.filter { it.optString("halaqa_id") in scopedIds || it.optString("supervisor_id") == myId } }
 
     fun sessionEnded(r: JSONObject) = r.optString("status") == "closed" || r.optString("session_date") < today

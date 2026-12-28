@@ -27,6 +27,9 @@ class LocalCache(private val db: HalaqatiOfflineDatabase) {
     internal fun savedAt(ownerUserId: String, key: String): Long? =
         if (isValidScope(ownerUserId, key)) db.cache().savedAt(ownerUserId.trim(), key.trim()) else null
 
+    internal fun keysByPrefix(ownerUserId: String, prefix: String): List<String> =
+        if (isValidScope(ownerUserId, prefix)) db.cache().keysByPrefix(ownerUserId.trim(), prefix.trim()) else emptyList()
+
     /** Atomic local read/modify/write; callers perform no network I/O inside transform. */
     internal fun update(ownerUserId: String, key: String, transform: (String?) -> String?) {
         requireScope(ownerUserId, key)

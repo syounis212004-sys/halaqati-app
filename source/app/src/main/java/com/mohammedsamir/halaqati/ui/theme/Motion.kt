@@ -16,6 +16,9 @@ import android.database.ContentObserver
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
@@ -26,6 +29,15 @@ import androidx.compose.ui.composed
  * scale animation in the app is skipped (navigation keeps only a very short fade).
  */
 val LocalReducedMotion = compositionLocalOf { false }
+
+/** Material 3 Emphasized easing curves shared across screen and component transitions. */
+val HalaqatiEmphasizedDecelerate = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+val HalaqatiEmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+
+/** Spatial springs: gentle settle for icons/elements, crisp tactile bounce on press release. */
+val HalaqatiSpatialSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 420f)
+val HalaqatiPressSpring = spring<Float>(dampingRatio = 0.62f, stiffness = 500f)
+val HalaqatiEffectsSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f)
 
 /** animateContentSize that does nothing under reduced motion. */
 fun Modifier.calmContentSize(): Modifier = composed { if (LocalReducedMotion.current) this else this.animateContentSize() }

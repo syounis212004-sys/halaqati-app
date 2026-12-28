@@ -3,6 +3,7 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Description
@@ -22,7 +24,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,11 +44,14 @@ import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.ui.components.EmptyState
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
+import com.mohammedsamir.halaqati.ui.components.NourHeroColors
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
 import com.mohammedsamir.halaqati.ui.components.SegmentedTabs
 import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.components.StatusPill
 import com.mohammedsamir.halaqati.ui.components.items
+import com.mohammedsamir.halaqati.ui.components.nourPattern
 import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import com.mohammedsamir.halaqati.ui.sessions.SessionDisplayRules
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
@@ -78,16 +87,91 @@ fun ContestsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, initia
         key(profile.id) { PrayerCompetitionsScreen(profile.role, onLegacy = { legacy = true }, initialContestId = initialContestId, onContestFocusConsumed = onContestFocusConsumed) }
     } else {
         Column(Modifier.fillMaxSize()) {
-            if (linkUnavailable) StateNotice("المسابقة غير متاحة لهذا الحساب أو لم تُفعَّل الميزة بعد.","warning")
-            if (enabled) TextButton(onClick = { legacy = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("مسابقات الصلاة") }
+            if (linkUnavailable) StateNotice("المسابقة غير متاحة لهذا الحساب أو لم تُفعَّل الميزة بعد.", "warning")
+            val openPrayer: (() -> Unit)? = if (enabled) ({ legacy = false }) else null
             Box(Modifier.weight(1f)) {
                 when (profile.role) {
-                    UserRole.OBSERVER -> DonorContestsScreen(UserRole.OBSERVER)
-                    UserRole.ADMIN -> AdminContestsScreen()
-                    UserRole.TEACHER, UserRole.SUPERVISOR -> StaffContestsScreen(profile.role)
-                    else -> ReadOnlyContestsScreen()
+                    UserRole.OBSERVER -> DonorContestsScreen(UserRole.OBSERVER, onOpenPrayerCompetitions = openPrayer)
+                    UserRole.ADMIN -> AdminContestsScreen(onOpenPrayerCompetitions = openPrayer)
+                    UserRole.TEACHER, UserRole.SUPERVISOR -> StaffContestsScreen(profile.role, onOpenPrayerCompetitions = openPrayer)
+                    else -> ReadOnlyContestsScreen(onOpenPrayerCompetitions = openPrayer)
                 }
             }
+        }
+    }
+}
+
+/** Sleek switch pill placed below the emerald header to return to Prayer Competitions. */
+@Composable
+private fun PrayerCompetitionsSwitchBar(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val medallionGradient = remember(colors.primary) { NourHeroColors.stops(colors.primary) }
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .heightIn(min = HalaqatiUiTokens.TouchTarget),
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .nourPattern(PatternLevel.Subtle, colors.primary)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(medallionGradient)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_halaqati_mosque),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "مسابقات الصلاة",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "عرض",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.primary,
+                maxLines = 1,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -265,7 +349,12 @@ private fun StatusFilterRow(selected: ContestStatus?, items: List<Contest>, onSe
 // ---------------------------------------------------------------- donor
 
 @Composable
-fun DonorContestsScreen(role: UserRole = UserRole.OBSERVER, embedded: Boolean = false, reloadTick: Int = 0) {
+fun DonorContestsScreen(
+    role: UserRole = UserRole.OBSERVER,
+    embedded: Boolean = false,
+    reloadTick: Int = 0,
+    onOpenPrayerCompetitions: (() -> Unit)? = null,
+) {
     val st = rememberContestList { AppGraph.repo.contestsMine(it) }
     LaunchedEffect(reloadTick) { if (reloadTick > 0) st.reload(true) }
     val scope = rememberCoroutineScope()
@@ -291,8 +380,9 @@ fun DonorContestsScreen(role: UserRole = UserRole.OBSERVER, embedded: Boolean = 
                 isBitmapIcon = true,
                 onRefresh = { st.reload(true) },
             )
+            onOpenPrayerCompetitions?.let { PrayerCompetitionsSwitchBar(onClick = it) }
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (!embedded && onOpenPrayerCompetitions != null) 4.dp else 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             notice?.let { item { StateNotice(it, "success") } }
             st.message?.let { item { StateNotice(it, if (st.isError) "danger" else "success") } }
             if (halaqasLoaded && ContestRules.pickerState(halaqas.map { it.optString("id") }) == ContestPickerState.NO_HALAQA) {
@@ -411,7 +501,7 @@ private fun ContestFormDialog(halaqas: List<JSONObject>, role: UserRole, onDismi
 // ---------------------------------------------------------------- admin
 
 @Composable
-fun AdminContestsScreen() {
+fun AdminContestsScreen(onOpenPrayerCompetitions: (() -> Unit)? = null) {
     val st = rememberContestList { AppGraph.repo.contestsAdmin(it) }
     val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf<ContestStatus?>(ContestStatus.PENDING) }
@@ -437,7 +527,8 @@ fun AdminContestsScreen() {
             isBitmapIcon = true,
             onRefresh = { st.reload(true) },
         )
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        onOpenPrayerCompetitions?.let { PrayerCompetitionsSwitchBar(onClick = it) }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (onOpenPrayerCompetitions != null) 4.dp else 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             notice?.let { item { StateNotice(it, if (noticeError) "danger" else "success") } }
             st.message?.let { item { StateNotice(it, if (st.isError) "danger" else "success") } }
             item {
@@ -564,7 +655,11 @@ private fun DecisionDialog(contest: Contest, approve: Boolean, halaqas: List<JSO
 // ---------------------------------------------------------------- everyone connected to the halaqa (read-only)
 
 @Composable
-fun ReadOnlyContestsScreen(embedded: Boolean = false, reloadTick: Int = 0) {
+fun ReadOnlyContestsScreen(
+    embedded: Boolean = false,
+    reloadTick: Int = 0,
+    onOpenPrayerCompetitions: (() -> Unit)? = null,
+) {
     val st = rememberContestList { AppGraph.repo.contestsVisible(it) }
     LaunchedEffect(reloadTick) { if (reloadTick > 0) st.reload(true) }
     Column(Modifier.fillMaxSize()) {
@@ -576,8 +671,9 @@ fun ReadOnlyContestsScreen(embedded: Boolean = false, reloadTick: Int = 0) {
                 isBitmapIcon = true,
                 onRefresh = { st.reload(true) },
             )
+            onOpenPrayerCompetitions?.let { PrayerCompetitionsSwitchBar(onClick = it) }
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (!embedded && onOpenPrayerCompetitions != null) 4.dp else 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             st.message?.let { item { StateNotice(it, "danger") } }
             if (st.loading && st.items.isEmpty()) item { LoadingSkeleton(rows = 2) }
             if (!st.loading && st.items.isEmpty() && !st.isError) item { EmptyState("لا توجد مسابقات معتمدة لحلقتك الآن", animated = false) }
@@ -615,7 +711,7 @@ fun ContestsHomeCard(navigate: (String) -> Unit) {
 // ---------------------------------------------------------------- teacher / supervisor: own contests + the halaqa's approved ones
 
 @Composable
-fun StaffContestsScreen(role: UserRole) {
+fun StaffContestsScreen(role: UserRole, onOpenPrayerCompetitions: (() -> Unit)? = null) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
@@ -626,7 +722,8 @@ fun StaffContestsScreen(role: UserRole) {
             isBitmapIcon = true,
             onRefresh = { tick++ },
         )
-        SegmentedTabs(listOf("مسابقاتي", "مسابقات حلقاتي"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        onOpenPrayerCompetitions?.let { PrayerCompetitionsSwitchBar(onClick = it) }
+        SegmentedTabs(listOf("مسابقاتي", "مسابقات حلقاتي"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp, vertical = if (onOpenPrayerCompetitions != null) 4.dp else 12.dp))
         Box(Modifier.weight(1f)) {
             if (tab == 0) DonorContestsScreen(role, embedded = true, reloadTick = tick) else ReadOnlyContestsScreen(embedded = true, reloadTick = tick)
         }

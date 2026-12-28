@@ -198,20 +198,21 @@ class PlansViewModel(
                 throw e
             } catch (e: Exception) {
                 if (boundOwner != profile.id || generation != loadGeneration) return@launch
-                val keepPreviousRows = e !is IncompletePlanEvidenceException && _state.value.rows.isNotEmpty()
+                val keepPreviousRows = _state.value.rows.isNotEmpty()
                 val fallbackLastGood = if (!keepPreviousRows && canManage) {
                     runCatchingCancellable { withContext(Dispatchers.IO) { repository.lastKnownPlanProgress() } }
                         .getOrDefault(emptyList())
                 } else _state.value.lastGood
+                val isIncomplete = e is IncompletePlanEvidenceException
                 _state.value = _state.value.copy(
                     rows = if (keepPreviousRows) _state.value.rows else emptyList(),
                     lastGood = fallbackLastGood,
-                    message = if (keepPreviousRows) {
-                        "تعذر تحديث الخطط الآن؛ المعروض آخر نسخة محلية صالحة."
-                    } else {
-                        "بيانات الخطط غير مكتملة؛ المقرر الحالي غير مؤكد. حدّث عند توفر الاتصال."
+                    message = when {
+                        isIncomplete -> "بيانات آخر مزامنة — المقرر غير مؤكد بدون اتصال"
+                        keepPreviousRows -> "تعذر تحديث الخطط الآن؛ المعروض آخر نسخة محلية صالحة."
+                        else -> "بيانات الخطط غير مكتملة؛ المقرر الحالي غير مؤكد. حدّث عند توفر الاتصال."
                     },
-                    messageKind = "error",
+                    messageKind = if (isIncomplete) "warning" else "error",
                 )
             } finally {
                 if (generation == loadGeneration) {

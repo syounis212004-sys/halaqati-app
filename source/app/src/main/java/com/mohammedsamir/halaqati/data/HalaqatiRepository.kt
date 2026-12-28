@@ -2902,8 +2902,13 @@ class HalaqatiRepository(
             ?: cache.restorePlanEvidence(owner, CACHE_PLAN_RECITATIONS, CACHE_PLAN_RECITATIONS_RANGE, CACHE_CORE_HEAD,
                 bounds[0], bounds[1]) ?: return null
         val events = cachedPlanEvents(owner) ?: return null
-        val query = "select=id,name,active,halaqa_type,program_specialization,affects_primary_plan,starts_on,ends_on&order=name.asc&limit=200"
-        val halaqas = cachedRawEntry(owner, "table:halaqas:${query.hashCode()}")?.second?.let(::JSONArray) ?: return null
+        val exactHalaqas = cachedRawEntry(owner, "table:halaqas:${CORE_HALAQA_QUERY.hashCode()}")?.second
+            ?.let { runCatching { JSONArray(it) }.getOrNull() }
+        val halaqas = if (exactHalaqas != null && exactHalaqas.length() > 0) {
+            exactHalaqas
+        } else {
+            cachedHalaqasFallback(owner, CORE_HALAQA_QUERY).takeIf { it.length() > 0 } ?: exactHalaqas ?: return null
+        }
         val ineligible = com.mohammedsamir.halaqati.plans.SmartPlanEligibility.ineligibleHalaqaIds(
             (0 until halaqas.length()).mapNotNull { halaqas.optJSONObject(it) }.map { it.optString("id") to it.optString("halaqa_type").takeIf { t -> t.isNotBlank() && t != "null" } }
         )
@@ -3281,7 +3286,7 @@ class HalaqatiRepository(
                                 .asSequence()
                                 .filter { recitationMatchesPlanType(phaseAwareEnginePlan.planType, it.activityType) }
                                 .filter { it.date <= today }
-                                .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
+                                .maxWithOrNull(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { SardAnchorResolver.parseInstant(it.createdAt) }.thenBy { it.createdAt })
                         }
                         val week = smartPlanWeekRequirement(phaseAwareEnginePlan, progress, today)
                         val next = when (phaseAwareEnginePlan.planType) {
@@ -3618,7 +3623,7 @@ class HalaqatiRepository(
             if (rec.date.toString() < from || rec.date.toString() > to) return@forEach
             if (rec.id.isNotBlank()) byId[rec.id] = rec
         }
-        byId.values.sortedWith(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { it.createdAt })
+        byId.values.sortedWith(compareBy<SmartPlanEngine.Recitation> { it.date }.thenBy { SardAnchorResolver.parseInstant(it.createdAt) }.thenBy { it.createdAt })
         }
     }
 
@@ -4051,7 +4056,8 @@ class HalaqatiRepository(
             sessionCachesDirty = false
             val dropEvidence = planEvidenceInvalidationPending
             planEvidenceInvalidationPending = false
-            invalidateSessionDerivedCaches(dropPlanRecitations = dropEvidence)
+            invalidateSessionDerivedCaches(dropPlanRecitations = false)
+            if (dropEvidence) scheduleMobileCoreRefresh()
         }
         if (table == "students") {
             Regex("(?:^|&)id=eq\\.([^&]+)").find(query)?.groupValues?.getOrNull(1)?.let { id ->
@@ -4104,6 +4110,57 @@ class HalaqatiRepository(
                 rows
             } }
             .getOrElse { if (it is kotlinx.coroutines.CancellationException || forceRefresh && requireKnownResult) throw it; cached ?: if (requireKnownResult) throw it else JSONArray() }
+    }
+
+    private fun cachedHalaqasFallback(owner: String, preferredQuery: String): JSONArray {
+        val candidates = listOf(
+            preferredQuery,
+            CORE_HALAQA_QUERY,
+            "select=*&order=created_at.asc&limit=200",
+            "select=id,name,active,halaqa_type,starts_on,ends_on,allow_secondary_members&order=name.asc&limit=200",
+            CORE_HALAQA_SHORT_QUERY,
+            CORE_HALAQA_ACTIVE_QUERY,
+        ).distinct()
+        for (q in candidates) {
+            val arr = cachedRawEntry(owner, "table:halaqas:${q.hashCode()}")?.second
+                ?.let { runCatching { JSONArray(it) }.getOrNull() }
+            if (arr != null && arr.length() > 0) return arr
+        }
+        return cache.keysByPrefix(owner, "table:halaqas:")
+            .mapNotNull { key ->
+                cachedRawEntry(owner, key)?.second
+                    ?.let { runCatching { JSONArray(it) }.getOrNull() }
+                    ?.takeIf { it.length() > 0 }
+            }
+            .maxWithOrNull(
+                compareBy<JSONArray> { it.length() }
+                    .thenBy { if (it.optJSONObject(0)?.has("halaqa_type") == true) 1 else 0 },
+            ) ?: JSONArray()
+    }
+
+    fun halaqasCached(
+        query: String = CORE_HALAQA_QUERY,
+        forceRefresh: Boolean = false,
+    ): JSONArray {
+        val owner = currentUserId() ?: return JSONArray()
+        if (forceRefresh && online()) {
+            return try {
+                table("halaqas", query, forceRefresh = true, requireKnownResult = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                cachedHalaqasFallback(owner, query)
+            }
+        }
+        val direct = try {
+            table("halaqas", query, forceRefresh = false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        if (direct.length() > 0) return direct
+        return cachedHalaqasFallback(owner, query)
     }
 
     /**

@@ -603,17 +603,18 @@ internal fun RecitationDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(42.dp)
                                 .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
                                 .padding(2.dp),
                             contentAlignment = Alignment.Center,
@@ -621,12 +622,12 @@ internal fun RecitationDialog(
                             StudentAvatar(
                                 photoPath = student.photoPath,
                                 name = student.fullName,
-                                size = 44.dp,
+                                size = 38.dp,
                             )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
                             Text(
                                 text = if (existing == null) "تسميع ${student.fullName}" else "تعديل تسميع ${student.fullName}",
@@ -644,12 +645,12 @@ internal fun RecitationDialog(
                                     imageVector = Icons.Default.CalendarToday,
                                     contentDescription = null,
                                     tint = HalaqatiDesignColors.AntiqueGold,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(13.dp),
                                 )
                                 Text(
                                     text = "$formattedSessionDate · ${sessionTypeAr(session.type)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.92f),
+                                    color = HalaqatiDesignColors.GoldSoft,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -665,7 +666,7 @@ internal fun RecitationDialog(
                     }
 
                     // 2-step progress indicator inside the header
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -702,11 +703,11 @@ internal fun RecitationDialog(
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.65f)),
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                             ) {
                                 Text(
                                     text = "${currentStep + 1}/2",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
@@ -721,7 +722,7 @@ internal fun RecitationDialog(
                         )
                         LinearProgressIndicator(
                             progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
                             color = HalaqatiDesignColors.AntiqueGold,
                             trackColor = Color.White.copy(alpha = 0.22f),
                         )
@@ -729,13 +730,13 @@ internal fun RecitationDialog(
                 }
             }
 
-            // Scrollable body
+            // Scrollable body with clear separation below the curved emerald header
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(formScroll)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 error?.let { StateNotice(it, kind = "error") }
                 if (memoryConflict) TextButton(onClick = { confirmDiscard = true }) { Text("تجاهل المسودة المحلية المتعارضة") }
@@ -747,23 +748,23 @@ internal fun RecitationDialog(
                     // Section A: Recitation type inside a clearly bordered surface card
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.RecordVoiceOver,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = "نوع التسميع",
@@ -799,7 +800,7 @@ internal fun RecitationDialog(
                                     label = label,
                                     modifier = itemModifier.fillMaxWidth(),
                                     showCheckIcon = false,
-                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp)) },
                                 )
                             }
                         }
@@ -808,36 +809,36 @@ internal fun RecitationDialog(
                     // Section B: Two-tone Quran Range card matching "مقرر السرد اليوم"
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)),
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             SmartPlanPremiumBanner(title = "المقرر القرآني")
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (structuredRange != null) {
                                     StructuredQuranRangeBlock(range = structuredRange)
                                 } else {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                             Text(
                                                 text = visibleRangeLabel ?: "لم يتم اختيار نطاق بعد",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 3,
+                                                maxLines = 2,
                                             )
                                         }
                                     }
@@ -846,7 +847,7 @@ internal fun RecitationDialog(
                                 if (pageValue > 0.0001) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         StatusPill("${plainNumber(pageValue)} صفحة", kind = "info")
                                         selectedQuranRange?.let {
@@ -859,11 +860,12 @@ internal fun RecitationDialog(
                                     onClick = { showQuranPicker = true },
                                     enabled = tilawahMarks.isEmpty() && !saving && (!isTilawah || legacyTilawah || formReady),
                                     shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                                 ) {
-                                    Icon(Icons.Default.AutoStories, contentDescription = "اختيار النطاق من المصحف")
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (visibleRangeLabel == null) "اختيار المقرر من المصحف" else "تعديل المقرر", fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.AutoStories, contentDescription = "اختيار النطاق من المصحف", modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (visibleRangeLabel == null) "اختيار المقرر من المصحف" else "تعديل المقرر", fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
 
                                 if (isTilawah && !legacyTilawah && pageValue > 0.0001) {
@@ -878,35 +880,43 @@ internal fun RecitationDialog(
                                         enabled = draftReady && !saving,
                                         shape = RoundedCornerShape(999.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                                     ) {
-                                        Icon(Icons.Default.Edit, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("تعليم أخطاء التلاوة والتصحيحات")
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("تعليم أخطاء التلاوة والتصحيحات", maxLines = 1)
                                     }
                                 } else if (!isTilawah && pageValue > 0.0001) {
-                                    if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error)
-                                    OutlinedButton(
-                                        onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
-                                        enabled = memoryReady && !saving && !unsupportedMushaf,
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    if (unsupportedMushaf) Text("صيغة علامات المصحف أحدث أو غير صالحة؛ حدّث التطبيق قبل التعديل.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Default.MenuBook, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("تعليم الأخطاء والتلقين على المصحف")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showStudentFollowup = true },
-                                        enabled = !saving,
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                                    ) {
-                                        Icon(Icons.Default.History, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("مراجعة مواضع أخطاء الطالب السابقة")
+                                        OutlinedButton(
+                                            onClick = { mushafStartPage = mushafRangeStartPage ?: 1; mushafSession.setPage(mushafStartPage); showMushaf = true },
+                                            enabled = memoryReady && !saving && !unsupportedMushaf,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                        ) {
+                                            Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("تعليم على المصحف", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showStudentFollowup = true },
+                                            enabled = !saving,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                        ) {
+                                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("الأخطاء السابقة", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
@@ -915,39 +925,39 @@ internal fun RecitationDialog(
                 }
 
                 if (currentStep == 1) {
-                    // Compact bordered summary strip so counters + note fit comfortably without clipping
+                    // Compact bordered summary strip so counters + note fit comfortably without scrolling
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(36.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.MenuBook,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 }
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
                                 ) {
                                     Text(
                                         text = visibleRangeLabel ?: "لم يتم اختيار نطاق بعد",
@@ -969,12 +979,12 @@ internal fun RecitationDialog(
                                     enabled = tilawahMarks.isEmpty() && !saving && (!isTilawah || legacyTilawah || formReady),
                                     shape = RoundedCornerShape(999.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 40.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("تعديل", style = MaterialTheme.typography.labelMedium)
+                                    Text("تعديل", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                             }
                             if (pageValue > 0.0001) {
@@ -989,11 +999,11 @@ internal fun RecitationDialog(
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         ) {
                                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("المصحف", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                            Text("المصحف", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                                         }
                                     } else if (!isTilawah) {
                                         OutlinedButton(
@@ -1002,11 +1012,11 @@ internal fun RecitationDialog(
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         ) {
                                             Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("تعليم على المصحف", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            Text("المصحف", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                                         }
                                         OutlinedButton(
                                             onClick = { showStudentFollowup = true },
@@ -1014,11 +1024,11 @@ internal fun RecitationDialog(
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                                         ) {
                                             Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("أخطاء سابقة", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            Text("أخطاء سابقة", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -1059,7 +1069,7 @@ internal fun RecitationDialog(
                             tilawahIssuesState = tilawahIssuesState,
                         )
                     } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) {
                                 RecitationCounter("الأخطاء", mistakeValue, { mistakes = (mistakeValue - 1).coerceAtLeast(mushafSession.totals().mistakes).toString() }, { mistakes = (mistakeValue + 1).toString() }, canDecrease = mistakeValue > mushafSession.totals().mistakes)
                             }
@@ -1070,19 +1080,19 @@ internal fun RecitationDialog(
                         if (promptValue > 0) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.RecordVoiceOver, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                     Text(
                                         "كل تلقين بربع خطأ · مجموع الخصم بالأخطاء ${digits(SafetyScoring.penaltyUnits(mistakeValue, promptValue))}",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     )
                                 }
                             }
@@ -1092,7 +1102,7 @@ internal fun RecitationDialog(
                     // Merged teacher note field inside Step 2
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1103,14 +1113,14 @@ internal fun RecitationDialog(
                             leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null) },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                             ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            minLines = 2,
-                            maxLines = 4,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            minLines = 1,
+                            maxLines = 3,
                         )
                     }
                 }
@@ -1127,30 +1137,31 @@ internal fun RecitationDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (currentStep == 1) {
                         val isRepeat = effectiveEvaluation == "repeat"
                         Surface(
-                            color = if (isRepeat) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(14.dp),
+                            color = if (isRepeat) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (isRepeat) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                color = if (isRepeat) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(
                                         imageVector = if (isRepeat) Icons.Default.WarningAmber else Icons.Default.Verified,
                                         contentDescription = null,
-                                        tint = if (isRepeat) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        tint = if (isRepeat) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                     Column {
                                         Text(
@@ -1181,24 +1192,24 @@ internal fun RecitationDialog(
                         )
                     }
 
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { closeKeepingDraft() },
                             enabled = !saving,
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else 0.85f).heightIn(min = 52.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(if (isTilawah && !legacyTilawah) 1f else 0.85f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) { Text(if (isTilawah && !legacyTilawah) "حفظ مسودة" else "إلغاء", maxLines = 1, softWrap = false) }
                         if (currentStep < 1) Button(
                             onClick = { rawStep = 1 },
                             enabled = !saving,
                             shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
+                            modifier = Modifier.weight(1.4f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                         ) { Text("التالي", fontWeight = FontWeight.Bold) } else Button(
                             enabled = memoryReady && !saving && !unsupportedMushaf && pageValue > 0.0 && (!isTilawah || legacyTilawah || (wardReviewed != null && !previousLoading && (!previousUnavailable || previousAcknowledged) && (previousIssues.isEmpty() || correctionAdherence != null) && draftReady)),
                             shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1.4f).heightIn(min = 52.dp),
+                            modifier = Modifier.weight(1.4f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                             onClick = {
                         saving = true
                         error = null

@@ -101,7 +101,7 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
         try {
             suspend fun fetchAll(fresh: Boolean): Pair<List<List<JSONObject>>, List<Student>> = withContext(Dispatchers.IO) {
                 coroutineScope {
-                    val hDef = async { AppGraph.repo.table("halaqas", "select=*&order=created_at.asc&limit=200", forceRefresh = fresh).rows() }
+                    val hDef = async { AppGraph.repo.halaqasCached(query = "select=*&order=created_at.asc&limit=200", forceRefresh = fresh).rows() }
                     val cDef = async { AppGraph.repo.table("student_categories", "select=*&order=name.asc&limit=500", forceRefresh = fresh).rows() }
                     val sDef = async { AppGraph.repo.students(forceRefresh = fresh) }
                     val tlDef = async { AppGraph.repo.table("halaqa_teachers", "select=*&limit=1000", forceRefresh = fresh).rows() }
@@ -209,7 +209,13 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
             val archived = h.has("archived_at") && !h.isNull("archived_at") && h.optString("archived_at").isNotBlank()
             if (showArchivedHalaqas) archived else !archived
         }
-        if (!loading && visibleHalaqas.isEmpty()) EmptyState(if (showArchivedHalaqas) "لا توجد حلقات مؤرشفة" else "لا توجد حلقات بعد")
+        if (!loading && visibleHalaqas.isEmpty()) EmptyState(
+            when {
+                showArchivedHalaqas -> "لا توجد حلقات مؤرشفة"
+                !AppGraph.repo.online() -> "لم تُحمَّل الحلقات بعد؛ افتح التطبيق مرة بالإنترنت."
+                else -> "لا توجد حلقات بعد"
+            },
+        )
         LazyColumn(
         state = halaqaListState,
             modifier = Modifier.weight(1f).fillMaxWidth(),

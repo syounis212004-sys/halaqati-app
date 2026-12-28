@@ -25,7 +25,10 @@ import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.ui.components.*
 import com.mohammedsamir.halaqati.ui.navigation.AddActionBus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -60,6 +63,48 @@ private data class StaffRow(
 
 private fun commitmentLabel(v: Int?): Pair<String, String> = TeacherScore.band(v)
 
+private fun buildStaffRows(
+    b: SupBoard,
+    supLinks: List<JSONObject>,
+    hq: List<JSONObject>,
+    isAdmin: Boolean,
+    monthStart: String,
+): List<StaffRow> {
+    val names = hq.associate { it.optString("id") to it.optString("name", "حلقة") }
+    return b.staff.filter { isAdmin || it.optString("role") == "teacher" }.map { st ->
+        val id = st.optString("id")
+        val sup = st.optString("role") == "supervisor"
+        val myHalaqas: List<Pair<String, String>> = if (sup) {
+            (supLinks.filter { it.optString("supervisor_id") == id }.map { it.optString("halaqa_id") } +
+                hq.filter { it.optString("supervisor_id") == id }.map { it.optString("id") })
+                .distinct().map { it to (names[it] ?: "حلقة") }
+        } else (b.halaqas + b.programs).filter { id in it.teacherIds }.map { it.id to it.name }
+        val myIds = myHalaqas.map { it.first }.toSet()
+        val received = b.visits.filter { it.optString("halaqa_id") in myIds && it.optString("visit_date") >= monthStart }
+        val made = b.visits.filter { it.optString("supervisor_id") == id && it.optString("visit_date") >= monthStart }
+        StaffRow(
+            id = id,
+            name = st.optString("full_name", "—"),
+            isSupervisor = sup,
+            photo = st.optString("avatar_path").takeIf { it.isNotBlank() && it != "null" },
+            phone = st.optString("phone").takeIf { it != "null" }.orEmpty(),
+            halaqas = myHalaqas,
+            sessions = b.sessionsByCreator[id] ?: 0,
+            sessionDays = b.daysByCreator[id] ?: 0,
+            closed = b.closedByCreator[id] ?: 0,
+            recitations = b.recitationsByTeacher[id],
+            lastSession = b.lastSessionByCreator[id],
+            visitsReceived = received.size,
+            visitScore = received.mapNotNull { visitAverage(it) }.takeIf { it.isNotEmpty() }?.average(),
+            visitsMade = made.size,
+            halaqasVisited = made.map { it.optString("halaqa_id") }.filter { it in myIds }.distinct().size,
+            openActions = b.visits.count { it.optString("halaqa_id") in myIds && it.supStr("action_items").isNotBlank() && !it.optBoolean("action_done", false) },
+            frozen = st.optBoolean("frozen", false),
+            score = b.scores[id],
+        )
+    }
+}
+
 /**
  * RC53: "متابعة المحفظين" (supervisor) / "متابعة المحفظين والمشرفين" (administrator).
  * One expandable row per person: commitment, sessions, visits and open action items, with quick alert / visit buttons.
@@ -68,8 +113,17 @@ private fun commitmentLabel(v: Int?): Pair<String, String> = TeacherScore.band(v
 fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val isAdmin = profile.role == UserRole.ADMIN
-    var board by remember { mutableStateOf<SupBoard?>(null) }
-    var rows by remember { mutableStateOf<List<StaffRow>>(emptyList()) }
+    val supervisorOnly = profile.role == UserRole.SUPERVISOR
+    val initialBoard = remember(profile.id, supervisorOnly) { cachedSupBoard(supervisorOnly = supervisorOnly) }
+    var board by remember(profile.id, supervisorOnly) { mutableStateOf(initialBoard) }
+    var rows by remember(profile.id, supervisorOnly) {
+        mutableStateOf(
+            initialBoard?.let {
+                buildStaffRows(it, emptyList(), emptyList(), isAdmin, LocalDate.now().withDayOfMonth(1).toString())
+            } ?: emptyList(),
+        )
+    }
+    var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -78,59 +132,53 @@ fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, na
     var query by remember { mutableStateOf("") }
     var showInfo by remember { mutableStateOf(false) }
 
-    suspend fun reload() {
+    suspend fun reload(manualRefresh: Boolean = false) {
+        refreshing = true
         try {
             val result = withContext(Dispatchers.IO) {
-                val repo = AppGraph.repo
-                val b = loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR)
-                val today = LocalDate.now()
-                val monthStart = today.withDayOfMonth(1).toString()
-                val supLinks = repo.table("halaqa_supervisors", "select=halaqa_id,supervisor_id&limit=500", forceRefresh = repo.online()).sRows()
-                val hq = repo.table("halaqas", "select=id,name,supervisor_id&active=eq.true&limit=200", forceRefresh = repo.online()).sRows()
-                val names = hq.associate { it.optString("id") to it.optString("name", "حلقة") }
-                val built = b.staff.filter { isAdmin || it.optString("role") == "teacher" }.map { st ->
-                    val id = st.optString("id")
-                    val sup = st.optString("role") == "supervisor"
-                    val myHalaqas: List<Pair<String, String>> = if (sup) {
-                        (supLinks.filter { it.optString("supervisor_id") == id }.map { it.optString("halaqa_id") } +
-                            hq.filter { it.optString("supervisor_id") == id }.map { it.optString("id") })
-                            .distinct().map { it to (names[it] ?: "حلقة") }
-                    } else (b.halaqas + b.programs).filter { id in it.teacherIds }.map { it.id to it.name }
-                    val myIds = myHalaqas.map { it.first }.toSet()
-                    val received = b.visits.filter { it.optString("halaqa_id") in myIds && it.optString("visit_date") >= monthStart }
-                    val made = b.visits.filter { it.optString("supervisor_id") == id && it.optString("visit_date") >= monthStart }
-                    StaffRow(
-                        id = id,
-                        name = st.optString("full_name", "—"),
-                        isSupervisor = sup,
-                        photo = st.optString("avatar_path").takeIf { it.isNotBlank() && it != "null" },
-                        phone = st.optString("phone").takeIf { it != "null" }.orEmpty(),
-                        halaqas = myHalaqas,
-                        sessions = b.sessionsByCreator[id] ?: 0,
-                        sessionDays = b.daysByCreator[id] ?: 0,
-                        closed = b.closedByCreator[id] ?: 0,
-                        recitations = b.recitationsByTeacher[id],
-                        lastSession = b.lastSessionByCreator[id],
-                        visitsReceived = received.size,
-                        visitScore = received.mapNotNull { visitAverage(it) }.takeIf { it.isNotEmpty() }?.average(),
-                        visitsMade = made.size,
-                        halaqasVisited = made.map { it.optString("halaqa_id") }.filter { it in myIds }.distinct().size,
-                        openActions = b.visits.count { it.optString("halaqa_id") in myIds && it.supStr("action_items").isNotBlank() && !it.optBoolean("action_done", false) },
-                        frozen = st.optBoolean("frozen", false),
-                        score = b.scores[id],
-                    )
+                coroutineScope {
+                    val repo = AppGraph.repo
+                    val force = manualRefresh
+                    val today = LocalDate.now()
+                    val monthStart = today.withDayOfMonth(1).toString()
+                    val boardDeferred = async(Dispatchers.IO) {
+                        loadSupBoard(supervisorOnly = supervisorOnly, forceRefresh = force)
+                    }
+                    val supLinksDeferred = async(Dispatchers.IO) {
+                        repo.table(
+                            "halaqa_supervisors",
+                            "select=halaqa_id,supervisor_id&limit=500",
+                            forceRefresh = force,
+                            preferCache = !force,
+                        ).sRows()
+                    }
+                    val hqDeferred = async(Dispatchers.IO) {
+                        repo.table(
+                            "halaqas",
+                            "select=id,name,supervisor_id&active=eq.true&limit=200",
+                            forceRefresh = force,
+                            preferCache = !force,
+                        ).sRows()
+                    }
+                    val b = boardDeferred.await()
+                    val supLinks = supLinksDeferred.await()
+                    val hq = hqDeferred.await()
+                    b to buildStaffRows(b, supLinks, hq, isAdmin, monthStart)
                 }
-                b to built
             }
             board = result.first
             rows = result.second
             message = null
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) { message = e.message ?: "تعذر تحميل المتابعة" }
+        } catch (e: Exception) {
+            message = e.message ?: "تعذر تحميل المتابعة"
+        } finally {
+            refreshing = false
+        }
     }
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { reload() }
+    LaunchedEffect(syncEpoch) { reload(manualRefresh = false) }
     // The "+" sheet asks for a teacher alert: it just needs this page; the alert is chosen per row.
     val request by AddActionBus.requested.collectAsState()
     LaunchedEffect(request) { if (request == "alert") AddActionBus.consume() }
@@ -142,8 +190,11 @@ fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, na
     Column {
         AppTopBar(
             if (isAdmin) "متابعة المحفظين والمشرفين" else "متابعة المحفظين",
-            onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending,
+            onRefresh = { scope.launch { reload(manualRefresh = true) }; onRefresh() }, pending = pending,
         )
+        if (refreshing && b != null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
         message?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         toast?.let { StateNotice(it, kind = "success", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         if (isAdmin) SegmentedTabs(listOf("المحفظون", "المشرفون"), tab, { tab = it; expanded = null }, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -171,7 +222,6 @@ fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, na
                 val (label, kind) = commitmentLabel(if (r.halaqas.isEmpty() && !r.isSupervisor) null else c)
                 val noHalaqa = r.halaqas.isEmpty() && !r.isSupervisor
                 val open = expanded == r.id
-                val tone = nourTone(if (noHalaqa) "neutral" else kind).first
                 com.mohammedsamir.halaqati.ui.components.EntityCard(if (r.isSupervisor) com.mohammedsamir.halaqati.ui.theme.Entity.SUPERVISOR else com.mohammedsamir.halaqati.ui.theme.Entity.TEACHER, onClick = { expanded = if (open) null else r.id }, header = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         NourAvatar(r.photo, r.name, NourAvatarSize.Small)
@@ -179,18 +229,19 @@ fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, na
                             Text(r.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (r.halaqas.isEmpty()) (if (r.isSupervisor) "بلا حلقات" else "بلا حلقة") else r.halaqas.joinToString("، ") { it.second },
-                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .88f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             if (!noHalaqa) EntityPill(if (c != null) "$label · $c٪" else label, kind = kind)
                             else EntityPill("بلا حلقة", kind = "info")
                         }
                         Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = if (open) "طيّ" else "توسيع", modifier = Modifier.size(NourIcon.Action))
                     }
-}, body = {                    if (!r.isSupervisor) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }, body = {
+                    if (!r.isSupervisor) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(r.sessions.toString() to "جلسات الشهر", "${r.sessionDays}/$monthDays" to "أيام النشاط", r.closed.toString() to "مُنهاة").forEach { (v, l) ->
                             Surface(Modifier.weight(1f), shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                                 Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(v, style = MaterialTheme.typography.titleSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold)
+                                    Text(v, style = MaterialTheme.typography.titleSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold)
                                     Text(l, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
                             }
@@ -211,7 +262,7 @@ fun StaffMonitorScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, na
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(t, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        Text(if (v != null) "${(v * 100).toInt()}٪" else "—", style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.Bold)
+                                        Text(if (v != null) "${(v * 100).toInt()}٪" else "—", style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold)
                                     }
                                     NourProgress((v ?: 0.0).toFloat())
                                     Text(if (v != null) hint else "لا بيانات بعد لهذا المؤشر", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -225,6 +225,7 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
                 else -> null
             },
             badgeStatusKey = if (!online) "warning" else if (activeCount > 0) "active" else "pending",
+            subtitleIcon = null,
             onRefresh = { tick++ },
         )
         val filters = listOf(
@@ -237,7 +238,7 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
             options = filters,
             selected = filter,
             onSelect = { filter = it },
-            modifier = Modifier.padding(horizontal = spacing.md, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = spacing.md, vertical = 8.dp),
         )
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { StateNotice(it, if (contests.isEmpty()) "danger" else "info", modifier = Modifier.padding(horizontal = spacing.md, vertical = 4.dp)) }
@@ -245,10 +246,10 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = 4.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (role in setOf(UserRole.ADMIN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.OBSERVER)) {
                         Button(
                             onClick = { creating = true },
@@ -265,7 +266,7 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
                         onClick = onLegacy,
                         modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) { Text("المسابقات السابقة", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 }
@@ -275,17 +276,26 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 24.dp, vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Image(
                             painter = painterResource(R.drawable.hq_empty_competitions),
                             contentDescription = null,
-                            modifier = Modifier.size(116.dp),
+                            modifier = Modifier.size(112.dp),
+                        )
+                        Image(
+                            painter = painterResource(R.drawable.hq_divider_gold),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth(0.45f).height(8.dp),
                         )
                         Text(
                             if (!online) "لا توجد مسابقات محفوظة في هذا القسم" else "لا توجد مسابقات في هذا القسم حاليًا",
@@ -322,6 +332,7 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
                     status == "pending" -> "مراجعة الطلب"
                     else -> "فتح الكشف والمتابعة"
                 }
+                val dateMedallionGradient = remember(crownColor) { NourHeroColors.stops(crownColor) }
                 CompetitionHeroCrownCard(
                     title = contest.optString("name"),
                     crownColor = crownColor,
@@ -346,20 +357,14 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.CalendarToday,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
+                        OrnateGradientIconMedallion(
+                            gradientColors = dateMedallionGradient,
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconTint = Color.White,
+                            iconVector = Icons.Default.CalendarToday,
+                            sizeDp = 30.dp,
+                            iconSizeDp = 15.dp,
+                        )
                         Text(
                             "من $startAr  ·  إلى $endAr",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -598,6 +603,30 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
     }
     val startAr = SessionDisplayRules.formatArabicSessionDate(start.toString())
     val endAr = SessionDisplayRules.formatArabicSessionDate(end.toString())
+    val canOpenManagement = (contest.optBoolean("can_manage") || role == UserRole.SUPERVISOR) && live
+    val actions = buildList<Pair<String, String>> {
+        if (contest.optBoolean("can_manage")) {
+            when (state) {
+                "pending" -> { add("approve" to "اعتماد المسابقة"); add("reject" to "رفض الطلب") }
+                "active", "upcoming" -> {
+                    if (today in start..end) add("pause" to "إيقاف مؤقت")
+                    if (today > end) add("begin_review" to "بدء مراجعة النتائج")
+                    add("cancel" to "إلغاء المسابقة")
+                }
+                "paused" -> {
+                    if (today <= end) add("resume" to "استئناف")
+                    else add("begin_review" to "بدء المراجعة")
+                    add("cancel" to "إلغاء المسابقة")
+                }
+                "in_review" -> { add("begin_review" to "تحديث نسخة المراجعة"); add("finalize" to "اعتماد النتائج") }
+                "finalized" -> { add("archive" to "أرشفة"); add("reopen" to "إعادة فتح النتائج") }
+                "archived" -> add("reopen" to "إعادة فتح النتائج")
+            }
+        }
+        if (state == "in_review" && contest.optBoolean("can_signoff")) add("signoff" to "تأكيد اكتمال الرصد")
+    }
+    val showManageMenu = !(state == "pending" && contest.optBoolean("can_manage")) && (actions.isNotEmpty() || canOpenManagement)
+    val emeraldGradient = remember(MaterialTheme.colorScheme.primary) { NourHeroColors.stops(MaterialTheme.colorScheme.primary) }
     Column(Modifier.fillMaxSize()) {
         CompetitionEmeraldHeader(
             title = contest.optString("name"),
@@ -606,6 +635,41 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
             badgeStatusKey = state,
             onBack = onBack,
             onRefresh = { tick++ },
+            trailingContent = if (showManageMenu) {
+                {
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(
+                            onClick = { expanded = true },
+                            modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "إدارة المسابقة",
+                                tint = Color.White,
+                            )
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            if (canOpenManagement) DropdownMenuItem(
+                                text = { Text("المشاركون والتصحيحات والتفويض") },
+                                onClick = { expanded = false; managing = true },
+                            )
+                            actions.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Text(item.second) },
+                                    enabled = online,
+                                    onClick = { expanded = false; action = item },
+                                )
+                            }
+                            if (!online) DropdownMenuItem(
+                                text = { Text("تحتاج الإجراءات الإدارية إلى اتصال.") },
+                                onClick = {},
+                                enabled = false,
+                            )
+                        }
+                    }
+                }
+            } else null,
         )
         if (state == "rejected") {
             val reason = contest.optString("reject_reason").takeUnless { it.isBlank() || it == "null" }
@@ -628,31 +692,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     options = labels,
                     selected = viewTab.coerceIn(0, labels.lastIndex),
                     onSelect = { viewTab = it },
-                    modifier = Modifier.padding(horizontal = spacing.md, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = spacing.md, vertical = 8.dp),
                 )
             }
-        }
-        val canOpenManagement = (contest.optBoolean("can_manage") || role == UserRole.SUPERVISOR) && live
-        val actions = buildList<Pair<String, String>> {
-            if (contest.optBoolean("can_manage")) {
-                when (state) {
-                    "pending" -> { add("approve" to "اعتماد المسابقة"); add("reject" to "رفض الطلب") }
-                    "active", "upcoming" -> {
-                        if (today in start..end) add("pause" to "إيقاف مؤقت")
-                        if (today > end) add("begin_review" to "بدء مراجعة النتائج")
-                        add("cancel" to "إلغاء المسابقة")
-                    }
-                    "paused" -> {
-                        if (today <= end) add("resume" to "استئناف")
-                        else add("begin_review" to "بدء المراجعة")
-                        add("cancel" to "إلغاء المسابقة")
-                    }
-                    "in_review" -> { add("begin_review" to "تحديث نسخة المراجعة"); add("finalize" to "اعتماد النتائج") }
-                    "finalized" -> { add("archive" to "أرشفة"); add("reopen" to "إعادة فتح النتائج") }
-                    "archived" -> add("reopen" to "إعادة فتح النتائج")
-                }
-            }
-            if (state == "in_review" && contest.optBoolean("can_signoff")) add("signoff" to "تأكيد اكتمال الرصد")
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (showCalendar && live && viewTab != 0) HalaqatiDatePickerDialog(day, "يوم كشف الصلاة", { showCalendar = false }) { chosen ->
@@ -663,7 +705,7 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(start = spacing.md, end = spacing.md, top = 4.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state == "pending" && contest.optBoolean("can_manage")) item {
                 Surface(
@@ -672,7 +714,13 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text("قرار الاعتماد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -699,32 +747,6 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                         if (!online) Text("تحتاج إجراءات الاعتماد والرفض إلى اتصال بالإنترنت.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            } else if (actions.isNotEmpty() || canOpenManagement) item {
-                var expanded by remember { mutableStateOf(false) }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                    OutlinedButton(
-                        onClick = { expanded = true },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("إدارة المسابقة", fontWeight = FontWeight.Bold)
-                    }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        if (canOpenManagement) DropdownMenuItem(
-                            text = { Text("المشاركون والتصحيحات والتفويض") },
-                            onClick = { expanded = false; managing = true }
-                        )
-                        actions.forEach { item ->
-                            DropdownMenuItem(text = { Text(item.second) }, enabled = online,
-                                onClick = { expanded = false; action = item })
-                        }
-                        if (!online) DropdownMenuItem(text = { Text("تحتاج الإجراءات الإدارية إلى اتصال.") }, onClick = {}, enabled = false)
-                    }
-                }
             }
             message?.let { warning -> item { StateNotice(warning, if (rows.isEmpty() && results.isEmpty()) "danger" else "info") } }
             if (!online) item { StateNotice("دون اتصال · قد يُعرض آخر كشف محفوظ. عرض تقدم الطالب والإدارة يحتاجان اتصالًا.") }
@@ -733,18 +755,32 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = { dayValue = day.minusDays(1).toString() }, enabled = day > start, modifier = Modifier.size(HalaqatiUiTokens.TouchTarget)) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "اليوم السابق")
                         }
-                        TextButton(onClick = { showCalendar = true }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) {
-                            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        TextButton(
+                            onClick = { showCalendar = true },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            OrnateGradientIconMedallion(
+                                gradientColors = emeraldGradient,
+                                ringColor = HalaqatiDesignColors.AntiqueGold,
+                                iconTint = Color.White,
+                                iconVector = Icons.Default.CalendarToday,
+                                sizeDp = 28.dp,
+                                iconSizeDp = 14.dp,
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 SessionDisplayRules.formatArabicSessionDate(day.toString(), includeWeekday = true),
@@ -765,8 +801,8 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     label = "المسجد النشط للرصد السريع",
                     value = lastMosque.ifBlank { "اختر المسجد لتسجيل «في المسجد» بنقرة واحدة" },
                     iconRes = R.drawable.ic_halaqati_mosque,
-                    iconContainerColor = if (lastMosque.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else HalaqatiDesignColors.GoldSoft,
-                    iconTint = if (lastMosque.isNotBlank()) MaterialTheme.colorScheme.onPrimaryContainer else HalaqatiDesignColors.Gold,
+                    iconContainerColor = if (lastMosque.isNotBlank()) MaterialTheme.colorScheme.primary else HalaqatiDesignColors.AntiqueGold,
+                    iconTint = Color.White,
                     borderColor = if (lastMosque.isNotBlank()) MaterialTheme.colorScheme.primary else HalaqatiDesignColors.AntiqueGold,
                     onClick = {
                         pendingMosqueRow = null
@@ -783,36 +819,88 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     selectedPrayer = availablePrayers.first()
                 }
                 val prayerOptions = availablePrayers + listOf("all")
+                val colors = MaterialTheme.colorScheme
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "الصلاة النشطة للرصد السريع",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .nourPattern(PatternLevel.Subtle, colors.primary)
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OrnateGradientIconMedallion(
+                                gradientColors = emeraldGradient,
+                                ringColor = HalaqatiDesignColors.AntiqueGold,
+                                iconTint = Color.White,
+                                iconRes = R.drawable.ic_halaqati_mosque,
+                                sizeDp = 26.dp,
+                                iconSizeDp = 14.dp,
+                            )
+                            Text(
+                                "الصلاة النشطة للرصد السريع",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                            ) {
+                                Text(
+                                    "${availablePrayers.size} صلوات",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             prayerOptions.forEach { p ->
                                 val isSelected = selectedPrayer == p
                                 val label = if (p == "all") "الكل" else prayerName(p)
                                 Surface(
                                     onClick = { selectedPrayer = p },
-                                    modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                    color = Color.Transparent,
+                                    contentColor = if (isSelected) Color.White else colors.onSurface,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) HalaqatiDesignColors.AntiqueGold else colors.outlineVariant,
+                                    ),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                            .let { mod ->
+                                                if (isSelected) mod.background(Brush.linearGradient(emeraldGradient))
+                                                else mod.background(colors.surfaceContainerLow)
+                                            }
+                                            .padding(horizontal = 2.dp),
+                                    ) {
                                         Text(
                                             label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = if (isSelected) Color.White else colors.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -829,7 +917,16 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("بحث باسم الطالب") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    leadingIcon = {
+                        OrnateGradientIconMedallion(
+                            gradientColors = emeraldGradient,
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconTint = Color.White,
+                            iconVector = Icons.Default.Search,
+                            sizeDp = 28.dp,
+                            iconSizeDp = 15.dp,
+                        )
+                    },
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -862,9 +959,9 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                             Modifier
                                 .fillMaxWidth()
                                 .nourHeroFill(MaterialTheme.colorScheme.primary)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
                                 when {
@@ -880,10 +977,10 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
                                 painter = painterResource(R.drawable.hq_divider_gold),
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth(0.45f).height(8.dp),
+                                modifier = Modifier.fillMaxWidth(0.45f).height(7.dp),
                             )
                         }
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2287,8 +2384,10 @@ internal fun CompetitionEmeraldHeader(
     badgeStatusKey: String = "pending",
     iconRes: Int = R.drawable.ic_halaqati_mosque,
     isBitmapIcon: Boolean = false,
+    subtitleIcon: ImageVector? = Icons.Default.CalendarToday,
     onBack: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val shell = LocalGoldenShellActions.current
     val colors = MaterialTheme.colorScheme
@@ -2297,13 +2396,13 @@ internal fun CompetitionEmeraldHeader(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (onBack != null) {
                     IconButton(
@@ -2332,7 +2431,7 @@ internal fun CompetitionEmeraldHeader(
                 }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(Brush.linearGradient(medallionGradient)),
                     contentAlignment = Alignment.Center,
@@ -2349,19 +2448,20 @@ internal fun CompetitionEmeraldHeader(
                                     painter = painterResource(id = iconRes),
                                     contentDescription = null,
                                     contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             } else {
                                 Icon(
                                     painter = painterResource(id = iconRes),
                                     contentDescription = null,
                                     tint = HalaqatiDesignColors.AntiqueGold,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
                     }
                 }
+                Spacer(Modifier.width(2.dp))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
@@ -2371,6 +2471,9 @@ internal fun CompetitionEmeraldHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (trailingContent != null) {
+                    trailingContent()
+                }
                 if (onRefresh != null) {
                     IconButton(
                         onClick = onRefresh,
@@ -2382,7 +2485,7 @@ internal fun CompetitionEmeraldHeader(
                             tint = Color.White,
                         )
                     }
-                } else {
+                } else if (trailingContent == null) {
                     Spacer(Modifier.width(8.dp))
                 }
             }
@@ -2403,12 +2506,19 @@ internal fun CompetitionEmeraldHeader(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarToday,
-                                contentDescription = null,
-                                tint = HalaqatiDesignColors.AntiqueGold,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            if (subtitleIcon != null) {
+                                Icon(
+                                    imageVector = subtitleIcon,
+                                    contentDescription = null,
+                                    tint = HalaqatiDesignColors.AntiqueGold,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            } else {
+                                NourStar(
+                                    size = 12.dp,
+                                    color = HalaqatiDesignColors.AntiqueGold,
+                                )
+                            }
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -2522,7 +2632,10 @@ internal fun CompetitionHeroCrownCard(
                 )
             }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nourPattern(PatternLevel.Subtle, crownColor)
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = content,
             )
@@ -2569,7 +2682,10 @@ internal fun CompetitionChoiceTile(
         modifier = modifier.heightIn(min = 56.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .nourPattern(PatternLevel.Subtle, iconContainerColor)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {

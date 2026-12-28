@@ -40,6 +40,8 @@ import com.mohammedsamir.halaqati.data.OfflineQueue
 import com.mohammedsamir.halaqati.exams.ExamRules
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
+import com.mohammedsamir.halaqati.quran.MushafEngine
+import com.mohammedsamir.halaqati.quran.QuranMetadata
 import com.mohammedsamir.halaqati.ui.components.*
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
@@ -406,6 +408,84 @@ private fun Stepper(label: String, value: Int, onChange: (Int) -> Unit, min: Int
     }
 }
 
+private data class ExamMushafRange(
+    val startPage: Int,
+    val endPage: Int?,
+    val rangeStartPage: Int?,
+    val inRange: (surah: Int, ayah: Int, page: Int) -> Boolean,
+    val pageCount: Double,
+)
+
+private fun resolveExamMushafRange(kind: String, fromJuz: Int, toJuz: Int, custom: String): ExamMushafRange {
+    if (kind == "juz" || kind == "juz_range") {
+        val lo = minOf(fromJuz, if (kind == "juz") fromJuz else toJuz).coerceIn(1, QuranMetadata.JUZ_COUNT)
+        val hi = maxOf(fromJuz, if (kind == "juz") fromJuz else toJuz).coerceIn(1, QuranMetadata.JUZ_COUNT)
+        val startLoc = QuranMetadata.juzStart(lo)
+        val endLoc = QuranMetadata.juzEnd(hi)
+        val startGlobal = QuranMetadata.globalAyah(startLoc.surah, startLoc.ayah)
+        val endGlobal = QuranMetadata.globalAyah(endLoc.surah, endLoc.ayah)
+        val startPage = QuranMetadata.pageFor(startLoc.surah, startLoc.ayah)
+        val endPage = QuranMetadata.pageFor(endLoc.surah, endLoc.ayah)
+        return ExamMushafRange(
+            startPage = startPage,
+            endPage = endPage,
+            rangeStartPage = startPage,
+            inRange = { surah, ayah, _ ->
+                surah in 1..QuranMetadata.SURAH_COUNT &&
+                    ayah in 1..QuranMetadata.maxAyah(surah) &&
+                    QuranMetadata.globalAyah(surah, ayah) in startGlobal..endGlobal
+            },
+            pageCount = (endPage - startPage + 1).coerceAtLeast(1).toDouble(),
+        )
+    }
+    val normalized = custom.trim().removePrefix("سورة").trim()
+    val matchedSurah = if (normalized.isNotBlank()) {
+        (1..QuranMetadata.SURAH_COUNT).firstOrNull { QuranMetadata.surahName(it) == normalized }
+    } else null
+    if (matchedSurah != null) {
+        val startPage = QuranMetadata.pageFor(matchedSurah, 1)
+        val endPage = QuranMetadata.pageFor(matchedSurah, QuranMetadata.maxAyah(matchedSurah))
+        return ExamMushafRange(
+            startPage = startPage,
+            endPage = endPage,
+            rangeStartPage = startPage,
+            inRange = { surah, _, _ -> surah == matchedSurah },
+            pageCount = (endPage - startPage + 1).coerceAtLeast(1).toDouble(),
+        )
+    }
+    return ExamMushafRange(
+        startPage = 1,
+        endPage = null,
+        rangeStartPage = null,
+        inRange = { _, _, _ -> true },
+        pageCount = 0.0,
+    )
+}
+
+private fun formatExamMushafNote(marks: List<MushafEngine.Mark>): String? {
+    if (marks.isEmpty()) return null
+    val grouped = LinkedHashMap<Pair<Int, Int>, MutableSet<MushafEngine.MarkType>>()
+    val sorted = marks.mapNotNull { m ->
+        MushafEngine.parseWordId(m.id)?.let { Triple(it.first, it.second, m.type) }
+    }.sortedWith(compareBy({ it.first }, { it.second }))
+    for ((s, a, t) in sorted) {
+        grouped.getOrPut(s to a) { linkedSetOf() }.add(t)
+    }
+    if (grouped.isEmpty()) return null
+    val entries = grouped.entries.toList()
+    val maxItems = 8
+    val body = entries.take(maxItems).joinToString("، ") { (loc, types) ->
+        val kind = when {
+            MushafEngine.MarkType.Mistake in types && MushafEngine.MarkType.Prompt in types -> "خطأ/تلقين"
+            MushafEngine.MarkType.Mistake in types -> "خطأ"
+            else -> "تلقين"
+        }
+        "${QuranMetadata.surahName(loc.first)}:${loc.second} ($kind)"
+    }
+    val extra = entries.size - maxItems
+    return if (extra > 0) "مواضع المصحف: $body، و+$extra مواضع" else "مواضع المصحف: $body"
+}
+
 @Composable
 private fun NewExamSheet(
     profile: Profile,
@@ -432,6 +512,29 @@ private fun NewExamSheet(
     var notes by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var showMushaf by remember { mutableStateOf(false) }
+    var mushafTick by remember { mutableIntStateOf(0) }
+    var lastMushafNoteLine by remember { mutableStateOf<String?>(null) }
+
+    val examRange = remember(kind, fromJuz, toJuz, custom) {
+        resolveExamMushafRange(kind, fromJuz, toJuz, custom)
+    }
+    val mushafSession = remember { MushafEngine.Session(examRange.startPage) }
+    val mushafTally = remember(mushafSession, mushafTick) { mushafSession.totals() }
+
+    fun syncNotesFromMushaf(marks: List<MushafEngine.Mark>) {
+        val nextLine = formatExamMushafNote(marks)
+        val prev = lastMushafNoteLine
+        notes = when {
+            prev != null && notes.contains(prev) -> {
+                if (nextLine != null) notes.replace(prev, nextLine)
+                else notes.replace("$prev\n", "").replace("\n$prev", "").replace(prev, "").trimEnd()
+            }
+            nextLine != null -> if (notes.isBlank()) nextLine else notes.trimEnd() + "\n" + nextLine
+            else -> notes
+        }
+        lastMushafNoteLine = nextLine
+    }
 
     val label = ExamRules.labelFor(kind, fromJuz, toJuz, custom)
     val perQuestion = 100.0 / qCount
@@ -682,11 +785,11 @@ private fun NewExamSheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     if (scoring == "deduction") {
-                                        Stepper("أخطاء (−${fmtScore(settings.mistakeWeight)})", mistakes, { mistakes = it }, 0, 99, horizontal = true)
+                                        Stepper("أخطاء (−${fmtScore(settings.mistakeWeight)})", mistakes, { mistakes = it }, mushafTally.mistakes, 99, horizontal = true)
                                         HorizontalDivider(color = cs.outlineVariant)
                                         Stepper("ترددات (−${fmtScore(settings.hesitationWeight)})", hesitations, { hesitations = it }, 0, 99, horizontal = true)
                                         HorizontalDivider(color = cs.outlineVariant)
-                                        Stepper("تنبيهات (−${fmtScore(settings.promptWeight)})", prompts, { prompts = it }, 0, 99, horizontal = true)
+                                        Stepper("تنبيهات (−${fmtScore(settings.promptWeight)})", prompts, { prompts = it }, mushafTally.prompts, 99, horizontal = true)
                                     } else {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -723,6 +826,57 @@ private fun NewExamSheet(
                                                 repeat(5 - rowIdx.size) { Spacer(Modifier.weight(1f)) }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = {
+                                    mushafSession.setPage(examRange.startPage)
+                                    showMushaf = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, cs.primary),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = cs.surfaceContainerLow,
+                                    contentColor = cs.primary,
+                                ),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "فتح المصحف ورصد الأخطاء",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            if (mushafTally.mistakes > 0 || mushafTally.prompts > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "رُصد من المصحف: ${mushafTally.mistakes} أخطاء · ${mushafTally.prompts} تلقين",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
                                 }
                             }
@@ -929,6 +1083,38 @@ private fun NewExamSheet(
                 }
             }
         }
+    }
+    if (showMushaf) {
+        MushafMarkingDialog(
+            session = mushafSession,
+            rangeStartPage = examRange.rangeStartPage,
+            rangeEndPage = examRange.endPage,
+            counters = { mistakes to prompts },
+            score = {
+                MushafScore(
+                    safety = score,
+                    label = ExamRules.gradeAr(score, settings),
+                    pages = examRange.pageCount,
+                )
+            },
+            inRange = examRange.inRange,
+            wordAllowed = { id, pg ->
+                MushafEngine.parseWordId(id)?.let { (s, a, _) -> examRange.inRange(s, a, pg) } ?: false
+            },
+            onMark = { dm, dp ->
+                mistakes = (mistakes + dm).coerceIn(0, 99)
+                prompts = (prompts + dp).coerceIn(0, 99)
+                mushafTick++
+            },
+            onDismiss = {
+                val tally = mushafSession.totals()
+                mistakes = maxOf(mistakes, tally.mistakes).coerceIn(0, 99)
+                prompts = maxOf(prompts, tally.prompts).coerceIn(0, 99)
+                syncNotesFromMushaf(mushafSession.marksSnapshot())
+                mushafTick++
+                showMushaf = false
+            },
+        )
     }
 }
 

@@ -194,6 +194,12 @@ internal fun DkReadyPage(
             val permitted = remember(p, inRange) { rects.keys.filter { id ->
                 MushafEngine.parseWordId(id)?.let { inRange(it.first, it.second, page) } == true
             }.toSet() }
+            val pageWords = remember(p, rects) { p.wordIds.filter { it in rects } }
+            val firstPermittedIdx = remember(pageWords, permitted) { pageWords.indexOfFirst { it in permitted } }
+            val lastPermittedIdx = remember(pageWords, permitted) { pageWords.indexOfLast { it in permitted } }
+            val hasPartialRange = onLongWord != null && permitted.isNotEmpty() && pageWords.any { it !in permitted }
+            val showStartBracket = hasPartialRange && firstPermittedIdx > 0
+            val showEndBracket = hasPartialRange && lastPermittedIdx in 0 until pageWords.lastIndex
             val multi = shared ?: remember(p) { GestureStateMachine() }
             Box(Modifier.fillMaxSize().clipToBounds().pointerInput(p, tool, isCurrent, multi) {
                 awaitEachGesture {
@@ -217,11 +223,20 @@ internal fun DkReadyPage(
                     .drawBehind {
                         // the sura-name cartouche behind the sura-name line (DigitalKhatm draws the name only)
                         p.dk.lines.forEachIndexed { i, line -> if (line.type == 1) drawSuraOrnament(i * pitch + pitch * 0.06f, pitch * 0.88f, pal) }
+                        val permittedTint = if (hasPartialRange) pal.accent.copy(alpha = if (pal.dark) 0.12f else 0.06f) else Color.Transparent
                         for ((id, r) in rects) {
                             val mark = marksById[id]
                             val corrections = tilawahById[id].orEmpty()
                             val prev = id in preview
-                            val bg = when (mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type) { MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f); MarkType.Prompt -> pal.promptBg.copy(alpha = .10f); null -> if (prev) pal.rangeBg else androidx.compose.ui.graphics.Color.Transparent }
+                            val bg = when (mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type) {
+                                MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f)
+                                MarkType.Prompt -> pal.promptBg.copy(alpha = .10f)
+                                null -> when {
+                                    prev -> pal.rangeBg
+                                    hasPartialRange && id in permitted -> permittedTint
+                                    else -> androidx.compose.ui.graphics.Color.Transparent
+                                }
+                            }
                             val corner = CornerRadius(r.height * 0.12f)
                             if (bg != androidx.compose.ui.graphics.Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
@@ -314,7 +329,7 @@ internal fun DkReadyPage(
                     Canvas(Modifier.fillMaxSize()) {
                         val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = pitch * .29f }
                         for ((id,r) in rects) {
-                            if (onLongWord != null && id !in permitted) drawRect(pal.pageBg.copy(alpha=.32f),r.topLeft,r.size)
+                            if (onLongWord != null && id !in permitted) drawRect(pal.pageBg.copy(alpha = 0.62f), r.topLeft, r.size)
                             val mark = marksById[id] ?: continue
                             val mistake = mark.type == MarkType.Mistake
                             val c = if (mistake) pal.mistake else pal.prompt
@@ -341,6 +356,44 @@ internal fun DkReadyPage(
                                     drawLine(c, Offset(r.left,y),Offset(r.right,y),t,pathEffect=dash)
                                     badge.color = c.toArgb()
                                     drawContext.canvas.nativeCanvas.drawText(if(mistake) "×" else "ت",r.left,r.top+badge.textSize,badge)
+                                }
+                            }
+                        }
+                        if (hasPartialRange) {
+                            val barW = 2.5.dp.toPx()
+                            val barGap = 1.5.dp.toPx()
+                            val capR = 3.5.dp.toPx()
+                            val barColor = pal.accent
+                            val capColor = if (pal.dark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold
+                            fun drawBoundaryBracket(edgeX: Float, rect: Rect, isStart: Boolean) {
+                                val x = edgeX.coerceIn(barW / 2f + 0.5f, size.width - barW / 2f - 0.5f)
+                                val top = rect.top.coerceAtLeast(capR)
+                                val bottom = rect.bottom.coerceAtMost(size.height - capR)
+                                val barHeight = (bottom - top).coerceAtLeast(barW)
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(x - barW / 2f, top),
+                                    size = Size(barW, barHeight),
+                                    cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                                )
+                                val capY = if (isStart) top else bottom
+                                val diamond = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(x, capY - capR)
+                                    lineTo(x + capR, capY)
+                                    lineTo(x, capY + capR)
+                                    lineTo(x - capR, capY)
+                                    close()
+                                }
+                                drawPath(diamond, color = capColor)
+                            }
+                            if (showStartBracket) {
+                                rects[pageWords[firstPermittedIdx]]?.let { r ->
+                                    drawBoundaryBracket(r.right + barGap, r, isStart = true)
+                                }
+                            }
+                            if (showEndBracket) {
+                                rects[pageWords[lastPermittedIdx]]?.let { r ->
+                                    drawBoundaryBracket(r.left - barGap, r, isStart = false)
                                 }
                             }
                         }

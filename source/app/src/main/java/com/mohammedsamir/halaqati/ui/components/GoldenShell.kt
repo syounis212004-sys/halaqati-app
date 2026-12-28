@@ -174,8 +174,9 @@ fun GoldenBottomBar(
                                 "more" -> Icons.Default.Apps
                                 else -> null
                             }
-                            if (isSelected && filled != null) Icon(filled, label, Modifier.size(24.dp))
-                            else GoldenNavIcon(destination.iconKey, label, Modifier.size(24.dp))
+                            val iconModifier = Modifier.size(24.dp).halaqatiTabBump(isSelected)
+                            if (isSelected && filled != null) Icon(filled, label, iconModifier)
+                            else GoldenNavIcon(destination.iconKey, label, iconModifier)
                         }
                     }
                 }
