@@ -626,7 +626,8 @@ private fun PrayerCompetitionDetail(contest: JSONObject, role: UserRole, onBack:
         if (state == "in_review" && contest.optBoolean("can_signoff")) add("signoff" to "تأكيد اكتمال الرصد")
     }
     val showManageMenu = !(state == "pending" && contest.optBoolean("can_manage")) && (actions.isNotEmpty() || canOpenManagement)
-    val emeraldGradient = remember(MaterialTheme.colorScheme.primary) { NourHeroColors.stops(MaterialTheme.colorScheme.primary) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val emeraldGradient = remember(primaryColor) { NourHeroColors.stops(primaryColor) }
     Column(Modifier.fillMaxSize()) {
         CompetitionEmeraldHeader(
             title = contest.optString("name"),

@@ -1016,7 +1016,8 @@ internal fun PrayerCompetitionManagementScreen(contest: JSONObject, onBack: () -
             2 -> "الراصدون"
             else -> "التعليق"
         }
-        val emeraldGradient = remember(MaterialTheme.colorScheme.primary) { NourHeroColors.stops(MaterialTheme.colorScheme.primary) }
+        val primaryColor = MaterialTheme.colorScheme.primary
+        val emeraldGradient = remember(primaryColor) { NourHeroColors.stops(primaryColor) }
         CompetitionEmeraldHeader(
             title = "إدارة المسابقة",
             subtitle = contest.optString("name").ifBlank { "المشاركون والتصحيحات والتفويض" },

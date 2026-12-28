@@ -16,7 +16,7 @@ import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 /**
  * RC27.16: directional screen transitions. Four kinds of destination, distinct motion language:
  *  - Tab (primary bottom bar peers): calm crisp cross-fade with micro-scale (0.985 -> 1), no lateral slide.
- *  - Detail (student/*, session_today, quick_memorization): pushes in from the reading side with subtle scale parallax.
+ *  - Detail (student/{id}, session_today, quick_memorization): pushes in from the reading side with subtle scale parallax.
  *  - Section (drawer/management pages): glides gently from the reading side with lighter scale parallax.
  *  - Overlay (notifications, sync_center, settings, follow_up, quran, mushaf): rises from below while background recedes.
  * Everything is direction-aware (RTL safe) and collapses to a very short fade (<= 90ms) under reduced motion.

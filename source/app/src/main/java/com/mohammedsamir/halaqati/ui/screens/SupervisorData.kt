@@ -459,7 +459,7 @@ private suspend fun buildSupBoard(supervisorOnly: Boolean, forceRefresh: Boolean
     val offDay = todaySessions.none { it.optString("halaqa_id") in scopedIds || mine == null } && !sameWeekdayHadSessions &&
         generateSequence(todayDate.minusWeeks(1)) { it.minusWeeks(1) }.takeWhile { !it.isBefore(java.time.LocalDate.parse(monthStart)) }.any() &&
         scopeSessions.isNotEmpty()
-    return SupBoard(
+    SupBoard(
         offDay = offDay,
         halaqas = halaqas,
         visits = visits,
