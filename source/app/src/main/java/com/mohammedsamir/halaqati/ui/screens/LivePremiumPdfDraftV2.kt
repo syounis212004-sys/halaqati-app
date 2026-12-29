@@ -31,7 +31,7 @@ import kotlin.math.ceil
 /** Android WebView PDF of the exact measured Premium host. No legacy renderer or print-anyway
  * fallback. A measured count mismatch, failed font/layout gate or invalid PDF blocks saving. */
 internal object LivePremiumPdfDraftV2 {
-    data class Staged(val bytes:ByteArray,val pageCount:Int)
+    data class Staged(val bytes:ByteArray,val pageCount:Int,val cachedFile:File?=null)
 
     private tailrec fun activity(context:Context):Activity=when(context){
         is Activity->context
@@ -99,6 +99,7 @@ internal object LivePremiumPdfDraftV2 {
         }
         val media = if (landscape) paper.asLandscape() else paper.asPortrait()
         val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
+        var keepFile=false
         try{
             onStage?.invoke("bridgeAndSetupMs")
             val expected=withContext(Dispatchers.Main.immediate){
@@ -149,7 +150,9 @@ internal object LivePremiumPdfDraftV2 {
             val bytes=file.readBytes()
             check(bytes.copyOfRange(0,5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
             onStage?.invoke("readBytesMs")
-            Staged(bytes,expected)
-        }finally{file.delete()}
+            coroutineContext.ensureActive()
+            keepFile=true
+            Staged(bytes,expected,file)
+        }finally{if(!keepFile)file.delete()}
     }
 }

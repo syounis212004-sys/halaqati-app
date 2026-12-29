@@ -3072,6 +3072,289 @@ fun GuardianProfileNativeScreen(
             items(rows, key = { it.student.id }) { row ->
                 GuardianAnalyticsCard(row, trendDays, onTrendDays = { trendDays = it })
             }
+            if (selectedId.isNotBlank()) {
+                item(key = "guardian-profile-exams-$selectedId", contentType = "exams") {
+                    GuardianProfileExamsCard(
+                        studentId = selectedId,
+                        ownerId = profile.id,
+                        online = online,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuardianProfileExamsCard(
+    studentId: String,
+    ownerId: String,
+    online: Boolean,
+) {
+    var exams by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var settings by remember(studentId) { mutableStateOf(com.mohammedsamir.halaqati.exams.ExamRules.Settings()) }
+    var examinerNames by remember(studentId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var loadedOnce by remember(studentId) { mutableStateOf(false) }
+    var loadFailed by remember(studentId) { mutableStateOf(false) }
+    var showAll by remember(studentId) { mutableStateOf(false) }
+
+    LaunchedEffect(studentId, online, ownerId) {
+        val safeIdRegex = Regex("^[A-Za-z0-9-]+$")
+        if (!safeIdRegex.matches(studentId)) return@LaunchedEffect
+        val loaded = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+            withContext(Dispatchers.IO) {
+                val repo = AppGraph.repo
+                val preferCache = !online
+                val examQuery = "select=*&student_id=eq.$studentId&order=exam_date.desc,created_at.desc&limit=20"
+                val rows = repo.table(
+                    table = "student_exams",
+                    query = examQuery,
+                    forceRefresh = false,
+                    preferCache = preferCache,
+                ).rows()
+                val parsedSettings = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    val sArr = repo.table(
+                        table = "exam_settings",
+                        query = "select=*&limit=1",
+                        forceRefresh = false,
+                        preferCache = preferCache,
+                    )
+                    com.mohammedsamir.halaqati.exams.ExamRules.settingsFrom(sArr.optJSONObject(0))
+                }.getOrDefault(com.mohammedsamir.halaqati.exams.ExamRules.Settings())
+                val examinerIds = rows.mapNotNull { row ->
+                    row.supStr("examiner_id").ifBlank { row.supStr("created_by") }
+                        .takeIf { it.isNotBlank() && safeIdRegex.matches(it) }
+                }.distinct().take(20)
+                val names = if (examinerIds.isNotEmpty()) {
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                        repo.table(
+                            table = "profiles",
+                            query = "select=id,full_name&id=in.(${examinerIds.joinToString(",")})&limit=${examinerIds.size}",
+                            forceRefresh = false,
+                            preferCache = preferCache,
+                        ).rows()
+                            .associate { it.optString("id") to it.supStr("full_name").trim() }
+                            .filterValues { it.isNotBlank() }
+                    }.getOrDefault(emptyMap())
+                } else emptyMap()
+                Triple(rows, parsedSettings, names)
+            }
+        }
+        if (AppGraph.repo.currentUserId() != ownerId) return@LaunchedEffect
+        val data = loaded.getOrNull()
+        if (data != null) {
+            exams = data.first
+            settings = data.second
+            examinerNames = data.third
+            loadFailed = false
+        } else {
+            loadFailed = true
+        }
+        loadedOnce = true
+    }
+
+    if (!loadedOnce && exams.isEmpty()) return
+    if (exams.isEmpty() && (!online || loadFailed)) return
+
+    val cs = MaterialTheme.colorScheme
+    val visibleExams = if (showAll) exams else exams.take(3)
+    val reducedMotion = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
+    Surface(
+        modifier = if (reducedMotion) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().animateContentSize(),
+        shape = RoundedCornerShape(size = HalaqatiUiTokens.RadiusCard),
+        color = cs.surface,
+        border = BorderStroke(width = 1.dp, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nourHeroFill(primary = cs.primary)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Hero, cs.primary),
+                    ringColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold,
+                    iconVector = Icons.Default.WorkspacePremium,
+                    sizeDp = 32.dp,
+                    iconSizeDp = 17.dp,
+                )
+                Text(
+                    text = "الاختبارات",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                if (exams.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(percent = 50),
+                        color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaBg,
+                    ) {
+                        Text(
+                            text = exams.size.toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaInk,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (exams.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "لا توجد اختبارات مسجلة بعد",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    visibleExams.forEach { exam ->
+                        val label = exam.supStr("label").ifBlank { "اختبار" }
+                        val modeLabel = exam.supStr("mode").takeIf { it.isNotBlank() }
+                            ?.let(com.mohammedsamir.halaqati.exams.ExamRules::modeAr).orEmpty()
+                        val titleText = if (modeLabel.isNotBlank()) "$label · $modeLabel" else label
+                        val hasScore = exam.has("score") && !exam.isNull("score")
+                        val score = if (hasScore) exam.optDouble("score", 0.0) else 0.0
+                        val passed = if (exam.has("passed") && !exam.isNull("passed")) {
+                            exam.optBoolean("passed")
+                        } else {
+                            com.mohammedsamir.halaqati.exams.ExamRules.passed(score = score, s = settings)
+                        }
+                        val (badgeBg, badgeFg) = com.mohammedsamir.halaqati.ui.theme.statusColors(if (passed) "success" else "danger")
+                        val rawDate = exam.supStr("exam_date").ifBlank { exam.supStr("created_at") }
+                        val examDate = if (rawDate.isNotBlank()) GazaTime.dayOnly(rawDate) else "—"
+                        val examinerId = exam.supStr("examiner_id").ifBlank { exam.supStr("created_by") }
+                        val examinerName = examinerNames[examinerId]?.takeIf { it.isNotBlank() } ?: "مختبِر الحلقة"
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(size = 12.dp),
+                            color = cs.surfaceContainerLow,
+                            border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = titleText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onSurface,
+                                        maxLines = 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = examDate,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = "·",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.Gold,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = examinerName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(percent = 50),
+                                    color = badgeBg,
+                                    contentColor = badgeFg,
+                                    border = if (passed) BorderStroke(width = 1.dp, color = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold) else null,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = if (hasScore) plainNumber(score) else "—",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = badgeFg,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = if (hasScore) com.mohammedsamir.halaqati.exams.ExamRules.gradeAr(score = score, s = settings) else if (passed) "ناجح" else "لم يجتز",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = badgeFg,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (exams.size > 3) {
+                        TextButton(
+                            onClick = { showAll = !showAll },
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Text(
+                                text = if (showAll) "عرض أقل" else "عرض جميع الاختبارات (${exams.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

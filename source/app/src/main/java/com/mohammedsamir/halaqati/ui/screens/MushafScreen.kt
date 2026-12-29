@@ -579,10 +579,15 @@ internal fun MushafScreenContent(
                                 }
                             }
                             val pageArea: @Composable (Modifier) -> Unit = { m ->
-                                // the page keeps its printed 14:20 shape; spare height (tall screens) is shared above and below it
+                                // standalone tall-phone reader expands frame height gently; marking & landscape keep 14:20
+                                val expandTallReader = readOnly && followupHeader == null && !landscape
                                 BoxWithConstraints(m, contentAlignment = Alignment.Center) {
                                     val pageW = min(maxWidth.value, maxHeight.value * MUSHAF_ASPECT_W / MUSHAF_ASPECT_H).dp
-                                    val pageH = (pageW.value * MUSHAF_ASPECT_H / MUSHAF_ASPECT_W).dp
+                                    val pageH = if (expandTallReader) {
+                                        min(maxHeight.value, pageW.value * 1.72f).dp
+                                    } else {
+                                        (pageW.value * MUSHAF_ASPECT_H / MUSHAF_ASPECT_W).dp
+                                    }
                                     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                                     val pagerFling = PagerDefaults.flingBehavior(
                                         state = pagerState,
@@ -644,6 +649,7 @@ internal fun MushafScreenContent(
                                                 tilawahById = tilawahById,
                                                 dockBottomInsetPx = dockInsetPx,
                                                 onEmptyTap = if (canToggleChrome) toggleImmersiveChrome else null,
+                                                expandLinePitch = expandTallReader,
                                             )
                                         }
                                     }
@@ -726,12 +732,28 @@ internal fun MushafScreenContent(
                                 }
                             }
                             val dock: @Composable (Boolean, Modifier) -> Unit = { side, m ->
-                                if (tilawah) TilawahMushafTools(side, tool, tilawahBusy, tilawahPast.isNotEmpty(), tilawahFuture.isNotEmpty(),
-                                    { tool = it }, { tilawahPast.lastOrNull()?.let { changeTilawah(it, undo = true) } },
-                                    { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } },
-                                    category = tilawahCategory, onCategory = { tilawahCategory = it; if (tool == Tool.Erase) tool = Tool.Tap },
-                                    marks = tilawahMarks.orEmpty(), dark = pal.dark)
-                                else MushafDock(
+                                if (tilawah) MushafDock(
+                                    side = side,
+                                    expanded = dockOpen,
+                                    onExpanded = { dockOpen = it },
+                                    counts = counters(),
+                                    type = type,
+                                    tool = tool,
+                                    canUndo = tilawahPast.isNotEmpty(),
+                                    canRedo = tilawahFuture.isNotEmpty(),
+                                    pal = pal,
+                                    onType = { type = it },
+                                    onTool = { tool = it },
+                                    onUndo = { tilawahPast.lastOrNull()?.let { changeTilawah(it, undo = true) } },
+                                    onRedo = { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } },
+                                    modifier = m,
+                                    tilawah = TilawahDockState(
+                                        category = tilawahCategory,
+                                        marks = tilawahMarks.orEmpty(),
+                                        busy = tilawahBusy,
+                                        onCategory = { tilawahCategory = it; if (tool == Tool.Erase) tool = Tool.Tap },
+                                    ),
+                                ) else MushafDock(
                                     side = side, expanded = dockOpen, onExpanded = { dockOpen = it }, counts = counters(), type = type, tool = tool,
                                     canUndo = remember(tick) { session.canUndo }, canRedo = remember(tick) { session.canRedo }, pal = pal,
                                     onType = { type = it }, onTool = { tool = it }, onUndo = { undoRedo(true) }, onRedo = { undoRedo(false) }, modifier = m,
@@ -1053,6 +1075,7 @@ private fun MushafPageSlot(
     lensType: MarkType,
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
+    expandLinePitch: Boolean = false,
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -1072,6 +1095,7 @@ private fun MushafPageSlot(
         onRetry = { attempt++ }, lensType = lensType, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
         dockBottomInsetPx = dockBottomInsetPx,
         onEmptyTap = onEmptyTap,
+        expandLinePitch = expandLinePitch,
     )
 }
 
@@ -1086,6 +1110,7 @@ private fun MushafPage(
     lensType: MarkType,
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
+    expandLinePitch: Boolean = false,
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
@@ -1099,7 +1124,7 @@ private fun MushafPage(
                 Text(state.message + " يمكنك متابعة التسميع بالعدّادات اليدوية دون المصحف.", color = pal.pageInk, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text("إعادة المحاولة") }
             }
-            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx, onEmptyTap = onEmptyTap)
+            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx, onEmptyTap = onEmptyTap, expandLinePitch = expandLinePitch)
         }
     }
 }

@@ -3,6 +3,8 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.ui.components.OneLineName
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,10 +28,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.IncompletePlanEvidenceException
+import com.mohammedsamir.halaqati.data.RefreshGate
 import com.mohammedsamir.halaqati.data.TrackActivityPolicy
+import com.mohammedsamir.halaqati.exams.ExamRules
 import com.mohammedsamir.halaqati.ui.components.GazaTime
 import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
+import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.data.PlanEvidenceState
 import com.mohammedsamir.halaqati.data.PlanSnapshot
 import com.mohammedsamir.halaqati.data.StudentGuardianRules
@@ -44,7 +50,11 @@ import com.mohammedsamir.halaqati.ui.components.EmptyState
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
 import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.dashboard.DailyOperationStateEngine
+import com.mohammedsamir.halaqati.ui.runCatchingCancellable
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.calmContentSize
+import com.mohammedsamir.halaqati.ui.theme.statusColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -471,6 +481,126 @@ private fun ScopedStudentProfile(
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     LaunchedEffect(syncEpoch) { if (syncEpoch > 0L) reload(false) }
 
+    var exams by remember(studentId) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var examSettings by remember(studentId) { mutableStateOf(ExamRules.Settings()) }
+    var examinerNames by remember(studentId) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var examsLoading by remember(studentId) { mutableStateOf(true) }
+    var examsError by remember(studentId) { mutableStateOf(false) }
+    LaunchedEffect(studentId, syncEpoch) {
+        val safeIdRegex = Regex("^[A-Za-z0-9-]+$")
+        if (!safeIdRegex.matches(studentId)) {
+            examsLoading = false
+            return@LaunchedEffect
+        }
+        val owner = AppGraph.repo.currentUserId()
+        examsLoading = exams.isEmpty()
+        examsError = false
+        val examQuery = "select=*&student_id=eq.$studentId&order=exam_date.desc,created_at.desc&limit=20"
+        suspend fun resolveExaminers(rows: List<JSONObject>, allowNetwork: Boolean): Map<String, String> {
+            val ids = rows.mapNotNull { row ->
+                row.supStr("examiner_id").ifBlank { row.supStr("created_by") }
+                    .takeIf { it.isNotBlank() && safeIdRegex.matches(it) }
+            }.distinct()
+            if (ids.isEmpty()) return emptyMap()
+            return withContext(Dispatchers.IO) {
+                runCatchingCancellable {
+                    val cached = AppGraph.repo.table(
+                        table = "profiles",
+                        query = "select=id,full_name&id=in.(${ids.joinToString(",")})&limit=${ids.size}",
+                        forceRefresh = false,
+                        preferCache = true,
+                    ).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+                        .associate { it.optString("id") to it.supStr("full_name").trim() }
+                        .filterValues { it.isNotBlank() }
+                    val missing = ids.filter { it !in cached }
+                    if (missing.isNotEmpty() && allowNetwork) {
+                        val fetched = AppGraph.repo.table(
+                            table = "profiles",
+                            query = "select=id,full_name&id=in.(${missing.joinToString(",")})&limit=${missing.size}",
+                            forceRefresh = true,
+                            preferCache = false,
+                        ).let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
+                            .associate { it.optString("id") to it.supStr("full_name").trim() }
+                            .filterValues { it.isNotBlank() }
+                        cached + fetched
+                    } else cached
+                }.getOrDefault(emptyMap())
+            }
+        }
+        try {
+            val cachedPair = withContext(Dispatchers.IO) {
+                val settingsRow = runCatchingCancellable {
+                    val arr = AppGraph.repo.table(
+                        table = "exam_settings",
+                        query = "select=*&limit=1",
+                        forceRefresh = false,
+                        preferCache = true,
+                    )
+                    arr.optJSONObject(0)
+                }.getOrNull()
+                val examResult = runCatchingCancellable {
+                    val arr = AppGraph.repo.table(
+                        table = "student_exams",
+                        query = examQuery,
+                        forceRefresh = false,
+                        preferCache = true,
+                    )
+                    (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                }
+                settingsRow to examResult
+            }
+            if (AppGraph.repo.currentUserId() != owner) return@LaunchedEffect
+            cachedPair.first?.let { examSettings = ExamRules.settingsFrom(it) }
+            val cachedList = cachedPair.second.getOrNull().orEmpty()
+            var loadFailed = cachedPair.second.isFailure
+            if (cachedList.isNotEmpty()) {
+                exams = cachedList
+                examsLoading = false
+                examsError = false
+                val cachedNames = resolveExaminers(cachedList, allowNetwork = false)
+                if (AppGraph.repo.currentUserId() == owner && cachedNames.isNotEmpty()) {
+                    examinerNames = cachedNames
+                }
+            }
+            val isOnline = withContext(Dispatchers.IO) { AppGraph.repo.online() }
+            val gateKey = "student-exams:$studentId"
+            val finalList = if (isOnline && RefreshGate.due(gateKey)) {
+                val freshResult = withContext(Dispatchers.IO) {
+                    runCatchingCancellable {
+                        val arr = AppGraph.repo.table(
+                            table = "student_exams",
+                            query = examQuery,
+                            forceRefresh = true,
+                            preferCache = false,
+                        )
+                        RefreshGate.mark(gateKey)
+                        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                    }
+                }
+                if (freshResult.isSuccess) {
+                    loadFailed = false
+                    freshResult.getOrDefault(cachedList)
+                } else {
+                    if (cachedList.isEmpty()) loadFailed = true
+                    cachedList
+                }
+            } else {
+                cachedList
+            }
+            if (AppGraph.repo.currentUserId() != owner) return@LaunchedEffect
+            exams = finalList
+            examsError = loadFailed && finalList.isEmpty()
+            val resolvedNames = resolveExaminers(finalList, allowNetwork = isOnline)
+            if (AppGraph.repo.currentUserId() == owner && resolvedNames.isNotEmpty()) {
+                examinerNames = resolvedNames
+            }
+        } finally {
+            if (AppGraph.repo.currentUserId() == owner) {
+                examsLoading = false
+            }
+        }
+    }
+
     val primarySnapshot = snapshots.firstOrNull { it.plan.type in setOf("hifz", "tathbit") } ?: snapshots.firstOrNull()
     val monthStartForMetrics = YearMonth.from(LocalDate.now(GazaTime.zone)).atDay(1)
     val monthRecitations = recitations.filter { row ->
@@ -578,6 +708,15 @@ private fun ScopedStudentProfile(
                                 item { QualityAttendanceCard(insight, activity.program) }
                                 if (!activity.program && !planUnavailable && (primarySnapshot != null || upcomingPlan == null)) item { FollowUpCard(insight) }
                                 item { LastMeaningfulActivityCard(recitations, attendance, activity.program) }
+                                item(key = "student-profile-exams") {
+                                    StudentProfileExamsCard(
+                                        exams = exams,
+                                        loading = examsLoading,
+                                        loadFailed = examsError,
+                                        settings = examSettings,
+                                        examinerNames = examinerNames,
+                                    )
+                                }
                             }
                             1 -> if (!activity.program) {
                                 if (!TrackActivityPolicy.isTathbit(st.track)) item { MonthlyPhaseSummaryCard(phases, phaseStates, snapshots, recitations) }
@@ -1210,3 +1349,249 @@ private fun studentStatusLabel(value: String) = when(value) { "active" -> "نش�
 private fun planActivityLabel(value: String) = when(value) { "hifz" -> "حفظ"; "sard" -> "سرد"; "review" -> "مراجعة"; "tathbit" -> "تثبيت"; else -> value }
 private fun activityLabel(value: String) = when(value) { "new_hifz" -> "حفظ"; "tathbit" -> "تثبيت"; "sard" -> "سرد"; "review_near", "review_far" -> "مراجعة"; "test" -> "اختبار"; else -> value }
 private fun dayLabel(date: LocalDate) = when(date.dayOfWeek.value) { 7 -> "الأحد"; 1 -> "الإثنين"; 2 -> "الثلاثاء"; 3 -> "الأربعاء"; 4 -> "الخميس"; 5 -> "الجمعة"; else -> "السبت" }
+
+@Composable
+private fun StudentProfileExamsCard(
+    exams: List<JSONObject>,
+    loading: Boolean,
+    loadFailed: Boolean,
+    settings: ExamRules.Settings,
+    examinerNames: Map<String, String>,
+) {
+    var showAll by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    val visibleExams = if (showAll) exams else exams.take(3)
+    Surface(
+        modifier = Modifier.fillMaxWidth().calmContentSize(),
+        shape = RoundedCornerShape(size = HalaqatiUiTokens.RadiusCard),
+        color = cs.surface,
+        border = BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nourHeroFill(primary = cs.primary)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, cs.primary),
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconVector = Icons.Default.WorkspacePremium,
+                    sizeDp = 32.dp,
+                    iconSizeDp = 17.dp,
+                )
+                Text(
+                    text = "الاختبارات",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!loading && exams.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(percent = 50),
+                        color = HalaqatiDesignColors.GoldCtaBg,
+                    ) {
+                        Text(
+                            text = exams.size.toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = HalaqatiDesignColors.GoldCtaInk,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+                    .background(color = HalaqatiDesignColors.AntiqueGold),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    loading && exams.isEmpty() -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = cs.primary,
+                        )
+                        Text(
+                            text = "جاري تحميل الاختبارات…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    loadFailed && exams.isEmpty() -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "تعذر تحميل الاختبارات حاليًا",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    exams.isEmpty() -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "لا توجد اختبارات مسجلة لهذا الطالب بعد",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    else -> {
+                        visibleExams.forEach { exam ->
+                            val label = exam.supStr("label").ifBlank { "اختبار" }
+                            val modeLabel = exam.supStr("mode").takeIf { it.isNotBlank() }?.let(ExamRules::modeAr).orEmpty()
+                            val titleText = if (modeLabel.isNotBlank()) "$label · $modeLabel" else label
+                            val hasScore = exam.has("score") && !exam.isNull("score")
+                            val score = if (hasScore) exam.optDouble("score", 0.0) else 0.0
+                            val passed = if (exam.has("passed") && !exam.isNull("passed")) {
+                                exam.optBoolean("passed")
+                            } else {
+                                ExamRules.passed(score = score, s = settings)
+                            }
+                            val (badgeBg, badgeFg) = statusColors(if (passed) "success" else "danger")
+                            val rawDate = exam.supStr("exam_date").ifBlank { exam.supStr("created_at") }
+                            val examDate = if (rawDate.isNotBlank()) GazaTime.dayOnly(rawDate) else "—"
+                            val attempt = exam.optInt("attempt", 1)
+                            val dateLine = if (attempt > 1) "$examDate · المحاولة $attempt" else examDate
+                            val examinerId = exam.supStr("examiner_id").ifBlank { exam.supStr("created_by") }
+                            val examinerName = examinerNames[examinerId]?.takeIf { it.isNotBlank() } ?: "مختبِر الحلقة"
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(size = 12.dp),
+                                color = cs.surfaceContainerLow,
+                                border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = titleText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cs.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Text(
+                                                text = dateLine,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = "·",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.VerifiedUser,
+                                                contentDescription = null,
+                                                tint = HalaqatiDesignColors.Gold,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = examinerName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(percent = 50),
+                                        color = badgeBg,
+                                        contentColor = badgeFg,
+                                        border = if (passed) BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold) else null,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Text(
+                                                text = if (hasScore) plainNumber(score) else "—",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = badgeFg,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = if (hasScore) ExamRules.gradeAr(score = score, s = settings) else if (passed) "ناجح" else "لم يجتز",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = badgeFg,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (exams.size > 3) {
+                            TextButton(
+                                onClick = { showAll = !showAll },
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Text(
+                                    text = if (showAll) "عرض أحدث 3 اختبارات" else "عرض جميع الاختبارات (${exams.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

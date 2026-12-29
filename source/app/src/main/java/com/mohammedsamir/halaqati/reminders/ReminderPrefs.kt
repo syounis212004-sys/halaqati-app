@@ -28,6 +28,13 @@ object ReminderPrefs {
             .putInt("hour", r.hour).putInt("minute", r.minute).apply()
     }
 
+    private val VALID_FOCUS = setOf("all", "charity", "contests")
+
+    /** Local reminder topic preference saved by ReminderPanel under the same SharedPreferences file. */
+    fun focus(ctx: Context): String = prefs(ctx).getString("focus", "all")
+        ?.takeIf { it in VALID_FOCUS }
+        ?: "all"
+
     /** The signed-in role decides the text; cleared at sign-out so a signed-out device shows no reminder. */
     fun role(ctx: Context): String = prefs(ctx).getString("role", "").orEmpty()
     fun setRole(ctx: Context, role: String?) { prefs(ctx).edit().putString("role", role.orEmpty()).apply() }

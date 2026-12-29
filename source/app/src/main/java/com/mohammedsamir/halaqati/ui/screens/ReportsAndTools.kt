@@ -5035,6 +5035,40 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                 }
             }
 
+            // 0. تحديث التطبيق (أعلى الإعدادات ليكون ظاهرًا ومباشرًا)
+            item(key = "section-update") {
+                SettingsSectionHeader(title = "تحديث التطبيق", icon = Icons.Default.SystemUpdate)
+            }
+            item(key = "card-update") {
+                SettingsCardShell {
+                    SettingsMedallionRow(
+                        icon = Icons.Default.SystemUpdate,
+                        gradientColors = emeraldMedallion,
+                        title = "تحديث التطبيق",
+                        subtitle = "تحقق من توفر إصدار جديد وحدّث مباشرة",
+                        trailing = {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HalaqatiDesignColors.GoldCtaBg,
+                                contentColor = HalaqatiDesignColors.GoldCtaInk,
+                            ) {
+                                Text(
+                                    text = BuildConfig.VERSION_NAME,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = cs.outlineVariant)
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        AppUpdateSettingsCard()
+                    }
+                }
+            }
+
             // 1. المظهر والتخصيص (unified: no duplicate dark mode or color controls)
             item(key = "section-appearance") {
                 SettingsSectionHeader(title = "المظهر والتخصيص", icon = Icons.Default.Palette)
@@ -5311,25 +5345,9 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                 }
             }
 
-            // 4. التحديث والنظام
+            // 4. النظام والدعم
             item(key = "section-system") {
-                SettingsSectionHeader(title = "التحديث والنظام", icon = Icons.Default.SystemUpdate)
-            }
-            item(key = "card-update") {
-                SettingsCardShell {
-                    SettingsExpandableRow(
-                        icon = Icons.Default.SystemUpdate,
-                        gradientColors = emeraldMedallion,
-                        title = "تحديث التطبيق",
-                        subtitle = "الإصدار ${BuildConfig.VERSION_NAME}",
-                        subtitleTnum = true,
-                        stateKey = "app-update",
-                    ) {
-                        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            AppUpdateSettingsCard()
-                        }
-                    }
-                }
+                SettingsSectionHeader(title = "النظام والدعم", icon = Icons.Default.Info)
             }
             // Every role can send a problem report to the system admin; only the admin sees the admin tools below.
             item(key = "card-support") { SupportSettingsCard() }

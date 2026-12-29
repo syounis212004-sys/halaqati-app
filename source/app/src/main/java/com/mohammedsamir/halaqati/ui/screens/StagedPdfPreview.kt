@@ -48,9 +48,10 @@ internal class StagedPdfPages(private val renderer: PdfRenderer) {
 
     companion object {
         fun open(directory: File, staged: LivePremiumPdfDraftV2.Staged): StagedPdfPages {
-            val file = File.createTempFile("report-preview-", ".pdf", directory)
+            val cached = staged.cachedFile?.takeIf { it.isFile && it.length() == staged.bytes.size.toLong() }
+            val file = cached ?: File.createTempFile("report-preview-", ".pdf", directory)
             try {
-                file.writeBytes(staged.bytes)
+                if (cached == null) file.writeBytes(staged.bytes)
                 val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer = try { PdfRenderer(fd) } catch (t: Throwable) { fd.close(); throw t }
                 if (renderer.pageCount != staged.pageCount) {

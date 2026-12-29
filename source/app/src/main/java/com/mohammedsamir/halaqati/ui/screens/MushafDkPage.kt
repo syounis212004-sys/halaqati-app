@@ -108,6 +108,7 @@ internal fun DkReadyPage(
     lensType: MarkType = MarkType.Mistake,
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
+    expandLinePitch: Boolean = false,
 ) {
     val density = LocalDensity.current
     val shared = LocalMushafGestures.current
@@ -161,11 +162,13 @@ internal fun DkReadyPage(
         }
         if (missingMarks > 0) Text("تعذر مطابقة $missingMarks علامة مع نسخة المصحف الحالية", modifier = Modifier.padding(horizontal = 6.dp), color = pal.frame, fontSize = 11.sp)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // Reclaim inner whitespace safely inside the 14:20 frame without clipping glyphs
+            // Reclaim inner whitespace safely inside the frame without clipping glyphs
             val areaW = constraints.maxWidth * 0.985f; val areaH = constraints.maxHeight * 0.975f
             val rowsPitch = areaH / 15f
             val wPx = min(areaW, rowsPitch / 0.11f)
-            val pitch = min(rowsPitch, DkRender.lineHeight(wPx))
+            val naturalPitch = DkRender.lineHeight(wPx)
+            // Expand only line-to-line spacing on tall standalone phones; wPx (glyph scale) stays identical.
+            val pitch = if (expandLinePitch) min(rowsPitch, naturalPitch * 1.24f) else min(rowsPitch, naturalPitch)
             val pageHpx = pitch * p.dk.lines.size
             val ink = pal.pageInk.toArgb()
             val colors = remember(pal) { DkColors(ink = ink, header = pal.frame.toArgb(), ayah = pal.frame.toArgb(), sign = pal.rule.toArgb()) }
