@@ -748,13 +748,13 @@ internal fun MushafScreenContent(
                             }
                             if (landscape) {
                                 // landscape: a vertical rail on the start edge, the page takes the rest of the width
-                                val landscapePadding = if (readOnly) Modifier.fillMaxSize().padding(horizontal = 4.dp) else Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.dp)
+                                val landscapePadding = if (readOnly) Modifier.fillMaxSize().padding(horizontal = 6.dp) else Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.dp)
                                 Row(landscapePadding, horizontalArrangement = Arrangement.spacedBy(if (readOnly) 0.dp else 4.dp)) {
                                     if (!readOnly) dock(true, Modifier)
                                     pageArea(Modifier.weight(1f).fillMaxHeight())
                                 }
                             } else {
-                                val portraitPadding = if (readOnly) Modifier.fillMaxSize().padding(horizontal = 4.dp) else Modifier.fillMaxSize().padding(horizontal = 1.dp).padding(bottom = 2.dp)
+                                val portraitPadding = if (readOnly) Modifier.fillMaxSize().padding(horizontal = 6.dp) else Modifier.fillMaxSize().padding(horizontal = 1.dp).padding(bottom = 2.dp)
                                 Column(portraitPadding, verticalArrangement = Arrangement.spacedBy(if (readOnly) 0.dp else 2.dp)) {
                                     pageArea(Modifier.weight(1f).fillMaxWidth())
                                     if (!readOnly) dock(false, Modifier)
