@@ -98,7 +98,8 @@ class DkPagePreviewTest {
         assertTrue("$name: DigitalKhatm page never appeared", found)
         Thread.sleep(1500); rule.waitForIdle()
         val box = rule.onNodeWithContentDescription("صفحة ${com.mohammedsamir.halaqati.ui.screens.digits(page)}").getBoundsInRoot()
-        assertTrue("left margin ${box.left}", box.left.value >= 4f); assertTrue("right margin", (411f - box.right.value) >= 4f)
+        assertTrue("left margin ${box.left} (right=${box.right}, width=${box.right - box.left})", box.left.value >= 4f)
+        assertTrue("right margin ${411f - box.right.value} (left=${box.left}, right=${box.right}, width=${box.right - box.left})", (411f - box.right.value) >= 4f)
         val view = rule.onRoot().fetchSemanticsNode().root as android.view.View
         val bmp = android.graphics.Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
         view.draw(android.graphics.Canvas(bmp))
