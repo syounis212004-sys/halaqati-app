@@ -359,7 +359,7 @@ internal fun DkReadyPage(
                                     when {
                                         long -> Unit
                                         tool == Tool.Tap -> if (!moved) latestTap(anchor)
-                                        else -> latestSpan(p.span(anchor, current))
+                                        else -> latestSpan(p.span(anchor, current ?: anchor))
                                     }
                                 } else {
                                     if (!moved && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > slop) { moved = true; multi.drag(tool != Tool.Tap, zoomedNow) }

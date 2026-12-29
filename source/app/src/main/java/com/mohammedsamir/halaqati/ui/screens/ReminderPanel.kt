@@ -180,7 +180,7 @@ fun ReminderPanel(role: String, modifier: Modifier = Modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

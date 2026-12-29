@@ -408,7 +408,7 @@ private fun DefaultAccountSummaryCard(defaults: JSONObject?, onEdit: () -> Unit)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -494,7 +494,10 @@ private fun DonorSuggestionCard(
     )
     val copyTint by animateColorAsState(
         targetValue = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = HalaqatiEffectsSpring,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            stiffness = 500f,
+        ),
         label = "suggestion_copy_tint",
     )
 
@@ -507,7 +510,7 @@ private fun DonorSuggestionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

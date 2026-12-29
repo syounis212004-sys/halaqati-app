@@ -241,7 +241,7 @@ private fun StaffDonationTab(tick: Int) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                        .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                         .padding(14.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -306,7 +306,7 @@ private fun StaffDonationTab(tick: Int) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                        .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -397,7 +397,7 @@ private fun StaffContributeTab(role: UserRole, tick: Int, navigate: (String) -> 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                        .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

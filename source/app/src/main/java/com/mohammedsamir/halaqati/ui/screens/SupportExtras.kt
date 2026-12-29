@@ -260,12 +260,18 @@ internal fun PaymentInfoCard(pay: JSONObject?, amount: String?, modifier: Modifi
     )
     val copyContainer by animateColorAsState(
         targetValue = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-        animationSpec = HalaqatiEffectsSpring,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            stiffness = 500f,
+        ),
         label = "copy_container",
     )
     val copyContent by animateColorAsState(
         targetValue = if (copied) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-        animationSpec = HalaqatiEffectsSpring,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            stiffness = 500f,
+        ),
         label = "copy_content",
     )
 
@@ -278,7 +284,7 @@ internal fun PaymentInfoCard(pay: JSONObject?, amount: String?, modifier: Modifi
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .nourPattern(level = PatternLevel.Subtle, color = MaterialTheme.colorScheme.primary)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

@@ -168,7 +168,7 @@ class DashboardViewModel(
             val cachedPlansMissing = plansResult.getOrNull() == null && previous.dailyOperation.mode == DailyOperationStateEngine.Mode.NO_SESSION_YET
             if (!previous.loaded && (students != null || sessions != null)) {
                 val quickDaily = safeDailyOperation(
-                    todayDate = LocalDate.now(),
+                    today = LocalDate.now(),
                     students = students.orEmpty(),
                     sessions = sessions.orEmpty(),
                     plans = plansResult.getOrNull(),
