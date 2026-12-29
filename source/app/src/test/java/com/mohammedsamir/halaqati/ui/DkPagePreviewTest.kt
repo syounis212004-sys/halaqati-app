@@ -97,9 +97,13 @@ class DkPagePreviewTest {
         }
         assertTrue("$name: DigitalKhatm page never appeared", found)
         Thread.sleep(1500); rule.waitForIdle()
-        val box = rule.onNodeWithContentDescription("صفحة ${com.mohammedsamir.halaqati.ui.screens.digits(page)}").getBoundsInRoot()
-        assertTrue("left margin ${box.left} (right=${box.right}, width=${box.right - box.left})", box.left.value >= 4f)
-        assertTrue("right margin ${411f - box.right.value} (left=${box.left}, right=${box.right}, width=${box.right - box.left})", (411f - box.right.value) >= 4f)
+        val pageNode = rule.onNodeWithContentDescription("صفحة ${com.mohammedsamir.halaqati.ui.screens.digits(page)}").fetchSemanticsNode()
+        val rootNode = rule.onRoot().fetchSemanticsNode()
+        val rootDensity = rootNode.layoutInfo.density.density
+        val leftMarginDp = (pageNode.boundsInRoot.left - rootNode.boundsInRoot.left) / rootDensity
+        val rightMarginDp = (rootNode.boundsInRoot.right - pageNode.boundsInRoot.right) / rootDensity
+        assertTrue("left margin ${leftMarginDp}dp (left=${pageNode.boundsInRoot.left}px, right=${pageNode.boundsInRoot.right}px, rootRight=${rootNode.boundsInRoot.right}px)", leftMarginDp >= 4f)
+        assertTrue("right margin ${rightMarginDp}dp (left=${pageNode.boundsInRoot.left}px, right=${pageNode.boundsInRoot.right}px, rootRight=${rootNode.boundsInRoot.right}px)", rightMarginDp >= 4f)
         val view = rule.onRoot().fetchSemanticsNode().root as android.view.View
         val bmp = android.graphics.Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
         view.draw(android.graphics.Canvas(bmp))
