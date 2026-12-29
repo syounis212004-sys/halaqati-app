@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlin.math.abs
 import kotlin.math.max
@@ -131,28 +132,32 @@ internal fun computeMushafPageTurn(
         )
     }
 
+    // Cohesive eased paper-sheet curve: tightly coupled adjacent velocities avoid gaps/tearing.
+    val eased = HalaqatiEmphasizedDecelerate.transform(absOffset)
+    val inMotion = absOffset > 0.005f
+
     return if (offset < 0f) {
-        // Outgoing page hinges around the RTL spine (right edge) and folds cleanly up to 28 degrees.
-        val foldAngle = ((if (rtl) 1f else -1f) * offset * 28f).coerceIn(-28f, 28f)
+        // Outgoing sheet gently folds around the book spine (<= 14 deg) while staying solid paper.
+        val foldAngle = ((if (rtl) -1f else 1f) * eased * 14f).coerceIn(-14f, 14f)
         MushafPageTurnTransform(
-            translationX = -travel * 0.45f,
+            translationX = -travel * (0.06f + 0.04f * eased),
             rotationY = foldAngle,
-            scale = 1f,
-            alpha = (1f + offset * 0.25f).coerceIn(0.75f, 1f),
+            scale = (1f - 0.015f * eased).coerceIn(0.985f, 1f),
+            alpha = (1f - 0.04f * eased).coerceIn(0.94f, 1f),
             pivotX = spinePivotX,
-            spineShadowAlpha = (absOffset * 0.28f).coerceIn(0f, 0.28f),
+            spineShadowAlpha = if (inMotion) (0.18f * eased).coerceIn(0f, 0.18f) else 0f,
             spineOnRight = rtl,
         )
     } else {
-        // Incoming page rises softly from depth beneath the turning page.
-        val depth = (1f - offset * 0.04f).coerceIn(0.96f, 1f)
-        val shadow = if (absOffset > 0.01f) ((1f - absOffset) * 0.22f).coerceIn(0f, 0.22f) else 0f
+        // Incoming sheet glides in lockstep beside the outgoing sheet with subtle crease shadow on the receiving edge.
+        val depth = (1f - 0.025f * eased).coerceIn(0.975f, 1f)
+        val shadow = if (inMotion) ((1f - eased) * 0.16f).coerceIn(0f, 0.16f) else 0f
         MushafPageTurnTransform(
-            translationX = -travel * 0.72f,
+            translationX = -travel * (0.08f + 0.06f * eased),
             rotationY = 0f,
             scale = depth,
-            alpha = (1f - offset * 0.35f).coerceIn(0.65f, 1f),
-            pivotX = 0.5f,
+            alpha = (1f - 0.06f * eased).coerceIn(0.94f, 1f),
+            pivotX = spinePivotX,
             spineShadowAlpha = shadow,
             spineOnRight = rtl,
         )
@@ -180,7 +185,7 @@ internal fun Modifier.mushafPageTurn(
             interactionLocked = interactionLocked,
             style = style,
         )
-        cameraDistance = 12f * density
+        cameraDistance = 16f * density
         transformOrigin = TransformOrigin(t.pivotX, 0.5f)
         translationX = t.translationX
         rotationY = t.rotationY
@@ -192,6 +197,7 @@ internal fun Modifier.mushafPageTurn(
         drawContent()
         if (reducedMotion || interactionLocked || style != MushafTurnStyle.BOOK_FOLD) return@drawWithContent
         val offset = pagerState.getOffsetDistanceInPages(pageIndex)
+        if (abs(offset) <= 0.005f) return@drawWithContent
         val t = computeMushafPageTurn(
             offset = offset,
             pageWidthPx = size.width,

@@ -37,10 +37,9 @@ class MushafMotionTest {
             style = MushafTurnStyle.BOOK_FOLD,
         )
         assertEquals(1f, t.pivotX, 0.001f)
-        assertEquals(-14f, t.rotationY, 0.01f)
-        assertTrue(t.rotationY in -28f..0f)
-        assertTrue(t.alpha in 0.75f..1f)
-        assertTrue(t.spineShadowAlpha in 0.01f..0.28f)
+        assertTrue(t.rotationY in -14f..-0.5f)
+        assertTrue(t.alpha in 0.94f..1f)
+        assertTrue(t.spineShadowAlpha in 0.01f..0.18f)
         assertTrue(t.spineOnRight)
     }
 
@@ -54,10 +53,9 @@ class MushafMotionTest {
             style = MushafTurnStyle.BOOK_FOLD,
         )
         assertEquals(0f, t.rotationY, 0.001f)
-        assertEquals(0.98f, t.scale, 0.001f)
-        assertTrue(t.scale in 0.96f..1f)
-        assertTrue(t.alpha in 0.65f..1f)
-        assertTrue(t.spineShadowAlpha in 0.01f..0.22f)
+        assertTrue(t.scale in 0.975f..1f)
+        assertTrue(t.alpha in 0.94f..1f)
+        assertTrue(t.spineShadowAlpha in 0.01f..0.16f)
     }
 
     @Test fun offscreenNeighbourStaysZeroAlphaAndZeroTranslation() {

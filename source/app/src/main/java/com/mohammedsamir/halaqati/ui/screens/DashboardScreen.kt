@@ -159,6 +159,7 @@ fun DashboardScreen(
                     title = homeMessage.title,
                     subtitle = homeMessage.subtitle,
                     loaded = state.loaded,
+                    refreshing = state.refreshing,
                     offDay = isOffDay,
                     waitingForSession = waitingForSession,
                     present = todayPresent,

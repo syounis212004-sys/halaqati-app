@@ -121,6 +121,7 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
     var exams by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var settings by remember { mutableStateOf(ExamRules.Settings()) }
     var students by remember { mutableStateOf<List<ExamStudent>>(emptyList()) }
+    var examinerNames by remember(profile.id) { mutableStateOf(mapOf(profile.id to profile.fullName)) }
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
@@ -129,6 +130,13 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
     var detail by remember { mutableStateOf<JSONObject?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showExaminers by remember { mutableStateOf(false) }
+
+    data class ExamLoadBundle(
+        val settings: JSONObject?,
+        val exams: List<JSONObject>,
+        val students: List<ExamStudent>,
+        val examinerNames: Map<String, String>,
+    )
 
     suspend fun reload() {
         try {
@@ -140,11 +148,25 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
                     repo.queueSnapshot(500),
                 )
                 val stu = repo.examStudents().map { ExamStudent(it.optString("id"), it.optString("full_name"), it.supStr("halaqa_id").ifBlank { null }, it.supStr("halaqa_name")) }
-                Triple(st, ex, stu)
+                val profRows = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                    repo.table("profiles", "select=id,full_name&limit=300", preferCache = !repo.online()).sRows()
+                }.getOrElse {
+                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { staffProfiles(forceRefresh = false) }.getOrDefault(emptyList())
+                }
+                val names = buildMap {
+                    if (profile.fullName.isNotBlank()) put(profile.id, profile.fullName)
+                    profRows.forEach { row ->
+                        val id = row.supStr("id")
+                        val fullName = row.supStr("full_name").trim()
+                        if (id.isNotBlank() && fullName.isNotBlank()) put(id, fullName)
+                    }
+                }
+                ExamLoadBundle(settings = st, exams = ex, students = stu, examinerNames = names)
             }
-            settings = ExamRules.settingsFrom(r.first)
-            exams = r.second
-            students = r.third
+            settings = ExamRules.settingsFrom(r.settings)
+            exams = r.exams
+            students = r.students
+            examinerNames = r.examinerNames
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -157,7 +179,12 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
     val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
     LaunchedEffect(syncEpoch) { reload() }
 
+    val studentById = remember(students) { students.associateBy { it.id } }
     val nameOf = remember(students) { students.associate { it.id to it.name } }
+    fun examinerNameOf(e: JSONObject): String {
+        val id = e.supStr("examiner_id").ifBlank { e.supStr("created_by") }
+        return examinerNames[id].orEmpty().ifBlank { if (id.isNotBlank()) "مختبِر الحلقة" else "" }
+    }
     val shown = exams.filter { e ->
         (filter == "all" || (filter == "passed") == e.optBoolean("passed")) &&
             (query.isBlank() || (nameOf[e.optString("student_id")].orEmpty() + " " + e.optString("label")).contains(query.trim()))
@@ -242,7 +269,15 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
                 }
             }
             items(shown, key = { it.optString("id") }) { e ->
-                ExamCard(e, nameOf[e.optString("student_id")] ?: "طالب", settings) { detail = e }
+                val studentId = e.optString("student_id")
+                ExamCard(
+                    e = e,
+                    student = nameOf[studentId] ?: "طالب",
+                    s = settings,
+                    halaqaName = studentById[studentId]?.halaqaName.orEmpty(),
+                    examinerName = examinerNameOf(e),
+                    onClick = { detail = e },
+                )
             }
         }
         if (canExam) {
@@ -262,8 +297,27 @@ fun ExamsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate:
         NewExamSheet(profile, students, exams, settings, onDismiss = { showNew = false }, onSaved = { showNew = false; scope.launch { reload() }; onRefresh() })
     }
     detail?.let { e ->
-        ExamDetailSheet(e, nameOf[e.optString("student_id")] ?: "طالب", settings, canCertify = profile.role == UserRole.ADMIN || profile.role == UserRole.TEACHER, onCertify = { ExamCertHandoff.item = ExamCertHandoff.Item(e.optString("student_id"), if (e.isNull("from_juz")) null else e.optInt("from_juz"), if (e.isNull("to_juz")) null else e.optInt("to_juz")); detail = null; navigate("certificates") }, canDelete = isAdmin || e.optString("examiner_id") == profile.id, onDismiss = { detail = null },
-            onDeleted = { detail = null; scope.launch { reload() }; onRefresh() })
+        val studentId = e.optString("student_id")
+        ExamDetailSheet(
+            e = e,
+            student = nameOf[studentId] ?: "طالب",
+            s = settings,
+            halaqaName = studentById[studentId]?.halaqaName.orEmpty(),
+            examinerName = examinerNameOf(e),
+            canCertify = profile.role == UserRole.ADMIN || profile.role == UserRole.TEACHER,
+            onCertify = {
+                ExamCertHandoff.item = ExamCertHandoff.Item(
+                    studentId,
+                    if (e.isNull("from_juz")) null else e.optInt("from_juz"),
+                    if (e.isNull("to_juz")) null else e.optInt("to_juz"),
+                )
+                detail = null
+                navigate("certificates")
+            },
+            canDelete = isAdmin || e.optString("examiner_id") == profile.id,
+            onDismiss = { detail = null },
+            onDeleted = { detail = null; scope.launch { reload() }; onRefresh() },
+        )
     }
     if (showSettings) ExamSettingsSheet(settings, onDismiss = { showSettings = false }, onSaved = { showSettings = false; scope.launch { reload() } })
     if (showExaminers) ExaminersSheet(onDismiss = { showExaminers = false })
@@ -282,8 +336,56 @@ private fun ExamTile(label: String, value: String, tint: Color, icon: androidx.c
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ExamCard(e: JSONObject, student: String, s: ExamRules.Settings, onClick: () -> Unit) {
+private fun ExamMetaBadge(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    goldAccent: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    val container = if (goldAccent) cs.tertiaryContainer else cs.surfaceContainerLow
+    val content = if (goldAccent) cs.onTertiaryContainer else cs.primary
+    val border = if (goldAccent) HalaqatiDesignColors.AntiqueGold else cs.outlineVariant
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = container,
+        contentColor = content,
+        border = BorderStroke(1.dp, border),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = content,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ExamCard(
+    e: JSONObject,
+    student: String,
+    s: ExamRules.Settings,
+    halaqaName: String = "",
+    examinerName: String = "",
+    onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val passed = e.optBoolean("passed")
     val score = e.examNum("score")
@@ -308,7 +410,7 @@ private fun ExamCard(e: JSONObject, student: String, s: ExamRules.Settings, onCl
                 outline = accent,
                 description = "الدرجة ${fmtScore(score)}",
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     student,
                     fontWeight = FontWeight.Bold,
@@ -324,6 +426,19 @@ private fun ExamCard(e: JSONObject, student: String, s: ExamRules.Settings, onCl
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (halaqaName.isNotBlank() || examinerName.isNotBlank()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (halaqaName.isNotBlank()) {
+                            ExamMetaBadge(label = halaqaName, icon = Icons.Default.Groups, goldAccent = false)
+                        }
+                        if (examinerName.isNotBlank()) {
+                            ExamMetaBadge(label = examinerName, icon = Icons.Default.VerifiedUser, goldAccent = true)
+                        }
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -353,6 +468,7 @@ private fun ExamCard(e: JSONObject, student: String, s: ExamRules.Settings, onCl
                 shape = RoundedCornerShape(50),
                 color = badgeColors.first,
                 contentColor = badgeColors.second,
+                border = if (passed) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1120,18 +1236,47 @@ private fun NewExamSheet(
 
 /* ============================== details, settings, examiners ============================== */
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ExamDetailSheet(e: JSONObject, student: String, s: ExamRules.Settings, canCertify: Boolean, onCertify: () -> Unit, canDelete: Boolean, onDismiss: () -> Unit, onDeleted: () -> Unit) {
+private fun ExamDetailSheet(
+    e: JSONObject,
+    student: String,
+    s: ExamRules.Settings,
+    halaqaName: String = "",
+    examinerName: String = "",
+    canCertify: Boolean,
+    onCertify: () -> Unit,
+    canDelete: Boolean,
+    onDismiss: () -> Unit,
+    onDeleted: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val score = e.examNum("score")
     val passed = e.optBoolean("passed")
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(student, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
             Text(e.optString("label") + " · " + ExamRules.modeAr(e.optString("mode")), style = MaterialTheme.typography.titleMedium)
-            Surface(shape = RoundedCornerShape(16.dp), color = if (passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) {
+            if (halaqaName.isNotBlank() || examinerName.isNotBlank()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (halaqaName.isNotBlank()) {
+                        ExamMetaBadge(label = "الحلقة: $halaqaName", icon = Icons.Default.Groups, goldAccent = false)
+                    }
+                    if (examinerName.isNotBlank()) {
+                        ExamMetaBadge(label = "المختبِر: $examinerName", icon = Icons.Default.VerifiedUser, goldAccent = true)
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                border = if (passed) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+            ) {
                 Text(
                     "${fmtScore(score)} · ${ExamRules.gradeAr(score, s)}",
                     Modifier.fillMaxWidth().padding(16.dp),

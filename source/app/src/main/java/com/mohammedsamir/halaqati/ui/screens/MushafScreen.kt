@@ -1,11 +1,22 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +36,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.graphicsLayer
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
@@ -41,10 +54,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixNormal
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.luminance
@@ -276,6 +291,8 @@ internal fun MushafScreenContent(
     var followupIndex by remember(session) { mutableIntStateOf(if (followupMarks.isEmpty()) -1 else 0) }
     var type by rememberSaveable { mutableStateOf(MarkType.Mistake) }
     var dockOpen by rememberSaveable { mutableStateOf(true) }
+    val canToggleChrome = readOnly && followupHeader == null
+    var chromeVisible by rememberSaveable(canToggleChrome) { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }            // marks live outside Compose state: bump to repaint
     val focusedMark = followupMarks.getOrNull(followupIndex)?.takeIf { followupHeader != null && readOnly }
     fun inspectWord(id: String) {
@@ -434,6 +451,14 @@ internal fun MushafScreenContent(
                 Box(Modifier.systemBarsPadding().fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         // ---- one slim emerald patterned bar: close, bookmark, previous / page / next, jump to the assigned range
+                        val chromeEnter = if (reducedMotion) EnterTransition.None else fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f))
+                        val chromeExit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.9f, stiffness = 460f))
+                        AnimatedVisibility(
+                            visible = !canToggleChrome || chromeVisible,
+                            enter = chromeEnter,
+                            exit = chromeExit,
+                            label = "mushaf-top-chrome",
+                        ) {
                         Column(Modifier.fillMaxWidth().nourHeroFill(MaterialTheme.colorScheme.primary)) {
                             Row(
                                 Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp),
@@ -511,6 +536,7 @@ internal fun MushafScreenContent(
                             }
                             Box(Modifier.fillMaxWidth().height(1.5.dp).background(HalaqatiDesignColors.AntiqueGold))
                         }
+                        }
                         if (demoMode) Text("تدريب محلي • الصفحة ١ فقط للعلامات، لا تُحفظ في حسابك", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
                         followupHeader?.invoke()
                         if (followupHeader != null && followupMarks.isNotEmpty()) {
@@ -536,26 +562,50 @@ internal fun MushafScreenContent(
                         }
                         // ---- the official V7 estimate on one line (more only when a page is over its limit)
                         if (tilawah) {
-                            val currentScore = score()
-                            Text("اللحن الجلي: ${counters().first} · ${currentScore?.label.orEmpty()}",
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.bodySmall)
-                            tilawahError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
+                            TilawahScoreStrip(
+                                jaliCount = counters().first,
+                                score = score(),
+                                errorText = tilawahError,
+                            )
                         } else if (!readOnly) ScoreStrip(session, tick, counters(), score(), pal)
 
                         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().mushafBookEntranceLayer(entranceProgress)) {
                             val landscape = maxWidth > maxHeight
                             val dockInsetPx = if (!readOnly && !landscape) with(density) { (if (dockOpen) 12.dp else 6.dp).roundToPx() } else 0
+                            val toggleImmersiveChrome: () -> Unit = {
+                                if (canToggleChrome && !zoomed) {
+                                    chromeVisible = !chromeVisible
+                                    announce = if (chromeVisible) "تم إظهار الشريط العلوي" else "تم إخفاء الشريط العلوي"
+                                }
+                            }
                             val pageArea: @Composable (Modifier) -> Unit = { m ->
+                                val marginClickModifier = if (canToggleChrome && !zoomed) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = toggleImmersiveChrome,
+                                    )
+                                } else {
+                                    Modifier
+                                }
                                 // the page keeps its printed 14:20 shape; spare height (tall screens) is shared above and below it
-                                BoxWithConstraints(m, contentAlignment = Alignment.Center) {
+                                BoxWithConstraints(m.then(marginClickModifier), contentAlignment = Alignment.Center) {
                                     val pageW = min(maxWidth.value, maxHeight.value * MUSHAF_ASPECT_W / MUSHAF_ASPECT_H).dp
                                     val pageH = (pageW.value * MUSHAF_ASPECT_H / MUSHAF_ASPECT_W).dp
                                     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                                    val pagerFling = PagerDefaults.flingBehavior(
+                                        state = pagerState,
+                                        snapPositionalThreshold = 0.28f,
+                                        snapAnimationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.88f, stiffness = 360f),
+                                    )
                                     // GPU-only RTL 3D book-fold (or classic fade) with reduced-motion and zoom/lens guards.
                                     HorizontalPager(
-                                        state = pagerState, modifier = Modifier.fillMaxSize(), key = { it },
+                                        state = pagerState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        key = { it },
                                         // the neighbours are prepared ahead: the pages come from the pack inside the app, so this costs no network
-                                        beyondViewportPageCount = 1,
+                                        beyondViewportPageCount = 2,
+                                        flingBehavior = pagerFling,
                                         userScrollEnabled = (readOnly || tool == Tool.Tap) && !zoomed && kindMenu == null,
                                     ) { idx ->
                                         Box(
@@ -602,7 +652,44 @@ internal fun MushafScreenContent(
                                                 onZoomChanged = { z -> if (idx + 1 == page) zoomed = z },
                                                 tilawahById = tilawahById,
                                                 dockBottomInsetPx = dockInsetPx,
+                                                onEmptyTap = if (canToggleChrome) toggleImmersiveChrome else null,
                                             )
+                                        }
+                                    }
+                                    if (canToggleChrome && !chromeVisible && !zoomed) {
+                                        Surface(
+                                            onClick = toggleImmersiveChrome,
+                                            shape = RoundedCornerShape(50),
+                                            color = pal.dockBg,
+                                            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = 8.dp)
+                                                .heightIn(min = 48.dp)
+                                                .semantics { contentDescription = "إظهار الشريط العلوي، صفحة ${digits(page)} من ٦٠٤" },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${digits(page)} / ٦٠٤",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = pal.chromeInk,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                                Text(
+                                                    text = "إظهار الأدوات",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = pal.chromeAccent,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                )
+                                            }
                                         }
                                     }
                                     if (!readOnly && !zoomed && kindMenu == null && (tool == Tool.Highlight || tool == Tool.Erase)) {
@@ -661,12 +748,14 @@ internal fun MushafScreenContent(
                             }
                             if (landscape) {
                                 // landscape: a vertical rail on the start edge, the page takes the rest of the width
-                                Row(Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val landscapePadding = if (readOnly) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.dp)
+                                Row(landscapePadding, horizontalArrangement = Arrangement.spacedBy(if (readOnly) 0.dp else 4.dp)) {
                                     if (!readOnly) dock(true, Modifier)
                                     pageArea(Modifier.weight(1f).fillMaxHeight())
                                 }
                             } else {
-                                Column(Modifier.fillMaxSize().padding(horizontal = 1.dp).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val portraitPadding = if (readOnly) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(horizontal = 1.dp).padding(bottom = 2.dp)
+                                Column(portraitPadding, verticalArrangement = Arrangement.spacedBy(if (readOnly) 0.dp else 2.dp)) {
                                     pageArea(Modifier.weight(1f).fillMaxWidth())
                                     if (!readOnly) dock(false, Modifier)
                                 }
@@ -758,6 +847,118 @@ internal fun MushafScreenContent(
         bookmarks = bookmarks, page = page, rangeStart = rangeStartPage, rangeEnd = rangeEndPage,
         onGo = { page = MushafEngine.clampPage(it); jumpDialog = false }, onDismiss = { jumpDialog = false },
     )
+}
+
+@Composable
+private fun TilawahScoreStrip(
+    jaliCount: Int,
+    score: MushafScore?,
+    errorText: String?,
+) {
+    val cs = MaterialTheme.colorScheme
+    val label = score?.label.orEmpty()
+    val (pillBg, pillFg) = when {
+        label.contains("إعادة") -> cs.error to cs.onError
+        label.contains("ممتاز") -> cs.primary to cs.onPrimary
+        label.contains("جيد") -> HalaqatiDesignColors.GoldSoft to HalaqatiDesignColors.GoldCtaInk
+        else -> cs.secondaryContainer to cs.onSecondaryContainer
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = cs.surfaceContainerLow,
+            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, cs.primary),
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconTint = Color.White,
+                    iconVector = Icons.Default.AutoStories,
+                    sizeDp = 30.dp,
+                    iconSizeDp = 16.dp,
+                )
+                Text(
+                    text = "اللحن الجلي:",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = cs.secondaryContainer,
+                ) {
+                    Text(
+                        text = digits(jaliCount),
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = cs.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (label.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = pillBg,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = pillFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (!errorText.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = cs.errorContainer,
+                border = BorderStroke(1.dp, cs.error),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = cs.onErrorContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onErrorContainer,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -862,6 +1063,7 @@ private fun MushafPageSlot(
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
     lensType: MarkType,
     dockBottomInsetPx: Int = 0,
+    onEmptyTap: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -880,6 +1082,7 @@ private fun MushafPageSlot(
         kindMenuFor = if (current) kindMenuFor else null, onKind = { id, k, focus -> onKind(id, k, p, focus) }, onDismissKind = onDismissKind,
         onRetry = { attempt++ }, lensType = lensType, isCurrent = current, onZoomChanged = onZoomChanged, tilawahById = tilawahById,
         dockBottomInsetPx = dockBottomInsetPx,
+        onEmptyTap = onEmptyTap,
     )
 }
 
@@ -893,6 +1096,7 @@ private fun MushafPage(
     tilawahById: Map<String, List<TilawahMark>> = emptyMap(),
     lensType: MarkType,
     dockBottomInsetPx: Int = 0,
+    onEmptyTap: (() -> Unit)? = null,
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
@@ -906,7 +1110,7 @@ private fun MushafPage(
                 Text(state.message + " يمكنك متابعة التسميع بالعدّادات اليدوية دون المصحف.", color = pal.pageInk, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text("إعادة المحاولة") }
             }
-            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx)
+            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx, onEmptyTap = onEmptyTap)
         }
     }
 }

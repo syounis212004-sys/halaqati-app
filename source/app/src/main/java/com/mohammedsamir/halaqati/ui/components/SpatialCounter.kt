@@ -1,6 +1,7 @@
 package com.mohammedsamir.halaqati.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,7 +31,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.ui.theme.CairoFamily
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
+
+private val firstNumberRegex = Regex("""-?\d+(?:\.\d+)?""")
 
 /** Presentation only: the caller owns the exact count, floor, and persistence. */
 @Composable
@@ -40,11 +44,11 @@ internal fun SpatialCounter(label: String, value: Int, canDecrease: Boolean,
     val colors = MaterialTheme.colorScheme
     val container by animateColorAsState(
         if (value > 0) colors.secondaryContainer.copy(alpha = 0.55f) else colors.surface,
-        animationSpec = if (reduced) snap() else tween(180), label = "counter surface"
+        animationSpec = if (reduced) snap() else tween(200, easing = HalaqatiEmphasizedDecelerate), label = "counter surface"
     )
     val borderColor by animateColorAsState(
         if (value > 0) colors.primary.copy(alpha = 0.5f) else colors.outlineVariant,
-        animationSpec = if (reduced) snap() else tween(180), label = "counter border"
+        animationSpec = if (reduced) snap() else tween(200, easing = HalaqatiEmphasizedDecelerate), label = "counter border"
     )
     Surface(
         color = container,
@@ -55,12 +59,19 @@ internal fun SpatialCounter(label: String, value: Int, canDecrease: Boolean,
         Column(Modifier.padding(horizontal = 8.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = colors.onSurface)
-            if (reduced) CounterValue(value) else AnimatedContent(value,
+            if (reduced) CounterValue(value) else AnimatedContent(
+                targetState = value,
                 transitionSpec = {
                     val direction = if (targetState > initialState) 1 else -1
-                    (slideInVertically(tween(175)) { direction * it } + fadeIn(tween(150)))
-                        .togetherWith(slideOutVertically(tween(175)) { -direction * it } + fadeOut(tween(120)))
-                }, label = "counter number") { count -> CounterValue(count) }
+                    (slideInVertically(tween(220, easing = HalaqatiEmphasizedDecelerate)) { fullHeight -> direction * fullHeight } +
+                        fadeIn(tween(180, easing = HalaqatiEmphasizedDecelerate)))
+                        .togetherWith(
+                            slideOutVertically(tween(190, easing = HalaqatiEmphasizedDecelerate)) { fullHeight -> -direction * fullHeight } +
+                                fadeOut(tween(130, easing = HalaqatiEmphasizedDecelerate))
+                        ) using SizeTransform(clip = true)
+                },
+                label = "counter number",
+            ) { count -> CounterValue(count) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth < 104.dp) {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -80,8 +91,16 @@ internal fun SpatialCounter(label: String, value: Int, canDecrease: Boolean,
 
 @Composable
 private fun CounterValue(value: Int) {
-    Text(value.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = CairoFamily),
-        fontWeight = FontWeight.ExtraBold, maxLines = 1)
+    Text(
+        text = value.toString(),
+        style = MaterialTheme.typography.headlineSmall.copy(
+            fontFamily = CairoFamily,
+            fontFeatureSettings = "tnum",
+        ),
+        color = MaterialTheme.colorScheme.onSurface,
+        fontWeight = FontWeight.ExtraBold,
+        maxLines = 1,
+    )
 }
 
 @Composable
@@ -130,12 +149,26 @@ private fun CounterButton(label: String, increase: Boolean, enabled: Boolean, ac
 /** The score is supplied by existing scoring code; animation never affects arithmetic. */
 @Composable
 internal fun SpatialScoreText(value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+    val scoreStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
     if (LocalReducedMotion.current) {
-        Text(value, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.Bold)
+        Text(text = value, style = scoreStyle, color = color, fontWeight = FontWeight.Bold)
     } else {
-        AnimatedContent(value, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(100)) },
-            label = "evaluation result") { shown ->
-            Text(shown, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.Bold)
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                val targetNum = firstNumberRegex.find(targetState)?.value?.toDoubleOrNull()
+                val initialNum = firstNumberRegex.find(initialState)?.value?.toDoubleOrNull()
+                val direction = if (targetNum != null && initialNum != null && targetNum < initialNum) -1 else 1
+                (slideInVertically(tween(220, easing = HalaqatiEmphasizedDecelerate)) { fullHeight -> direction * fullHeight / 2 } +
+                    fadeIn(tween(180, easing = HalaqatiEmphasizedDecelerate)))
+                    .togetherWith(
+                        slideOutVertically(tween(180, easing = HalaqatiEmphasizedDecelerate)) { fullHeight -> -direction * fullHeight / 2 } +
+                            fadeOut(tween(120, easing = HalaqatiEmphasizedDecelerate))
+                    ) using SizeTransform(clip = true)
+            },
+            label = "evaluation result",
+        ) { shown ->
+            Text(text = shown, style = scoreStyle, color = color, fontWeight = FontWeight.Bold)
         }
     }
 }

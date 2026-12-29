@@ -6,8 +6,11 @@ import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -36,16 +40,25 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.mohammedsamir.halaqati.R
+import com.mohammedsamir.halaqati.ui.components.GazaTime
 import com.mohammedsamir.halaqati.ui.components.GradientIcon
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.HalaqatiGradients
 import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.components.nourPattern
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEffectsSpring
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiPressSpring
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,6 +90,7 @@ import com.mohammedsamir.halaqati.ui.components.StateNotice
 import com.mohammedsamir.halaqati.ui.components.halaqatiEnter
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -111,9 +125,20 @@ private fun defaultPeriods(recurrence: String): String = when (recurrence) {
 private fun JSONArray.objs(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONObject.str(key: String): String = optString(key).takeIf { it != "null" }.orEmpty()
 
+private data class SupportAdminLoad(
+    val cards: List<JSONObject>,
+    val donors: List<JSONObject>,
+    val halaqas: List<JSONObject>,
+    val defaults: JSONObject?,
+    val defaultsError: Throwable?,
+    val news: List<JSONObject>,
+    val suggestions: List<JSONObject>,
+)
+
 @Composable
 fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val online by AppGraph.connectivity.online.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var cards by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var donors by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -127,7 +152,10 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var assignFor by remember { mutableStateOf<JSONObject?>(null) }
     var proofFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var threadFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var directChatFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var openingChatFor by remember { mutableStateOf<String?>(null) }
     var defaults by remember { mutableStateOf<JSONObject?>(null) }
+    var defaultsError by remember { mutableStateOf<String?>(null) }
     var showDefaults by remember { mutableStateOf(false) }
     var news by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var suggestions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -143,13 +171,34 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     val c = AppGraph.repo.supportCards(force)
                     val d = AppGraph.repo.donors(force)
                     val h = AppGraph.repo.table("halaqas", "select=id,name,active,halaqa_type&order=name.asc&limit=200").objs().filter { it.optBoolean("active", true) }
-                    defaults = runCatching { AppGraph.repo.supportDefaults(force) }.getOrNull()
-                    news = runCatching { AppGraph.repo.donorNews(force) }.getOrDefault(emptyList())
-                    suggestions = runCatching { AppGraph.repo.donorSuggestions(force) }.getOrDefault(emptyList())
-                    Triple(c, d, h)
+                    val defRes = runCatching { AppGraph.repo.supportDefaults(force) }
+                    val nw = runCatching { AppGraph.repo.donorNews(force) }.getOrDefault(emptyList())
+                    val sg = runCatching { AppGraph.repo.donorSuggestions(force) }.getOrDefault(emptyList())
+                    SupportAdminLoad(
+                        cards = c,
+                        donors = d,
+                        halaqas = h,
+                        defaults = defRes.getOrNull(),
+                        defaultsError = defRes.exceptionOrNull(),
+                        news = nw,
+                        suggestions = sg,
+                    )
                 }
-            }.onSuccess { (c, d, h) -> cards = c; donors = d; halaqas = h; if (isError) message = null }
-                .onFailure { message = it.message ?: "تعذر التحميل"; isError = true }
+            }.onSuccess { loaded ->
+                cards = loaded.cards
+                donors = loaded.donors
+                halaqas = loaded.halaqas
+                if (loaded.defaultsError != null) {
+                    Log.w("SupportAdmin", "Failed to load support defaults", loaded.defaultsError)
+                    defaultsError = if (online) "تعذر تحميل بيانات الحساب الافتراضي، أعد المحاولة من زر التحديث." else null
+                } else {
+                    defaults = loaded.defaults
+                    defaultsError = null
+                }
+                news = loaded.news
+                suggestions = loaded.suggestions
+                if (isError) message = null
+            }.onFailure { message = it.message ?: "تعذر التحميل"; isError = true }
             loading = false
         }
     }
@@ -163,6 +212,8 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
         }
     }
 
+    val hasDefaultAccount = defaults.payField("account").isNotBlank()
+
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "الدعم والمانحون", onRefresh = { reload(true); onRefresh() }, pending = pending)
         SegmentedTabs(listOf("البطاقات", "المانحون", "أخبار", "المكافآت"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -172,17 +223,43 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             message?.let { item { StateNotice(it, if (isError) "danger" else "success") } }
+            defaultsError?.let { if (tab == 0) item { StateNotice(it, "warning") } }
             if (loading && cards.isEmpty() && donors.isEmpty()) item { LoadingSkeleton(rows = 3) }
             if (tab == 0) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { editing = null; showEditor = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Text("بطاقة دعم جديدة", maxLines = 1, softWrap = false)
+                            Text("بطاقة دعم جديدة", maxLines = 2, textAlign = TextAlign.Center)
                         }
-                        OutlinedButton(onClick = { showDefaults = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Text("الحساب الافتراضي", maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = { showDefaults = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasDefaultAccount) MaterialTheme.colorScheme.primary else HalaqatiDesignColors.AntiqueGold,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = if (hasDefaultAccount) Icons.Default.CheckCircle else Icons.Default.AccountBalance,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (hasDefaultAccount) "الحساب الافتراضي · مضبوط" else "ضبط الحساب الافتراضي",
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
                     }
+                }
+                item {
+                    DefaultAccountSummaryCard(
+                        defaults = defaults,
+                        onEdit = { showDefaults = true },
+                    )
                 }
                 if (cards.isNotEmpty()) item {
                     val cardsLabel = when (cards.size) { 1 -> "بطاقة دعم"; 2 -> "بطاقتا دعم"; else -> "بطاقات دعم" }
@@ -225,7 +302,7 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                             Button(enabled = newsTitle.trim().length >= 2, onClick = {
                                 val t = newsTitle.trim(); val b = newsBody.trim(); newsTitle = ""; newsBody = ""
                                 act("نُشر الخبر وأُشعر المانحون") { AppGraph.repo.saveNews(JSONObject().put("title", t).put("body", b).put("active", true)) }
-                            }) { Text("نشر") }
+                            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("نشر") }
                         }
                     }
                 }
@@ -241,20 +318,45 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                 act(if (n.optBoolean("active")) "أُخفي الخبر" else "أُظهر الخبر") {
                                     AppGraph.repo.saveNews(JSONObject().put("id", n.optString("id")).put("title", n.optString("title")).put("body", n.str("body")).put("active", !n.optBoolean("active")))
                                 }
-                            }) { Text(if (n.optBoolean("active")) "إخفاء" else "إظهار") }
+                            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (n.optBoolean("active")) "إخفاء" else "إظهار") }
                         }
                     }
                 }
-                item { Text("اقتراحات المانحين", style = MaterialTheme.typography.titleMedium) }
+                item { Text("اقتراحات المانحين", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 if (suggestions.isEmpty()) item { EmptyState("لا توجد اقتراحات بعد.") }
                 items(suggestions.size) { i ->
                     val sg = suggestions[i]
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = cardHairline()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(sg.optString("donor_name"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-                            Text(sg.optString("body"), style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    val donorId = sg.str("donor_id")
+                    val donorName = sg.str("donor_name").ifBlank { "مانح" }
+                    DonorSuggestionCard(
+                        sg = sg,
+                        openingChat = openingChatFor == (donorId.ifBlank { "row-$i" }),
+                        onReply = {
+                            if (donorId.isBlank()) {
+                                message = "تعذر تحديد حساب المانح لهذا الاقتراح."
+                                isError = true
+                                return@DonorSuggestionCard
+                            }
+                            openingChatFor = donorId
+                            scope.launch {
+                                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                    withContext(Dispatchers.IO) { AppGraph.repo.chatOpenDirect(donorId) }
+                                }.onSuccess { tid ->
+                                    if (tid.isBlank() || tid == "null") {
+                                        message = "تعذر فتح المحادثة مع المانح."
+                                        isError = true
+                                    } else {
+                                        directChatFor = tid to "$donorName · محادثة عامة"
+                                        if (isError) message = null
+                                    }
+                                }.onFailure { err ->
+                                    message = err.message ?: "تعذر فتح المحادثة"
+                                    isError = true
+                                }
+                                openingChatFor = null
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -283,6 +385,209 @@ fun SupportAdminScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     }
     proofFor?.let { ProofDialog(it.first, it.second) { proofFor = null } }
     threadFor?.let { t -> ThreadSheet("pledge", t.first, t.second, onDismiss = { threadFor = null }) }
+    directChatFor?.let { t -> ChatSheet(threadId = t.first, title = t.second, onDismiss = { directChatFor = null }) }
+}
+
+@Composable
+private fun DefaultAccountSummaryCard(defaults: JSONObject?, onEdit: () -> Unit) {
+    val account = defaults.payField("account")
+    val provider = defaults.payField("provider")
+    val holder = defaults.payField("holder")
+    val method = payMethodLabel(defaults.payField("method"))
+    val currency = defaults?.str("currency")?.takeIf { it.isNotBlank() } ?: "ILS"
+    val configured = account.isNotBlank()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (configured) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HalaqatiGradientIconMedallion(
+                gradientColors = if (configured) {
+                    listOf(HalaqatiGradients.Emerald.a, HalaqatiGradients.Emerald.b)
+                } else {
+                    listOf(HalaqatiGradients.Slate.a, HalaqatiGradients.Slate.b)
+                },
+                ringColor = if (configured) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outline,
+                iconTint = Color.White,
+                iconVector = Icons.Default.AccountBalance,
+                sizeDp = 36.dp,
+                iconSizeDp = 18.dp,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (configured) listOf(method, provider).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "الحساب الافتراضي مضبوط" }
+                    else "لم يُضبط الحساب الافتراضي بعد",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (configured) {
+                    Text(
+                        account,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = listOfNotNull(
+                        holder.takeIf { it.isNotBlank() }?.let { "باسم: $it" },
+                        currencySymbol(currency),
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Text(
+                        "اضغط «ضبط الحساب الافتراضي» لإظهار بيانات التحويل للمانحين.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (configured) "تعديل" else "إعداد")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DonorSuggestionCard(
+    sg: JSONObject,
+    openingChat: Boolean,
+    onReply: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val reducedMotion = LocalReducedMotion.current
+    val donorId = sg.str("donor_id")
+    val donorName = sg.str("donor_name").ifBlank { "مانح" }
+    val body = sg.str("body")
+    val rawDate = listOf("created_at", "inserted_at", "updated_at").firstNotNullOfOrNull { sg.str(it).takeIf { v -> v.isNotBlank() } }.orEmpty()
+    val dateText = if (rawDate.isNotBlank()) GazaTime.dateTime(rawDate) else ""
+    var copied by remember(sg.str("id"), body) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000)
+            copied = false
+        }
+    }
+
+    val copyScale by animateFloatAsState(
+        targetValue = if (copied) 1.1f else 1f,
+        animationSpec = HalaqatiPressSpring,
+        label = "suggestion_copy_scale",
+    )
+    val copyTint by animateColorAsState(
+        targetValue = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = HalaqatiEffectsSpring,
+        label = "suggestion_copy_tint",
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().halaqatiEnter(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .nourPattern(level = PatternLevel.Subtle, tint = MaterialTheme.colorScheme.primary)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(HalaqatiGradients.Emerald.a, HalaqatiGradients.Emerald.b),
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconTint = Color.White,
+                    iconVector = Icons.Default.MailOutline,
+                    sizeDp = 38.dp,
+                    iconSizeDp = 19.dp,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        donorName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (dateText.isNotBlank()) {
+                        Text(
+                            dateText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(body))
+                        copied = true
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .graphicsLayer {
+                            val s = if (reducedMotion) 1f else copyScale
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                        contentDescription = if (copied) "تم نسخ الاقتراح" else "نسخ الاقتراح",
+                        tint = copyTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Button(
+                onClick = onReply,
+                enabled = donorId.isNotBlank() && !openingChat,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        openingChat -> "جارٍ فتح المحادثة..."
+                        donorId.isBlank() -> "تعذر تحديد حساب المانح"
+                        else -> "رد ومراسلة المانح"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
 }
 
 @Composable

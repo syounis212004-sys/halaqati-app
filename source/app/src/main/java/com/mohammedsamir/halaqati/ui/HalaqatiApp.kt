@@ -469,13 +469,14 @@ private fun MainShell(
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
                 SyncBanner(
-                    sync.online,
-                    sync.pending,
-                    sync.blocked,
-                    sync.error,
-                    onSync,
+                    online = sync.online,
+                    pending = sync.pending,
+                    blocked = sync.blocked,
+                    error = sync.error,
+                    onSync = onSync,
                     onDetails = { navigateTo(AppDestination.SyncCenter) },
                     stalePendingMinutes = sync.stalePendingMinutes,
+                    showOfflineBar = false,
                 )
                 SubscriptionBanner(profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR, sync.online)
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {

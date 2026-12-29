@@ -3,6 +3,9 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
+import com.mohammedsamir.halaqati.ui.theme.calmContentSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.automirrored.filled.Logout
 
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.components.OneLineName
@@ -4840,6 +4843,7 @@ private fun SettingsChipsRow(label: String, chips: @Composable RowScope.() -> Un
 fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
     val uiPreferences by AppGraph.uiPreferences.state.collectAsState()
     var notificationsEnabled by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     var testingPush by remember { mutableStateOf(false) }
@@ -4855,6 +4859,11 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
     var notificationPreferences by remember { mutableStateOf<JSONObject?>(null) }
     var preferencesMessage by remember { mutableStateOf<String?>(null) }
     var savingPassword by remember { mutableStateOf(false) }
+
+    val emeraldMedallion = listOf(HalaqatiDesignColors.Hero, cs.primary)
+    val goldMedallion = listOf(HalaqatiDesignColors.Gold, HalaqatiDesignColors.AntiqueGold)
+    val tealMedallion = listOf(androidx.compose.ui.graphics.Color(0xFF0F4C5C), cs.primary)
+    val amberMedallion = listOf(androidx.compose.ui.graphics.Color(0xFF7A4B16), HalaqatiDesignColors.Gold)
 
     LaunchedEffect(Unit) {
         val counts = withContext(Dispatchers.IO) {
@@ -4885,7 +4894,11 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                         label = { Text("تأكيد كلمة المرور") },
                         singleLine = true,
                     )
-                    Text(if (confirmPassword.isNotEmpty() && confirmPassword != newPassword) "كلمتا المرور غير متطابقتين" else "6 أحرف على الأقل", style = MaterialTheme.typography.bodySmall, color = if (confirmPassword.isNotEmpty() && confirmPassword != newPassword) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (confirmPassword.isNotEmpty() && confirmPassword != newPassword) "كلمتا المرور غير متطابقتين" else "6 أحرف على الأقل",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (confirmPassword.isNotEmpty() && confirmPassword != newPassword) cs.error else cs.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = {
@@ -4919,12 +4932,13 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                 Text(
                     "يوجد $pendingWrites عمليات بانتظار المزامنة و$blockedWrites عمليات تحتاج مراجعة. " +
                         "ستبقى محفوظة ومربوطة بهذا الحساب فقط، ولن تُرسل بحساب آخر. الأفضل المزامنة قبل الخروج إذا كان الاتصال متاحًا.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             },
             confirmButton = {
                 Button(
                     onClick = { showLogoutConfirm = false; onLogout() },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
                 ) { Text("الخروج مع الاحتفاظ محليًا") }
             },
             dismissButton = {
@@ -4933,224 +4947,495 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
         )
     }
 
+    val isAdminRole = profile.role == UserRole.ADMIN
+    val presets = remember {
+        listOf(
+            Triple(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.DEFAULT_PRIMARY, com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.DEFAULT_ACCENT, "أخضر حلقاتي"),
+            Triple(0xFF3B4929.toInt(), 0xFF5B7A3A.toInt(), "زيتوني الشعار"),
+            Triple(0xFF12345B.toInt(), 0xFF2D6CDF.toInt(), "الأزرق"),
+            Triple(0xFF5A3825.toInt(), 0xFFAD744F.toInt(), "البني"),
+            Triple(0xFF342B5F.toInt(), 0xFF765BC4.toInt(), "البنفسجي"),
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
         AppTopBar("الإعدادات")
         LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            // Hero Profile Card (emerald nourPattern + antique-gold avatar ring & role pill)
+            item(key = "settings-hero") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    border = androidx.compose.foundation.BorderStroke(0.dp, androidx.compose.ui.graphics.Color.Transparent),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary).padding(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .nourHeroFill(cs.primary)
+                            .padding(horizontal = 18.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // RC95: the account's own photo (or initial) instead of a generic person icon.
-                        com.mohammedsamir.halaqati.ui.components.StudentAvatar(profile.avatarPath.takeIf { it.isNotBlank() && it != "null" }, profile.fullName.ifBlank { "؟" }, com.mohammedsamir.halaqati.ui.components.NourAvatarSize.Large)
-                        Column(Modifier.weight(1f)) {
-                            Text(profile.fullName, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("${com.mohammedsamir.halaqati.ui.components.roleLabelArabic(profile.role)} · ${profile.email}", color = androidx.compose.ui.graphics.Color.White.copy(alpha = .92f), style = MaterialTheme.typography.bodySmall)
+                        Surface(
+                            shape = CircleShape,
+                            color = androidx.compose.ui.graphics.Color.Transparent,
+                            border = BorderStroke(2.dp, HalaqatiDesignColors.AntiqueGold),
+                            modifier = Modifier.padding(2.dp),
+                        ) {
+                            Box(Modifier.padding(3.dp)) {
+                                com.mohammedsamir.halaqati.ui.components.StudentAvatar(
+                                    photoPath = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
+                                    name = profile.fullName.ifBlank { "؟" },
+                                    size = com.mohammedsamir.halaqati.ui.components.NourAvatarSize.Large,
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = profile.fullName.ifBlank { "مستخدم حلقاتي" },
+                                color = androidx.compose.ui.graphics.Color.White,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = HalaqatiDesignColors.GoldCtaBg,
+                                contentColor = HalaqatiDesignColors.GoldCtaInk,
+                            ) {
+                                Text(
+                                    text = com.mohammedsamir.halaqati.ui.components.roleLabelArabic(profile.role),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                            if (profile.email.isNotBlank()) {
+                                Text(
+                                    text = profile.email,
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            val isAdminRole = profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN
-
-            item {
-                SettingsCollapsible(Icons.Default.SystemUpdate, "تحديث التطبيق", "الإصدار ${BuildConfig.VERSION_NAME}") {
-                    AppUpdateSettingsCard()
-                }
+            // 1. المظهر والتخصيص (unified: no duplicate dark mode or color controls)
+            item(key = "section-appearance") {
+                SettingsSectionHeader(title = "المظهر والتخصيص", icon = Icons.Default.Palette)
             }
-            item { QuickAppearanceRow(uiPreferences) }
-            item {
-                SettingsCollapsible(Icons.Default.Person, "الحساب", "الصورة والاسم وكلمة المرور") {
-                    MyPhotoSettingsCard(profile)
-                    AccountNameSettingsCard(profile)
-                    SettingsGroup {
-                        SettingsRow(Icons.Default.LockReset, "كلمة المرور", "تحديث كلمة مرور الحساب", onClick = { showPasswordDialog = true })
-                        passwordMessage?.let { StateNotice(it, if (it.startsWith("تم")) "success" else "warning", Modifier.padding(12.dp)) }
-                    }
-                }
-            }
-
-            if (profile.role in setOf(UserRole.GUARDIAN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.ADMIN)) item {
-                SettingsCollapsible(Icons.Default.NotificationsActive, "تذكيرات المساهمة", "تذكير أسبوعي يمكن إطفاؤه") { ReminderPanel(profile.role.name) }
-            }
-            item { SettingsCollapsible(Icons.Default.Palette, "المظهر", "الوضع واللون والكثافة") {
-                SettingsGroup {
-                    SettingsRow(Icons.Default.DarkMode, "الوضع الداكن", "اتبع النظام أو اختر الوضع", trailing = {
-                        Switch(
-                            checked = uiPreferences.themeMode == ThemeMode.DARK,
-                            onCheckedChange = { enabled -> AppGraph.uiPreferences.update { it.copy(themeMode = if (enabled) ThemeMode.DARK else ThemeMode.LIGHT) } },
-                        )
-                    })
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item(key = "card-appearance") {
+                SettingsCardShell {
+                    SettingsMedallionRow(
+                        icon = Icons.Default.DarkMode,
+                        gradientColors = emeraldMedallion,
+                        title = "الوضع الداكن",
+                        subtitle = "اتبع النظام أو اختر الوضع المناسب",
+                        trailing = {
+                            Switch(
+                                checked = uiPreferences.themeMode == ThemeMode.DARK,
+                                onCheckedChange = { enabled ->
+                                    AppGraph.uiPreferences.update {
+                                        it.copy(themeMode = if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         listOf(ThemeMode.SYSTEM to "النظام", ThemeMode.LIGHT to "فاتح", ThemeMode.DARK to "داكن").forEach { (mode, label) ->
                             ProFilterChip(
                                 selected = uiPreferences.themeMode == mode,
                                 onClick = { AppGraph.uiPreferences.update { it.copy(themeMode = mode) } },
-                                label = label, modifier = Modifier.weight(1f), showCheckIcon = false,
+                                label = label,
+                                modifier = Modifier.weight(1f),
+                                showCheckIcon = false,
                             )
                         }
                     }
-                    val presets = listOf(
-                        Triple(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.DEFAULT_PRIMARY, com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.DEFAULT_ACCENT, "أخضر حلقاتي"),
-                        Triple(0xFF3B4929.toInt(), 0xFF5B7A3A.toInt(), "زيتوني الشعار"),
-                        Triple(0xFF12345B.toInt(), 0xFF2D6CDF.toInt(), "الأزرق"),
-                        Triple(0xFF5A3825.toInt(), 0xFFAD744F.toInt(), "البني"),
-                        Triple(0xFF342B5F.toInt(), 0xFF765BC4.toInt(), "البنفسجي"),
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = cs.outlineVariant)
+                    SettingsMedallionRow(
+                        icon = Icons.Default.Palette,
+                        gradientColors = goldMedallion,
+                        title = "لون التطبيق",
+                        subtitle = presets.firstOrNull { it.first == uiPreferences.primaryArgb && it.second == uiPreferences.accentArgb }?.third ?: "مخصص",
                     )
-                    SettingsRow(Icons.Default.Palette, "لون التطبيق", null, trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            presets.forEach { (primary, accent, label) ->
-                                val selected = uiPreferences.primaryArgb == primary && uiPreferences.accentArgb == accent
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        presets.forEach { (primary, accent, label) ->
+                            val selected = uiPreferences.primaryArgb == primary && uiPreferences.accentArgb == accent
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClickLabel = label) {
+                                        AppGraph.uiPreferences.update { it.copy(primaryArgb = primary, accentArgb = accent) }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Box(
-                                    Modifier.size(28.dp)
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
                                         .background(androidx.compose.ui.graphics.Color(primary))
-                                        .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.CircleShape)
-                                        .clickable(onClickLabel = label) { AppGraph.uiPreferences.update { it.copy(primaryArgb = primary, accentArgb = accent) } },
-                                )
-                            }
-                        }
-                    })
-                    SettingsChipsRow("كثافة الواجهة") {
-                        listOf(UiDensity.COMFORTABLE to "مريح", UiDensity.BALANCED to "متوازن", UiDensity.COMPACT to "مضغوط").forEach { (density, label) ->
-                            ProFilterChip(selected = uiPreferences.density == density, onClick = { AppGraph.uiPreferences.update { it.copy(density = density) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
-                        }
-                    }
-                    SettingsChipsRow("مظهر الرئيسية") {
-                        listOf(com.mohammedsamir.halaqati.data.HomeStyle.MODERN to "بطاقات حديثة", com.mohammedsamir.halaqati.data.HomeStyle.COMPACT to "لوحة مختصرة").forEach { (style, label) ->
-                            ProFilterChip(selected = uiPreferences.homeStyle == style, onClick = { AppGraph.uiPreferences.update { it.copy(homeStyle = style) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
-                        }
-                    }
-                    SettingsRow(Icons.Default.Face, "إظهار صور الطلاب", "صورة مصغّرة أمام الاسم وفي الملف الشخصي", trailing = {
-                        Switch(checked = uiPreferences.showStudentPhotos, onCheckedChange = { on -> AppGraph.uiPreferences.update { it.copy(showStudentPhotos = on) } })
-                    })
-                    if (isAdminRole) {
-                        var donorPhotos by remember { mutableStateOf(true) }
-                        var donorPhotosBusy by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) { donorPhotos = withContext(Dispatchers.IO) { runCatching { AppGraph.repo.donorPhotosSetting() }.getOrDefault(true) } }
-                        SettingsRow(Icons.Default.Favorite, "صور المكرَّمين للمانحين", "يرى المانحون صور الطلاب المكرَّمين فقط", trailing = {
-                            Switch(
-                                checked = donorPhotos, enabled = !donorPhotosBusy,
-                                onCheckedChange = { on ->
-                                    donorPhotosBusy = true
-                                    scope.launch {
-                                        com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.setDonorPhotosSetting(on) } }
-                                            .onSuccess { donorPhotos = on }
-                                        donorPhotosBusy = false
-                                    }
-                                },
-                            )
-                        })
-                    }
-                    SettingsChipsRow("شكل الصور") {
-                        listOf(
-                            com.mohammedsamir.halaqati.data.AvatarShape.RING to "حلقة",
-                            com.mohammedsamir.halaqati.data.AvatarShape.CIRCLE to "دائرة",
-                            com.mohammedsamir.halaqati.data.AvatarShape.ROUNDED to "مربع مدوّر",
-                        ).forEach { (shape, label) ->
-                            ProFilterChip(selected = uiPreferences.avatarShape == shape, onClick = { AppGraph.uiPreferences.update { it.copy(avatarShape = shape) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
-                        }
-                    }
-                    SettingsChipsRow("الحركة") {
-                        listOf(com.mohammedsamir.halaqati.data.MotionLevel.NORMAL to "عادية", com.mohammedsamir.halaqati.data.MotionLevel.REDUCED to "مخففة").forEach { (motion, label) ->
-                            ProFilterChip(selected = uiPreferences.motion == motion, onClick = { AppGraph.uiPreferences.update { it.copy(motion = motion) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
-                        }
-                    }
-                    SettingsRow(Icons.Default.RestartAlt, "إعادة ضبط المظهر", null, onClick = { AppGraph.uiPreferences.reset() })
-                }
-            } }
-
-            item { SettingsGroupTitle("الإشعارات والمزامنة") }
-            item {
-                SettingsGroup {
-                    SettingsRow(
-                        Icons.Default.Sync, "المزامنة",
-                        if (pendingWrites + blockedWrites == 0) "البيانات المحلية متزامنة لهذا الحساب" else "معلّق: $pendingWrites · يحتاج مراجعة: $blockedWrites · معزول حسب الحساب",
-                    )
-                    SettingsRow(
-                        if (notificationsEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
-                        "إشعارات Android",
-                        if (notificationsEnabled) "مسموح بها على هذا الجهاز" else "موقوفة من إعدادات Android",
-                        onClick = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) },
-                        trailing = { StatusPill(if (notificationsEnabled) "مفعلة" else "موقوفة", if (notificationsEnabled) "success" else "warning") },
-                    )
-                    SettingsRow(Icons.Default.Tune, "تفضيلات إشعارات الحساب", null, onClick = { showNotificationPreferences = true })
-                    preferencesMessage?.let { StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(12.dp)) }
-                    pushMessage?.let { StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(12.dp)) }
-                    if (isAdminRole) SettingsRow(
-                        Icons.Default.NotificationsActive, if (testingPush) "جارٍ الاختبار…" else "اختبار Push", null,
-                        onClick = if (!testingPush && AppGraph.repo.online()) ({
-                            testingPush = true; pushMessage = null
-                            scope.launch {
-                                val message = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        val result = AppGraph.repo.testPush()
-                                        when {
-                                            result.optInt("push_sent", 0) > 0 -> "تم إرسال إشعار اختباري إلى هذا الحساب."
-                                            result.optBoolean("push_configured", false) -> "تم إنشاء الاختبار لكن لا يوجد جهاز Push نشط لهذا الحساب."
-                                            else -> "مركز الإشعارات يعمل، لكن Firebase Push غير مهيأ على الخادم."
-                                        }
-                                    }.getOrElse { "تعذر إرسال الاختبار: ${it.message ?: "خطأ"}" }
-                                }
-                                pushMessage = message; testingPush = false
-                                notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
-                            }
-                        }) else null,
-                    )
-                }
-            }
-
-            // Every role can send a problem report to the system admin; only the admin sees the admin tools below.
-            item { SupportSettingsCard() }
-            if (isAdminRole) {
-                item { SettingsGroupTitle("الإدارة والتشخيص") }
-                item { SettingsCollapsible(Icons.Default.Info, "معلومات الدعم", "بيانات الحساب والجهاز لمسؤول النظام") { AppSupportInfoCard(profile) } }
-                item { SettingsCollapsible(Icons.Default.Backup, "النسخ الاحتياطي", null) { BackupSettingsCard() } }
-                item { SettingsCollapsible(Icons.Default.Tune, "إعدادات الاحتساب", null) { V6ScoringSettingsCard() } }
-                item { SettingsCollapsible(Icons.Default.Speed, "القياسات", "أزمنة التحميل الأخيرة") {
-                    // RC27.10: timings of the heavy reads, so a slow screen can be pinned down by number instead of guessed.
-                    var timings by remember { mutableStateOf(com.mohammedsamir.halaqati.data.PerfLog.snapshot()) }
-                    SettingsGroup {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("أزمنة التحميل الأخيرة (م.ث). أي رقم فوق 1500 يعني أن العملية بطيئة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (timings.isEmpty()) {
-                                Text("لا توجد قياسات بعد. افتح الخطط أو الجلسات ثم عد إلى هنا.", style = MaterialTheme.typography.bodyMedium)
-                            } else {
-                                timings.take(12).forEach { e ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(e.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                        Text(
-                                            "${e.millis} م.ث", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                                            color = if (e.millis > 1500) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) HalaqatiDesignColors.AntiqueGold else cs.outlineVariant,
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = androidx.compose.ui.graphics.Color.White,
+                                            modifier = Modifier.size(16.dp),
                                         )
                                     }
                                 }
                             }
                         }
-                        SettingsRow(Icons.Default.Refresh, "تحديث القياسات", null, onClick = { timings = com.mohammedsamir.halaqati.data.PerfLog.snapshot() })
                     }
-                } }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = cs.outlineVariant)
+                    SettingsExpandableRow(
+                        icon = Icons.Default.Tune,
+                        gradientColors = tealMedallion,
+                        title = "الكثافة وتفاصيل العرض",
+                        subtitle = "حجم العناصر والصور والحركة",
+                        stateKey = "appearance-details",
+                    ) {
+                        SettingsChipsRow("كثافة الواجهة") {
+                            listOf(UiDensity.COMFORTABLE to "مريح", UiDensity.BALANCED to "متوازن", UiDensity.COMPACT to "مضغوط").forEach { (density, label) ->
+                                ProFilterChip(selected = uiPreferences.density == density, onClick = { AppGraph.uiPreferences.update { it.copy(density = density) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
+                            }
+                        }
+                        SettingsChipsRow("مظهر الرئيسية") {
+                            listOf(com.mohammedsamir.halaqati.data.HomeStyle.MODERN to "بطاقات حديثة", com.mohammedsamir.halaqati.data.HomeStyle.COMPACT to "لوحة مختصرة").forEach { (style, label) ->
+                                ProFilterChip(selected = uiPreferences.homeStyle == style, onClick = { AppGraph.uiPreferences.update { it.copy(homeStyle = style) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
+                            }
+                        }
+                        SettingsMedallionRow(
+                            icon = Icons.Default.Face,
+                            gradientColors = emeraldMedallion,
+                            title = "إظهار صور الطلاب",
+                            subtitle = "صورة مصغّرة أمام الاسم وفي الملف الشخصي",
+                            trailing = {
+                                Switch(checked = uiPreferences.showStudentPhotos, onCheckedChange = { on -> AppGraph.uiPreferences.update { it.copy(showStudentPhotos = on) } })
+                            },
+                        )
+                        if (isAdminRole) {
+                            var donorPhotos by remember { mutableStateOf(true) }
+                            var donorPhotosBusy by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) { donorPhotos = withContext(Dispatchers.IO) { runCatching { AppGraph.repo.donorPhotosSetting() }.getOrDefault(true) } }
+                            SettingsMedallionRow(
+                                icon = Icons.Default.Favorite,
+                                gradientColors = goldMedallion,
+                                title = "صور المكرَّمين للمانحين",
+                                subtitle = "يرى المانحون صور الطلاب المكرَّمين فقط",
+                                trailing = {
+                                    Switch(
+                                        checked = donorPhotos,
+                                        enabled = !donorPhotosBusy,
+                                        onCheckedChange = { on ->
+                                            donorPhotosBusy = true
+                                            scope.launch {
+                                                com.mohammedsamir.halaqati.ui.runCatchingCancellable { withContext(Dispatchers.IO) { AppGraph.repo.setDonorPhotosSetting(on) } }
+                                                    .onSuccess { donorPhotos = on }
+                                                donorPhotosBusy = false
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                        SettingsChipsRow("شكل الصور") {
+                            listOf(
+                                com.mohammedsamir.halaqati.data.AvatarShape.RING to "حلقة",
+                                com.mohammedsamir.halaqati.data.AvatarShape.CIRCLE to "دائرة",
+                                com.mohammedsamir.halaqati.data.AvatarShape.ROUNDED to "مربع مدوّر",
+                            ).forEach { (shape, label) ->
+                                ProFilterChip(selected = uiPreferences.avatarShape == shape, onClick = { AppGraph.uiPreferences.update { it.copy(avatarShape = shape) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
+                            }
+                        }
+                        SettingsChipsRow("الحركة") {
+                            listOf(com.mohammedsamir.halaqati.data.MotionLevel.NORMAL to "عادية", com.mohammedsamir.halaqati.data.MotionLevel.REDUCED to "مخففة").forEach { (motion, label) ->
+                                ProFilterChip(selected = uiPreferences.motion == motion, onClick = { AppGraph.uiPreferences.update { it.copy(motion = motion) } }, label = label, modifier = Modifier.weight(1f), showCheckIcon = false)
+                            }
+                        }
+                        SettingsMedallionRow(
+                            icon = Icons.Default.RestartAlt,
+                            gradientColors = amberMedallion,
+                            title = "إعادة ضبط المظهر",
+                            subtitle = "العودة للإعدادات الافتراضية",
+                            onClick = { AppGraph.uiPreferences.reset() },
+                        )
+                    }
+                }
             }
 
-            item { Text("الإصدار ${BuildConfig.VERSION_NAME} · Native Kotlin / Jetpack Compose", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp)) }
-            item {
+            // 2. الحساب والأمان
+            item(key = "section-account") {
+                SettingsSectionHeader(title = "الحساب والأمان", icon = Icons.Default.Person)
+            }
+            item(key = "card-account") {
+                SettingsCardShell {
+                    SettingsExpandableRow(
+                        icon = Icons.Default.Person,
+                        gradientColors = emeraldMedallion,
+                        title = "الملف الشخصي والصورة",
+                        subtitle = "تعديل الاسم وصورة الحساب",
+                        stateKey = "account-profile",
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MyPhotoSettingsCard(profile)
+                            AccountNameSettingsCard(profile)
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                    SettingsMedallionRow(
+                        icon = Icons.Default.LockReset,
+                        gradientColors = amberMedallion,
+                        title = "كلمة المرور",
+                        subtitle = "تحديث كلمة مرور الحساب",
+                        onClick = { showPasswordDialog = true },
+                    )
+                    passwordMessage?.let {
+                        StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    }
+                }
+            }
+
+            // 3. التذكيرات والمزامنة
+            item(key = "section-sync") {
+                SettingsSectionHeader(title = "التذكيرات والمزامنة", icon = Icons.Default.Sync)
+            }
+            item(key = "card-sync") {
+                SettingsCardShell {
+                    SettingsMedallionRow(
+                        icon = Icons.Default.Sync,
+                        gradientColors = tealMedallion,
+                        title = "المزامنة",
+                        subtitle = if (pendingWrites + blockedWrites == 0) "البيانات المحلية متزامنة لهذا الحساب" else "معلّق: $pendingWrites · يحتاج مراجعة: $blockedWrites · معزول حسب الحساب",
+                        subtitleTnum = true,
+                        trailing = {
+                            StatusPill(
+                                text = if (pendingWrites + blockedWrites == 0) "متزامنة" else "معلّقة",
+                                kind = if (pendingWrites + blockedWrites == 0) "success" else "warning",
+                            )
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                    SettingsMedallionRow(
+                        icon = if (notificationsEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                        gradientColors = if (notificationsEnabled) emeraldMedallion else amberMedallion,
+                        title = "إشعارات Android",
+                        subtitle = if (notificationsEnabled) "مسموح بها على هذا الجهاز" else "موقوفة من إعدادات Android",
+                        onClick = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) },
+                        trailing = { StatusPill(if (notificationsEnabled) "مفعلة" else "موقوفة", if (notificationsEnabled) "success" else "warning") },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                    SettingsMedallionRow(
+                        icon = Icons.Default.Tune,
+                        gradientColors = goldMedallion,
+                        title = "تفضيلات إشعارات الحساب",
+                        subtitle = "اختيار أنواع التنبيهات التي تصلك",
+                        onClick = { showNotificationPreferences = true },
+                    )
+                    preferencesMessage?.let { StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                    pushMessage?.let { StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                    if (isAdminRole) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsMedallionRow(
+                            icon = Icons.Default.NotificationsActive,
+                            gradientColors = amberMedallion,
+                            title = if (testingPush) "جارٍ الاختبار…" else "اختبار Push",
+                            subtitle = "إرسال إشعار اختباري لهذا الحساب",
+                            onClick = if (!testingPush && AppGraph.repo.online()) ({
+                                testingPush = true; pushMessage = null
+                                scope.launch {
+                                    val message = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val result = AppGraph.repo.testPush()
+                                            when {
+                                                result.optInt("push_sent", 0) > 0 -> "تم إرسال إشعار اختباري إلى هذا الحساب."
+                                                result.optBoolean("push_configured", false) -> "تم إنشاء الاختبار لكن لا يوجد جهاز Push نشط لهذا الحساب."
+                                                else -> "مركز الإشعارات يعمل، لكن Firebase Push غير مهيأ على الخادم."
+                                            }
+                                        }.getOrElse { "تعذر إرسال الاختبار: ${it.message ?: "خطأ"}" }
+                                    }
+                                    pushMessage = message; testingPush = false
+                                    notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                                }
+                            }) else null,
+                        )
+                    }
+                    if (profile.role in setOf(UserRole.GUARDIAN, UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.ADMIN)) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsExpandableRow(
+                            icon = Icons.Default.NotificationsActive,
+                            gradientColors = goldMedallion,
+                            title = "تذكيرات المساهمة",
+                            subtitle = "تذكير أسبوعي يمكن إطفاؤه",
+                            stateKey = "contribution-reminders",
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                ReminderPanel(profile.role.name)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. التحديث والنظام
+            item(key = "section-system") {
+                SettingsSectionHeader(title = "التحديث والنظام", icon = Icons.Default.SystemUpdate)
+            }
+            item(key = "card-update") {
+                SettingsCardShell {
+                    SettingsExpandableRow(
+                        icon = Icons.Default.SystemUpdate,
+                        gradientColors = emeraldMedallion,
+                        title = "تحديث التطبيق",
+                        subtitle = "الإصدار ${BuildConfig.VERSION_NAME}",
+                        subtitleTnum = true,
+                        stateKey = "app-update",
+                    ) {
+                        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            AppUpdateSettingsCard()
+                        }
+                    }
+                }
+            }
+            // Every role can send a problem report to the system admin; only the admin sees the admin tools below.
+            item(key = "card-support") { SupportSettingsCard() }
+
+            if (isAdminRole) {
+                item(key = "section-admin") {
+                    SettingsSectionHeader(title = "الإدارة والتشخيص", icon = Icons.Default.AdminPanelSettings)
+                }
+                item(key = "card-admin") {
+                    SettingsCardShell {
+                        SettingsExpandableRow(
+                            icon = Icons.Default.Info,
+                            gradientColors = tealMedallion,
+                            title = "معلومات الدعم",
+                            subtitle = "بيانات الحساب والجهاز لمسؤول النظام",
+                            stateKey = "admin-support-info",
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { AppSupportInfoCard(profile) }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsExpandableRow(
+                            icon = Icons.Default.Backup,
+                            gradientColors = emeraldMedallion,
+                            title = "النسخ الاحتياطي",
+                            subtitle = "تصدير وحفظ البيانات",
+                            stateKey = "admin-backup",
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { BackupSettingsCard() }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsExpandableRow(
+                            icon = Icons.Default.Tune,
+                            gradientColors = goldMedallion,
+                            title = "إعدادات الاحتساب",
+                            subtitle = "قواعد احتساب النقاط والجودة",
+                            stateKey = "admin-scoring",
+                        ) {
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { V6ScoringSettingsCard() }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsExpandableRow(
+                            icon = Icons.Default.Speed,
+                            gradientColors = amberMedallion,
+                            title = "القياسات",
+                            subtitle = "أزمنة التحميل الأخيرة",
+                            stateKey = "admin-perf",
+                        ) {
+                            // RC27.10: timings of the heavy reads, so a slow screen can be pinned down by number instead of guessed.
+                            var timings by remember { mutableStateOf(com.mohammedsamir.halaqati.data.PerfLog.snapshot()) }
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "أزمنة التحميل الأخيرة (م.ث). أي رقم فوق 1500 يعني أن العملية بطيئة.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = cs.onSurfaceVariant,
+                                )
+                                if (timings.isEmpty()) {
+                                    Text("لا توجد قياسات بعد. افتح الخطط أو الجلسات ثم عد إلى هنا.", style = MaterialTheme.typography.bodyMedium)
+                                } else {
+                                    timings.take(12).forEach { e ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(e.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(
+                                                text = "${e.millis} م.ث",
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (e.millis > 1500) cs.error else cs.onSurface,
+                                            )
+                                        }
+                                    }
+                                }
+                                SettingsMedallionRow(
+                                    icon = Icons.Default.Refresh,
+                                    gradientColors = tealMedallion,
+                                    title = "تحديث القياسات",
+                                    subtitle = null,
+                                    onClick = { timings = com.mohammedsamir.halaqati.data.PerfLog.snapshot() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "settings-version") {
+                Text(
+                    text = "الإصدار ${BuildConfig.VERSION_NAME} · Native Kotlin / Jetpack Compose",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            item(key = "settings-logout") {
                 Button(
                     onClick = { if (pendingWrites + blockedWrites > 0) showLogoutConfirm = true else onLogout() },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) { Text("تسجيل الخروج", fontWeight = FontWeight.Bold) }
+                ) {
+                    Icon(imageVector = Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("تسجيل الخروج", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -5179,6 +5464,152 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(HalaqatiDesignColors.AntiqueGold),
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = cs.primary,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = cs.primary,
+        )
+    }
+}
+
+@Composable
+private fun SettingsCardShell(content: @Composable ColumnScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().calmContentSize(),
+        shape = RoundedCornerShape(20.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+    ) {
+        Column(modifier = Modifier.padding(vertical = 6.dp), content = content)
+    }
+}
+
+@Composable
+private fun SettingsMedallionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    gradientColors: List<androidx.compose.ui.graphics.Color>,
+    title: String,
+    subtitle: String?,
+    subtitleTnum: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion(
+            gradientColors = gradientColors,
+            ringColor = HalaqatiDesignColors.AntiqueGold,
+            iconVector = icon,
+            sizeDp = 36.dp,
+            iconSizeDp = 18.dp,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = if (subtitleTnum) MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum") else MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.invoke()
+        if (onClick != null && trailing == null) {
+            Icon(
+                imageVector = Icons.Default.ChevronLeft,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsExpandableRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    gradientColors: List<androidx.compose.ui.graphics.Color>,
+    title: String,
+    subtitle: String?,
+    subtitleTnum: Boolean = false,
+    stateKey: String = title,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var open by rememberSaveable(stateKey) { mutableStateOf(false) }
+    val reduced = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
+    val rotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = if (reduced) androidx.compose.animation.core.snap() else com.mohammedsamir.halaqati.ui.theme.HalaqatiSpatialSpring,
+        label = "settings chevron",
+    )
+    Column(modifier = Modifier.fillMaxWidth().calmContentSize()) {
+        SettingsMedallionRow(
+            icon = icon,
+            gradientColors = gradientColors,
+            title = title,
+            subtitle = subtitle,
+            subtitleTnum = subtitleTnum,
+            onClick = { open = !open },
+            trailing = {
+                Icon(
+                    imageVector = Icons.Default.ExpandMore,
+                    contentDescription = if (open) "طيّ $title" else "فتح $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { rotationZ = rotation },
+                )
+            },
+        )
+        if (open) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content,
+            )
+        }
     }
 }
 

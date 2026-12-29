@@ -208,11 +208,16 @@ internal object LivePremiumImageV2 {
         }
         val reader = ReportStudioLiveReader(repo)
         val job = coroutineContext
+        var lastVerifiedAtMs = 0L
         fun verify() {
             job.ensureActive()
+            check(repo.currentUserId() == draft.accountId)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (lastVerifiedAtMs > 0L && nowMs - lastVerifiedAtMs < 10_000L) return
             android.os.Trace.beginSection("ReportStudio.exportVerify")
-            try { check(repo.currentUserId() == draft.accountId && reader.revalidate(draft)) }
+            try { check(reader.revalidate(draft)) }
             finally { android.os.Trace.endSection() }
+            lastVerifiedAtMs = android.os.SystemClock.elapsedRealtime()
             job.ensureActive()
         }
         if (prepared != null) check(prepared.matches(pdf, modelJson, compact, economic, landscape, style, native))

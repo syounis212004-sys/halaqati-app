@@ -79,6 +79,7 @@ import com.mohammedsamir.halaqati.quran.dk.DkRender
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -106,6 +107,7 @@ internal fun DkReadyPage(
     tilawahById: Map<String, List<com.mohammedsamir.halaqati.quran.TilawahMark>> = emptyMap(),
     lensType: MarkType = MarkType.Mistake,
     dockBottomInsetPx: Int = 0,
+    onEmptyTap: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val shared = LocalMushafGestures.current
@@ -200,6 +202,29 @@ internal fun DkReadyPage(
             val hasPartialRange = onLongWord != null && permitted.isNotEmpty() && pageWords.any { it !in permitted }
             val showStartBracket = hasPartialRange && firstPermittedIdx > 0
             val showEndBracket = hasPartialRange && lastPermittedIdx in 0 until pageWords.lastIndex
+            val permittedLineStrips = remember(rects, permitted, hasPartialRange, pitch) {
+                if (!hasPartialRange) emptyList()
+                else {
+                    val rowTolerance = pitch * 0.45f
+                    val sortedPermitted = permitted.mapNotNull { rects[it] }.sortedBy { it.center.y }
+                    val lines = mutableListOf<MutableList<Rect>>()
+                    for (rect in sortedPermitted) {
+                        val match = lines.lastOrNull { group ->
+                            abs(rect.center.y - group.first().center.y) <= rowTolerance
+                        }
+                        if (match != null) match.add(rect) else lines.add(mutableListOf(rect))
+                    }
+                    lines.map { group ->
+                        Rect(
+                            left = group.minOf { it.left },
+                            top = group.minOf { it.top },
+                            right = group.maxOf { it.right },
+                            bottom = group.maxOf { it.bottom },
+                        )
+                    }
+                }
+            }
+            val latestEmptyTap by androidx.compose.runtime.rememberUpdatedState(onEmptyTap)
             val multi = shared ?: remember(p) { GestureStateMachine() }
             Box(Modifier.fillMaxSize().clipToBounds().pointerInput(p, tool, isCurrent, multi) {
                 awaitEachGesture {
@@ -223,7 +248,41 @@ internal fun DkReadyPage(
                     .drawBehind {
                         // the sura-name cartouche behind the sura-name line (DigitalKhatm draws the name only)
                         p.dk.lines.forEachIndexed { i, line -> if (line.type == 1) drawSuraOrnament(i * pitch + pitch * 0.06f, pitch * 0.88f, pal) }
-                        val permittedTint = if (hasPartialRange) pal.accent.copy(alpha = if (pal.dark) 0.12f else 0.06f) else Color.Transparent
+                        if (permittedLineStrips.isNotEmpty()) {
+                            val stripFill = pal.accent.copy(alpha = if (pal.dark) 0.14f else 0.08f)
+                            val hairlineColor = pal.accent.copy(alpha = if (pal.dark) 0.30f else 0.20f)
+                            val hairlineStroke = 0.75.dp.toPx()
+                            val padX = 2.5.dp.toPx()
+                            for (strip in permittedLineStrips) {
+                                val left = (strip.left - padX).coerceAtLeast(0f)
+                                val right = (strip.right + padX).coerceAtMost(size.width)
+                                val width = (right - left).coerceAtLeast(0f)
+                                if (width <= 0f) continue
+                                val cornerR = min(strip.height * 0.16f, width / 2f)
+                                val corner = CornerRadius(cornerR, cornerR)
+                                drawRoundRect(
+                                    color = stripFill,
+                                    topLeft = Offset(left, strip.top),
+                                    size = Size(width, strip.height),
+                                    cornerRadius = corner,
+                                )
+                                val inset = min(cornerR, width / 2f)
+                                if (right - inset > left + inset) {
+                                    drawLine(
+                                        color = hairlineColor,
+                                        start = Offset(left + inset, strip.top),
+                                        end = Offset(right - inset, strip.top),
+                                        strokeWidth = hairlineStroke,
+                                    )
+                                    drawLine(
+                                        color = hairlineColor,
+                                        start = Offset(left + inset, strip.bottom),
+                                        end = Offset(right - inset, strip.bottom),
+                                        strokeWidth = hairlineStroke,
+                                    )
+                                }
+                            }
+                        }
                         for ((id, r) in rects) {
                             val mark = marksById[id]
                             val corrections = tilawahById[id].orEmpty()
@@ -231,19 +290,15 @@ internal fun DkReadyPage(
                             val bg = when (mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type) {
                                 MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f)
                                 MarkType.Prompt -> pal.promptBg.copy(alpha = .10f)
-                                null -> when {
-                                    prev -> pal.rangeBg
-                                    hasPartialRange && id in permitted -> permittedTint
-                                    else -> androidx.compose.ui.graphics.Color.Transparent
-                                }
+                                null -> if (prev) pal.rangeBg else Color.Transparent
                             }
                             val corner = CornerRadius(r.height * 0.12f)
-                            if (bg != androidx.compose.ui.graphics.Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
+                            if (bg != Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
                             if (corrections.isNotEmpty()) {
                                 val open = corrections.filterNot { it.corrected }.map { it.category }.distinct()
                                 val colors = open.map { tilawahCategoryColor(it, pal.dark) }.toMutableList()
-                                if (corrections.any { it.corrected }) colors.add(if (pal.dark) androidx.compose.ui.graphics.Color(0xFF81C784) else androidx.compose.ui.graphics.Color(0xFF237A37))
+                                if (corrections.any { it.corrected }) colors.add(if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37))
                                 val step = r.width / colors.size.coerceAtLeast(1)
                                 colors.forEachIndexed { index, color ->
                                     val t = max(2f, r.height * .06f)
@@ -254,13 +309,31 @@ internal fun DkReadyPage(
                             }
                         }
                     }
-                    .pointerInput(p, tool, rects, isCurrent, bitmap != null, multi) {
+                    .pointerInput(p, tool, rects, isCurrent, bitmap != null, multi, onEmptyTap != null) {
                         if (!isCurrent || bitmap == null) return@pointerInput
                         val slop = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             fun hit(pos: Offset): String? = rects.entries.firstOrNull { it.value.contains(pos) }?.key
-                            val anchor = hit(down.position) ?: return@awaitEachGesture
+                            val anchor = hit(down.position)
+                            if (anchor == null) {
+                                val emptyCallback = latestEmptyTap ?: return@awaitEachGesture
+                                if (multi.blocked) return@awaitEachGesture
+                                var movedEmpty = false
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (multi.blocked || ev.changes.size > 1) break
+                                    val ch = ev.changes.firstOrNull() ?: break
+                                    if (!ch.pressed) {
+                                        if (!movedEmpty && !ch.isConsumed) emptyCallback()
+                                        break
+                                    }
+                                    if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > slop) {
+                                        movedEmpty = true
+                                    }
+                                }
+                                return@awaitEachGesture
+                            }
                             var current = anchor; var moved = false; var long = false
                             val t0 = down.uptimeMillis
                             if (activeId != null && !multi.blocked) { cancelLens(); return@awaitEachGesture }

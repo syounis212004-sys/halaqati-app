@@ -51,6 +51,8 @@ internal val LocalReportReuseCache = compositionLocalOf<ReportReuseCache?> { nul
 internal class ReportGenerationViewModel : ViewModel() {
     private var active by mutableStateOf<StudioSettings?>(null)
     private var state by mutableStateOf<Generation>(Generation.Editing)
+    // Separate from Generation.Loading so existing equality checks stay unchanged.
+    private var progressLabel by mutableStateOf("")
     private var job: Job? = null
     private val localCache = ReportReuseCache()
     private var cache = localCache
@@ -59,6 +61,8 @@ internal class ReportGenerationViewModel : ViewModel() {
     private val singleFlight = Mutex()
 
     fun stateFor(settings: StudioSettings) = if (settings == active) state else Generation.Editing
+    fun progressFor(settings: StudioSettings) =
+        if (settings == active && state == Generation.Loading) progressLabel else ""
 
     fun attach(settings: StudioSettings, sharedCache: ReportReuseCache? = null) {
         orphan?.cancel()
@@ -82,12 +86,14 @@ internal class ReportGenerationViewModel : ViewModel() {
     fun fail(expected: Generation.Ready) {
         if (state === expected) {
             cache.clear()
+            progressLabel = ""
             state = Generation.Failed
         }
     }
 
     fun edit() {
         if (state !is Generation.Ready) return
+        progressLabel = ""
         state = Generation.Editing
         active = null
     }
@@ -95,6 +101,7 @@ internal class ReportGenerationViewModel : ViewModel() {
     private fun clearUi() {
         job?.cancel()
         active = null
+        progressLabel = ""
         state = Generation.Editing
     }
 
@@ -112,6 +119,7 @@ internal class ReportGenerationViewModel : ViewModel() {
         val previous = targetCache.take(settings.request)?.takeIf { revalidate != null }
         clearUi()
         active = settings
+        progressLabel = if (previous == null) "جارٍ جلب البيانات…" else "جارٍ التحقق من البيانات…"
         state = Generation.Loading
         job = viewModelScope.launch {
             try {
@@ -128,23 +136,30 @@ internal class ReportGenerationViewModel : ViewModel() {
                     check(valid() && draft.mutationEpoch == settings.request.epoch)
                     val ready = if (previous != null && previous.first.columns == settings.columns)
                         previous.second
-                    else withContext(Dispatchers.Default) {
-                        android.os.Trace.beginSection("ReportStudio.model")
-                        try {
-                            val verified=verifiedBuild?.invoke(draft)
-                            Generation.Ready(draft,verified?.model ?: build(draft),verifiedModel=verified)
-                        } finally { android.os.Trace.endSection() }
+                    else {
+                        progressLabel = "جارٍ تجهيز الصفحات…"
+                        withContext(Dispatchers.Default) {
+                            android.os.Trace.beginSection("ReportStudio.model")
+                            try {
+                                val verified=verifiedBuild?.invoke(draft)
+                                Generation.Ready(draft,verified?.model ?: build(draft),verifiedModel=verified)
+                            } finally { android.os.Trace.endSection() }
+                        }
                     }
                     ensureActive()
                     check(valid() && cache === targetCache)
                     targetCache.store(settings, ready)
+                    progressLabel = ""
                     state = ready
                 }
             } catch (cancel: CancellationException) {
                 if (isActive) reset()
                 throw cancel
             } catch (_: Exception) {
-                if (isActive) state = Generation.Failed
+                if (isActive) {
+                    progressLabel = ""
+                    state = Generation.Failed
+                }
             }
         }
     }

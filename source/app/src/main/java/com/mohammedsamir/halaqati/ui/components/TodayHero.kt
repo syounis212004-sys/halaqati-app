@@ -1,17 +1,22 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,13 +35,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 /**
  * RC75: the top of the teacher / admin home. One rich emerald card instead of a plain white note plus a grey button:
@@ -60,6 +72,7 @@ fun TodayHeroCard(
     photo: String? = null,
     photoName: String = "",
     heard: Int = 0,
+    refreshing: Boolean = false,
 ) {
     val antiqueGold = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -119,7 +132,7 @@ fun TodayHeroCard(
             shadowElevation = 2.dp,
             border = androidx.compose.foundation.BorderStroke(1.dp, antiqueGold.copy(alpha = 0.55f)),
         ) {
-            Box(Modifier.fillMaxWidth().nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
+            Box(Modifier.fillMaxWidth().nourHeroFill(MaterialTheme.colorScheme.primary)) {
                 Column(
                     Modifier.fillMaxWidth().padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -127,13 +140,23 @@ fun TodayHeroCard(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         GradientIcon(icon, HalaqatiGradients.Gold, tile = 50.dp, glyph = 26.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(title, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (loaded && refreshing) {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = "جارٍ تحديث بيانات اليوم",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp).halaqatiSpin(active = true),
+                                    )
+                                }
+                            }
                             if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f), maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (loaded && !offDay) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HeroNumber("حاضر اليوم", present.toString(), Modifier.weight(1f))
-                        HeroNumber("بانتظارك", waiting.toString(), Modifier.weight(1f))
+                        HeroNumber("حاضر اليوم", present, Modifier.weight(1f))
+                        HeroNumber("بانتظارك", waiting, Modifier.weight(1f))
                         HeroRing(heard, present)
                     }
                     Button(
@@ -168,11 +191,36 @@ fun TodayHeroCard(
 }
 
 @Composable
-private fun HeroNumber(label: String, value: String, modifier: Modifier = Modifier) {
+private fun HeroNumber(label: String, value: Int, modifier: Modifier = Modifier) {
+    val reduced = LocalReducedMotion.current
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = .16f)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold, color = Color.White)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .95f))
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    if (reduced) {
+                        fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+                    } else if (targetState >= initialState) {
+                        (slideInVertically(animationSpec = tween(220)) { height -> height } + fadeIn(animationSpec = tween(180))) togetherWith
+                            (slideOutVertically(animationSpec = tween(220)) { height -> -height } + fadeOut(animationSpec = tween(140)))
+                    } else {
+                        (slideInVertically(animationSpec = tween(220)) { height -> -height } + fadeIn(animationSpec = tween(180))) togetherWith
+                            (slideOutVertically(animationSpec = tween(220)) { height -> height } + fadeOut(animationSpec = tween(140)))
+                    }
+                },
+                label = "hero-counter-roll",
+            ) { current ->
+                Text(
+                    current.toString(),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                )
+            }
+            Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -180,7 +228,13 @@ private fun HeroNumber(label: String, value: String, modifier: Modifier = Modifi
 /** RC90: how much of today's present students already recited (a thin white ring with the percentage). */
 @Composable
 private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
-    val p = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val reduced = LocalReducedMotion.current
+    val target = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val p by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.85f, stiffness = 300f),
+        label = "hero-ring-progress",
+    )
     Box(modifier.size(52.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
@@ -190,6 +244,11 @@ private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
             drawArc(Color.White.copy(alpha = .25f), 0f, 360f, false, topLeft, area, style = stroke)
             drawArc(Color.White, -90f, 360f * p, false, topLeft, area, style = stroke)
         }
-        Text("${(p * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        Text(
+            "${(target * 100).toInt()}%",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+        )
     }
 }

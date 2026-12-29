@@ -125,6 +125,21 @@ private fun reasonText(g: JSONObject): String {
     ).joinToString(" · ")
 }
 
+private fun awardErrorText(err: Throwable, fallback: String): String {
+    val raw = err.message.orEmpty()
+    val lower = raw.lowercase()
+    return if (
+        lower.contains("canceling statement") ||
+        lower.contains("statement timeout") ||
+        lower.contains("57014") ||
+        lower.contains("timeout")
+    ) {
+        "انتهت مهلة حساب النتائج، يرجى المحاولة مرة أخرى الآن."
+    } else {
+        raw.ifBlank { fallback }
+    }
+}
+
 @Composable
 fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable () -> Unit) {
     var archive by rememberSaveable(profile.id) { mutableStateOf(false) }
@@ -352,8 +367,11 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                 scopes = rows
                 if (rows.none { it.optString("id") == halaqa }) halaqa = rows.firstOrNull()?.optString("id").orEmpty()
             }.onFailure {
-                contextError = if (it is com.mohammedsamir.halaqati.data.SupabaseException && it.status == 404)
-                    "محرك التكريم المطور لم يُفعّل على الخادم بعد." else (it.message ?: "تعذر تحميل النطاقات")
+                contextError = if (it is com.mohammedsamir.halaqati.data.SupabaseException && it.status == 404) {
+                    "محرك التكريم المطور لم يُفعّل على الخادم بعد."
+                } else {
+                    awardErrorText(it, "تعذر تحميل النطاقات")
+                }
             }
         contextLoading = false
     }
@@ -374,7 +392,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
             .onSuccess { row ->
                 if (row.optString("month").take(7) == month && row.optString("halaqa_id") == halaqa && row.optString("track") == track) snapshot = row
                 else message = "استلم التطبيق نتيجة لنطاق مختلف"
-            }.onFailure { message = it.message ?: "تعذر تحميل النتيجة" }
+            }.onFailure { message = awardErrorText(it, "تعذر تحميل النتيجة") }
         loading = false
     }
     val rows = snapshot?.optJSONArray("rows")?.awardObjects().orEmpty()
@@ -430,7 +448,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                         val draft = NativeCertificate.draftFromRevision(record,revisionRow)
                         NativeCertificate.archive(context,profile.id,listOf(draft))
                         NativeCertificate.exportToDownloads(context,profile.id,draft)
-                    }.onSuccess { exported++ }.onFailure { failed++; message = it.message ?: "تعذر إصدار شهادة" }
+                    }.onSuccess { exported++ }.onFailure { failed++; message = awardErrorText(it, "تعذر إصدار شهادة") }
                 }
                 message = "تم حفظ $exported شهادة PDF، وتعذر $failed. إعادة الطلب لا تخصص رقمًا جديدًا للشهادة نفسها."
             } finally { busy = false }
@@ -447,7 +465,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                     else repo.reviewAwardV2("$m-01", h, t, requireNotNull(expected), action, student, requireNotNull(explanation))
                 }
             }.onSuccess { message = "تم تأكيد العملية من الخادم"; revision++ }
-                .onFailure { message = it.message ?: "تعذر تنفيذ العملية" }
+                .onFailure { message = awardErrorText(it, "تعذر تنفيذ العملية") }
             busy = false
         }
     }
@@ -1086,7 +1104,7 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
     LaunchedEffect(profile.id, target, track, revision, online) {
         payload = null; error = null
         runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardV2Policy(target, track) } }
-            .onSuccess { payload = it }.onFailure { error = it.message ?: "تعذر تحميل المعايير" }
+            .onSuccess { payload = it }.onFailure { error = awardErrorText(it, "تعذر تحميل المعايير") }
     }
     val baseline = payload?.optJSONObject("policy")
     val initialWeights = keys.associateWith { key -> baseline?.optJSONObject("weights")?.optInt(key,0)?.toString() ?: "0" }
@@ -1136,7 +1154,7 @@ private fun AwardPolicyEditor(profile: Profile, halaqa: String, track: String, r
                 busy = true
                 scope.launch {
                     runCatchingCancellable { withContext(Dispatchers.IO) { repo.saveAwardV2Policy(target, track, p, expected) } }
-                        .onSuccess { onSaved() }.onFailure { error = it.message ?: "تعذر حفظ المعايير" }
+                        .onSuccess { onSaved() }.onFailure { error = awardErrorText(it, "تعذر حفظ المعايير") }
                     busy = false
                 }
             },

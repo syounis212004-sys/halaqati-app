@@ -61,10 +61,10 @@ class ConnectivitySyncCoordinator(
         _online.value = nowOnline
         if (!nowOnline || !foregroundReady.get()) return
         if (!force && wasOnline && System.currentTimeMillis() - lastAttemptAt.get() < 1_500L) return
-        requestImmediateSync()
+        requestImmediateSync(immediate = force || !wasOnline)
     }
 
-    fun requestImmediateSync() {
+    fun requestImmediateSync(immediate: Boolean = false) {
         if (!validated()) {
             _online.value = false
             return
@@ -75,9 +75,9 @@ class ConnectivitySyncCoordinator(
         lastAttemptAt.set(System.currentTimeMillis())
         delayedJob?.cancel()
         delayedJob = scope.launch(Dispatchers.IO) {
-            // Give Android a very short moment after Wi-Fi/mobile data validation so DNS/routes settle.
             try {
-                delay(180)
+                // Skip settle delay when Android already validated the transition from offline to online.
+                if (!immediate) delay(180)
                 syncAction()
                 retryAttempt.set(0)
                 retryJob?.cancel()

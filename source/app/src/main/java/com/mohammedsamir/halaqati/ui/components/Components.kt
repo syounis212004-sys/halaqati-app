@@ -118,9 +118,9 @@ fun AppTopBar(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = if (isHome) 64.dp else 56.dp)
-                .padding(horizontal = if (isHome) 10.dp else 12.dp, vertical = 6.dp),
+                .padding(horizontal = if (isHome) 8.dp else 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isHome) 2.dp else 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isHome) 0.dp else 2.dp),
         ) {
             if (avatarName.isNotBlank()) {
                 Box(
@@ -129,7 +129,7 @@ fun AppTopBar(
                         .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
                         .padding(2.dp),
                 ) {
-                    StudentAvatar(avatarPath, avatarName, if (isHome) 36.dp else 36.dp)
+                    StudentAvatar(avatarPath, avatarName, 36.dp)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -160,12 +160,61 @@ fun AppTopBar(
                     )
                 }
             }
-            val ringSize = if (isHome) 34.dp else 36.dp
+            val online = shell?.online ?: true
+            val pendingCount = maxOf(pending, shell?.pending ?: 0)
+            val showSyncStatus = shell != null && (!online || pendingCount > 0)
+            val ringSize = if (isHome) 32.dp else 36.dp
             val tapSize = if (isHome) 42.dp else HalaqatiUiTokens.TouchTarget
             val iconRing = Modifier
                 .size(ringSize)
-                .border(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
+                .border(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
                 .background(Color.White.copy(alpha = 0.08f), CircleShape)
+            if (showSyncStatus) {
+                val statusDescription = when {
+                    !online && pendingCount > 0 -> "دون اتصال، $pendingCount عمليات معلّقة. فتح مركز المزامنة"
+                    !online -> "دون اتصال. فتح مركز المزامنة"
+                    else -> "جارٍ مزامنة $pendingCount عمليات معلّقة. فتح مركز المزامنة"
+                }
+                IconButton(
+                    onClick = { shell?.openSyncCenter?.invoke() },
+                    modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(iconRing, contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (!online) Icons.Default.CloudOff else Icons.Default.Sync,
+                                contentDescription = statusDescription,
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .halaqatiSpin(active = online && pendingCount > 0),
+                            )
+                        }
+                        if (pendingCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 5.dp, y = (-5).dp)
+                                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                    .background(MaterialTheme.colorScheme.error, CircleShape)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = pendingCount.toString(),
+                                    color = MaterialTheme.colorScheme.onError,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             shell?.let { chrome ->
                 IconButton(onClick = chrome.openNotifications, modifier = Modifier.size(tapSize)) {
                     Box(iconRing, contentAlignment = Alignment.Center) {
@@ -176,8 +225,17 @@ fun AppTopBar(
             if (onRefresh != null || shell != null) Box {
                 IconButton(onClick = { utilitiesOpen = true }, modifier = Modifier.size(tapSize)) {
                     BadgedBox(badge = {
-                        val count = maxOf(pending, shell?.pending ?: 0)
-                        if (count > 0) Badge { Text(count.coerceAtMost(99).toString()) }
+                        if (!showSyncStatus && pendingCount > 0) {
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ) {
+                                Text(
+                                    pendingCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
                     }) {
                         Box(iconRing, contentAlignment = Alignment.Center) {
                             Icon(Icons.Default.MoreVert, contentDescription = "خيارات الصفحة والمزامنة", tint = Color.White, modifier = Modifier.size(19.dp))
@@ -360,18 +418,19 @@ fun SyncBanner(
     onSync: () -> Unit,
     onDetails: (() -> Unit)? = null,
     stalePendingMinutes: Int = 0,
+    showOfflineBar: Boolean = false,
 ) {
-    // RC53: one slim line (about 26dp). Offline is shown here again, with the short instruction the user asked for.
+    // Offline and pending counts now live in the emerald AppTopBar icon + badge; keep this slim bar for errors/conflicts only.
     val hostError = error != null && (error.contains("resolve host", true) || error.contains("hostname", true))
     val stale = pending > 0 && stalePendingMinutes >= 3
     val realError = error != null && !hostError
-    val showIt = !online || blocked > 0 || stale || realError
+    val bad = realError || blocked > 0
+    val showIt = bad || (showOfflineBar && (!online || stale))
     AnimatedVisibility(
         visible = showIt,
         enter = motionEnter(fadeIn() + expandVertically()),
         exit = motionExit(fadeOut() + shrinkVertically()),
     ) {
-        val bad = realError || blocked > 0
         val container = if (bad) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer
         val content = if (bad) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
         val text = when {

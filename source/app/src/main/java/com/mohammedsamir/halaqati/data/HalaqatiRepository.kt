@@ -309,6 +309,7 @@ class HalaqatiRepository(
     private val reportSummaryMemo = java.util.concurrent.ConcurrentHashMap<String, SummaryMemo>()
     private val reportSummaryLock = Any()
     private val reportFetchPool = java.util.concurrent.Executors.newFixedThreadPool(3) { task -> Thread(task, "report-fetch").apply { isDaemon = true } }
+    private val flushPool = java.util.concurrent.Executors.newFixedThreadPool(4) { task -> Thread(task, "outbox-flush").apply { isDaemon = true } }
 
     @Volatile private var lastScheduleSyncAt = 0L
 
@@ -9993,7 +9994,7 @@ class HalaqatiRepository(
     }.optJSONObject(0)
 
     private fun detectConflict(owner: String, item: OfflineQueue.Item): Boolean {
-        if (item.forceLocal || item.entityTable != "students" || item.entityId.isNullOrBlank() || item.baseUpdatedAt.isNullOrBlank()) return false
+        if (item.method !in setOf("PATCH", "PUT", "DELETE") || item.forceLocal || item.entityTable != "students" || item.entityId.isNullOrBlank() || item.baseUpdatedAt.isNullOrBlank()) return false
         val server = fetchServerStudent(item.entityId)
         val serverUpdated = server?.optString("updated_at")?.ifBlank { null }
         if (!ConflictRules.changedSinceBase(item.baseUpdatedAt, serverUpdated)) return false
@@ -10111,6 +10112,125 @@ class HalaqatiRepository(
     }
 
     private val sessionChildTables = listOf("recitation_entries", "attendance_records", "student_daily_notes")
+    private val parallelChildTables = setOf("attendance_records", "student_daily_notes", "educational_assessments", "recitation_entries")
+
+    private fun isParallelizableChild(
+        item: OfflineQueue.Item,
+        parsed: JSONObject?,
+        failedSessionIds: Set<String>,
+        pendingSessionCreates: Set<String>,
+    ): Boolean {
+        val isEducationRpc = item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null
+        val isChildTable = item.entityTable in parallelChildTables &&
+            item.path.substringBefore('?') == "/rest/v1/${item.entityTable}"
+        if (!isEducationRpc && !isChildTable) return false
+        val parentSession = parsed?.optString("session_id")?.takeIf { it.isNotBlank() }
+            ?: parsed?.optString("p_session_id")?.takeIf { it.isNotBlank() }
+        return parentSession == null || (parentSession !in failedSessionIds && parentSession !in pendingSessionCreates)
+    }
+
+    private fun parallelConflictKey(item: OfflineQueue.Item, parsed: JSONObject?): String {
+        if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
+            return "edu:${parsed.optString("p_session_id")}:${parsed.optString("p_student_id")}:${parsed.optString("p_metric")}"
+        }
+        val sid = parsed?.optString("session_id")?.takeIf { it.isNotBlank() } ?: ""
+        val student = parsed?.optString("student_id")?.takeIf { it.isNotBlank() } ?: ""
+        val id = item.entityId ?: parsed?.optString("id")?.takeIf { it.isNotBlank() } ?: ""
+        return when {
+            item.entityTable == "attendance_records" && sid.isNotBlank() && student.isNotBlank() -> "att:$sid:$student"
+            item.entityTable == "student_daily_notes" && sid.isNotBlank() && student.isNotBlank() -> "note:$sid:$student"
+            id.isNotBlank() -> "${item.entityTable}:$id"
+            else -> "row:${item.id}"
+        }
+    }
+
+    private fun executeIndependentChildWrite(
+        owner: String,
+        item: OfflineQueue.Item,
+        parsed: JSONObject?,
+        emitLocalSignals: Boolean,
+    ): Pair<Boolean, Boolean> {
+        // Returns (pushed, recitationAcked)
+        var recitationAck: JSONObject? = null
+        val body = item.body
+        if (item.method == "POST_IF_ABSENT" && item.path == "/rest/v1/attendance_records?on_conflict=session_id,student_id" && parsed != null) {
+            val sid = parsed.optString("session_id")
+            val student = parsed.optString("student_id")
+            withAuthRetry { api.raw(item.method, item.path, body) }
+            val actual = withAuthRetry {
+                api.select("attendance_records", "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=eq.$sid&student_id=eq.$student&limit=1")
+            }.optJSONObject(0) ?: throw SupabaseException("لم يؤكد الخادم حالة الحضور", status = 403, sqlState = "42501")
+            withOperationalQueue(owner) {
+                offlineDb.runInTransaction(Runnable {
+                    val key = "attendance:$sid:$student"
+                    if (currentUserId() == owner && offlineDb.outbox().byDedupe(owner, key)?.id == item.id) {
+                        cache.update(owner, CACHE_SESSION_ATTENDANCE_PREFIX + sid) { raw ->
+                            val previous = raw?.let(::JSONArray) ?: JSONArray()
+                            val merged = JSONArray()
+                            for (i in 0 until previous.length()) {
+                                previous.optJSONObject(i)?.takeUnless { it.optString("student_id") == student }?.let { merged.put(it) }
+                            }
+                            merged.put(actual).toString()
+                        }
+                    }
+                    queue.done(item.id, owner)
+                })
+            }
+        } else if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
+            val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
+            val actual = ack.optInt("score")
+            check(ack.optBoolean("ok") && actual in 1..5) { "لم يؤكد الخادم حفظ التقييم" }
+            val sid = parsed.optString("p_session_id")
+            val student = parsed.optString("p_student_id")
+            val metric = parsed.optString("p_metric")
+            withOperationalQueue(owner) {
+                offlineDb.runInTransaction(Runnable {
+                    requireVisibleOwner(owner)
+                    upsertSessionScopedCache(CACHE_EDUCATION_PREFIX, sid, JSONObject()
+                        .put("id", "$student:$metric").put("session_id", sid).put("student_id", student)
+                        .put("metric", metric).put("score", actual), owner = owner)
+                    queue.done(item.id, owner)
+                })
+            }
+        } else {
+            val isRecitation = item.entityTable == "recitation_entries" &&
+                item.path.substringBefore('?') == "/rest/v1/recitation_entries"
+            val recitationId = if (isRecitation) parsed?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: Regex("(?:[?&])id=eq\\.([^&]+)").find(item.path)?.groupValues?.getOrNull(1) else null
+            val expectedId = recitationId ?: MutationAcknowledgementRules.expectedPatchId(item.method, item.path)
+            val writePath = if (recitationId != null && item.method != "DELETE") item.path +
+                (if ('?' in item.path) "&" else "?") + "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,selection_data,created_at"
+                else item.path
+            val response = withAuthRetry { api.raw(item.method, writePath, body, confirmRow = expectedId != null) }
+            if (expectedId != null && !MutationAcknowledgementRules.confirmed(expectedId, response)) {
+                throw SupabaseException("لم يؤكد الخادم تعديل السجل؛ بقيت العملية محفوظة للمراجعة", status = 403, sqlState = "42501")
+            }
+            if (recitationId != null) {
+                val row = JSONArray(response).getJSONObject(0)
+                val prior = cache.get(owner, "mobile-delta:v1:plan_recitations:row:$recitationId")
+                    ?.let { runCatching { MobileDeltaJson.row(JSONObject(it)).value }.getOrNull() }
+                val sid = row.optString("session_id").takeIf { it.isNotBlank() } ?: prior?.optString("session_id")
+                    ?: parsed?.optString("session_id").orEmpty()
+                val date = cachedSessions(owner, maxAge = null, includeArchived = true).orEmpty().firstOrNull { it.id == sid }?.date
+                    ?: prior?.optJSONObject("sessions")?.optString("session_date").orEmpty()
+                recitationAck = JSONObject().put("id", recitationId).put("deleted", item.method == "DELETE")
+                    .put("date", date).put("session_id", sid).put("row", row)
+            }
+            requireVisibleOwner(owner)
+            withOperationalQueue(owner) {
+                offlineDb.runInTransaction(Runnable {
+                    requireVisibleOwner(owner)
+                    recitationAck?.let { ack -> cache.storePlanAck(owner, ack.getString("id"), ack) }
+                    queue.done(item.id, owner)
+                })
+            }
+        }
+        if (emitLocalSignals) {
+            if (recitationAck != null) invalidatePlanSnapshotMemory()
+            signalLocalMutation()
+        }
+        return true to (recitationAck != null)
+    }
 
 
     fun flushQueue(): Int {
@@ -10136,10 +10256,102 @@ class HalaqatiRepository(
         val queuePage = queue.all(owner)
         val pendingSessionCreates = queuePage.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
         val processedCompetition = hashSetOf<Long>()
-        for (item in queuePage) {
+        var queueIndex = 0
+        while (queueIndex < queuePage.size) {
+            val item = queuePage[queueIndex++]
             if (item.id in processedCompetition) continue
             if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
-            val conflicted = try {
+            val parsed = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (isParallelizableChild(item, parsed, failedSessionIds, pendingSessionCreates)) {
+                val batch = mutableListOf(item to parsed)
+                val batchKeys = hashSetOf(parallelConflictKey(item, parsed))
+                while (queueIndex < queuePage.size) {
+                    val next = queuePage[queueIndex]
+                    if (next.id in processedCompetition) { queueIndex++; continue }
+                    val nextParsed = next.body?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    if (!isParallelizableChild(next, nextParsed, failedSessionIds, pendingSessionCreates)) break
+                    val nextKey = parallelConflictKey(next, nextParsed)
+                    if (!batchKeys.add(nextKey)) break
+                    batch.add(next to nextParsed)
+                    queueIndex++
+                }
+                if (batch.size >= 2) {
+                    val batchPushed = java.util.concurrent.atomic.AtomicInteger(0)
+                    val anyMutated = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val anyRecitationAck = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val permissionRevoked = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val fatalError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+                    flushPool.invokeAll(batch.map { (childItem, childParsed) ->
+                        java.util.concurrent.Callable<Unit> {
+                            if (fatalError.get() != null || permissionRevoked.get()) return@Callable
+                            try {
+                                // AccountRequestScope uses ThreadLocal, so bind owner on each worker thread.
+                                api.withExpectedAccount(owner) {
+                                    if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
+                                    val (didPush, recAcked) = executeIndependentChildWrite(owner, childItem, childParsed, emitLocalSignals = false)
+                                    if (didPush) {
+                                        batchPushed.incrementAndGet()
+                                        anyMutated.set(true)
+                                    }
+                                    if (recAcked) anyRecitationAck.set(true)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                fatalError.compareAndSet(null, e)
+                            } catch (e: Exception) {
+                                try {
+                                    requireVisibleOwner(owner)
+                                    val status = (e as? SupabaseException)?.status ?: 0
+                                    val sqlState = (e as? SupabaseException)?.sqlState
+                                    val kind = if (e is SupabaseException) SyncErrorRules.classify(status, sqlState) else SyncErrorRules.Kind.TRANSIENT
+                                    if (kind == SyncErrorRules.Kind.PERMISSION && !verifyOperationalSync(owner)) {
+                                        permissionRevoked.set(true)
+                                        return@Callable
+                                    }
+                                    if (sqlState == "PT409" && childItem.entityTable == "recitation_entries") {
+                                        withOperationalQueue(owner) { queue.markBlocked(childItem.id, owner, "[PT409] تعارض تقييم التلاوة أو نسخة قديمة. بقي التعديل محفوظًا محليًا؛ لا يُستبدل سجل الخادم تلقائيًا. راجع السجل ومركز المزامنة.") }
+                                        anyMutated.set(true)
+                                        return@Callable
+                                    }
+                                    if (sqlState == "23503" && childItem.entityTable in sessionChildTables) {
+                                        withOperationalQueue(owner) { queue.markBlocked(childItem.id, owner, "تعذر العثور على جلسة السجل في الخادم. راجع الجلسة قبل إعادة المحاولة؛ بياناتك ما زالت محفوظة على الجهاز.") }
+                                        anyMutated.set(true)
+                                        return@Callable
+                                    }
+                                    val message = SyncErrorRules.label(kind, sqlState, e.message ?: e::class.java.simpleName)
+                                    anyMutated.set(true)
+                                    when (kind) {
+                                        SyncErrorRules.Kind.INVALID_PAYLOAD, SyncErrorRules.Kind.PERMISSION, SyncErrorRules.Kind.OTHER -> {
+                                            withOperationalQueue(owner) { queue.markBlocked(childItem.id, owner, message) }
+                                        }
+                                        SyncErrorRules.Kind.SESSION, SyncErrorRules.Kind.TRANSIENT, SyncErrorRules.Kind.PARENT_MISSING -> {
+                                            val localFailure = e !is SupabaseException && e !is IOException
+                                            if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure) && childItem.attempts >= 6) {
+                                                withOperationalQueue(owner) { queue.markBlocked(childItem.id, owner, message) }
+                                                return@Callable
+                                            }
+                                            withOperationalQueue(owner) { queue.fail(childItem.id, owner, message) }
+                                            if (kind == SyncErrorRules.Kind.TRANSIENT && (status in 500..599 || status == 408 || localFailure)) return@Callable
+                                            fatalError.compareAndSet(null, e)
+                                        }
+                                    }
+                                } catch (outer: Throwable) {
+                                    fatalError.compareAndSet(null, outer)
+                                }
+                            }
+                            Unit
+                        }
+                    })
+                    pushed += batchPushed.get()
+                    if (anyRecitationAck.get()) invalidatePlanSnapshotMemory()
+                    if (anyMutated.get()) signalLocalMutation()
+                    if (permissionRevoked.get()) return pushed
+                    fatalError.get()?.let { throw it }
+                    continue
+                }
+            }
+            val skipConflictCheck = item.method.equals("POST", ignoreCase = true) ||
+                item.method.equals("POST_IF_ABSENT", ignoreCase = true)
+            val conflicted = if (skipConflictCheck) false else try {
                 detectConflict(owner, item)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -10150,7 +10362,6 @@ class HalaqatiRepository(
                 false
             }
             if (conflicted) continue
-            val parsed = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
             val parentSession = parsed?.optString("session_id")?.takeIf { it.isNotBlank() }
                 ?: parsed?.optString("p_session_id")?.takeIf { it.isNotBlank() }
             if (parentSession != null && (parentSession in failedSessionIds || parentSession in pendingSessionCreates)) {

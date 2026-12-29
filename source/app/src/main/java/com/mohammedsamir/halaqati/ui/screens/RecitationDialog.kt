@@ -1515,17 +1515,33 @@ private fun TilawahAssessmentCard(
     var correctionAdherence by correctionAdherenceState
     var wardReviewed by wardReviewedState
     var tilawahIssues by tilawahIssuesState
+    val cs = MaterialTheme.colorScheme
+    val dark = cs.background.red * 0.299f + cs.background.green * 0.587f + cs.background.blue * 0.114f < 0.5f
+    val totalJali = totalJaliWords + totalJaliLetters + totalJaliHarakat
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = cs.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold),
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("تقييم التلاوة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-            Text("تقييم يدوي من المحفّظ؛ لا يعتمد على كشف آلي لأحكام التجويد.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HalaqatiDecoratedSheetHeader(
+                title = "تقييم التلاوة",
+                subtitle = "تقييم يدوي من المحفّظ؛ لا يعتمد على كشف آلي للتجويد",
+                iconVector = Icons.Default.AutoStories,
+                badgeText = if (legacyTilawah) {
+                    "جلي: ${digits(lahnJali)} · خفي: ${digits(lahnKhafi)}"
+                } else {
+                    "اللحن الجلي: ${digits(totalJali)}"
+                },
+            )
             if (legacyTilawah) {
-                Text("الرواية / القراءة", style = MaterialTheme.typography.labelLarge)
+                Text("الرواية / القراءة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 ResponsiveChipGrid(
                     items = listOf("hafs" to "حفص عن عاصم", "warsh" to "ورش عن نافع", "qalun" to "قالون عن نافع"),
                     minItemWidth = 118.dp,
@@ -1552,56 +1568,186 @@ private fun TilawahAssessmentCard(
                 TilawahRatingRow("الوقف والابتداء", waqfRating) { waqfRating = it }
                 TilawahRatingRow("الطلاقة والترتيل", fluencyRating) { fluencyRating = it }
             } else {
-                Text("أخطاء اللحن الجلي (علامات المصحف + الإضافات اليدوية)", style = MaterialTheme.typography.labelLarge)
-                if (tilawahMarks.isNotEmpty()) Text("على المصحف: ${tilawahMarks.size} علامة · اللحن الخفي: $markedMinorCount. العدادات أدناه تضيف أخطاء غير معلّمة فقط.", style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.weight(1f)) {
+                Text(
+                    text = "أخطاء اللحن الجلي (علامات المصحف + الإضافات اليدوية)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                )
+                if (tilawahMarks.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerLow,
+                        border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = cs.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "علامات المصحف: ${digits(tilawahMarks.size)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                ) {
+                                    Text(
+                                        text = "اللحن الخفي: ${digits(markedMinorCount)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = HalaqatiDesignColors.GoldCtaInk,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "العدادات أدناه تضيف أخطاء غير معلّمة على المصحف فقط.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(color = tilawahCategoryColor(TilawahCategory.WORD, dark), shape = CircleShape),
+                        )
                         CompactTilawahCounter("الكلمات", totalJaliWords, jaliWords > 0, { jaliWords = (jaliWords - 1).coerceAtLeast(0) }, { if (jaliWords < Int.MAX_VALUE) jaliWords++ })
                     }
-                    Box(Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(color = tilawahCategoryColor(TilawahCategory.LETTER, dark), shape = CircleShape),
+                        )
                         CompactTilawahCounter("الحروف", totalJaliLetters, jaliLetters > 0, { jaliLetters = (jaliLetters - 1).coerceAtLeast(0) }, { if (jaliLetters < Int.MAX_VALUE) jaliLetters++ })
                     }
-                    Box(Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(color = tilawahCategoryColor(TilawahCategory.HARAKAH, dark), shape = CircleShape),
+                        )
                         CompactTilawahCounter("الحركات", totalJaliHarakat, jaliHarakat > 0, { jaliHarakat = (jaliHarakat - 1).coerceAtLeast(0) }, { if (jaliHarakat < Int.MAX_VALUE) jaliHarakat++ })
                     }
                 }
                 TilawahRatingRow("المخارج والصفات", makharijRating) { makharijRating = it }
                 TilawahRatingRow("أحكام التجويد", tajweedRating) { tajweedRating = it }
                 TilawahRatingRow("الوقف والابتداء", waqfRating) { waqfRating = it }
-                Text("التصحيحات السابقة", style = MaterialTheme.typography.labelLarge)
-                when {
-                    previousLoading -> Text("جارٍ تحميل التصحيحات السابقة…", style = MaterialTheme.typography.bodySmall)
-                    previousUnavailable -> {
-                        Text("تعذر التحقق من التصحيحات السابقة. لا يعني ذلك عدم وجود تصحيحات.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        if (existing == null) {
-                            TextButton(onClick = { previousRetry++ }) { Text("إعادة المحاولة") }
-                            ProFilterChip(previousAcknowledged, { previousAcknowledged = !previousAcknowledged }, "متابعة دون التحقق", Modifier.fillMaxWidth(), showCheckIcon = true)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = cs.surfaceContainerLow,
+                    border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "التصحيحات السابقة",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurface,
+                            )
                         }
-                    }
-                    previousIssues.isEmpty() -> Text("لم تتوفر تصحيحات سابقة في البيانات المتاحة · لا يدخل المعيار في النسبة", style = MaterialTheme.typography.bodySmall)
-                    else -> {
-                        Text(previousIssues.map { key -> issueOptions.firstOrNull { it.first == key }?.second ?: key }.joinToString("، "), style = MaterialTheme.typography.bodyMedium)
-                        previousMarks.filterNot { it.corrected }.forEach { mark ->
-                            val ref = previousRefs[mark.markId]
-                            if (ref != null) {
-                                ProFilterChip(ref in followedRefs, { followedRefs = if (ref in followedRefs) followedRefs - ref else followedRefs + ref },
-                                    "صُحح: ${mark.category.label} · ص ${mark.page} · ${mark.wordId}", Modifier.fillMaxWidth(), showCheckIcon = true)
+                        when {
+                            previousLoading -> Text("جارٍ تحميل التصحيحات السابقة…", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            previousUnavailable -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = cs.error,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text("تعذر التحقق من التصحيحات السابقة. لا يعني ذلك عدم وجود تصحيحات.", color = cs.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (existing == null) {
+                                    TextButton(onClick = { previousRetry++ }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة المحاولة") }
+                                    ProFilterChip(previousAcknowledged, { previousAcknowledged = !previousAcknowledged }, "متابعة دون التحقق", Modifier.fillMaxWidth(), showCheckIcon = true)
+                                }
                             }
-                        }
-                        Text("مدى الالتزام بتصحيحات الشيخ السابقة", style = MaterialTheme.typography.labelLarge)
-                        if (correctionAdherence == null) TextButton(onClick = { correctionAdherence = 5 }) { Text("بدء تقييم الالتزام") }
-                        correctionAdherence?.let { rating ->
-                            TilawahRatingRow("الالتزام", rating, minValue = 0) { correctionAdherence = it }
+                            previousIssues.isEmpty() -> Text("لم تتوفر تصحيحات سابقة في البيانات المتاحة · لا يدخل المعيار في النسبة", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            else -> {
+                                Text(previousIssues.map { key -> issueOptions.firstOrNull { it.first == key }?.second ?: key }.joinToString("، "), style = MaterialTheme.typography.bodyMedium)
+                                previousMarks.filterNot { it.corrected }.forEach { mark ->
+                                    val ref = previousRefs[mark.markId]
+                                    if (ref != null) {
+                                        ProFilterChip(ref in followedRefs, { followedRefs = if (ref in followedRefs) followedRefs - ref else followedRefs + ref },
+                                            "صُحح: ${mark.category.label} · ص ${mark.page} · ${mark.wordId}", Modifier.fillMaxWidth(), showCheckIcon = true)
+                                    }
+                                }
+                                Text("مدى الالتزام بتصحيحات الشيخ السابقة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                if (correctionAdherence == null) TextButton(onClick = { correctionAdherence = 5 }, modifier = Modifier.heightIn(min = 48.dp)) { Text("بدء تقييم الالتزام") }
+                                correctionAdherence?.let { rating ->
+                                    TilawahRatingRow("الالتزام", rating, minValue = 0) { correctionAdherence = it }
+                                }
+                            }
                         }
                     }
                 }
-                Text("هل راجع الطالب الورد؟", style = MaterialTheme.typography.labelLarge)
+                Text("هل راجع الطالب الورد؟", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProFilterChip(wardReviewed == true, { wardReviewed = true }, "نعم", Modifier.weight(1f), showCheckIcon = true)
                     ProFilterChip(wardReviewed == false, { wardReviewed = false }, "لا", Modifier.weight(1f), showCheckIcon = true)
                 }
             }
-            Text("مواضع تحتاج متابعة", style = MaterialTheme.typography.labelLarge)
+            Text("مواضع تحتاج متابعة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             val tilawahIssueOptions = listOf(
                 "madd" to "المدود",
                 "ghunnah" to "الغنة",

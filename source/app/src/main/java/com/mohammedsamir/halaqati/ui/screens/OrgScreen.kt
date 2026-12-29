@@ -806,7 +806,7 @@ fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modif
             )
         }
         if (repo.currentUserId() == profile.id) {
-            counts = result
+            counts = result.mapIndexed { index, value -> value ?: counts[index] }
             lastRefresh = refresh
         }
     }
@@ -821,11 +821,19 @@ fun OrgSummaryCard(profile: Profile, navigate: (String) -> Unit, modifier: Modif
                 listOf("الجمعيات", "المراكز والمساجد", "الحلقات المستقلة").forEachIndexed { index, label ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Text(counts[index]?.toString() ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            counts[index]?.toString() ?: "—",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
-            if (counts.any { it == null }) Text("بعض الأعداد غير متاحة بدقة بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (counts[0] == 0 && counts[1] == 0 && (counts[2] ?: 0) > 0) {
+                Text("الحلقات تعمل بشكل مستقل حاليًا", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (counts.any { it == null }) {
+                Text("بعض الأعداد غير متاحة بدقة بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
