@@ -41,9 +41,17 @@ internal class ReportReuseCache {
     }
     fun store(settings: StudioSettings, ready: Generation.Ready) {
         // The existing model and evidence limits bound one entry; PDF bytes have a separate cap.
+        val previous = entry
         entry = settings to ready
+        if (previous != null && previous.second.pdf !== ready.pdf) {
+            LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
+        }
     }
-    fun clear() { entry = null }
+    fun clear() {
+        val hadEntry = entry != null
+        entry = null
+        if (hadEntry) LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
+    }
 }
 internal val LocalReportReuseCache = compositionLocalOf<ReportReuseCache?> { null }
 
@@ -76,16 +84,20 @@ internal class ReportGenerationViewModel : ViewModel() {
     }
 
     fun detach(rotating: Boolean) {
-        if (!rotating) clearUi()
-        else orphan = viewModelScope.launch {
+        if (!rotating) {
+            clearUi()
+            LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
+        } else orphan = viewModelScope.launch {
             delay(15_000) // the same lazy item may no longer be visible after rotation
             clearUi()
+            LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
         }
     }
 
     fun fail(expected: Generation.Ready) {
         if (state === expected) {
             cache.clear()
+            LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
             progressLabel = ""
             state = Generation.Failed
         }
@@ -108,6 +120,15 @@ internal class ReportGenerationViewModel : ViewModel() {
     fun reset() {
         cache.clear()
         clearUi()
+        LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
+    }
+
+    override fun onCleared() {
+        orphan?.cancel()
+        job?.cancel()
+        localCache.clear()
+        LivePremiumPdfDraftV2.releaseAllTrackedDrafts()
+        super.onCleared()
     }
 
     fun generate(settings: StudioSettings, read: suspend () -> LiveReportDraft,

@@ -15,7 +15,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import com.mohammedsamir.halaqati.data.PerfLog
 import com.mohammedsamir.halaqati.documents.reports.v2.export.DocumentModelP6BridgeV2
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -23,6 +25,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
@@ -31,7 +35,103 @@ import kotlin.math.ceil
 /** Android WebView PDF of the exact measured Premium host. No legacy renderer or print-anyway
  * fallback. A measured count mismatch, failed font/layout gate or invalid PDF blocks saving. */
 internal object LivePremiumPdfDraftV2 {
+    internal const val DRAFT_FILE_PREFIX = "premium-v2-draft-"
+    internal const val DRAFT_FILE_SUFFIX = ".pdf"
+    private const val ACTIVE_DRAFT_KEY = "active-preview"
+
+    private val sessionToken = AtomicLong(0L)
+    private val trackedDrafts = ConcurrentHashMap<String, File>()
+
     data class Staged(val bytes:ByteArray,val pageCount:Int,val cachedFile:File?=null)
+
+    internal fun currentSessionToken(): Long = sessionToken.get()
+
+    internal fun isDraftFile(file: File?): Boolean =
+        file != null && file.name.startsWith(DRAFT_FILE_PREFIX) && file.name.endsWith(DRAFT_FILE_SUFFIX)
+
+    internal fun deleteDraftFile(file: File?): Boolean =
+        if (isDraftFile(file)) runCatching { file?.delete() == true }.getOrDefault(false) else false
+
+    /** Replaces any previous tracked draft for [key] and deletes the superseded temp file. */
+    internal fun trackAndReplace(key: String, newFile: File): File? {
+        val previous = trackedDrafts.put(key, newFile)
+        if (previous != null && previous.absolutePath != newFile.absolutePath) {
+            deleteDraftFile(previous)
+        }
+        return previous
+    }
+
+    internal fun releaseTrackedDraft(key: String): Boolean {
+        val existing = trackedDrafts.remove(key) ?: return false
+        return deleteDraftFile(existing)
+    }
+
+    /** Deletes all tracked preview draft files (called on preview close, reset, or ViewModel clear). */
+    internal fun releaseAllTrackedDrafts(): Int {
+        var deleted = 0
+        for (key in trackedDrafts.keys.toList()) {
+            val file = trackedDrafts.remove(key)
+            if (deleteDraftFile(file)) deleted++
+        }
+        return deleted
+    }
+
+    /**
+     * Bumps the session token to invalidate any in-flight generation and deletes all
+     * `premium-v2-draft-*.pdf` files in [cacheDir] without touching unrelated cache files.
+     */
+    internal fun purgeDraftFiles(cacheDir: File): Int {
+        sessionToken.incrementAndGet()
+        var deleted = releaseAllTrackedDrafts()
+        runCatching {
+            cacheDir.listFiles { dir, name ->
+                dir == cacheDir && name.startsWith(DRAFT_FILE_PREFIX) && name.endsWith(DRAFT_FILE_SUFFIX)
+            }?.forEach { draft ->
+                if (draft.isFile && draft.delete()) deleted++
+            }
+        }
+        return deleted
+    }
+
+    internal fun purgeAllDraftFiles(context: Context): Int = purgeDraftFiles(context.cacheDir)
+
+    /**
+     * Guards a temp draft file with the atomic [sessionToken]. If [block] throws (including
+     * [CancellationException]) or [purgeDraftFiles] invalidated the session while [block] was running,
+     * the newly created file is deleted in `finally` so no orphan survives sign-out or cancellation.
+     */
+    internal fun <T> withDraftFileLifecycle(
+        cacheDir: File,
+        trackKey: String? = ACTIVE_DRAFT_KEY,
+        block: (File) -> T,
+    ): Pair<File, T> {
+        val tokenAtStart = sessionToken.get()
+        val file = File.createTempFile(DRAFT_FILE_PREFIX, DRAFT_FILE_SUFFIX, cacheDir)
+        var keepFile = false
+        try {
+            val result = block(file)
+            if (sessionToken.get() != tokenAtStart) {
+                throw CancellationException("PDF_SESSION_INVALIDATED")
+            }
+            keepFile = true
+            if (trackKey != null) {
+                trackAndReplace(trackKey, file)
+                if (sessionToken.get() != tokenAtStart) {
+                    keepFile = false
+                    trackedDrafts.remove(trackKey, file)
+                    throw CancellationException("PDF_SESSION_INVALIDATED")
+                }
+            }
+            return file to result
+        } finally {
+            if (!keepFile) runCatching { file.delete() }
+        }
+    }
+
+    private fun usedMemoryMb(): Long {
+        val rt = Runtime.getRuntime()
+        return (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L)
+    }
 
     private tailrec fun activity(context:Context):Activity=when(context){
         is Activity->context
@@ -89,7 +189,7 @@ internal object LivePremiumPdfDraftV2 {
     private fun pruneStaleDraftFiles(cacheDir:File){
         val cutoff=System.currentTimeMillis()-3_600_000L
         runCatching{
-            cacheDir.listFiles{dir,name->dir==cacheDir&&name.startsWith("premium-v2-draft-")&&name.endsWith(".pdf")}
+            cacheDir.listFiles{dir,name->dir==cacheDir&&name.startsWith(DRAFT_FILE_PREFIX)&&name.endsWith(DRAFT_FILE_SUFFIX)}
                 ?.forEach{old->if(old.isFile&&old.lastModified()<cutoff)old.delete()}
         }
     }
@@ -97,6 +197,17 @@ internal object LivePremiumPdfDraftV2 {
     internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle(),
         onStage: ((String) -> Unit)? = null
     ):Staged=withContext(Dispatchers.IO){
+        val totalStart = System.nanoTime()
+        var stageStart = totalStart
+        val memBeforeMb = usedMemoryMb()
+        fun markStage(stageName: String) {
+            val now = System.nanoTime()
+            val elapsedMs = (now - stageStart) / 1_000_000L
+            stageStart = now
+            PerfLog.record("pdf: $stageName", elapsedMs)
+            onStage?.invoke(stageName)
+        }
+        val tokenAtStart = sessionToken.get()
         val plan=DocumentModelP6BridgeV2.adaptLiveDiagnostic(modelJson)
         check(!plan.official&&plan.table.provenance.requiresDraftWatermark)
         val paper = when(style.paper) {
@@ -107,10 +218,10 @@ internal object LivePremiumPdfDraftV2 {
         }
         val media = if (landscape) paper.asLandscape() else paper.asPortrait()
         pruneStaleDraftFiles(context.cacheDir)
-        val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
+        val file=File.createTempFile(DRAFT_FILE_PREFIX,DRAFT_FILE_SUFFIX,context.cacheDir)
         var keepFile=false
         try{
-            onStage?.invoke("bridgeAndSetupMs")
+            markStage("bridgeAndSetupMs")
             val expected=withContext(Dispatchers.Main.immediate){
                 val owner=activity(context)
                 check(!owner.isFinishing&&!owner.isDestroyed)
@@ -131,16 +242,16 @@ internal object LivePremiumPdfDraftV2 {
                     view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
                     view.layout(0,0,w,h)
                     val n=traceReportStage("printLayout") { measuredCount(view,plan.table.provenance.contentHash) }
-                    onStage?.invoke("webViewAndLayoutMs")
+                    markStage("webViewAndLayoutMs")
                     traceReportStage("pdfWrite") { print(view,file,media,n) }
-                    onStage?.invoke("pdfWriteMs")
+                    markStage("pdfWriteMs")
                     n
                 }finally{
                     host.removeView(view);root.removeView(host);view.stopLoading();view.destroy()
                 }
             }
             coroutineContext.ensureActive()
-            onStage?.invoke("webViewDisposeMs")
+            markStage("webViewDisposeMs")
             check(file.length() in 100L..(32L*1024*1024))
             val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer=try{PdfRenderer(fd)}catch(t:Throwable){fd.close();throw t}
@@ -155,13 +266,25 @@ internal object LivePremiumPdfDraftV2 {
                     }
                 }
             }
-            onStage?.invoke("verifyPagesMs")
+            markStage("verifyPagesMs")
             val bytes=file.readBytes()
             check(bytes.copyOfRange(0,5).contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
-            onStage?.invoke("readBytesMs")
+            markStage("readBytesMs")
             coroutineContext.ensureActive()
+            if (sessionToken.get() != tokenAtStart) throw CancellationException("PDF_SESSION_INVALIDATED")
             keepFile=true
+            trackAndReplace(ACTIVE_DRAFT_KEY, file)
+            if (sessionToken.get() != tokenAtStart) {
+                keepFile = false
+                trackedDrafts.remove(ACTIVE_DRAFT_KEY, file)
+                throw CancellationException("PDF_SESSION_INVALIDATED")
+            }
             Staged(bytes,expected,file)
-        }finally{if(!keepFile)file.delete()}
+        }finally{
+            val totalMs = (System.nanoTime() - totalStart) / 1_000_000L
+            val memAfterMb = usedMemoryMb()
+            PerfLog.record("pdf: stage-total mem=${memBeforeMb}MB->${memAfterMb}MB kept=$keepFile", totalMs)
+            if(!keepFile) runCatching { file.delete() }
+        }
     }
 }

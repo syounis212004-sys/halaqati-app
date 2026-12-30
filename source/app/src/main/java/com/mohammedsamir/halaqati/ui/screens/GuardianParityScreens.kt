@@ -2,8 +2,12 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.mohammedsamir.halaqati.ui.components.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,12 +15,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.ui.components.*
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +67,8 @@ internal fun GuardianCompetitionContent(
     var board by remember { mutableStateOf(JSONArray()) }
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
+    var filtersExpanded by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
 
     fun range(): Pair<String,String> {
         val now = LocalDate.now()
@@ -71,6 +83,34 @@ internal fun GuardianCompetitionContent(
     val selectedStudent = students.firstOrNull { it.id == selectedId }
     val tathbitChild = selectedStudent?.track == "tathbit"
     val effectiveTrack = if (tathbitChild) "tathbit" else track
+    val scopeLabel = when (boardScope) {
+        "category" -> "الفئة"
+        "center" -> "المركز"
+        else -> "الحلقة"
+    }
+    val periodLabel = when (period) {
+        "week" -> "7 أيام"
+        "year" -> "السنة"
+        else -> "الشهر"
+    }
+    val trackLabel = when (effectiveTrack) {
+        "review" -> "المراجعة"
+        "sard" -> "السرد"
+        "tathbit" -> "التثبيت"
+        else -> "الحفظ"
+    }
+
+    val boardRows = remember(board) { (0 until board.length()).mapNotNull { board.optJSONObject(it) } }
+    val myRow = remember(boardRows, selectedId) {
+        boardRows.firstOrNull { row ->
+            row.optBoolean("is_my_child", row.optBoolean("is_current", false)) || row.optString("student_id") == selectedId
+        }
+    }
+    val myRank = myRow?.let { row -> row.optInt("rank_no", row.optInt("rank", 0)).takeIf { it > 0 } }
+    val myTotal = myRow?.optInt("total_students", 0) ?: 0
+    val myPages = myRow?.let { row -> row.optDouble("pages", row.optDouble("total_pages", 0.0)).takeIf { !it.isNaN() } ?: 0.0 } ?: 0.0
+    val myPoints = myRow?.let { row -> row.optDouble("points", 0.0).takeIf { !it.isNaN() } ?: 0.0 } ?: 0.0
+    val showEmptyTrackHint = !loading && !tathbitChild && myRow != null && myPages <= 0.0 && myPoints <= 0.0
 
     suspend fun loadChildren(force: Boolean = false) {
         val loaded = withContext(Dispatchers.IO) { fetchChildren(force) }
@@ -107,49 +147,182 @@ internal fun GuardianCompetitionContent(
     Column(Modifier.fillMaxSize()) {
         AppTopBar("إحصائيات ومنافسة", onBack = onBack, onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
         LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                GoldenFeatureHero(
-                    title = "منافسة أبنائي",
-                    subtitle = "ترتيب فعلي بين طلاب نفس المسار داخل الحلقة أو الفئة أو المركز.",
-                    badge = "المنافسة",
-                    art = com.mohammedsamir.halaqati.ui.components.HalaqatiAnimation.Trophy,
-                )
-            }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("الطالب", fontWeight = FontWeight.Bold)
-                        SingleChoiceDropdown(
-                            value = selectedId,
-                            options = students.map { it.id to it.fullName },
-                            onValueChange = { if (selectedId != it) { board = JSONArray(); selectedId = it } },
-                            label = "الطالب",
-                            emptyLabel = "لا يوجد طالب مرتبط",
-                        )
-                        Text("المسار", fontWeight = FontWeight.Bold)
-                        if (tathbitChild) {
-                            StatusPill("التثبيت", "success")
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("hifz" to "الحفظ", "review" to "المراجعة", "sard" to "السرد").forEach { (v,l) ->
-                                    ProFilterChip(track == v, { track = v }, l, Modifier.weight(1f))
+                val filterContainerModifier = Modifier.fillMaxWidth().let { base ->
+                    if (reducedMotion) base
+                    else base.animateContentSize(animationSpec = spring<IntSize>(dampingRatio = 0.78f, stiffness = 420f))
+                }
+                Column(filterContainerModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Transparent,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .nourHeroFill(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HalaqatiGradientIconMedallion(
+                                gradientColors = listOf(HalaqatiGradients.Gold.a, HalaqatiGradients.Gold.b),
+                                iconVector = Icons.Default.EmojiEvents,
+                                sizeDp = 40.dp,
+                                iconSizeDp = 22.dp,
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val rankHeadline = when {
+                                    myRank != null && myTotal > 0 -> "الترتيب $myRank من $myTotal"
+                                    myRank != null -> "الترتيب #$myRank"
+                                    else -> "منافسة أبنائي"
+                                }
+                                Text(
+                                    text = rankHeadline,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val filterSummary = buildString {
+                                    selectedStudent?.fullName?.trim()?.substringBefore(' ')?.takeIf { it.isNotBlank() }?.let {
+                                        append(it)
+                                        append(" · ")
+                                    }
+                                    append("$scopeLabel · $periodLabel · $trackLabel")
+                                }
+                                Text(
+                                    text = filterSummary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Surface(
+                                onClick = { filtersExpanded = !filtersExpanded },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (filtersExpanded) HalaqatiDesignColors.GoldCtaBg else Color.White.copy(alpha = 0.18f),
+                                contentColor = if (filtersExpanded) HalaqatiDesignColors.GoldCtaInk else Color.White,
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.65f)),
+                                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (filtersExpanded) Icons.Default.ExpandLess else Icons.Default.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "تصفية",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
-                        Text("نطاق المنافسة", fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("halaqa" to "الحلقة", "category" to "الفئة", "center" to "المركز").forEach { (v,l) ->
-                                ProFilterChip(boardScope == v, { boardScope = v }, l, Modifier.weight(1f))
+                    }
+
+                    if (tathbitChild) {
+                        StatusPill("مسار التثبيت", "success")
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("hifz" to "الحفظ", "review" to "المراجعة", "sard" to "السرد").forEach { (v, l) ->
+                                ProFilterChip(
+                                    selected = track == v,
+                                    onClick = { track = v },
+                                    label = l,
+                                    modifier = Modifier.weight(1f),
+                                    showCheckIcon = false,
+                                )
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("week" to "7 أيام", "month" to "الشهر", "year" to "السنة").forEach { (v,l) ->
-                                ProFilterChip(period == v, { period = v }, l, Modifier.weight(1f))
+                    }
+
+                    if (filtersExpanded) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (students.size > 1) {
+                                    Text("الطالب", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    SingleChoiceDropdown(
+                                        value = selectedId,
+                                        options = students.map { it.id to it.fullName },
+                                        onValueChange = { if (selectedId != it) { board = JSONArray(); selectedId = it } },
+                                        label = "الطالب",
+                                        emptyLabel = "لا يوجد طالب مرتبط",
+                                    )
+                                }
+                                Text("نطاق المنافسة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("halaqa" to "الحلقة", "category" to "الفئة", "center" to "المركز").forEach { (v, l) ->
+                                        ProFilterChip(boardScope == v, { boardScope = v }, l, Modifier.weight(1f), showCheckIcon = false)
+                                    }
+                                }
+                                Text("الفترة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("week" to "7 أيام", "month" to "الشهر", "year" to "السنة").forEach { (v, l) ->
+                                        ProFilterChip(period == v, { period = v }, l, Modifier.weight(1f), showCheckIcon = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (showEmptyTrackHint) {
+                item {
+                    val alternateTracks = listOf("sard" to "السرد", "review" to "المراجعة", "hifz" to "الحفظ").filter { it.first != track }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "لا يوجد نشاط مسجّل في $trackLabel خلال هذه الفترة — جرّب مسارًا آخر:",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                alternateTracks.forEach { (altKey, altLabel) ->
+                                    OutlinedButton(
+                                        onClick = { track = altKey },
+                                        modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = altLabel,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -157,25 +330,68 @@ internal fun GuardianCompetitionContent(
             }
             message?.let { item { StateNotice(it, "error") } }
             if (loading) item { LoadingSkeleton(rows = 4) }
-            if (!loading && board.length() == 0) item { EmptyState("لا توجد نتائج منافسة لهذه الفترة") }
-            itemsIndexed((0 until board.length()).mapNotNull { board.optJSONObject(it) }) { index,row ->
-                val rank = row.optInt("rank", index + 1).takeIf { it > 0 } ?: index + 1
-                val name = row.optString("student_name", row.optString("full_name", "طالب"))
-                val pages = row.optDouble("pages", row.optDouble("total_pages", 0.0))
-                val safety = row.optDouble("safety", row.optDouble("avg_safety", -1.0))
-                val mine = row.optBoolean("is_current", false) || row.optString("student_id") == selectedId
+            if (!loading && boardRows.isEmpty()) item { EmptyState("لا توجد نتائج منافسة لهذه الفترة") }
+            itemsIndexed(boardRows) { index, row ->
+                val rank = row.optInt("rank_no", row.optInt("rank", index + 1)).takeIf { it > 0 } ?: (index + 1)
+                val totalStudents = row.optInt("total_students", 0)
+                val name = row.optString("full_name").ifBlank { row.optString("student_name") }.ifBlank { "طالب" }
+                val pages = row.optDouble("pages", row.optDouble("total_pages", 0.0)).takeIf { !it.isNaN() } ?: 0.0
+                val points = row.optDouble("points", -1.0).takeIf { !it.isNaN() } ?: -1.0
+                val safety = row.optDouble("safety", row.optDouble("avg_safety", -1.0)).takeIf { !it.isNaN() } ?: -1.0
+                val mine = row.optBoolean("is_my_child", row.optBoolean("is_current", false)) || row.optString("student_id") == selectedId
+                val metricsLine = buildString {
+                    append("${plainGuardianNumber(pages)} صفحة")
+                    if (points >= 0.0) append(" · ${plainGuardianNumber(points)} نقطة")
+                    if (safety >= 0.0) append(" · جودة ${plainGuardianNumber(safety)}%")
+                }
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.elevatedCardColors(containerColor = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(shape = MaterialTheme.shapes.extraLarge, color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(rank.toString(), Modifier.padding(horizontal = 13.dp, vertical = 9.dp), color = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily)
+                            Text(
+                                text = rank.toString(),
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                color = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            Text("${plainGuardianNumber(pages)} صفحة${if (safety >= 0) " · جودة ${plainGuardianNumber(safety)}%" else ""}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = name,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (totalStudents > 0) {
+                                Text(
+                                    text = "الترتيب $rank من $totalStudents",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = metricsLine,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         if (mine) StatusPill("ابني", "success")
                     }

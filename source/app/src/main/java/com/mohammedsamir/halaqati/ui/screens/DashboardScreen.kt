@@ -4,6 +4,17 @@ package com.mohammedsamir.halaqati.ui.screens
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,22 +42,29 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.SyncState
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.EmptyState
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
 import com.mohammedsamir.halaqati.ui.components.GoldenFeatureHero
 import com.mohammedsamir.halaqati.ui.components.MetricCard
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.components.animatedCountText
 import com.mohammedsamir.halaqati.ui.components.halaqatiEnter
+import com.mohammedsamir.halaqati.ui.components.halaqatiPressable
 import com.mohammedsamir.halaqati.ui.dashboard.DashboardRules
 import com.mohammedsamir.halaqati.ui.dashboard.DailyOperationStateEngine
 import com.mohammedsamir.halaqati.ui.dashboard.DashboardViewModel
 import com.mohammedsamir.halaqati.ui.dashboard.FollowUpRules
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 @Composable
 fun DashboardScreen(
@@ -57,6 +75,7 @@ fun DashboardScreen(
     vm: DashboardViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val reducedMotion = LocalReducedMotion.current
     var orgRefreshKey by remember(p.id) { mutableStateOf(0L) }
     val uiPrefs by com.mohammedsamir.halaqati.data.AppGraph.uiPreferences.state.collectAsStateWithLifecycle()
     val compactHome = uiPrefs.homeStyle == com.mohammedsamir.halaqati.data.HomeStyle.COMPACT
@@ -68,7 +87,8 @@ fun DashboardScreen(
         ProgramDailyScreen(p, sync, navigate)
         return
     }
-    LaunchedEffect(p.id, sync) { vm.bind(p, sync) }
+    LaunchedEffect(p.id) { vm.bind(p, sync) }
+    LaunchedEffect(sync) { vm.updateSync(sync) }
     LaunchedEffect(p.id) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { com.mohammedsamir.halaqati.data.AppGraph.repo.cleanupNotificationsIfDue() }
@@ -168,7 +188,6 @@ fun DashboardScreen(
                 )
             }
             if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) item { OrgSummaryCard(p, navigate, refreshKey = orgRefreshKey) }
-            if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = showPlans, navigate = navigate, showAwards = p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = p.role) }
             if (state.cachedPreview != null && state.loaded && state.refreshing) {
                 item { StateNotice("عرض البيانات المحفوظة · يجري تحديث التغييرات", kind = "info") }
@@ -178,10 +197,26 @@ fun DashboardScreen(
                 item { LoadingSkeleton(rows = 2) }
             } else {
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", todayPresent.toString(), icon = Icons.Default.HowToReg, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_attendance, onClick = { navigate("session_today") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", state.progress.heardStudents.toString(), icon = Icons.Default.TaskAlt, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_check, onClick = { navigate("reports") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", waitingCount.toString(), icon = Icons.Default.HourglassTop, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_hourglass, onClick = { navigate("follow_up") }) }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", animatedCountText(todayPresent.toString()), icon = Icons.Default.HowToReg, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_attendance, onClick = { navigate("session_today") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", animatedCountText(state.progress.heardStudents.toString()), icon = Icons.Default.TaskAlt, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_check, onClick = { navigate("reports") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", animatedCountText(waitingCount.toString()), icon = Icons.Default.HourglassTop, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_hourglass, onClick = { navigate("follow_up") }) }
+                    }
+                }
+            }
+            if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && p.role != com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
+                item(key = "contests-card") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                    ) {
+                        ContestsHomeCard(navigate)
                     }
                 }
             }
@@ -193,7 +228,7 @@ fun DashboardScreen(
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 ) {
-                    Text("التحفيظ السريع", fontWeight = FontWeight.SemiBold)
+                    Text("التحفيظ السريع", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -204,12 +239,23 @@ fun DashboardScreen(
             // stop reloading every time the home list scrolls; home shows one entry card.
             if (p.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN || p.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR || p.role == com.mohammedsamir.halaqati.model.UserRole.TEACHER) {
                 item {
-                    ElevatedCard(onClick = { navigate("insights") }, modifier = Modifier.fillMaxWidth()) {
+                    ElevatedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .halaqatiEnter()
+                            .halaqatiPressable { navigate("insights") },
+                    ) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.Leaderboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            HalaqatiGradientIconMedallion(
+                                gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                                ringColor = HalaqatiDesignColors.AntiqueGold,
+                                iconVector = Icons.Default.Leaderboard,
+                                sizeDp = 40.dp,
+                                iconSizeDp = 20.dp,
+                            )
                             Column(Modifier.weight(1f)) {
-                                Text("المتابعة والمقارنة", fontWeight = FontWeight.Bold)
-                                Text("الغياب المتكرر، الطلاب المنقطعون، الخطط المتأخرة، ومقارنة الحلقات", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("المتابعة والمقارنة", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text("الغياب المتكرر، الطلاب المنقطعون، الخطط المتأخرة، ومقارنة الحلقات", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(Icons.Default.ChevronLeft, contentDescription = null)
                         }
@@ -227,35 +273,44 @@ fun DashboardScreen(
 
 
         item {
-            Text("المتابعة اليومية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("المتابعة اليومية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         item {
-            if (!state.loaded) {
-                LoadingSkeleton(rows = 1)
-            } else if (isOffDay || waitingForSession) {
-                DailyOperationBanner(
-                    title = state.dailyOperation.title,
-                    subtitle = state.dailyOperation.subtitle,
-                    offDay = isOffDay,
-                )
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    dailyBuckets.forEach { bucket ->
-                        DailyStatusCard(
-                            bucket = bucket,
-                            modifier = Modifier.weight(1f),
-                            onOpen = { selectedDailyBucket = bucket },
-                        )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+            ) {
+                if (!state.loaded) {
+                    LoadingSkeleton(rows = 1)
+                } else if (isOffDay || waitingForSession) {
+                    DailyOperationBanner(
+                        title = state.dailyOperation.title,
+                        subtitle = state.dailyOperation.subtitle,
+                        offDay = isOffDay,
+                    )
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        dailyBuckets.forEach { bucket ->
+                            DailyStatusCard(
+                                bucket = bucket,
+                                modifier = Modifier.weight(1f),
+                                onOpen = { selectedDailyBucket = bucket },
+                            )
+                        }
                     }
                 }
             }
         }
         if (showPlans) item {
-            Text("متابعة الخطة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("متابعة الخطة", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (showPlans && !state.loaded) item { LoadingSkeleton(rows = 1) }
         if (showPlans && state.loaded) item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 planBuckets.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEach { bucket ->
@@ -271,27 +326,39 @@ fun DashboardScreen(
         }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("طلاب يحتاجون متابعة", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Text("طلاب يحتاجون متابعة", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (allFollowUp.isNotEmpty()) {
-                    TextButton(onClick = { navigate("follow_up") }) { Text("فتح المتابعة") }
+                    TextButton(onClick = { navigate("follow_up") }, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) {
+                        Text("فتح المتابعة", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
         followUpGroups.forEach { group ->
             val title = group.title
             val itemsInGroup = group.items
-            item { Text(title, style = MaterialTheme.typography.labelLarge, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"), fontWeight = FontWeight.SemiBold) }
+            item { Text(title, style = MaterialTheme.typography.labelLarge, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             items(itemsInGroup.take(if (compactHome) 2 else 4), key = { "follow:$title:${it.studentId}" }) { followItem ->
-                ElevatedCard(onClick = { navigate("student:${followItem.studentId}") }, modifier = Modifier.fillMaxWidth()) {
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .halaqatiPressable { navigate("student:${followItem.studentId}") },
+                ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Default.PersonSearch, contentDescription = null, modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+                        HalaqatiGradientIconMedallion(
+                            gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconVector = Icons.Default.PersonSearch,
+                            sizeDp = 34.dp,
+                            iconSizeDp = 18.dp,
+                        )
                         Column(Modifier.weight(1f)) {
                             com.mohammedsamir.halaqati.ui.components.OneLineName(followItem.studentName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(followItem.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(followItem.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.Default.ChevronLeft, contentDescription = "فتح الطالب", modifier = Modifier.size(20.dp))
                     }
@@ -306,14 +373,14 @@ fun DashboardScreen(
             OutlinedButton(
                 onClick = { navigate("rankings") },
                 modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-            ) { Text("الإحصائيات والترتيب") }
+            ) { Text("الإحصائيات والترتيب", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
         }
         if (sync.pending > 0) {
             item {
                 OutlinedButton(
                     onClick = onSync,
                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                ) { Text("مزامنة ${sync.pending} عملية معلقة") }
+                ) { Text("مزامنة ${sync.pending} عملية معلقة", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
@@ -401,7 +468,7 @@ private fun DailyStatusCard(
     modifier: Modifier = Modifier,
     onOpen: () -> Unit,
 ) {
-    // Nour: a white card, status colour only on the icon badge, the count and a thin top marker.
+    val reducedMotion = LocalReducedMotion.current
     val tone = when (bucket.kind) { "danger" -> "danger"; "success" -> "success"; "warning" -> "warning"; else -> "neutral" }
     val (accent, _, _) = com.mohammedsamir.halaqati.ui.components.nourTone(tone)
     val badge = when (bucket.kind) {
@@ -409,28 +476,103 @@ private fun DailyStatusCard(
         "success" -> Icons.Default.EmojiEvents
         else -> Icons.Default.Info
     }
+    val medallionGradient = when (bucket.kind) {
+        "danger" -> listOf(MaterialTheme.colorScheme.error, accent)
+        "success" -> listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary)
+        "warning" -> listOf(HalaqatiDesignColors.Gold, HalaqatiDesignColors.AntiqueGold)
+        else -> listOf(MaterialTheme.colorScheme.primary, HalaqatiDesignColors.Hero)
+    }
+    val countColor = if (bucket.items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else accent
     com.mohammedsamir.halaqati.ui.components.NourCard(
-        modifier = modifier.halaqatiEnter(),
+        modifier = modifier
+            .halaqatiEnter()
+            .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
         onClick = onOpen,
         marker = if (bucket.items.isEmpty()) null else accent,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            com.mohammedsamir.halaqati.ui.components.NourIconBadge(badge, tone = tone, size = 40.dp)
+            HalaqatiGradientIconMedallion(
+                gradientColors = medallionGradient,
+                ringColor = HalaqatiDesignColors.AntiqueGold,
+                iconVector = badge,
+                sizeDp = 38.dp,
+                iconSizeDp = 20.dp,
+            )
+            if (reducedMotion) {
+                Text(
+                    animatedCountText(bucket.items.size.toString()),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = countColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                AnimatedContent(
+                    targetState = bucket.items.size,
+                    transitionSpec = {
+                        val direction = if (targetState >= initialState) 1 else -1
+                        (slideInVertically(tween(220, easing = HalaqatiEmphasizedDecelerate)) { h -> direction * h } +
+                            fadeIn(tween(180, easing = HalaqatiEmphasizedDecelerate)))
+                            .togetherWith(
+                                slideOutVertically(tween(190, easing = HalaqatiEmphasizedDecelerate)) { h -> -direction * h } +
+                                    fadeOut(tween(130, easing = HalaqatiEmphasizedDecelerate)),
+                            ) using SizeTransform(clip = true)
+                    },
+                    label = "daily-bucket-count",
+                ) { currentCount ->
+                    Text(
+                        animatedCountText(currentCount.toString()),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = countColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+        Text(
+            bucket.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        bucket.items.take(2).forEach { item ->
             Text(
-                bucket.items.size.toString(),
-                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily),
-                fontWeight = FontWeight.ExtraBold,
-                color = if (bucket.items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else accent,
+                item.studentName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(bucket.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        bucket.items.take(2).forEach { item ->
-            Text(item.studentName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
         if (bucket.items.isEmpty()) {
-            Text("لا يوجد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "لا يوجد",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
-        Text("عرض القائمة كاملة (${bucket.items.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "عرض القائمة (${bucket.items.size})",
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

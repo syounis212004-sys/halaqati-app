@@ -2,6 +2,17 @@
 
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -29,14 +40,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.*
 import com.mohammedsamir.halaqati.ui.navigation.AddActionBus
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,15 +76,16 @@ internal fun SupStat(label: String, value: String, modifier: Modifier = Modifier
 /** RC84: a person row used in the follow-up lists: photo, name, a short line, and one action. */
 @Composable
 internal fun SupPersonRow(photo: String?, name: String, subtitle: String, @Suppress("UNUSED_PARAMETER") pair: GradientPair, action: String?, actionEnabled: Boolean = true, onAction: () -> Unit = {}) {
+    val subtitleColor = lerp(Color.White, MaterialTheme.colorScheme.primary, 0.14f)
     com.mohammedsamir.halaqati.ui.components.EntityRow(com.mohammedsamir.halaqati.ui.theme.Entity.TEACHER) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             NourAvatar(photo, name, NourAvatarSize.Medium)
             Column(Modifier.weight(1f)) {
                 Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .88f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (action != null) FilledTonalButton(onClick = onAction, enabled = actionEnabled, modifier = Modifier.heightIn(min = 48.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.Black.copy(alpha = .25f), contentColor = Color.White)) {
-                Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(NourIcon.Inline)); Spacer(Modifier.width(4.dp)); Text(action)
+                Icon(Icons.Default.NotificationsActive, null, modifier = Modifier.size(NourIcon.Inline)); Spacer(Modifier.width(4.dp)); Text(action, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -169,6 +186,7 @@ internal fun SupHalaqaCard(
     }
     val label = if (h.state == TeacherDayState.NOT_STARTED && offDay) "اليوم إجازة" else h.stateLabel
     val hasTeacher = h.teacherNames.isNotEmpty()
+    val teacherSubtitleColor = lerp(Color.White, cs.primary, 0.14f)
     com.mohammedsamir.halaqati.ui.components.EntityCard(com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA, onClick = onOpen, header = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.clip(CircleShape).background(teacherTone.container).padding(2.dp)) {
@@ -177,20 +195,20 @@ internal fun SupHalaqaCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Groups, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text((if (h.isProgram) "برنامج · " else "") + h.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text((if (h.isProgram) "برنامج · " else "") + h.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
-                Text(if (hasTeacher) h.teacherLine else "بلا محفّظ", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (hasTeacher) h.teacherLine else "بلا محفّظ", style = MaterialTheme.typography.bodySmall, color = teacherSubtitleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             EntityPill(label, kind = kind)
         }
 }, body = {        if (h.students > 0) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("سُمّع ${h.recited} من ${h.students}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${h.recitedPercent}٪", style = MaterialTheme.typography.labelMedium.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.Bold, color = halaqaTone.accent)
+                Text("سُمّع ${h.recited} من ${h.students}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${h.recitedPercent}٪", style = MaterialTheme.typography.labelMedium.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, fontFeatureSettings = "tnum"), fontWeight = FontWeight.Bold, color = halaqaTone.accent, maxLines = 1, softWrap = false)
             }
             NourProgress(h.recitedPercent / 100f, color = halaqaTone.accent)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             SupMini(Icons.Default.HowToReg, "حضور", h.present.toString(), cs.primary)
             SupMini(Icons.Default.PersonOff, "غياب", h.absent.toString(), cs.error)
             SupMini(Icons.Default.Groups, "الطلاب", h.students.toString(), cs.onSurfaceVariant)
@@ -201,15 +219,15 @@ internal fun SupHalaqaCard(
             val days = supDaysSince(last)
             Text(
                 "جلسات الشهر ${h.monthSessions} · " + if (last == null) "لم تُزر بعد" else "آخر زيارة قبل ${days ?: 0} يومًا" + (h.lastVisitScore?.let { " (${oneDecimal(it)}/5)" } ?: ""),
-                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = cs.onSurfaceVariant,
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = onAlert, enabled = h.teacherIds.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Icon(Icons.Default.NotificationsActive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("تنبيه المحفّظ", maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            FilledTonalButton(onClick = onAlert, enabled = h.teacherIds.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Icon(Icons.Default.NotificationsActive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("تنبيه المحفّظ", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
-            OutlinedButton(onClick = onVisit, modifier = Modifier.weight(1f).heightIn(min = 44.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Icon(Icons.Default.Visibility, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("زيارة", maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = onVisit, modifier = Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Icon(Icons.Default.Visibility, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("زيارة", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             }
         }
     })
@@ -220,8 +238,94 @@ internal fun SupHalaqaCard(
 private fun SupMini(icon: ImageVector, label: String, value: String, tint: Color, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-        Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), fontWeight = FontWeight.ExtraBold)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily, fontFeatureSettings = "tnum"), fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SupervisorKpiTile(
+    icon: ImageVector,
+    value: String,
+    label: String,
+    warn: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val cs = MaterialTheme.colorScheme
+    val gradient = if (warn) listOf(HalaqatiDesignColors.Gold, HalaqatiDesignColors.AntiqueGold) else listOf(HalaqatiDesignColors.Hero, cs.primary)
+    Surface(
+        modifier = modifier
+            .halaqatiEnter()
+            .halaqatiPressable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surface,
+        shadowElevation = 1.5.dp,
+        border = BorderStroke(1.dp, if (warn) HalaqatiDesignColors.Gold else HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HalaqatiGradientIconMedallion(
+                gradientColors = gradient,
+                ringColor = HalaqatiDesignColors.AntiqueGold,
+                iconVector = icon,
+                sizeDp = 34.dp,
+                iconSizeDp = 18.dp,
+            )
+            if (reducedMotion) {
+                Text(
+                    animatedCountText(value),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (warn) cs.error else cs.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else {
+                AnimatedContent(
+                    targetState = value,
+                    transitionSpec = {
+                        (slideInVertically(tween(220, easing = HalaqatiEmphasizedDecelerate)) { h -> h / 2 } +
+                            fadeIn(tween(180, easing = HalaqatiEmphasizedDecelerate)))
+                            .togetherWith(
+                                slideOutVertically(tween(190, easing = HalaqatiEmphasizedDecelerate)) { h -> -h / 2 } +
+                                    fadeOut(tween(130, easing = HalaqatiEmphasizedDecelerate)),
+                            ) using SizeTransform(clip = true)
+                    },
+                    label = "sup-kpi-roll",
+                ) { current ->
+                    Text(
+                        animatedCountText(current),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (warn) cs.error else cs.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -230,21 +334,25 @@ private fun SupMini(icon: ImageVector, label: String, value: String, tint: Color
 @Composable
 fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var board by remember { mutableStateOf<SupBoard?>(null) }
+    val reducedMotion = LocalReducedMotion.current
+    val supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR
+    var board by remember(profile.id, supervisorOnly) {
+        mutableStateOf(cachedSupBoard(supervisorOnly = supervisorOnly))
+    }
     var message by remember { mutableStateOf<String?>(null) }
     var alertFor by remember { mutableStateOf<SupHalaqa?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
-    suspend fun reload() {
+    suspend fun reload(forceRefresh: Boolean = false) {
         try {
-            board = withContext(Dispatchers.IO) { loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) }
+            board = withContext(Dispatchers.IO) { loadSupBoard(supervisorOnly = supervisorOnly, forceRefresh = forceRefresh) }
             message = null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) { message = e.message ?: "تعذر تحميل لوحة اليوم" }
     }
-    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { reload() }
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsStateWithLifecycle()
+    LaunchedEffect(profile.id, supervisorOnly, syncEpoch) { reload() }
 
     val b = board
     val every = b?.halaqas.orEmpty() + b?.programs.orEmpty()
@@ -256,7 +364,7 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
     val weekVisits = b?.visits?.count { (supDaysSince(it.optString("visit_date")) ?: 999) <= 7 } ?: 0
 
     Column {
-        AppTopBar("غرفة العمليات", onRefresh = { scope.launch { reload() }; onRefresh() }, pending = pending, kicker = "أهلًا ${profile.fullName}")
+        AppTopBar("غرفة العمليات", onRefresh = { scope.launch { reload(forceRefresh = true) }; onRefresh() }, pending = pending, kicker = "أهلًا ${profile.fullName}")
         message?.let { StateNotice(it, kind = "error", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         toast?.let { StateNotice(it, kind = "success", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         if (b == null) { LoadingSkeleton(rows = 4, modifier = Modifier.padding(12.dp)); return@Column }
@@ -267,14 +375,66 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
         ) {
             item { RoleWelcomeCard(profile.role, photo = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" }, photoName = profile.fullName.ifBlank { "؟" }) }
             item { OrgSummaryCard(profile, navigate) }
-            if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled) item(key = "contests-card") { ContestsHomeCard(navigate) }
             item { com.mohammedsamir.halaqati.ui.components.HomeShortcuts(showPlans = false, navigate = navigate, role = profile.role) }
             item {
-                com.mohammedsamir.halaqati.ui.components.NourStatStrip(listOf(Triple("$started/$total", "حلقات بدأت", false), Triple(weekVisits.toString(), "زياراتي هذا الأسبوع", false), Triple(openActions.toString(), "إجراءات مفتوحة", openActions > 0)))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SupervisorKpiTile(
+                        icon = Icons.Default.PlayCircle,
+                        value = "$started/$total",
+                        label = "حلقات بدأت",
+                        warn = false,
+                        onClick = { navigate("halaqas") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    SupervisorKpiTile(
+                        icon = Icons.Default.Visibility,
+                        value = weekVisits.toString(),
+                        label = "زيارات الأسبوع",
+                        warn = false,
+                        onClick = { navigate("visits") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    SupervisorKpiTile(
+                        icon = Icons.Default.TaskAlt,
+                        value = openActions.toString(),
+                        label = "إجراءات مفتوحة",
+                        warn = openActions > 0,
+                        onClick = { navigate("visits") },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled) {
+                item(key = "contests-card") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                    ) {
+                        ContestsHomeCard(navigate)
+                    }
+                }
             }
             if (notStarted.isNotEmpty() || staleVisits.isNotEmpty()) item {
-                BorderedCard(accent = MaterialTheme.colorScheme.tertiary) {
-                    Text("يحتاج تدخلك", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                BorderedCard(
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HalaqatiGradientIconMedallion(
+                            gradientColors = listOf(HalaqatiDesignColors.Gold, HalaqatiDesignColors.AntiqueGold),
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconVector = Icons.Default.NotificationsActive,
+                            sizeDp = 30.dp,
+                            iconSizeDp = 16.dp,
+                        )
+                        Text("يحتاج تدخلك", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Spacer(Modifier.height(4.dp))
                     val needing = (notStarted + staleVisits).distinctBy { it.id }.take(6)
                     needing.forEach { h ->
@@ -289,7 +449,9 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
                                     if (stale) StatusPill("زيارة: " + (staleDays?.let { "منذ $it يومًا" } ?: "لم تُزر بعد"), kind = "info")
                                 }
                             }
-                            TextButton(onClick = { alertFor = h }, enabled = h.teacherIds.isNotEmpty(), modifier = Modifier.heightIn(min = 44.dp)) { Text("تنبيه") }
+                            TextButton(onClick = { alertFor = h }, enabled = h.teacherIds.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("تنبيه", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -318,7 +480,9 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
                 }
             }
             item {
-                OutlinedButton(onClick = { navigate("supervision") }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("متابعة المحفّظين") }
+                OutlinedButton(onClick = { navigate("supervision") }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text("متابعة المحفّظين", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -339,17 +503,20 @@ fun SupervisorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, 
 @Composable
 fun SupervisorHalaqasScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit, initialHalaqaId: String? = null) {
     val scope = rememberCoroutineScope()
-    var board by remember { mutableStateOf<SupBoard?>(null) }
+    val supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR
+    var board by remember(profile.id, supervisorOnly) {
+        mutableStateOf(cachedSupBoard(supervisorOnly = supervisorOnly))
+    }
     var message by remember { mutableStateOf<String?>(null) }
     var alertFor by remember { mutableStateOf<SupHalaqa?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
-    suspend fun reload() {
-        try { board = withContext(Dispatchers.IO) { loadSupBoard(supervisorOnly = profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) }; message = null }
+    suspend fun reload(forceRefresh: Boolean = false) {
+        try { board = withContext(Dispatchers.IO) { loadSupBoard(supervisorOnly = supervisorOnly, forceRefresh = forceRefresh) }; message = null }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { message = e.message ?: "تعذر التحميل" }
     }
-    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsState()
-    LaunchedEffect(syncEpoch) { reload() }
+    val syncEpoch by AppGraph.connectivity.syncEpoch.collectAsStateWithLifecycle()
+    LaunchedEffect(profile.id, supervisorOnly, syncEpoch) { reload() }
     val b = board
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var focusConsumed by remember(initialHalaqaId) { mutableStateOf(false) }

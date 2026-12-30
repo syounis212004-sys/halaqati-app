@@ -10,14 +10,25 @@ import org.junit.Test
 
 class RoleNavigationPolicyTest {
     @Test fun unsupportedRolesNeverReceiveStaffOperationalTabs() {
-        for (role in listOf(UserRole.STUDENT, UserRole.UNKNOWN)) {
-            assertFalse(RoleNavigationPolicy.hasOperationalHome(role))
-            assertFalse(RoleNavigationPolicy.isStaff(role))
-            assertFalse(AppDestination.Add in RoleNavigationPolicy.bottom(role))
-            assertFalse(AppDestination.Sessions in RoleNavigationPolicy.bottom(role))
-        }
+        assertFalse(RoleNavigationPolicy.hasOperationalHome(UserRole.UNKNOWN))
+        assertFalse(RoleNavigationPolicy.isStaff(UserRole.UNKNOWN))
+        assertFalse(AppDestination.Add in RoleNavigationPolicy.bottom(UserRole.UNKNOWN))
+        assertFalse(AppDestination.Sessions in RoleNavigationPolicy.bottom(UserRole.UNKNOWN))
         assertFalse(RoleNavigationPolicy.isStaff(UserRole.GUARDIAN))
         assertFalse(RoleNavigationPolicy.isStaff(UserRole.OBSERVER))
+        assertFalse(RoleNavigationPolicy.isStaff(UserRole.STUDENT))
+    }
+
+    @Test fun studentHasOperationalHomeAndReadOnlyNavigation() {
+        assertTrue(RoleNavigationPolicy.hasOperationalHome(UserRole.STUDENT))
+        assertFalse(RoleNavigationPolicy.isStaff(UserRole.STUDENT))
+        assertFalse(AppDestination.Add in RoleNavigationPolicy.bottom(UserRole.STUDENT))
+        assertFalse(AppDestination.Sessions in RoleNavigationPolicy.bottom(UserRole.STUDENT))
+        assertEquals(
+            listOf("home", "guardian_profile", "mushaf", "more"),
+            RoleNavigationPolicy.bottom(UserRole.STUDENT).map { it.route },
+        )
+        assertTrue(RoleNavigationPolicy.canOpen(UserRole.STUDENT, AppDestination.Mushaf))
     }
 
     @Test fun quickMemorizationRespectsRoleAndEffectiveKind() {

@@ -163,22 +163,73 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(Modifier.height(8.dp))
                     if (role >= 0 && pager.currentPage == pages.lastIndex) {
-                        Button(onClick = onRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("إنشاء حساب") }
-                        OutlinedButton(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            TextButton(onClick = { returnTo(ROLE_PICKER_PAGE) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("استكشاف دور آخر") }
-                            TextButton(onClick = { returnTo(0) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("إعادة مشاهدة الجولة") }
+                        Button(
+                            onClick = onRegister,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("إنشاء حساب", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onLogin,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("تسجيل الدخول", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = { returnTo(ROLE_PICKER_PAGE) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Text("استكشاف دور آخر", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                            TextButton(
+                                onClick = { returnTo(0) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Text("إعادة الجولة", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                         }
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { go(pager.currentPage - 1) }, enabled = pager.currentPage > 0,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("السابق") }
-                            Button(onClick = { go(pager.currentPage + 1) }, enabled = pager.currentPage < pages.lastIndex,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (pager.currentPage == 0) "اكتشف التطبيق" else "التالي") }
+                            OutlinedButton(
+                                onClick = { go(pager.currentPage - 1) },
+                                enabled = pager.currentPage > 0,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text("السابق", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = { go(pager.currentPage + 1) },
+                                enabled = pager.currentPage < pages.lastIndex,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    if (pager.currentPage == 0) "ابدأ الآن" else "التالي",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            TextButton(onClick = onLogin, modifier = Modifier.heightIn(min = 48.dp)) { Text("تسجيل الدخول") }
-                            TextButton(onClick = onRegister, modifier = Modifier.heightIn(min = 48.dp)) { Text("إنشاء حساب") }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = onLogin,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Text("تسجيل الدخول", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                            TextButton(
+                                onClick = onRegister,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            ) {
+                                Text("إنشاء حساب", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -190,19 +241,44 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
 @Composable
 private fun TourHeader(index: Int, pages: List<StoryboardPage>, role: Int, onJump: (Int) -> Unit, onSkip: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val counterLabel = "${index + 1} من ${pages.size}"
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Image(painterResource(R.drawable.launcher_legacy), "شعار حلقاتي", Modifier.size(36.dp))
-            Text("حلقاتي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                "حلقاتي",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
-        TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = 48.dp)) { Text("تخطي") }
+        TextButton(
+            onClick = onSkip,
+            modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text("تخطي", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         LinearProgressIndicator(progress = { (index + 1f) / pages.size }, modifier = Modifier.weight(1f).height(6.dp)
-            .semantics { stateDescription = "الصفحة ${index + 1} من ${pages.size}" })
+            .semantics { stateDescription = "الصفحة $counterLabel" })
         Box {
-            TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("${index + 1} / ${pages.size}")
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = counterLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 // Previous chapters are directly accessible; future chapters retain the guided order.
@@ -222,11 +298,15 @@ private fun TourTitle(page: StoryboardPage, index: Int, role: Int) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             when {
-                index < ROLE_PICKER_PAGE -> "رحلة اكتشاف حلقاتي • ${index + 1} من 6"
+                index < ROLE_PICKER_PAGE -> "رحلة اكتشاف حلقاتي"
                 index == ROLE_PICKER_PAGE -> "اختر مسارك"
                 else -> roles[role.coerceIn(0, roles.lastIndex)]
             },
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         Text(page.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)

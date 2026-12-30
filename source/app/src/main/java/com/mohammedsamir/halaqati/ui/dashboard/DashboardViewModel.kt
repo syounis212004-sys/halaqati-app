@@ -132,46 +132,45 @@ class DashboardViewModel(
 
     fun refresh(force: Boolean = true) {
         val profile = _state.value.profile ?: return
+        if (!force && refreshJob?.isActive == true) return
         val previous = _state.value
         val generation = ++refreshGeneration
         refreshJob?.cancel()
         _state.value = previous.copy(refreshing = true)
         refreshJob = viewModelScope.launch {
-            val today = LocalDate.now().toString()
+            val todayDate = LocalDate.now()
+            val today = todayDate.toString()
             val owner = profile.id
             val errors = linkedMapOf<String, String>()
 
-            // RC17: the four inputs are independent → load them concurrently, then build snapshots
-            // from the freshly loaded students/plans instead of fetching them again.
-            val (studentsResult, sessionsResult, recitationsResult, plansResult) = coroutineScope {
-                val st = async(Dispatchers.IO) {
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshStudents() else repository.cachedStudents(owner) ?: repository.refreshStudents() }
-                }
-                val se = async(Dispatchers.IO) {
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshSessions() else repository.cachedSessions(owner) ?: repository.refreshSessions() }
-                }
-                val rc = async(Dispatchers.IO) {
-                    com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshDashboardRecitations() else repository.cachedDashboardRecitations(owner) ?: repository.refreshDashboardRecitations() }
-                }
-                val pl = async(Dispatchers.IO) { com.mohammedsamir.halaqati.ui.runCatchingCancellable { repository.plans(forceRefresh = force) } }
-                Quadruple(st.await(), se.await(), rc.await(), pl.await())
+            // RC17 + progressive home speed: fire all 4 fetches concurrently, but emit
+            // students + sessions immediately once ready instead of blocking on recitations/plans.
+            val stDeferred = async(Dispatchers.IO) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshStudents() else repository.cachedStudents(owner) ?: repository.refreshStudents() }
             }
+            val seDeferred = async(Dispatchers.IO) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshSessions() else repository.cachedSessions(owner) ?: repository.refreshSessions() }
+            }
+            val rcDeferred = async(Dispatchers.IO) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable { if (force) repository.refreshDashboardRecitations() else repository.cachedDashboardRecitations(owner) ?: repository.refreshDashboardRecitations() }
+            }
+            val plDeferred = async(Dispatchers.IO) {
+                com.mohammedsamir.halaqati.ui.runCatchingCancellable { repository.plans(forceRefresh = force) }
+            }
+
+            val studentsResult = stDeferred.await()
+            val sessionsResult = seDeferred.await()
             studentsResult.onFailure { errors["students"] = it.message ?: "تعذر تحديث الطلاب" }
             sessionsResult.onFailure { errors["sessions"] = it.message ?: "تعذر تحديث الجلسات" }
-            recitationsResult.onFailure { errors["recitations"] = it.message ?: "تعذر تحديث التسميعات" }
-            plansResult.onFailure { errors["daily_plan"] = it.message ?: "تعذر تحديث جدول اليوم" }
 
-            val recitations = recitationsResult.getOrNull()
             val students = studentsResult.getOrNull()
             val sessions = sessionsResult.getOrNull()
-            val plans = plansResult.getOrNull().orEmpty()
-            val cachedPlansMissing = plansResult.getOrNull() == null && previous.dailyOperation.mode == DailyOperationStateEngine.Mode.NO_SESSION_YET
-            if (!previous.loaded && (students != null || sessions != null)) {
+            if (students != null || sessions != null) {
                 val quickDaily = safeDailyOperation(
-                    today = LocalDate.now(),
+                    today = todayDate,
                     students = students.orEmpty(),
                     sessions = sessions.orEmpty(),
-                    plans = plansResult.getOrNull(),
+                    plans = null,
                     phaseAwareSnapshots = emptyList(),
                 )
                 val quickState = buildState(
@@ -180,21 +179,29 @@ class DashboardViewModel(
                     today = today,
                     students = students,
                     sessions = sessions,
-                    recitations = recitations,
+                    recitations = null,
                     dailyOperation = quickDaily,
-                    previous = previous,
-                    errors = errors,
-                    includeNotHeard = recitations != null && plansResult.getOrNull() != null && !cachedPlansMissing,
+                    previous = _state.value,
+                    errors = errors.toMap(),
+                    includeNotHeard = false,
                 )
                 if (boundOwner == owner && refreshGeneration == generation) {
                     _state.value = quickState.copy(sync = _state.value.sync, refreshing = true, loaded = true)
                 }
             }
+
+            val recitationsResult = rcDeferred.await()
+            val plansResult = plDeferred.await()
+            recitationsResult.onFailure { errors["recitations"] = it.message ?: "تعذر تحديث التسميعات" }
+            plansResult.onFailure { errors["daily_plan"] = it.message ?: "تعذر تحديث جدول اليوم" }
+
+            val recitations = recitationsResult.getOrNull()
+            val plans = plansResult.getOrNull().orEmpty()
             val planSignals = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
-                withContext(Dispatchers.IO) { repository.planSnapshots(LocalDate.now(), forceRefresh = force, baseInputsFresh = studentsResult.isSuccess && plansResult.isSuccess) }
+                withContext(Dispatchers.IO) { repository.planSnapshots(todayDate, forceRefresh = force, baseInputsFresh = studentsResult.isSuccess && plansResult.isSuccess) }
             }.onFailure { errors["plans"] = it.message ?: "تعذر تحديث الخطط" }
                 .getOrNull()
-            val dailyOperation = deriveDailyOperation(LocalDate.now(), students.orEmpty(), sessions.orEmpty(), plans, planSignals.orEmpty())
+            val dailyOperation = deriveDailyOperation(todayDate, students.orEmpty(), sessions.orEmpty(), plans, planSignals.orEmpty())
 
             var merged = buildState(
                 profile = profile,
@@ -271,19 +278,16 @@ class DashboardViewModel(
     private suspend fun loadCached(profile: Profile, generation: Long) {
         val todayDate = LocalDate.now()
         val today = todayDate.toString()
-        val local = withContext(Dispatchers.IO) {
+        val built = withContext(Dispatchers.IO) {
             val students = repository.cachedStudents(profile.id)
             val sessions = repository.cachedSessions(profile.id)
             val preview = listOfNotNull(
                 students?.let { "الطلاب النشطون: ${it.count { student -> student.status == "active" }}" },
                 sessions?.let { "جلسات اليوم: ${it.count { session -> session.date == today && session.status != "cancelled" }}" }
             ).joinToString(" · ").takeIf { it.isNotBlank() }
-            if (students == null && sessions == null) {
-                return@withContext Triple(today, preview, null as DashboardUiState?)
-            }
-            val recitations = repository.cachedDashboardRecitations(profile.id)
-            val plans = repository.cachedPlans(profile.id)
-            val snapshots = repository.cachedPlanSnapshots(todayDate)
+            val recitations = if (students != null || sessions != null) repository.cachedDashboardRecitations(profile.id) else null
+            val plans = if (students != null || sessions != null) repository.cachedPlans(profile.id) else null
+            val snapshots = if (students != null || sessions != null) repository.cachedPlanSnapshots(todayDate) else null
             val complete = students != null && sessions != null && recitations != null && plans != null && snapshots != null
             val daily = if (complete) {
                 deriveDailyOperation(todayDate, students, sessions, plans, snapshots)
@@ -300,7 +304,7 @@ class DashboardViewModel(
                     .distinctBy { it.studentId }
             } else emptyList()
             val present = attendance.filter { it.status.lowercase() in setOf("present", "late") }.map { it.studentId }.toSet()
-            val built = buildState(
+            buildState(
                 profile = profile,
                 sync = _state.value.sync,
                 today = today,
@@ -320,15 +324,9 @@ class DashboardViewModel(
                 refreshing = true,
                 cachedPreview = preview,
             )
-            Triple(today, preview, built)
         }
         if (boundOwner != profile.id || refreshGeneration != generation) return
-        val built = local.third
-        if (built != null) {
-            _state.value = built.copy(sync = _state.value.sync)
-        } else {
-            _state.value = _state.value.copy(today = local.first, cachedPreview = local.second)
-        }
+        _state.value = built.copy(sync = _state.value.sync)
     }
 
     private fun safeDailyOperation(

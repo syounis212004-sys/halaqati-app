@@ -53,6 +53,8 @@ import com.mohammedsamir.halaqati.documents.DocumentExportManager
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradients
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
 import com.mohammedsamir.halaqati.ui.components.PlatformOwnerState
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
@@ -164,6 +166,8 @@ private fun AwardSelection(
     leadingIcon: ImageVector = Icons.Default.Category,
     tone: String = "primary",
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -177,36 +181,37 @@ private fun AwardSelection(
         "neutral" -> cs.surfaceContainerHighest to cs.onSurfaceVariant
         else -> cs.primaryContainer to cs.onPrimaryContainer
     }
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier) {
         Surface(
             onClick = { open = true },
             enabled = interactive,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
             color = if (interactive) cs.surfaceContainerLow else cs.surfaceContainer,
             border = BorderStroke(1.dp, cs.outlineVariant),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (compact) HalaqatiUiTokens.TouchTarget else 56.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 6.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
             ) {
                 Surface(
                     shape = CircleShape,
                     color = if (interactive) iconBg else cs.surfaceContainerHighest,
                     contentColor = if (interactive) iconFg else cs.onSurfaceVariant,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(if (compact) 28.dp else 32.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(if (compact) 16.dp else 18.dp))
                     }
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 4.dp)) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -215,10 +220,11 @@ private fun AwardSelection(
                         fontWeight = FontWeight.Bold,
                         color = if (interactive) cs.onSurface else cs.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = cs.onSurfaceVariant)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         }
         if (open) {
@@ -336,6 +342,9 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
     fun changeSelection(action: () -> Unit) { if (draftExit != null) draftExit.request(action) else action() }
     val online by AppGraph.connectivity.online.collectAsState()
     var month by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("month", null)?.let { runCatching { YearMonth.parse(it) }.getOrNull() }?.takeUnless { it.isAfter(YearMonth.now()) }?.toString() ?: YearMonth.now().minusMonths(1).toString()) }
+    var userPickedMonth by rememberSaveable(profile.id) { mutableStateOf(false) }
+    var latestApprovedMonth by remember(profile.id) { mutableStateOf<String?>(null) }
+    var autoJumpedToApproved by remember(profile.id) { mutableStateOf(false) }
     var halaqa by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("halaqa", "").orEmpty()) }
     var track by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("track", "general_hifz").orEmpty()) }
     var category by rememberSaveable(profile.id) { mutableStateOf(prefs.getString("category", "").orEmpty()) }
@@ -357,6 +366,16 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
     LaunchedEffect(profile.id, month, halaqa, track, category, query, tab) {
         prefs.edit().putString("month", month).putString("halaqa", halaqa).putString("track", track)
             .putString("category", category).putString("query", query).putInt("tab", tab).apply()
+    }
+    LaunchedEffect(profile.id, revision, online) {
+        if (!online) return@LaunchedEffect
+        runCatchingCancellable { withContext(Dispatchers.IO) { repo.awardMonths() } }
+            .onSuccess { list ->
+                latestApprovedMonth = list
+                    .filter { row -> row.optString("status").let { s -> s.isBlank() || s == "approved" } }
+                    .mapNotNull { row -> row.optString("month").take(7).takeIf { m -> runCatching { YearMonth.parse(m) }.isSuccess } }
+                    .maxOrNull()
+            }
     }
     LaunchedEffect(profile.id, revision, online) {
         contextLoading = true
@@ -409,6 +428,13 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
     val status = snapshot?.optString("status").orEmpty()
     val staleDraft = status == "draft" && snapshot?.optBoolean("needs_recompute") == true
     val writable = online && !busy && !loading && !contextLoading && selected != null && snapshot != null
+    LaunchedEffect(admin, userPickedMonth, autoJumpedToApproved, loading, status, latestApprovedMonth, month) {
+        val latest = latestApprovedMonth ?: return@LaunchedEffect
+        if (!admin && !userPickedMonth && !autoJumpedToApproved && !loading && (status == "unavailable" || status == "draft") && latest != month) {
+            autoJumpedToApproved = true
+            month = latest
+        }
+    }
     val approvalReady = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now() && rows.isNotEmpty() && incompleteCount == 0 && !staleDraft
     com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(dirty = false, saving = busy)
     val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
@@ -489,11 +515,11 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .nourHeroFill(cs.primary)
-                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -503,7 +529,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                             // RTL: right arrow navigates to the previous month (matches MonthPicker).
                             IconButton(
                                 enabled = prevEnabled,
-                                onClick = { changeSelection { month = YearMonth.parse(month).minusMonths(1).toString() } },
+                                onClick = { changeSelection { userPickedMonth = true; month = YearMonth.parse(month).minusMonths(1).toString() } },
                                 modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
                             ) {
                                 Icon(
@@ -515,7 +541,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                             Column(
                                 modifier = Modifier.weight(1f),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
                                     text = awardMonthLabel(month),
@@ -524,6 +550,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                                     color = Color.White,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 selected?.optString("name")?.takeIf { it.isNotBlank() }?.let { scopeName ->
@@ -533,13 +560,14 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                                         color = HalaqatiDesignColors.GoldSoft,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
+                                        softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                             IconButton(
                                 enabled = nextEnabled,
-                                onClick = { changeSelection { month = YearMonth.parse(month).plusMonths(1).toString() } },
+                                onClick = { changeSelection { userPickedMonth = true; month = YearMonth.parse(month).plusMonths(1).toString() } },
                                 modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
                             ) {
                                 Icon(
@@ -553,7 +581,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                             painter = painterResource(id = R.drawable.hq_divider_gold),
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                            modifier = Modifier.fillMaxWidth(0.5f).height(10.dp),
                         )
                         val heroStatus = when {
                             staleDraft -> Triple("تحتاج إعادة حساب", Icons.Default.WarningAmber, cs.errorContainer to cs.onErrorContainer)
@@ -579,7 +607,14 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(badgeIcon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Text(badgeText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                                 if (!loading && snapshot != null && status != "unavailable") {
@@ -588,6 +623,8 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
@@ -597,11 +634,11 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = cs.surface,
                         border = cardHairline(),
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             AwardSelection(
                                 label = "الحلقة أو البرنامج",
                                 selected = halaqa,
@@ -609,28 +646,39 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                                 leadingIcon = Icons.Default.Groups,
                                 tone = "primary",
                                 enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                compact = true,
                             ) { value ->
                                 changeSelection { halaqa = value; category = "" }
                             }
-                            AwardSelection(
-                                label = "نوع التكريم",
-                                selected = track,
-                                choices = allowedTracks.map { it to trackLabel(it) },
-                                leadingIcon = Icons.Default.EmojiEvents,
-                                tone = "tertiary",
-                                enabled = !busy,
-                            ) { value ->
-                                changeSelection { track = value; category = "" }
-                            }
-                            AwardSelection(
-                                label = "العرض",
-                                selected = tab.toString(),
-                                choices = listOf("0" to "الملخص", "1" to "الترتيب", "2" to "الأهلية", "3" to "الإعدادات", "4" to "الإدارة"),
-                                leadingIcon = Icons.Default.Visibility,
-                                tone = "secondary",
-                                enabled = !busy,
-                            ) { value ->
-                                changeSelection { tab = value.toInt() }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AwardSelection(
+                                    label = "نوع التكريم",
+                                    selected = track,
+                                    choices = allowedTracks.map { it to trackLabel(it) },
+                                    leadingIcon = Icons.Default.EmojiEvents,
+                                    tone = "tertiary",
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f),
+                                    compact = true,
+                                ) { value ->
+                                    changeSelection { track = value; category = "" }
+                                }
+                                AwardSelection(
+                                    label = "العرض",
+                                    selected = tab.toString(),
+                                    choices = listOf("0" to "الملخص", "1" to "الترتيب", "2" to "الأهلية", "3" to "الإعدادات", "4" to "الإدارة"),
+                                    leadingIcon = Icons.Default.Visibility,
+                                    tone = "secondary",
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f),
+                                    compact = true,
+                                ) { value ->
+                                    changeSelection { tab = value.toInt() }
+                                }
                             }
                         }
                     }
@@ -704,7 +752,92 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                     ) { Text("التكريم المعتمد سابقًا") }
                 }
                 if (loading && tab in 0..2) item { LoadingSkeleton(rows = 3) }
-                if (!loading && status == "unavailable" && tab in 0..2) item { Text("لا توجد نسخة محسوبة لهذا النطاق.") }
+                if (!loading && status == "unavailable" && tab in 0..2) item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = cs.surface,
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HalaqatiGradientIconMedallion(
+                                gradientColors = listOf(HalaqatiGradients.Gold.a, HalaqatiGradients.Gold.b),
+                                iconVector = Icons.Default.EmojiEvents,
+                                sizeDp = 44.dp,
+                                iconSizeDp = 24.dp,
+                            )
+                            Text(
+                                text = if (!admin) "لم يُعتمد تكريم هذا الشهر بعد" else "لا توجد نسخة محسوبة لهذا النطاق",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = if (!admin) "اختر شهرًا آخر أو انتقل مباشرةً إلى آخر شهر معتمد." else "يمكنك حساب النتائج لهذا الشهر أو الانتقال لآخر شهر معتمد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            latestApprovedMonth?.takeIf { it != month }?.let { latest ->
+                                Button(
+                                    onClick = { changeSelection { userPickedMonth = true; month = latest } },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = "الانتقال لآخر شهر معتمد (${awardMonthLabel(latest)})",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!loading && !admin && status == "draft" && tab in 0..2) {
+                    latestApprovedMonth?.takeIf { it != month }?.let { latest ->
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = cs.secondaryContainer,
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "لم يُعتمد تكريم هذا الشهر بعد (مسودة أولية).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onSecondaryContainer,
+                                    )
+                                    Button(
+                                        onClick = { changeSelection { userPickedMonth = true; month = latest } },
+                                        shape = CircleShape,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = "الانتقال لآخر شهر معتمد (${awardMonthLabel(latest)})",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (tab == 3 && selected != null) item {
                     if (admin) AwardPolicyEditor(profile, halaqa, track, revision, online, busy, onSaved = { message = "حُفظت نسخة المعايير. أعد الحساب لتطبيقها على المسودة."; revision++ })
                     else Text("لا تملك صلاحية تعديل المعايير.")

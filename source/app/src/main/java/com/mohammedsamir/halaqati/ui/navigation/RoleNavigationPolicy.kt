@@ -35,7 +35,7 @@ object RoleNavigationPolicy {
     // RC32: the observer sees one read-only page (Home) plus notifications; all data comes from dedicated RPCs.
     private val observer = listOf(AppDestination.Home, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.DonorStats, AppDestination.Contests, AppDestination.Notifications, AppDestination.SyncCenter, AppDestination.Settings)
     private val limited = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Settings)
-    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Contests, AppDestination.Settings)
+    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Mushaf, AppDestination.Contests, AppDestination.Settings)
 
     fun destinations(role: UserRole): List<AppDestination> = rawDestinations(role).let { all -> if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled) all else all.filterNot { it == AppDestination.Contests } }
 
@@ -50,7 +50,7 @@ object RoleNavigationPolicy {
     }
 
     fun isStaff(role: UserRole): Boolean = role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
-    fun hasOperationalHome(role: UserRole): Boolean = isStaff(role) || role in setOf(UserRole.GUARDIAN, UserRole.OBSERVER)
+    fun hasOperationalHome(role: UserRole): Boolean = isStaff(role) || role in setOf(UserRole.GUARDIAN, UserRole.OBSERVER, UserRole.STUDENT)
 
     fun canQuickMemorize(role: UserRole, kind: com.mohammedsamir.halaqati.plans.WorkMode): Boolean =
         kind == com.mohammedsamir.halaqati.plans.WorkMode.REGULAR && canOpen(role, AppDestination.QuickMemorization)
@@ -62,6 +62,8 @@ object RoleNavigationPolicy {
         listOf(AppDestination.Home, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.More)
     } else if (role == UserRole.GUARDIAN) {
         listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.GuardianAchievements, AppDestination.Community, AppDestination.More)
+    } else if (role == UserRole.STUDENT) {
+        listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Mushaf, AppDestination.More)
     } else if (role == UserRole.SUPERVISOR) {
         listOf(AppDestination.Home, AppDestination.Halaqas, AppDestination.Add, AppDestination.Supervision, AppDestination.More)
     } else {
@@ -181,6 +183,7 @@ object RoleNavigationPolicy {
         UserRole.STUDENT -> listOf(
             item(AppDestination.Home, "الرئيسية"),
             item(AppDestination.GuardianProfile, "ملف الطالب"),
+            item(AppDestination.Mushaf, "المصحف"),
             item(AppDestination.Contests, "المسابقات"),
             item(AppDestination.Settings, "الإعدادات"),
         )

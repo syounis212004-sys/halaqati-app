@@ -3597,8 +3597,36 @@ internal fun SessionRosterScreen(
                                 }
 
                                 if (studentPage != null && session.type == "sard") {
-                                    val sardRecsForJuz = recitations[student.id].orEmpty()
+                                    var historicalSardRecs by remember(student.id) { mutableStateOf<List<RecitationRow>>(emptyList()) }
+                                    LaunchedEffect(student.id, session.id) {
+                                        historicalSardRecs = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                val rows = AppGraph.repo.table(
+                                                    "recitation_entries",
+                                                    "select=id,session_id,student_id,activity_type,start_page,end_page,pages_count,created_at&student_id=eq.${student.id}&activity_type=eq.sard&order=created_at.desc&limit=500",
+                                                    forceRefresh = false,
+                                                    preferCache = true,
+                                                )
+                                                buildList {
+                                                    for (i in 0 until rows.length()) {
+                                                        val obj = rows.optJSONObject(i) ?: continue
+                                                        runCatching { RecitationRow.from(obj) }
+                                                            .getOrNull()
+                                                            ?.takeIf { it.activityType == "sard" }
+                                                            ?.let(::add)
+                                                    }
+                                                }
+                                            }
+                                        }.getOrDefault(emptyList())
+                                    }
+                                    val todaySardRecs = recitations[student.id].orEmpty()
                                         .filter { it.id !in hiddenRecitationIds && it.activityType == "sard" }
+                                    val sardRecsForJuz = remember(historicalSardRecs, todaySardRecs, hiddenRecitationIds) {
+                                        val merged = LinkedHashMap<String, RecitationRow>()
+                                        historicalSardRecs.filterNot { it.id in hiddenRecitationIds }.forEach { merged[it.id] = it }
+                                        todaySardRecs.forEach { merged[it.id] = it }
+                                        merged.values.toList()
+                                    }
                                     SardJuzApprovalsCard(
                                         studentId = student.id,
                                         halaqaId = session.halaqaId,
@@ -3606,6 +3634,7 @@ internal fun SessionRosterScreen(
                                         canApprove = editable && !transitioning,
                                         todayIso = session.date,
                                         refreshKey = sardRecsForJuz.size,
+                                        compactStrip = true,
                                         onStartFullJuzSard = { _, pageRange ->
                                             selected = SessionRecitationTarget(
                                                 student = student,

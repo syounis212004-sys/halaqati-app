@@ -1,6 +1,8 @@
 package com.mohammedsamir.halaqati.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -43,10 +45,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiSpatialSpring
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 /**
@@ -74,7 +80,9 @@ fun TodayHeroCard(
     heard: Int = 0,
     refreshing: Boolean = false,
 ) {
-    val antiqueGold = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold
+    val reduced = LocalReducedMotion.current
+    val antiqueGold = HalaqatiDesignColors.AntiqueGold
+    val heroSubtitleColor = lerp(Color.White, MaterialTheme.colorScheme.primary, 0.10f)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (verse.isNotBlank() || greeting.isNotBlank()) {
             Surface(
@@ -95,6 +103,9 @@ fun TodayHeroCard(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     androidx.compose.foundation.Image(
@@ -119,6 +130,9 @@ fun TodayHeroCard(
                             verseSource,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -126,7 +140,11 @@ fun TodayHeroCard(
         }
 
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = if (reduced) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
+                ),
             shape = RoundedCornerShape(24.dp),
             color = Color.Transparent,
             shadowElevation = 2.dp,
@@ -138,7 +156,14 @@ fun TodayHeroCard(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        GradientIcon(icon, HalaqatiGradients.Gold, tile = 50.dp, glyph = 26.dp)
+                        HalaqatiGradientIconMedallion(
+                            gradientColors = listOf(HalaqatiDesignColors.Gold, antiqueGold),
+                            ringColor = antiqueGold,
+                            iconTint = HalaqatiDesignColors.GoldCtaInk,
+                            iconVector = icon,
+                            sizeDp = 50.dp,
+                            iconSizeDp = 26.dp,
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(title, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -151,7 +176,7 @@ fun TodayHeroCard(
                                     )
                                 }
                             }
-                            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .92f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = heroSubtitleColor, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (loaded && !offDay) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -165,8 +190,8 @@ fun TodayHeroCard(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaBg,
-                            contentColor = com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.GoldCtaInk,
+                            containerColor = HalaqatiDesignColors.GoldCtaBg,
+                            contentColor = HalaqatiDesignColors.GoldCtaInk,
                             disabledContainerColor = Color.White.copy(alpha = .85f),
                             disabledContentColor = Color(com.mohammedsamir.halaqati.ui.theme.HalaqatiPalette.LIGHT.onSurfaceVariant),
                         ),
@@ -181,7 +206,11 @@ fun TodayHeroCard(
                                 waitingForSession -> "ابدأ جلسة اليوم"
                                 else -> "فتح جلسة اليوم"
                             },
-                            fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -194,33 +223,54 @@ fun TodayHeroCard(
 private fun HeroNumber(label: String, value: Int, modifier: Modifier = Modifier) {
     val reduced = LocalReducedMotion.current
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = .16f)) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnimatedContent(
-                targetState = value,
-                transitionSpec = {
-                    if (reduced) {
-                        fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-                    } else if (targetState >= initialState) {
-                        (slideInVertically(animationSpec = tween(220)) { height -> height } + fadeIn(animationSpec = tween(180))) togetherWith
-                            (slideOutVertically(animationSpec = tween(220)) { height -> -height } + fadeOut(animationSpec = tween(140)))
-                    } else {
-                        (slideInVertically(animationSpec = tween(220)) { height -> -height } + fadeIn(animationSpec = tween(180))) togetherWith
-                            (slideOutVertically(animationSpec = tween(220)) { height -> height } + fadeOut(animationSpec = tween(140)))
-                    }
-                },
-                label = "hero-counter-roll",
-            ) { current ->
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (reduced) {
                 Text(
-                    current.toString(),
+                    animatedCountText(value.toString()),
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
                         fontFeatureSettings = "tnum",
                     ),
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
                 )
+            } else {
+                AnimatedContent(
+                    targetState = value,
+                    transitionSpec = {
+                        val direction = if (targetState >= initialState) 1 else -1
+                        (slideInVertically(tween(220, easing = HalaqatiEmphasizedDecelerate)) { height -> direction * height } +
+                            fadeIn(tween(180, easing = HalaqatiEmphasizedDecelerate)))
+                            .togetherWith(
+                                slideOutVertically(tween(190, easing = HalaqatiEmphasizedDecelerate)) { height -> -direction * height } +
+                                    fadeOut(tween(130, easing = HalaqatiEmphasizedDecelerate)),
+                            ) using SizeTransform(clip = true)
+                    },
+                    label = "hero-counter-roll",
+                ) { current ->
+                    Text(
+                        animatedCountText(current.toString()),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
-            Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -232,7 +282,7 @@ private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
     val target = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     val p by animateFloatAsState(
         targetValue = target,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = 0.85f, stiffness = 300f),
+        animationSpec = if (reduced) snap() else HalaqatiSpatialSpring,
         label = "hero-ring-progress",
     )
     Box(modifier.size(52.dp), contentAlignment = Alignment.Center) {
@@ -249,6 +299,8 @@ private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
             color = Color.White,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -1,20 +1,25 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -23,10 +28,12 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -42,7 +49,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +57,11 @@ import com.mohammedsamir.halaqati.data.SardJuzApproval
 import com.mohammedsamir.halaqati.data.SardJuzRules
 import com.mohammedsamir.halaqati.model.RecitationRow
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
+import com.mohammedsamir.halaqati.ui.components.halaqatiPressable
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,10 +70,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * Shared emerald+gold card for full-Juz Sard certifications.
- * Used in both the Sard student session sheet (with 1-tap approval/revoke)
+ * Used in both the Sard student session sheet (with compactStrip = true for single-screen fit)
  * and StudentProfileScreen (visible to teachers, supervisors, admins, and guardians).
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SardJuzApprovalsCard(
     studentId: String,
@@ -76,10 +85,13 @@ fun SardJuzApprovalsCard(
     refreshKey: Any? = null,
     onChanged: (() -> Unit)? = null,
     onStartFullJuzSard: ((juz: Int, pageRange: IntRange) -> Unit)? = null,
+    compactStrip: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
     var approvals by remember(studentId) { mutableStateOf<List<SardJuzApproval>>(emptyList()) }
     var loaded by remember(studentId) { mutableStateOf(false) }
+    var showSheet by remember(studentId) { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var pickerJuz by remember { mutableIntStateOf(30) }
     var approvalNote by remember { mutableStateOf("") }
@@ -120,6 +132,14 @@ fun SardJuzApprovalsCard(
         return
     }
 
+    val launchFullJuz: ((Int, IntRange) -> Unit)? = onStartFullJuzSard?.let { callback ->
+        { juz, range ->
+            showPicker = false
+            showSheet = false
+            callback(juz, range)
+        }
+    }
+
     fun approve(juz: Int, note: String?) {
         scope.launch {
             try {
@@ -147,89 +167,90 @@ fun SardJuzApprovalsCard(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    val fullCardBody: @Composable (Modifier) -> Unit = { cardModifier ->
+        Surface(
+            modifier = cardModifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
+                ),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(HalaqatiDesignColors.GoldSoft),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Verified,
-                            contentDescription = null,
-                            tint = HalaqatiDesignColors.Hero,
-                            modifier = Modifier.size(18.dp),
+                        HalaqatiGradientIconMedallion(
+                            gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconVector = Icons.Default.Verified,
+                            sizeDp = 32.dp,
+                            iconSizeDp = 18.dp,
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "الأجزاء المسردة المعتمدة",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${approvals.size} من 30 جزءًا معتمدًا",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "الأجزاء المسردة المعتمدة",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${approvals.size} من 30 جزءًا معتمدًا",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (canApprove) {
+                        FilledTonalButton(
+                            onClick = {
+                                pickerJuz = suggestedJuzs.firstOrNull()
+                                    ?: (30 downTo 1).firstOrNull { it !in approvedSet }
+                                    ?: 30
+                                showPicker = true
+                            },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = HalaqatiDesignColors.GoldSoft,
+                                contentColor = HalaqatiDesignColors.Ink,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "اعتماد جزء",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
                     }
                 }
-                if (canApprove) {
-                    FilledTonalButton(
-                        onClick = {
-                            pickerJuz = suggestedJuzs.firstOrNull()
-                                ?: (30 downTo 1).firstOrNull { it !in approvedSet }
-                                ?: 30
-                            showPicker = true
-                        },
-                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = HalaqatiDesignColors.GoldSoft,
-                            contentColor = HalaqatiDesignColors.Ink,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "اعتماد جزء",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
-                }
-            }
 
             if (canApprove && suggestedJuzs.isNotEmpty()) {
                 Surface(
@@ -265,9 +286,9 @@ fun SardJuzApprovalsCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    if (onStartFullJuzSard != null && range != null) {
+                                    if (launchFullJuz != null && range != null) {
                                         Button(
-                                            onClick = { onStartFullJuzSard(juz, range) },
+                                            onClick = { launchFullJuz(juz, range) },
                                             modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                             colors = ButtonDefaults.buttonColors(
@@ -286,6 +307,7 @@ fun SardJuzApprovalsCard(
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(start = 6.dp),
                                             )
                                         }
@@ -307,6 +329,7 @@ fun SardJuzApprovalsCard(
                                                 color = HalaqatiDesignColors.Ink,
                                                 maxLines = 1,
                                                 softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(start = 4.dp),
                                             )
                                         }
@@ -331,6 +354,7 @@ fun SardJuzApprovalsCard(
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(start = 6.dp),
                                             )
                                         }
@@ -376,6 +400,9 @@ fun SardJuzApprovalsCard(
                                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     if (item.approvedOn.isNotBlank() || !item.note.isNullOrBlank()) {
                                         val detail = listOfNotNull(
@@ -387,6 +414,7 @@ fun SardJuzApprovalsCard(
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -419,8 +447,106 @@ fun SardJuzApprovalsCard(
             }
         }
     }
+    }
+
+    if (compactStrip) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .halaqatiPressable { showSheet = true },
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconVector = Icons.Default.Verified,
+                    sizeDp = 32.dp,
+                    iconSizeDp = 18.dp,
+                )
+                Text(
+                    text = "أجزاء السرد المعتمدة",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = "${approvals.size}/30",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                if (canApprove && suggestedJuzs.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = HalaqatiDesignColors.GoldSoft,
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
+                    ) {
+                        Text(
+                            text = "جاهز ${suggestedJuzs.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = HalaqatiDesignColors.Ink,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "عرض",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (showSheet) {
+            ModalBottomSheet(onDismissRequest = { showSheet = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .navigationBarsPadding(),
+                ) {
+                    fullCardBody(Modifier)
+                    Spacer(Modifier.height(20.dp))
+                }
+            }
+        }
+    } else {
+        fullCardBody(modifier)
+    }
 
     if (showPicker) {
+        val selectedRange = SardJuzRules.pageRangeOf(pickerJuz)
         HalaqatiAlertDialog(
             onDismissRequest = { showPicker = false },
             icon = { Icon(imageVector = Icons.Default.Verified, contentDescription = null, tint = HalaqatiDesignColors.Hero) },
@@ -435,16 +561,29 @@ fun SardJuzApprovalsCard(
                         OutlinedButton(
                             onClick = { pickerJuz = if (pickerJuz <= 1) 30 else pickerJuz - 1 },
                             modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        ) { Text("-") }
-                        Text(
-                            text = "الجزء $pickerJuz",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                        )
+                        ) { Text("-", maxLines = 1, softWrap = false) }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "الجزء $pickerJuz",
+                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            if (selectedRange != null) {
+                                Text(
+                                    text = "صفحات ${selectedRange.first}–${selectedRange.last}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                         OutlinedButton(
                             onClick = { pickerJuz = if (pickerJuz >= 30) 1 else pickerJuz + 1 },
                             modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        ) { Text("+") }
+                        ) { Text("+", maxLines = 1, softWrap = false) }
                     }
                     OutlinedTextField(
                         value = approvalNote,
@@ -456,13 +595,61 @@ fun SardJuzApprovalsCard(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = { approve(juz = pickerJuz, note = approvalNote) },
-                    colors = ButtonDefaults.buttonColors(containerColor = HalaqatiDesignColors.Hero),
-                ) { Text("اعتماد") }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (launchFullJuz != null && selectedRange != null) {
+                        FilledTonalButton(
+                            onClick = { launchFullJuz(pickerJuz, selectedRange) },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = HalaqatiDesignColors.GoldSoft,
+                                contentColor = HalaqatiDesignColors.Ink,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "فتح الجزء بالمصحف",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { approve(juz = pickerJuz, note = approvalNote) },
+                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        colors = ButtonDefaults.buttonColors(containerColor = HalaqatiDesignColors.Hero),
+                    ) {
+                        Text(
+                            text = "اعتماد",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showPicker = false }) { Text("إلغاء") }
+                TextButton(
+                    onClick = { showPicker = false },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text(
+                        text = "إلغاء",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             },
         )
     }

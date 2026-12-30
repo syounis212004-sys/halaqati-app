@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Forum
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.latticeOverlay
 import com.mohammedsamir.halaqati.ui.components.EmptyState
 import com.mohammedsamir.halaqati.ui.components.LoadingSkeleton
@@ -49,6 +51,8 @@ import com.mohammedsamir.halaqati.ui.components.animatedCountText
 import com.mohammedsamir.halaqati.ui.components.halaqatiEnter
 import com.mohammedsamir.halaqati.ui.components.heroBackground
 import com.mohammedsamir.halaqati.ui.components.heroBrush
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -110,40 +114,79 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
         AppTopBar(title = "الرئيسية", kicker = "أهلًا بك، " + profile.fullName.trim().substringBefore(' '), onRefresh = { tick++; onRefresh() }, pending = pending)
         LazyColumn(
             state = rememberLazyListState(), modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 Surface(
                     Modifier.fillMaxWidth().halaqatiEnter(),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = Color.Transparent,
                     shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.55f)),
                 ) {
                     Column(
-                        Modifier.nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary).padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        Modifier.nourHeroFill(MaterialTheme.colorScheme.primary).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("السلام عليكم ورحمة الله", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .9f))
-                                Text("شكرًا لدعمك", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                Text(
+                                    text = "السلام عليكم ورحمة الله",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "شكرًا لدعمك",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            GradientIcon(Icons.Default.Favorite, HalaqatiGradients.Gold, tile = 52.dp, glyph = 28.dp)
+                            HalaqatiGradientIconMedallion(
+                                gradientColors = listOf(HalaqatiGradients.Gold.a, HalaqatiGradients.Gold.b),
+                                iconVector = Icons.Default.Favorite,
+                                sizeDp = 42.dp,
+                                iconSizeDp = 22.dp,
+                            )
                         }
-                        if (halaqaNames.isNotEmpty()) Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = .2f)) {
-                            Text("حلقتك: " + halaqaNames.joinToString("، "), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                        if (halaqaNames.isNotEmpty()) Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = .18f)) {
+                            Text(
+                                text = "حلقتك: " + halaqaNames.joinToString("، "),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         val donorPhrase = remember { com.mohammedsamir.halaqati.ui.dashboard.RolePhrases.forRole("observer", java.time.LocalDate.now().toEpochDay()) }
-                        Surface(shape = RoundedCornerShape(18.dp), color = Color.Black.copy(alpha = .24f), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(shape = RoundedCornerShape(14.dp), color = Color.Black.copy(alpha = .24f), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    donorPhrase.text,
-                                    style = MaterialTheme.typography.titleLarge, fontFamily = com.mohammedsamir.halaqati.ui.theme.AmiriFamily,
-                                    fontWeight = FontWeight.ExtraBold, color = Color.White,
+                                    text = donorPhrase.text,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = com.mohammedsamir.halaqati.ui.theme.AmiriFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
                                 )
-                                Text("— " + donorPhrase.source, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = HalaqatiGradients.Gold.b)
+                                Text(
+                                    text = "— " + donorPhrase.source,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -155,7 +198,16 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
                 val base = reports[baseMonth.toString()]
                 val prorata = if (viewCurrent) java.time.LocalDate.now().dayOfMonth.toDouble() / thisMonth.lengthOfMonth() else 1.0
                 item {
-                    SummaryCard("ملخص حلقتك · " + awardMonthLabel(shownMonth) + if (viewCurrent) " (حتى اليوم)" else "", "الإحصاءات", { navigate("donor_stats") }) {
+                    SummaryCard("ملخص حلقتك", "الإحصاءات", { navigate("donor_stats") }) {
+                        Text(
+                            text = awardMonthLabel(shownMonth) + if (viewCurrent) " · حتى اليوم" else "",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ProFilterChip(viewCurrent, { viewCurrent = true }, "هذا الشهر", modifier = Modifier.weight(1f), showCheckIcon = false)
                             ProFilterChip(!viewCurrent, { viewCurrent = false }, "الشهر الماضي", modifier = Modifier.weight(1f), showCheckIcon = false)
@@ -164,12 +216,12 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
                             Text(if (loading) "جارٍ التحميل…" else "لا توجد بيانات لهذا الشهر بعد.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             val r = report
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SummaryTile("طالبًا", r.optInt("students").toString(), Modifier.weight(1f))
                                 SummaryTile("جلسة", r.optInt("sessions").toString(), Modifier.weight(1f))
                                 SummaryTile("مكرَّمون", if (viewCurrent) "—" else r.optInt("winners").toString(), Modifier.weight(1f))
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TrendTile("صفحة حفظ", awardNum(r.optDouble("hifz_pages")), base?.let { trendText(r.optDouble("hifz_pages"), it.optDouble("hifz_pages"), prorata) }, Modifier.weight(1f))
                                 TrendTile("صفحة مراجعة", awardNum(r.optDouble("review_pages")), base?.let { trendText(r.optDouble("review_pages"), it.optDouble("review_pages"), prorata) }, Modifier.weight(1f))
                                 AttendanceTile(if (r.isNull("attendance_pct")) null else r.optInt("attendance_pct"), Modifier.weight(1f))
@@ -180,7 +232,14 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
                             )
                             val series = (5 downTo 0).mapNotNull { reports[thisMonth.minusMonths(it.toLong()).toString()]?.optDouble("hifz_pages") }
                             if (series.size >= 2) {
-                                Text("صفحات الحفظ · آخر ${series.size} أشهر", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "صفحات الحفظ · آخر ${series.size} أشهر",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 Sparkline(series)
                             }
                         }
@@ -192,13 +251,36 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
                     if (starWinners.isEmpty()) {
                         Text("لم يُعتمد تكريم بعد. سيصلك إشعار عند اعتماد المدير.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        awardMonth?.let { Text(awardMonthLabel(it), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary) }
+                        awardMonth?.let {
+                            Text(
+                                text = awardMonthLabel(it),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         starWinners.forEach { w ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                MedalAvatar(1, w.optString("name"), 44, photos[w.optString("student_id")])
+                                MedalAvatar(1, w.optString("name"), 40, photos[w.optString("student_id")])
                                 Column(Modifier.weight(1f)) {
-                                    Text(w.optString("name"), style = MaterialTheme.typography.titleSmall)
-                                    Text(w.optString("category_name") + " · " + awardNum(w.optDouble("score")) + " / 100", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = w.optString("name"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = w.optString("category_name") + " · " + awardNum(w.optDouble("score")) + " / 100",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -207,17 +289,25 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
             }
             item {
                 SummaryCard("الدعم", "افتح الدعم", { navigate("donor_support") }) {
-                    Text(if (openCards > 0) "$openCards بطاقة دعم مفتوحة تنتظر كفلاء." else "لا توجد بطاقات دعم مفتوحة الآن.", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (openCards > 0) "$openCards بطاقة دعم مفتوحة تنتظر كفلاء." else "لا توجد بطاقات دعم مفتوحة الآن.",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    )
                     if (needProof > 0) {
-                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = .7f)) {
-                            Text("لديك $needProof كفالة تنتظر إرسال إثبات التحويل.", Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            Text(
+                                text = "لديك $needProof كفالة تنتظر إرسال إثبات التحويل.",
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
                         }
                     }
                 }
             }
             item {
                 SummaryCard("أثري", "التفاصيل", { navigate("donor_impact") }) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SummaryTile("كفالة", pledgeCount.toString(), Modifier.weight(1f))
                         SummaryTile("وصلت", deliveredCount.toString(), Modifier.weight(1f))
                         SummaryTile("طالب استفاد", beneficiaries.toString(), Modifier.weight(1f))
@@ -227,9 +317,18 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
             if (news.isNotEmpty()) item {
                 SummaryCard("آخر أخبار الحلقة", "أثري", { navigate("donor_impact") }) {
                     news.forEach { n ->
-                        Column {
-                            Text(n.optString("title"), style = MaterialTheme.typography.titleSmall)
-                            n.optString("body").takeIf { it.isNotBlank() && it != "null" }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = n.optString("title"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            n.optString("body").takeIf { it.isNotBlank() && it != "null" }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -242,15 +341,26 @@ fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navig
 private fun SummaryCard(title: String, action: String, onAction: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         Modifier.fillMaxWidth().halaqatiEnter(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 1.5.dp,
-        border = BorderStroke(1.dp, com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.35f)),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                com.mohammedsamir.halaqati.ui.components.NourSectionTitle(title, Modifier.weight(1f), entity = com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA)
-                TextButton(onClick = onAction) { Text(action + " ‹") }
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.mohammedsamir.halaqati.ui.components.NourSectionTitle(title, Modifier.weight(1f))
+                TextButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "$action ‹",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             content()
         }
@@ -272,24 +382,63 @@ private fun trendText(now: Double, base: Double, prorata: Double): Pair<String, 
 
 @Composable
 private fun TrendTile(label: String, value: String, trend: Pair<String, Boolean>?, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
-        Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(animatedCountText(value), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily), color = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (trend != null) Text(trend.first, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (trend.second) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = animatedCountText(value),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                    fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (trend != null) Text(
+                text = trend.first,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = if (trend.second) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
 @Composable
 private fun AttendanceTile(pct: Int?, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
-        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(progress = { (pct ?: 0) / 100f }, modifier = Modifier.size(50.dp), strokeWidth = 5.dp, trackColor = MaterialTheme.colorScheme.surface)
-                Text(if (pct == null) "—" else "$pct٪", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                CircularProgressIndicator(progress = { (pct ?: 0) / 100f }, modifier = Modifier.size(44.dp), strokeWidth = 4.5.dp, trackColor = MaterialTheme.colorScheme.surface)
+                Text(
+                    text = if (pct == null) "—" else "$pct٪",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
-            Text("حضور", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = "حضور",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -239,6 +239,9 @@ class HalaqatiRepository(
     }
     @Volatile private var planSnapshotMemory: List<PlanSnapshot> = emptyList()
     private val pushLock = Any()
+    private val _inFlightSyncFlushes = java.util.concurrent.atomic.AtomicInteger(0)
+    internal val inFlightSyncFlushCount: Int get() = _inFlightSyncFlushes.get()
+    fun isSyncFlushInFlight(): Boolean = _inFlightSyncFlushes.get() > 0
     private val _localMutationEpoch = MutableStateFlow(0L)
     val localMutationEpoch = _localMutationEpoch.asStateFlow()
     private val _mushafSessionChanges = MutableStateFlow<Pair<Long, Set<String>>>(0L to emptySet())
@@ -381,6 +384,7 @@ class HalaqatiRepository(
         clearMemoryReadCaches(owner)
         runCatching { cache.clearOwner(owner) }
         runCatching { offlineDb.students().clearClean(owner) }
+        runCatching { com.mohammedsamir.halaqati.ui.screens.LivePremiumPdfDraftV2.purgeAllDraftFiles(context) }
         if (!loggedIn()) {
             com.mohammedsamir.halaqati.reminders.ReminderScheduler.cancel(context)
         }
@@ -409,6 +413,7 @@ class HalaqatiRepository(
         // Unsynced work (outbox rows and dirty students) is kept on purpose: it belongs to the same owner id
         // and is uploaded after that user signs in again.
         val owner = store.load()?.userId?.takeIf { it.isNotBlank() }
+        runCatching { com.mohammedsamir.halaqati.ui.screens.LivePremiumPdfDraftV2.purgeAllDraftFiles(context) }
         api.logoutRemote()
         if (owner != null) {
             runCatching { cache.clearOwner(owner) }
@@ -472,16 +477,22 @@ class HalaqatiRepository(
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    fun login(email: String, password: String) = api.signIn(email, password)
+    fun login(email: String, password: String) = api.signIn(email, password).also {
+        runCatching { com.mohammedsamir.halaqati.ui.screens.LivePremiumPdfDraftV2.purgeAllDraftFiles(context) }
+    }
 
     fun register(email: String, password: String, name: String, phone: String, role: String) =
         api.signUp(email, password, name, phone, role)
 
     fun googleOAuthUrl(): String = api.googleOAuthUrl()
 
-    fun loginWithGoogleIdToken(idToken: String, rawNonce: String) = api.signInWithGoogleIdToken(idToken, rawNonce)
+    fun loginWithGoogleIdToken(idToken: String, rawNonce: String) = api.signInWithGoogleIdToken(idToken, rawNonce).also {
+        runCatching { com.mohammedsamir.halaqati.ui.screens.LivePremiumPdfDraftV2.purgeAllDraftFiles(context) }
+    }
 
-    fun acceptOAuthCallback(url: String): UserSession? = api.acceptOAuthCallback(url)
+    fun acceptOAuthCallback(url: String): UserSession? = api.acceptOAuthCallback(url).also {
+        if (it != null) runCatching { com.mohammedsamir.halaqati.ui.screens.LivePremiumPdfDraftV2.purgeAllDraftFiles(context) }
+    }
 
     fun requestPasswordReset(email: String) = api.requestPasswordReset(email)
 
@@ -5711,7 +5722,7 @@ class HalaqatiRepository(
             val epoch=localMutationEpoch.value
             fun checkCurrent() {
                 check(currentUserId()==owner && localMutationEpoch.value==epoch && reportStudioSessionBinding(owner)==binding)
-                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
+                check(!isSyncFlushInFlight() && pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0)
             }
             checkCurrent()
             if(revision==null && revisionUnavailable?.let {
@@ -5777,7 +5788,7 @@ class HalaqatiRepository(
         val epoch = localMutationEpoch.value
         fun ensureCurrent() {
             check(currentUserId() == owner && online() && localMutationEpoch.value == epoch)
-            check(pendingQueueSize() + blockedQueueSize() + conflictQueueSize() == 0)
+            check(!isSyncFlushInFlight() && pendingQueueSize() + blockedQueueSize() + conflictQueueSize() == 0)
             check(reportStudioSessionBinding(owner) == binding)
         }
         ensureCurrent()
@@ -5826,7 +5837,7 @@ class HalaqatiRepository(
             val epoch=localMutationEpoch.value
             fun verify():UserRole {
                 check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
-                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                check(!isSyncFlushInFlight()&&pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
                 val profile=reportStudioProfile(owner)
                 check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile))
                 if(request.family=="guardian") {
@@ -5855,7 +5866,7 @@ class HalaqatiRepository(
             val binding=reportStudioSessionBinding(owner);val epoch=localMutationEpoch.value
             fun verify():UserRole {
                 check(currentUserId()==owner&&online()&&localMutationEpoch.value==epoch)
-                check(pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
+                check(!isSyncFlushInFlight()&&pendingQueueSize()+blockedQueueSize()+conflictQueueSize()==0&&reportStudioSessionBinding(owner)==binding)
                 val profile=reportStudioProfile(owner)
                 check(profile.id==owner&&AccountAccessPolicy.allowsOperational(profile)&&profile.role in setOf(UserRole.ADMIN,UserRole.SUPERVISOR,UserRole.TEACHER))
                 check(reportStudioScopeAllowed(owner,request.circle))
@@ -6019,6 +6030,7 @@ class HalaqatiRepository(
         owner: String, halaqa: String, from: String, to: String,
         track: String = "all", sessionType: String = "all", studentId: String? = null,
     ): List<com.mohammedsamir.halaqati.data.report.LiveAttendanceRow> {
+        check(!isSyncFlushInFlight()) { "Sync flush in progress" }
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
@@ -6056,6 +6068,7 @@ class HalaqatiRepository(
         track: String = "all", sessionType: String = "all", studentId: String? = null,
         includeTeacherNotes: Boolean = false,
     ): List<LiveReportRow> {
+        check(!isSyncFlushInFlight()) { "Sync flush in progress" }
         val filters = ReportSessionScope(track, sessionType, studentId)
         val scope = com.mohammedsamir.halaqati.plans.ReportScopeRules.sessionFilter(halaqa, setOf(halaqa))
         val start = java.time.LocalDate.parse(from)
@@ -10278,39 +10291,6 @@ class HalaqatiRepository(
     }
 
     private val sessionChildTables = listOf("recitation_entries", "attendance_records", "student_daily_notes")
-    private val parallelChildTables = setOf("attendance_records", "student_daily_notes", "educational_assessments", "recitation_entries", "sard_juz_approvals")
-
-    private fun isParallelizableChild(
-        item: OfflineQueue.Item,
-        parsed: JSONObject?,
-        failedSessionIds: Set<String>,
-        pendingSessionCreates: Set<String>,
-    ): Boolean {
-        val isEducationRpc = item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null
-        val isChildTable = item.entityTable in parallelChildTables &&
-            item.path.substringBefore('?') == "/rest/v1/${item.entityTable}"
-        if (!isEducationRpc && !isChildTable) return false
-        val parentSession = parsed?.optString("session_id")?.takeIf { it.isNotBlank() }
-            ?: parsed?.optString("p_session_id")?.takeIf { it.isNotBlank() }
-        return parentSession == null || (parentSession !in failedSessionIds && parentSession !in pendingSessionCreates)
-    }
-
-    private fun parallelConflictKey(item: OfflineQueue.Item, parsed: JSONObject?): String {
-        if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
-            return "edu:${parsed.optString("p_session_id")}:${parsed.optString("p_student_id")}:${parsed.optString("p_metric")}"
-        }
-        val sid = parsed?.optString("session_id")?.takeIf { it.isNotBlank() } ?: ""
-        val student = parsed?.optString("student_id")?.takeIf { it.isNotBlank() } ?: ""
-        val id = item.entityId ?: parsed?.optString("id")?.takeIf { it.isNotBlank() } ?: ""
-        return when {
-            item.entityTable == "attendance_records" && sid.isNotBlank() && student.isNotBlank() -> "att:$sid:$student"
-            item.entityTable == "student_daily_notes" && sid.isNotBlank() && student.isNotBlank() -> "note:$sid:$student"
-            item.entityTable == "sard_juz_approvals" && id.isNotBlank() -> "sard:$id"
-            item.entityTable == "sard_juz_approvals" && student.isNotBlank() && parsed?.has("juz") == true -> "sard:$student:${parsed.optInt("juz")}"
-            id.isNotBlank() -> "${item.entityTable}:$id"
-            else -> "row:${item.id}"
-        }
-    }
 
     private fun executeIndependentChildWrite(
         owner: String,
@@ -10318,6 +10298,7 @@ class HalaqatiRepository(
         parsed: JSONObject?,
         emitLocalSignals: Boolean,
         sessionDateLookup: ((String) -> String?)? = null,
+        httpCounter: java.util.concurrent.atomic.AtomicInteger? = null,
     ): Pair<Boolean, Boolean> {
         // Returns (pushed, recitationAcked)
         var recitationAck: JSONObject? = null
@@ -10325,7 +10306,9 @@ class HalaqatiRepository(
         if (item.method == "POST_IF_ABSENT" && item.path == "/rest/v1/attendance_records?on_conflict=session_id,student_id" && parsed != null) {
             val sid = parsed.optString("session_id")
             val student = parsed.optString("student_id")
+            httpCounter?.incrementAndGet()
             withAuthRetry { api.raw(item.method, item.path, body) }
+            httpCounter?.incrementAndGet()
             val actual = withAuthRetry {
                 api.select("attendance_records", "select=id,session_id,student_id,status,excuse_reason,arrival_minutes_late&session_id=eq.$sid&student_id=eq.$student&limit=1")
             }.optJSONObject(0) ?: throw SupabaseException("لم يؤكد الخادم حالة الحضور", status = 403, sqlState = "42501")
@@ -10346,6 +10329,7 @@ class HalaqatiRepository(
                 })
             }
         } else if (item.path == "/rest/v1/rpc/rc_save_education_score_v12" && parsed != null) {
+            httpCounter?.incrementAndGet()
             val ack = rpcObject(withAuthRetry { api.raw(item.method, item.path, body) })
             val actual = ack.optInt("score")
             check(ack.optBoolean("ok") && actual in 1..5) { "لم يؤكد الخادم حفظ التقييم" }
@@ -10370,6 +10354,7 @@ class HalaqatiRepository(
             val writePath = if (recitationId != null && item.method != "DELETE") item.path +
                 (if ('?' in item.path) "&" else "?") + "select=id,session_id,student_id,phase_id,plan_id,activity_type,input_method,start_surah,start_ayah,end_surah,end_ayah,start_page,end_page,pages_count,evaluation,mistakes,prompts,selection_data,created_at"
                 else item.path
+            httpCounter?.incrementAndGet()
             val response = withAuthRetry { api.raw(item.method, writePath, body, confirmRow = expectedId != null) }
             if (expectedId != null && !MutationAcknowledgementRules.confirmed(expectedId, response)) {
                 throw SupabaseException("لم يؤكد الخادم تعديل السجل؛ بقيت العملية محفوظة للمراجعة", status = 403, sqlState = "42501")
@@ -10407,10 +10392,17 @@ class HalaqatiRepository(
         if (!online()) return 0
         val owner = sessionAccountId() ?: return 0
         if (!verifyOperationalSync(owner)) return 0
-        return api.withExpectedAccount(owner) { flushQueueForOwner(owner) }
+        return synchronized(pushLock) {
+            api.withExpectedAccount(owner) { flushQueueForOwner(owner) }
+        }
     }
 
     private fun flushQueueForOwner(owner: String): Int {
+        val flushStartedAt = System.nanoTime()
+        val httpMark = RequestStats.global.mark()
+        val dispatchedHttpRequests = java.util.concurrent.atomic.AtomicInteger(0)
+        var parallelItemCount = 0
+        var sequentialItemCount = 0
         // Gate legacy migration scans to once per owner per app session and reuse a single snapshot
         // for both compaction and RC15 parent/child blocking checks (re-reading only if mutated).
         val blockedSnapshot = withOperationalQueue(owner) {
@@ -10450,26 +10442,43 @@ class HalaqatiRepository(
         val pendingSessionCreates = queuePage.filter { it.entityTable == "sessions" && it.method == "POST" }.mapNotNull { it.entityId }.toMutableSet()
         val processedCompetition = hashSetOf<Long>()
         var queueIndex = 0
-        try {
+        return runSyncFlushEnvelope(
+            inFlightCounter = _inFlightSyncFlushes,
+            hasWork = queuePage.isNotEmpty(),
+            bumpStartEpoch = { _localMutationEpoch.value = _localMutationEpoch.value + 1L },
+            onFinallyBeforeRelease = {
+                // Emit once per flush wave (even on mid-flush failure/exception) BEFORE releasing
+                // _inFlightSyncFlushes so no report can ever observe post-flush empty queue with stale memos/epoch.
+                if (flushRecitationAcked || pushed > 0) invalidatePlanSnapshotMemory()
+                if (flushMutated) signalLocalMutation()
+                val flushMs = (System.nanoTime() - flushStartedAt) / 1_000_000L
+                val httpCount = RequestStats.global.requestsSince(httpMark).takeIf { it > 0 } ?: dispatchedHttpRequests.get()
+                PerfLog.record("sync: flush pushed=$pushed seq=$sequentialItemCount par=$parallelItemCount http=$httpCount", flushMs)
+            },
+        ) {
             while (queueIndex < queuePage.size) {
                 val item = queuePage[queueIndex++]
                 if (item.id in processedCompetition) continue
                 if (currentUserId() != owner) throw kotlinx.coroutines.CancellationException("Sync account changed")
                 val parsed = item.body?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (isParallelizableChild(item, parsed, failedSessionIds, pendingSessionCreates)) {
+                val firstKey = if (isParallelizableChild(item, parsed, failedSessionIds, pendingSessionCreates)) {
+                    parallelConflictKey(item, parsed)
+                } else null
+                if (firstKey != null) {
                     val batch = mutableListOf(item to parsed)
-                    val batchKeys = hashSetOf(parallelConflictKey(item, parsed))
+                    val batchKeys = hashSetOf(firstKey)
                     while (queueIndex < queuePage.size) {
                         val next = queuePage[queueIndex]
                         if (next.id in processedCompetition) { queueIndex++; continue }
                         val nextParsed = next.body?.let { runCatching { JSONObject(it) }.getOrNull() }
                         if (!isParallelizableChild(next, nextParsed, failedSessionIds, pendingSessionCreates)) break
-                        val nextKey = parallelConflictKey(next, nextParsed)
+                        val nextKey = parallelConflictKey(next, nextParsed) ?: break
                         if (!batchKeys.add(nextKey)) break
                         batch.add(next to nextParsed)
                         queueIndex++
                     }
                     if (batch.size >= 2) {
+                        parallelItemCount += batch.size
                         val batchPushed = java.util.concurrent.atomic.AtomicInteger(0)
                         val anyMutated = java.util.concurrent.atomic.AtomicBoolean(false)
                         val anyRecitationAck = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -10488,6 +10497,7 @@ class HalaqatiRepository(
                                             parsed = childParsed,
                                             emitLocalSignals = false,
                                             sessionDateLookup = ::sessionDateFor,
+                                            httpCounter = dispatchedHttpRequests,
                                         )
                                         if (didPush) {
                                             batchPushed.incrementAndGet()
@@ -10549,6 +10559,8 @@ class HalaqatiRepository(
                         continue
                     }
                 }
+                sequentialItemCount++
+                dispatchedHttpRequests.incrementAndGet()
                 val skipConflictCheck = item.method.equals("POST", ignoreCase = true) ||
                     item.method.equals("POST_IF_ABSENT", ignoreCase = true)
                 val conflicted = if (skipConflictCheck) false else try {
@@ -10860,13 +10872,8 @@ class HalaqatiRepository(
                 }
             }
             if (pushed > 0) markPushed(owner)
-        } finally {
-            // Emit once per flush wave (even on mid-flush failure/exception) so observers see committed rows
-            // without clearing reportSummaryMemo or bumping localMutationEpoch up to 90 times mid-flush.
-            if (flushRecitationAcked || pushed > 0) invalidatePlanSnapshotMemory()
-            if (flushMutated) signalLocalMutation()
+            pushed
         }
-        return pushed
     }
 
     /**
@@ -11302,6 +11309,107 @@ class HalaqatiRepository(
                 .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
                 .build(),
         )
+    }
+
+    companion object {
+        internal val parallelChildTables = setOf(
+            "attendance_records",
+            "student_daily_notes",
+            "educational_assessments",
+            "recitation_entries",
+            "sard_juz_approvals",
+        )
+
+        private fun isParallelSafeMethod(method: String): Boolean =
+            method.equals("POST", ignoreCase = true) || method.equals("POST_IF_ABSENT", ignoreCase = true)
+
+        internal fun isParallelizableChild(
+            item: OfflineQueue.Item,
+            parsed: JSONObject?,
+            failedSessionIds: Set<String>,
+            pendingSessionCreates: Set<String>,
+        ): Boolean {
+            if (!isParallelSafeMethod(item.method) || parsed == null) return false
+            val isEducationRpc = item.path == "/rest/v1/rpc/rc_save_education_score_v12"
+            val isChildTable = item.entityTable in parallelChildTables &&
+                item.path.substringBefore('?') == "/rest/v1/${item.entityTable}"
+            if (!isEducationRpc && !isChildTable) return false
+            val parentSession = parsed.optString("session_id").takeIf { it.isNotBlank() }
+                ?: parsed.optString("p_session_id").takeIf { it.isNotBlank() }
+            return parentSession == null || (parentSession !in failedSessionIds && parentSession !in pendingSessionCreates)
+        }
+
+        /**
+         * Returns a canonical logical conflict key ONLY when [item] is a parallel-safe POST/POST_IF_ABSENT
+         * whose logical record identity is 100% confirmed. Returns `null` for PATCH/DELETE, null/invalid body,
+         * or missing/ambiguous key fields so the batcher forces sequential execution (preserving `detectConflict`
+         * and preventing ID-vs-natural-key races).
+         */
+        internal fun parallelConflictKey(item: OfflineQueue.Item, parsed: JSONObject?): String? {
+            if (!isParallelSafeMethod(item.method) || parsed == null) return null
+            if (item.path == "/rest/v1/rpc/rc_save_education_score_v12") {
+                val pSession = parsed.optString("p_session_id").trim()
+                val pStudent = parsed.optString("p_student_id").trim()
+                val pMetric = parsed.optString("p_metric").trim()
+                return if (pSession.isNotEmpty() && pStudent.isNotEmpty() && pMetric.isNotEmpty()) {
+                    "edu:$pSession:$pStudent:$pMetric"
+                } else null
+            }
+            val table = item.entityTable ?: return null
+            if (table !in parallelChildTables || item.path.substringBefore('?') != "/rest/v1/$table") return null
+            val sid = parsed.optString("session_id").trim()
+            val student = parsed.optString("student_id").trim()
+            return when (table) {
+                "attendance_records" -> if (sid.isNotEmpty() && student.isNotEmpty()) "att:$sid:$student" else null
+                "student_daily_notes" -> if (sid.isNotEmpty() && student.isNotEmpty()) "note:$sid:$student" else null
+                "educational_assessments" -> {
+                    val metric = parsed.optString("metric").trim()
+                    if (sid.isNotEmpty() && student.isNotEmpty() && metric.isNotEmpty()) "edu:$sid:$student:$metric" else null
+                }
+                "recitation_entries" -> {
+                    val bodyId = parsed.optString("id").trim()
+                    val entityId = item.entityId?.trim().orEmpty()
+                    val canonicalId = when {
+                        bodyId.isNotEmpty() && entityId.isNotEmpty() && bodyId != entityId -> ""
+                        bodyId.isNotEmpty() -> bodyId
+                        else -> entityId
+                    }
+                    if (sid.isNotEmpty() && canonicalId.isNotEmpty()) "rec:$canonicalId" else null
+                }
+                "sard_juz_approvals" -> {
+                    val juz = if (parsed.has("juz") && !parsed.isNull("juz")) parsed.optInt("juz", -1) else -1
+                    if (student.isNotEmpty() && juz in 1..30) "sard:$student:$juz" else null
+                }
+                else -> null
+            }
+        }
+
+        internal inline fun runSyncFlushEnvelope(
+            inFlightCounter: java.util.concurrent.atomic.AtomicInteger,
+            hasWork: Boolean,
+            bumpStartEpoch: () -> Unit,
+            onFinallyBeforeRelease: () -> Unit,
+            block: () -> Int,
+        ): Int {
+            inFlightCounter.incrementAndGet()
+            return try {
+                if (hasWork) bumpStartEpoch()
+                block()
+            } finally {
+                try {
+                    onFinallyBeforeRelease()
+                } finally {
+                    inFlightCounter.decrementAndGet()
+                }
+            }
+        }
+
+        internal fun isReportFresh(
+            capturedEpoch: Long,
+            currentEpoch: Long,
+            inFlightSyncFlushes: Int,
+            pendingCount: Int,
+        ): Boolean = inFlightSyncFlushes == 0 && pendingCount == 0 && capturedEpoch == currentEpoch
     }
 
 }
