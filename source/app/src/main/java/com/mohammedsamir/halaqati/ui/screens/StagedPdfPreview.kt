@@ -48,10 +48,27 @@ internal class StagedPdfPages(private val renderer: PdfRenderer) {
 
     companion object {
         fun open(directory: File, staged: LivePremiumPdfDraftV2.Staged): StagedPdfPages {
-            val cached = staged.cachedFile?.takeIf { it.isFile && it.length() == staged.bytes.size.toLong() }
-            val file = cached ?: File.createTempFile("report-preview-", ".pdf", directory)
+            val expectedSize = staged.bytes.size.toLong()
+            val cached = staged.cachedFile?.takeIf { it.isFile && it.length() == expectedSize }
+            if (cached != null) {
+                val fd = try {
+                    ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
+                } catch (_: java.io.FileNotFoundException) {
+                    null
+                }
+                if (fd != null) {
+                    val renderer = try { PdfRenderer(fd) } catch (t: Throwable) { fd.close(); throw t }
+                    if (renderer.pageCount != staged.pageCount) {
+                        renderer.close()
+                        error("PDF_PREVIEW_COUNT_MISMATCH")
+                    }
+                    // Staged owns cachedFile; keep it intact so subsequent readers avoid rewriting bytes.
+                    return StagedPdfPages(renderer)
+                }
+            }
+            val file = File.createTempFile("report-preview-", ".pdf", directory)
             try {
-                if (cached == null) file.writeBytes(staged.bytes)
+                file.writeBytes(staged.bytes)
                 val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer = try { PdfRenderer(fd) } catch (t: Throwable) { fd.close(); throw t }
                 if (renderer.pageCount != staged.pageCount) {

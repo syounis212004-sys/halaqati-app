@@ -113,6 +113,7 @@ internal fun RecitationDialog(
     qcfLineKeys: List<String> = emptyList(),
     activityTypeOverride: String? = null,
     prefillExactRange: Pair<QuranLocation, QuranLocation>? = null,
+    openMushafImmediately: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val recordKey = existing?.id
@@ -126,13 +127,13 @@ internal fun RecitationDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var showQuranPicker by remember { mutableStateOf(false) }
     // interactive mushaf: the marks live here while the form is open; a new range starts a fresh session (as on the web)
-    var showMushaf by remember { mutableStateOf(false) }
+    var showMushaf by remember(recordKey, openMushafImmediately) { mutableStateOf(openMushafImmediately && existing == null) }
     var mushafEpoch by remember { mutableIntStateOf(0) }
     var retainHistoricalOverLimit by remember(recordKey) { mutableStateOf(true) }
     var pendingRangeChange by remember { mutableStateOf<(() -> Unit)?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var mushafTick by remember { mutableIntStateOf(0) }
-    var mushafStartPage by remember(recordKey) { mutableIntStateOf(1) }
+    var mushafStartPage by remember(recordKey, prefillStartPage) { mutableIntStateOf((existing?.startPage ?: prefillStartPage ?: 1).coerceIn(1, 604)) }
     // Freeze the server revision at form open; a background refresh must not adopt a newer base for older edits.
     val originalMushafPayload = remember(student.id, session.id, recordKey) { existing?.mushafMarks?.let { JSONObject(it.toString()) } }
     val initialOverLimitPages = remember(student.id, session.id, recordKey) { existing?.overLimitPages.orEmpty() }

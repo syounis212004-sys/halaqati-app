@@ -7,7 +7,7 @@ import com.mohammedsamir.halaqati.plans.WorkModeRules
  * regression-tested without Compose or Room.
  */
 object SessionWorkflowRules {
-    val manualSessionTypes = listOf("tasmee", "sard", "test", "tajweed", "tilawah", "lesson", "other")
+    val manualSessionTypes = listOf("tasmee", "sard", "review", "test", "tajweed", "tilawah", "lesson", "other")
 
     fun manualTypesForScope(halaqaType: String?): List<String> =
         if (WorkModeRules.isProgramType(halaqaType)) listOf("tilawah", "lesson", "test", "other")
@@ -104,7 +104,7 @@ object SessionWorkflowRules {
             sessionType == "sard" && !tathbitStudent -> listOf("sard" to "سرد")
             sessionType in setOf("tasmee", "review", "sard") && tathbitStudent -> listOf("tathbit" to "تثبيت")
             sessionType == "tasmee" -> listOf("new_hifz" to "حفظ", "review_near" to "مراجعة")
-            sessionType == "review" -> listOf("review_near" to "مراجعة")
+            sessionType == "review" -> listOf("review_near" to "مراجعة قريبة", "review_far" to "مراجعة بعيدة")
             else -> emptyList()
         }
 

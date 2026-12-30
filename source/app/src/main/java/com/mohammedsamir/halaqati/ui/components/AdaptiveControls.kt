@@ -114,19 +114,28 @@ fun HalaqatiLazySelectSheet(
     val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    LaunchedEffect(selectedKey, query, filtered.size) {
-        if (query.isBlank()) {
-            val index = filtered.indexOfFirst { it.first == selectedKey }
+    var didInitialScroll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(allOptions) {
+        if (!didInitialScroll && allOptions.isNotEmpty()) {
+            val index = allOptions.indexOfFirst { it.first == selectedKey }
             if (index >= 0) listState.scrollToItem(index)
+            didInitialScroll = true
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        contentWindowInsets = { WindowInsets(0) },
     ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -148,9 +157,12 @@ fun HalaqatiLazySelectSheet(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 500.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                 ) {
                     items(filtered, key = { it.first }) { (key, text) ->
                         val selected = key == selectedKey

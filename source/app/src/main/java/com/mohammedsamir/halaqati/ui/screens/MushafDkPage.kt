@@ -111,6 +111,13 @@ internal fun DkReadyPage(
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
     expandLinePitch: Boolean = false,
+    tilawahMode: Boolean = false,
+    tilawahGroup: TilawahMarkGroup = TilawahMarkGroup.LAHN_JALI,
+    tilawahBusy: Boolean = false,
+    tilawahError: String? = null,
+    onTilawahApply: ((String, MarkKind, MushafEngine.InkFocus?, TilawahMarkGroup, String) -> Unit)? = null,
+    onTilawahCorrect: ((String) -> Unit)? = null,
+    onTilawahRemove: ((String) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val shared = LocalMushafGestures.current
@@ -540,15 +547,40 @@ internal fun DkReadyPage(
                         vertical.yPx,
                     )
                 }.heightIn(max = with(density) { vertical.availableHeightPx.toDp() }).onSizeChanged { measured = it }) {
-                    MushafWordLens(p, selectedId, marksById[selectedId]?.focus,
-                        markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
-                        palette = pal,
-                        onApply = if (onLongWord == null) null else { kind, focus ->
-                            val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
-                            if (target in rects && !multi.blocked) onKind(target,kind,focus)
+                    val wordTilawahMarks = tilawahById[selectedId].orEmpty()
+                    val lensTilawahMode = if (onLongWord == null) wordTilawahMarks.isNotEmpty() else tilawahMode
+                    MushafWordLens(
+                        p = p,
+                        id = selectedId,
+                        saved = marksById[selectedId]?.focus,
+                        onApply = if (onLongWord == null || lensTilawahMode) {
+                            null
+                        } else {
+                            { kind, focus ->
+                                val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                                if (target in rects && !multi.blocked) onKind(target, kind, focus)
+                            }
                         },
                         allowAyahStart = selectedId.substringBeforeLast(':') + ":1" in rects,
-                        close = { cancelLens() })
+                        markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
+                        palette = pal,
+                        tilawahMode = lensTilawahMode,
+                        initialTilawahGroup = tilawahGroup,
+                        tilawahWordMarks = wordTilawahMarks,
+                        tilawahBusy = tilawahBusy,
+                        tilawahError = tilawahError,
+                        onTilawahApply = if (onLongWord == null || !lensTilawahMode || onTilawahApply == null) {
+                            null
+                        } else {
+                            { kind, focus, group, note ->
+                                val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                                if (target in rects && !multi.blocked) onTilawahApply(target, kind, focus, group, note)
+                            }
+                        },
+                        onTilawahCorrect = if (onLongWord == null || !lensTilawahMode) null else onTilawahCorrect,
+                        onTilawahRemove = if (onLongWord == null || !lensTilawahMode) null else onTilawahRemove,
+                        close = { cancelLens() },
+                    )
                 }
             }
             }

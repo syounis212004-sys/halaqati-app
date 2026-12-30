@@ -512,6 +512,7 @@ fun CompleteSignupScreen(
                 UserRole.TEACHER -> "teacher"
                 UserRole.SUPERVISOR -> "supervisor"
                 UserRole.OBSERVER -> "observer"
+                UserRole.STUDENT -> "student"
                 else -> "guardian"
             },
         )
@@ -521,8 +522,9 @@ fun CompleteSignupScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val birthDate = remember(birth) { normalizeBirthDate(birth) }
+    val needsStudentId = role == "guardian" || role == "student"
     val valid = name.trim().length >= 3 &&
-        (role != "guardian" || (nationalId.count { it.isDigit() } >= 5 && birthDate != null))
+        (!needsStudentId || nationalId.count { it.isDigit() || it in '\u0660'..'\u0669' } >= 5)
 
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -535,7 +537,8 @@ fun CompleteSignupScreen(
             ) {
                 Text("إكمال بيانات الحساب", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "أخبرنا من أنت لنرسل طلبك للجهة المناسبة. لن يُفتح الحساب إلا بعد اعتماده.",
+                    if (needsStudentId) "أدخل رقم هوية الطالب للربط الفوري بحلقته بدون انتظار موافقة (يُرسل إشعار للمحفّظ والإدارة)."
+                    else "أخبرنا من أنت لنرسل طلبك للجهة المناسبة. لن يُفتح الحساب إلا بعد اعتماده.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -560,37 +563,45 @@ fun CompleteSignupScreen(
                 )
                 Text("نوع الحساب", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("guardian" to "ولي أمر", "teacher" to "محفّظ الحلقة", "supervisor" to "مشرف الحلقات", "observer" to "مانح").forEach { (value, label) ->
+                    listOf(
+                        "guardian" to "ولي أمر",
+                        "student" to "طالب",
+                        "teacher" to "محفّظ الحلقة",
+                        "supervisor" to "مشرف الحلقات",
+                        "observer" to "مانح",
+                    ).forEach { (value, label) ->
                         ProFilterChip(selected = role == value, onClick = { role = value; error = null }, label = label)
                     }
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     com.mohammedsamir.halaqati.ui.components.HalaqatiRoleArt(
-                        when (role) { "teacher" -> UserRole.TEACHER; "supervisor" -> UserRole.SUPERVISOR; "observer" -> UserRole.OBSERVER; else -> UserRole.GUARDIAN },
+                        when (role) {
+                            "teacher" -> UserRole.TEACHER
+                            "supervisor" -> UserRole.SUPERVISOR
+                            "observer" -> UserRole.OBSERVER
+                            "student" -> UserRole.STUDENT
+                            else -> UserRole.GUARDIAN
+                        },
                         size = 72.dp,
                     )
                 }
                 when (role) {
-                    "guardian" -> {
+                    "guardian", "student" -> {
                         Text(
-                            "للربط بابنك: اكتب رقم هوية الطالب وتاريخ ميلاده كما هما مسجّلان في الحلقة. يوافق محفّظ الحلقة أولًا ثم يؤكد مسؤول النظام.",
+                            if (role == "student") "للانضمام كطالب: أدخل رقم هويتك كما هو مسجّل في الحلقة. يُفتح الحساب فورًا مع حد أقصى 3 محاولات خاطئة."
+                            else "للربط بابنك فورًا: أدخل رقم هوية الطالب فقط كما هو مسجّل في الحلقة (حد أقصى 3 محاولات خاطئة، مع إشعار للمحفّظ والإدارة).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         OutlinedTextField(
                             value = nationalId,
-                            onValueChange = { nationalId = it; error = null },
+                            onValueChange = { nationalId = it.filter { c -> c.isDigit() || c in '\u0660'..'\u0669' }; error = null },
                             label = { Text("رقم هوية الطالب") },
                             leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(15.dp),
                             singleLine = true,
-                        )
-                        BirthDateField(
-                            label = "تاريخ ميلاد الطالب",
-                            value = birth,
-                            onChange = { birth = it; error = null },
                         )
                     }
                     "teacher" -> Text(
@@ -621,7 +632,7 @@ fun CompleteSignupScreen(
                     enabled = valid && !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = RoundedCornerShape(16.dp),
-                ) { Text(if (busy) "جارٍ الإرسال…" else "إرسال الطلب") }
+                ) { Text(if (busy) "جارٍ التحقق…" else if (needsStudentId) "دخول وربط فوري" else "إرسال الطلب") }
                 TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("تسجيل الخروج") }
             }
         }

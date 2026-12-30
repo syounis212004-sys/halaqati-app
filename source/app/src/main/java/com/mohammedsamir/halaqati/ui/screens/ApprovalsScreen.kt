@@ -253,30 +253,28 @@ fun AddChildCard(modifier: Modifier = Modifier, retry: Boolean = false) {
             title = { Text("ربط ابن/ابنة") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("أدخل رقم هوية الطالب وتاريخ ميلاده. يمر الطلب بموافقة المحفّظ ثم تأكيد مسؤول النظام.", style = MaterialTheme.typography.bodySmall)
+                    Text("أدخل رقم هوية الطالب للربط الفوري بدون انتظار موافقة (حد أقصى 3 محاولات خاطئة، مع إشعار للمحفّظ والإدارة).", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(nationalId, { nationalId = it.filter { c -> c.isDigit() || c in '\u0660'..'\u0669' } }, label = { Text("رقم هوية الطالب") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    BirthDateField(label = "تاريخ ميلاد الطالب", value = birth, onChange = { birth = it })
                     result?.let { StateNotice(it, if (isError) "error" else "success") }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && nationalId.isNotBlank() && birth.isNotBlank(),
+                    enabled = !busy && nationalId.count { it.isDigit() || it in '\u0660'..'\u0669' } >= 5,
                     onClick = {
                         scope.launch {
                             busy = true
-                            val date = normalizeBirthDate(birth)
-                            val err = if (date == null) "تاريخ الميلاد غير صحيح، اكتبه بصيغة 2015-03-27" else withContext(Dispatchers.IO) {
-                                runCatching { AppGraph.repo.requestGuardianLink(nationalId.trim(), date) }
-                                    .getOrElse { it.message ?: "تعذر إرسال الطلب" }
+                            val err = withContext(Dispatchers.IO) {
+                                runCatching { AppGraph.repo.requestGuardianLink(nationalId.trim(), "") }
+                                    .getOrElse { it.message ?: "تعذر ربط الطالب" }
                             }
                             busy = false
                             isError = err != null
-                            result = err ?: "تم إرسال الطلب وبانتظار الاعتماد"
+                            result = err ?: "تم ربط الطالب بحسابك فورًا"
                             if (err == null) { nationalId = ""; birth = ""; open = false }
                         }
                     },
-                ) { Text(if (busy) "جارٍ الإرسال…" else "إرسال الطلب") }
+                ) { Text(if (busy) "جارٍ الربط…" else "ربط فوري") }
             },
             dismissButton = { TextButton(enabled = !busy, onClick = { open = false }) { Text("إلغاء") } },
         )

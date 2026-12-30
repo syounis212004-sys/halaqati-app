@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.ButtonDefaults
@@ -317,7 +318,6 @@ internal fun MushafScreenContent(
     var jumpDialog by remember { mutableStateOf(false) }
     var announce by remember { mutableStateOf("") }
     val tilawahById = remember(tilawahMarks) { tilawahMarks.orEmpty().groupBy { it.wordId } }
-    var tilawahSelection by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
     var tilawahEditWord by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var tilawahGroup by rememberSaveable { mutableStateOf(TilawahMarkGroup.LAHN_JALI) }
     var tilawahPast by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
@@ -647,7 +647,10 @@ internal fun MushafScreenContent(
                                                 onLongWord = if (readOnly) null else { id, at ->
                                                     if (tilawah && !tilawahBusy) {
                                                         val allowed = selectTilawah(listOf(id), idx + 1)
-                                                        if (allowed.isNotEmpty()) tilawahSelection = allowed to (idx + 1)
+                                                        if (allowed.isNotEmpty()) {
+                                                            tilawahError = null
+                                                            kindMenu = id to at
+                                                        }
                                                     } else if (!tilawah && !readOnly) { if (allowed(id, idx+1)) kindMenu = id to at else outside() }
                                                 },
                                                 onPreview = { preview = if (tool == Tool.Erase) it else it.takeWhile { id -> allowed(id, idx+1) }.toSet() },
@@ -675,6 +678,86 @@ internal fun MushafScreenContent(
                                                 dockBottomInsetPx = dockInsetPx,
                                                 onEmptyTap = if (canToggleChrome) toggleImmersiveChrome else null,
                                                 expandLinePitch = expandTallReader,
+                                                tilawahMode = tilawah && !readOnly,
+                                                tilawahGroup = tilawahGroup,
+                                                tilawahBusy = tilawahBusy,
+                                                tilawahError = tilawahError,
+                                                onTilawahApply = if (!tilawah || readOnly) null else { target, kind, focus, group, note ->
+                                                    val pg = idx + 1
+                                                    val allowedIds = selectTilawah(listOf(target), pg)
+                                                    if (allowedIds.isNotEmpty()) {
+                                                        val category = when (group) {
+                                                            TilawahMarkGroup.LAHN_JALI -> when {
+                                                                kind == MarkKind.Harakah -> TilawahCategory.HARAKAH
+                                                                kind == MarkKind.Word && focus != null -> TilawahCategory.LETTER
+                                                                else -> TilawahCategory.WORD
+                                                            }
+                                                            TilawahMarkGroup.LAHN_KHAFI -> TilawahMarkGroup.LAHN_KHAFI.primaryCategory
+                                                            TilawahMarkGroup.GHUNNAH_MADD -> TilawahMarkGroup.GHUNNAH_MADD.primaryCategory
+                                                        }
+                                                        val subtype = when {
+                                                            kind == MarkKind.AyahStart -> "رأس آية"
+                                                            kind == MarkKind.Harakah -> "حركة"
+                                                            focus != null -> "حرف"
+                                                            else -> ""
+                                                        }
+                                                        try {
+                                                            val current = tilawahMarks.orEmpty()
+                                                            val existing = current.filter { it.wordId == target }
+                                                            val trimmedNote = note.trim().take(500)
+                                                            val trimmedSubtype = subtype.trim().take(80)
+                                                            val next = when {
+                                                                existing.isEmpty() -> TilawahMarks.add(
+                                                                    current = current,
+                                                                    ids = listOf(target),
+                                                                    page = pg,
+                                                                    category = category,
+                                                                    note = trimmedNote,
+                                                                    subtype = trimmedSubtype,
+                                                                    previousRefs = previousTilawahRefs,
+                                                                )
+                                                                existing.any { it.category == category } -> current.map { m ->
+                                                                    if (m.wordId == target && m.category == category) {
+                                                                        m.copy(
+                                                                            note = trimmedNote,
+                                                                            subtype = trimmedSubtype.ifBlank { m.subtype },
+                                                                        )
+                                                                    } else m
+                                                                }
+                                                                existing.size == 1 -> {
+                                                                    val base = existing.single()
+                                                                    val replacement = base.copy(
+                                                                        page = pg,
+                                                                        category = category,
+                                                                        note = trimmedNote,
+                                                                        subtype = trimmedSubtype.ifBlank { base.subtype },
+                                                                    )
+                                                                    current.map { if (it.markId == base.markId) replacement else it }
+                                                                }
+                                                                else -> TilawahMarks.add(
+                                                                    current = current,
+                                                                    ids = listOf(target),
+                                                                    page = pg,
+                                                                    category = category,
+                                                                    note = trimmedNote,
+                                                                    subtype = trimmedSubtype,
+                                                                    previousRefs = previousTilawahRefs,
+                                                                )
+                                                            }
+                                                            tilawahGroup = group
+                                                            changeTilawah(next)
+                                                            kindMenu = null
+                                                        } catch (e: IllegalArgumentException) {
+                                                            tilawahError = e.message ?: "تعذر حفظ علامة التلاوة"
+                                                        }
+                                                    }
+                                                },
+                                                onTilawahCorrect = if (!tilawah || readOnly) null else { markId ->
+                                                    changeTilawah(TilawahMarks.correct(tilawahMarks.orEmpty(), markId))
+                                                },
+                                                onTilawahRemove = if (!tilawah || readOnly) null else { markId ->
+                                                    changeTilawah(TilawahMarks.remove(tilawahMarks.orEmpty(), markId))
+                                                },
                                             )
                                         }
                                     }
@@ -868,17 +951,6 @@ internal fun MushafScreenContent(
         AlertDialog(onDismissRequest = { followupDetail = null }, title = { Text("تفاصيل العلامة") },
             text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(detail) } }, confirmButton = { TextButton(onClick = { followupDetail = null }) { Text("إغلاق") } })
     }
-    tilawahSelection?.takeUnless { readOnly }?.let { (ids, pg) ->
-        TilawahWordEditor(ids, tilawahMarks.orEmpty(), tilawahBusy, tilawahError,
-            onAdd = { category, note, subtype ->
-                try { changeTilawah(TilawahMarks.add(tilawahMarks.orEmpty(), ids, pg, category, note, subtype, previousTilawahRefs)) }
-                catch (e: IllegalArgumentException) { tilawahError = e.message ?: "تعذر إضافة العلامة" }
-            },
-            onCorrect = { changeTilawah(TilawahMarks.correct(tilawahMarks.orEmpty(), it)) },
-            onSetOccurrences = { id, count -> changeTilawah(TilawahMarks.setOccurrences(tilawahMarks.orEmpty(), id, count)) },
-            onRemove = { changeTilawah(TilawahMarks.remove(tilawahMarks.orEmpty(), it)) },
-            onDismiss = { if (!tilawahBusy) tilawahSelection = null })
-    }
     tilawahEditWord?.takeUnless { readOnly }?.let { (wordId, pg) ->
         TilawahQuickMarkDialog(
             wordId = wordId,
@@ -901,6 +973,11 @@ internal fun MushafScreenContent(
                 } catch (e: IllegalArgumentException) {
                     tilawahError = e.message ?: "تعذر تغيير نوع العلامة"
                 }
+            },
+            onOpenLens = {
+                tilawahEditWord = null
+                tilawahError = null
+                kindMenu = wordId to Offset.Zero
             },
             onRemoveAll = {
                 changeTilawah(TilawahMarks.eraseWords(tilawahMarks.orEmpty(), listOf(wordId)))
@@ -1112,6 +1189,7 @@ private fun TilawahQuickMarkDialog(
     busy: Boolean,
     errorText: String?,
     onSelectGroup: (TilawahMarkGroup) -> Unit,
+    onOpenLens: () -> Unit,
     onRemoveAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1266,6 +1344,43 @@ private fun TilawahQuickMarkDialog(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .semantics(mergeDescendants = true) {
+                            contentDescription = "تكبير الكلمة وتعديل التفاصيل"
+                            role = Role.Button
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (pal.dark) Color(0xFF1A2A24) else HalaqatiDesignColors.Soft,
+                    border = BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold),
+                    onClick = { if (!busy) onOpenLens() },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ZoomIn,
+                            contentDescription = null,
+                            tint = if (pal.dark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Ink,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "تكبير الكلمة / تعديل التفاصيل",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (pal.dark) Color(0xFFF5F1E6) else HalaqatiDesignColors.Ink,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {
                             contentDescription = "إزالة العلامة عن هذه الكلمة"
                             role = Role.Button
                         },
@@ -1405,6 +1520,13 @@ private fun MushafPageSlot(
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
     expandLinePitch: Boolean = false,
+    tilawahMode: Boolean = false,
+    tilawahGroup: TilawahMarkGroup = TilawahMarkGroup.LAHN_JALI,
+    tilawahBusy: Boolean = false,
+    tilawahError: String? = null,
+    onTilawahApply: ((String, MarkKind, MushafEngine.InkFocus?, TilawahMarkGroup, String) -> Unit)? = null,
+    onTilawahCorrect: ((String) -> Unit)? = null,
+    onTilawahRemove: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -1425,6 +1547,13 @@ private fun MushafPageSlot(
         dockBottomInsetPx = dockBottomInsetPx,
         onEmptyTap = onEmptyTap,
         expandLinePitch = expandLinePitch,
+        tilawahMode = tilawahMode,
+        tilawahGroup = tilawahGroup,
+        tilawahBusy = tilawahBusy,
+        tilawahError = tilawahError,
+        onTilawahApply = onTilawahApply,
+        onTilawahCorrect = onTilawahCorrect,
+        onTilawahRemove = onTilawahRemove,
     )
 }
 
@@ -1440,6 +1569,13 @@ private fun MushafPage(
     dockBottomInsetPx: Int = 0,
     onEmptyTap: (() -> Unit)? = null,
     expandLinePitch: Boolean = false,
+    tilawahMode: Boolean = false,
+    tilawahGroup: TilawahMarkGroup = TilawahMarkGroup.LAHN_JALI,
+    tilawahBusy: Boolean = false,
+    tilawahError: String? = null,
+    onTilawahApply: ((String, MarkKind, MushafEngine.InkFocus?, TilawahMarkGroup, String) -> Unit)? = null,
+    onTilawahCorrect: ((String) -> Unit)? = null,
+    onTilawahRemove: ((String) -> Unit)? = null,
 ) {
     Box(
         Modifier.width(pageW).height(pageH).background(pal.pageBg, RoundedCornerShape(6.dp))
@@ -1453,7 +1589,20 @@ private fun MushafPage(
                 Text(state.message + " يمكنك متابعة التسميع بالعدّادات اليدوية دون المصحف.", color = pal.pageInk, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text("إعادة المحاولة") }
             }
-            is PageState.Dk -> DkReadyPage(state.page, page, pal, tick, tool, marksById, preview, inRange, onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind, isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx, onEmptyTap = onEmptyTap, expandLinePitch = expandLinePitch)
+            is PageState.Dk -> DkReadyPage(
+                state.page, page, pal, tick, tool, marksById, preview, inRange,
+                onTapWord, onLongWord, onPreview, onSpan, kindMenuFor, onKind, onDismissKind,
+                isCurrent, onZoomChanged, tilawahById, lensType, dockBottomInsetPx,
+                onEmptyTap = onEmptyTap,
+                expandLinePitch = expandLinePitch,
+                tilawahMode = tilawahMode,
+                tilawahGroup = tilawahGroup,
+                tilawahBusy = tilawahBusy,
+                tilawahError = tilawahError,
+                onTilawahApply = onTilawahApply,
+                onTilawahCorrect = onTilawahCorrect,
+                onTilawahRemove = onTilawahRemove,
+            )
         }
     }
 }

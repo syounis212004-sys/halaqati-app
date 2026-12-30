@@ -61,7 +61,7 @@ fun StudentIdentitySection(modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f)) {
                     Text("بيانات هوية الطلاب (${missing.size} ناقصة)", fontWeight = FontWeight.Bold)
                     Text(
-                        "ربط أولياء الأمور برقم الهوية وتاريخ الميلاد يحتاج هذه البيانات.",
+                        "ربط أولياء الأمور والطلاب يتم برقم الهوية مباشرةً (تاريخ الميلاد اختياري).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -98,7 +98,7 @@ fun StudentIdentitySection(modifier: Modifier = Modifier) {
                                     Text(st.fullName, style = MaterialTheme.typography.titleSmall)
                                     val lacks = listOfNotNull(
                                         "الهوية".takeIf { st.nationalId.isNullOrBlank() },
-                                        "تاريخ الميلاد".takeIf { st.dateOfBirth.isNullOrBlank() },
+                                        "تاريخ الميلاد (اختياري)".takeIf { st.dateOfBirth.isNullOrBlank() },
                                     ).joinToString(" و")
                                     Text("ناقص: $lacks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -111,13 +111,12 @@ fun StudentIdentitySection(modifier: Modifier = Modifier) {
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                BirthDateField(label = "تاريخ الميلاد", value = dob, onChange = { dob = it; err = null })
+                                BirthDateField(label = "تاريخ الميلاد (اختياري)", value = dob, onChange = { dob = it; err = null })
                                 err?.let { StateNotice(it, "error") }
                                 Button(
                                     onClick = {
                                         when {
                                             nid.count { it.isDigit() } < 5 -> err = "رقم الهوية غير صالح"
-                                            dob.isBlank() -> err = "اختر تاريخ الميلاد"
                                             else -> scope.launch {
                                                 withContext(Dispatchers.IO) { saveIdentity(st.id, nid, dob) }
                                                 expandedId = null

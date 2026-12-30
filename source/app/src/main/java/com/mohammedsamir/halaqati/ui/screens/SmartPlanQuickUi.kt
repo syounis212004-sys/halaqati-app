@@ -5,8 +5,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +46,7 @@ import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 
 /**
- * The 3 simplified creation presets for Smart Plans.
+ * The 4 simplified creation presets for Smart Plans.
  *
  * Uses existing `planType` + `enabledActivities` contracts so `SmartPlanDraft`,
  * `SmartPlanActivityRules.enabledActivities(...)`, and `saveSmartPlan(...)` remain unchanged.
@@ -73,6 +76,12 @@ enum class SmartPlanQuickPreset(
         subtitle = "مساران معًا",
         planType = "hifz",
         enabledActivities = setOf("hifz", "sard"),
+    ),
+    REVIEW_ONLY(
+        label = "مراجعة فقط",
+        subtitle = "قريبة وبعيدة",
+        planType = "review",
+        enabledActivities = setOf("review"),
     );
 
     companion object {
@@ -81,15 +90,17 @@ enum class SmartPlanQuickPreset(
             enabledActivities: Set<String>,
         ): SmartPlanQuickPreset = when {
             type == "sard" -> SARD_ONLY
+            type == "review" -> REVIEW_ONLY
             "sard" in enabledActivities && "hifz" in enabledActivities -> HIFZ_AND_SARD
             "sard" in enabledActivities -> SARD_ONLY
+            "review" in enabledActivities && "hifz" !in enabledActivities && "sard" !in enabledActivities -> REVIEW_ONLY
             else -> HIFZ_ONLY
         }
     }
 }
 
 /**
- * Compact 3-card preset selector for the simplified Smart Plan creation flow.
+ * Balanced 2x2 preset selector for the simplified Smart Plan creation flow.
  * Matches the app's emerald + gold identity with 48dp+ touch targets and no alpha text/icons.
  */
 @Composable
@@ -110,28 +121,43 @@ fun SmartPlanPresetsBar(
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SmartPlanQuickPreset.entries.forEach { preset ->
-                val isSelected = selected == preset
-                val isCombined = preset == SmartPlanQuickPreset.HIFZ_AND_SARD
-                val icon: ImageVector = when (preset) {
-                    SmartPlanQuickPreset.HIFZ_ONLY -> Icons.Default.MenuBook
-                    SmartPlanQuickPreset.SARD_ONLY -> Icons.Default.AutoStories
-                    SmartPlanQuickPreset.HIFZ_AND_SARD -> Icons.Default.AutoAwesome
+            SmartPlanQuickPreset.entries.chunked(2).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowPresets.forEach { preset ->
+                        val isSelected = selected == preset
+                        val isCombined = preset == SmartPlanQuickPreset.HIFZ_AND_SARD
+                        val icon: ImageVector = when (preset) {
+                            SmartPlanQuickPreset.HIFZ_ONLY -> Icons.Default.MenuBook
+                            SmartPlanQuickPreset.SARD_ONLY -> Icons.Default.AutoStories
+                            SmartPlanQuickPreset.HIFZ_AND_SARD -> Icons.Default.AutoAwesome
+                            SmartPlanQuickPreset.REVIEW_ONLY -> Icons.Default.Replay
+                        }
+                        SmartPlanPresetCard(
+                            label = preset.label,
+                            subtitle = preset.subtitle,
+                            icon = icon,
+                            selected = isSelected,
+                            highlightGold = isCombined,
+                            enabled = enabled,
+                            onClick = { onSelect(preset) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                    if (rowPresets.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
-                SmartPlanPresetCard(
-                    label = preset.label,
-                    subtitle = preset.subtitle,
-                    icon = icon,
-                    selected = isSelected,
-                    highlightGold = isCombined,
-                    enabled = enabled,
-                    onClick = { onSelect(preset) },
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }
@@ -203,7 +229,7 @@ private fun SmartPlanPresetCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

@@ -9,11 +9,12 @@ internal object AccountAccessPolicy {
     fun allowsOperational(profile: Profile): Boolean =
         profile.active && profile.approvalStatus == "approved" && !frozen(profile)
 
-    /** Only this own-account RPC is needed before a pending guardian is approved. Server authorization remains mandatory. */
+    /** Only these own-account RPCs are needed before a pending guardian/student links instantly. Server authorization remains mandatory. */
     fun allowsPendingGuardianLinkRpc(name: String, owner: String?, known: Profile?): Boolean =
-        name == "rc_request_guardian_link" && owner != null && known != null && known.id == owner &&
-            known.role == UserRole.GUARDIAN && known.requestedRole == UserRole.GUARDIAN &&
-            known.approvalStatus == "pending" && !known.frozen
+        owner != null && known != null && known.id == owner &&
+            known.approvalStatus == "pending" && !known.frozen &&
+            ((name == "rc_request_guardian_link" && known.role == UserRole.GUARDIAN && known.requestedRole == UserRole.GUARDIAN) ||
+                (name == "rc_request_student_link" && known.requestedRole == UserRole.STUDENT))
 
     /** Cached child data must never mask authorization denial or cancellation on a connected device. */
     fun temporaryGuardianReadFailure(error: Throwable): Boolean = when (error) {

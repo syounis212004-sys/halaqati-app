@@ -29,8 +29,10 @@ class SessionWorkflowRulesTest {
     }
 
     @Test fun supportedManualTypesMatchGoldenMaster() {
-        assertTrue(SessionWorkflowRules.manualSessionTypes.containsAll(listOf("tasmee","sard","test","tajweed","lesson","other")))
-        assertFalse("review" in SessionWorkflowRules.manualSessionTypes)
+        assertTrue(SessionWorkflowRules.manualSessionTypes.containsAll(listOf("tasmee", "sard", "review", "test", "tajweed", "lesson", "other")))
+        assertTrue("review" in SessionWorkflowRules.manualSessionTypes)
+        assertTrue("review" in SessionWorkflowRules.manualTypesForScope("regular"))
+        assertFalse("review" in SessionWorkflowRules.manualTypesForScope("course"))
         assertTrue(SessionWorkflowRules.usesRecitationTools("review"))
     }
 
@@ -48,10 +50,17 @@ class SessionWorkflowRulesTest {
         assertFalse(SessionWorkflowRules.matchesRecitation("sard", "new_hifz"))
         assertFalse(SessionWorkflowRules.matchesRecitation("tasmee", "sard"))
         assertTrue(SessionWorkflowRules.matchesRecitation("review", "review_near"))
+        assertTrue(SessionWorkflowRules.matchesRecitation("review", "review_far"))
         assertFalse(SessionWorkflowRules.matchesRecitation("test", "tilawah"))
         assertEquals(listOf("sard"), SessionWorkflowRules.quickActivities("sard", false, false).map { it.first })
         assertEquals(listOf("new_hifz", "review_near"), SessionWorkflowRules.quickActivities("tasmee", false, false).map { it.first })
         assertEquals(listOf("tathbit"), SessionWorkflowRules.quickActivities("tasmee", false, true).map { it.first })
+        assertEquals(
+            listOf("review_near" to "مراجعة قريبة", "review_far" to "مراجعة بعيدة"),
+            SessionWorkflowRules.quickActivities("review", false, false),
+        )
+        assertEquals(listOf("tathbit"), SessionWorkflowRules.quickActivities("review", false, true).map { it.first })
+        assertTrue(SessionWorkflowRules.quickActivities("review", true, false).isEmpty())
         assertEquals(listOf("test"), SessionWorkflowRules.quickActivities("test", true, false).map { it.first })
         assertTrue(SessionWorkflowRules.quickActivities("lesson", true, false).isEmpty())
     }

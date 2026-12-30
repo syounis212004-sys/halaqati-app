@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.SardJuzApproval
@@ -72,6 +75,7 @@ fun SardJuzApprovalsCard(
     todayIso: String = LocalDate.now().toString(),
     refreshKey: Any? = null,
     onChanged: (() -> Unit)? = null,
+    onStartFullJuzSard: ((juz: Int, pageRange: IntRange) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var approvals by remember(studentId) { mutableStateOf<List<SardJuzApproval>>(emptyList()) }
@@ -156,9 +160,10 @@ fun SardJuzApprovalsCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -176,17 +181,21 @@ fun SardJuzApprovalsCard(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "الأجزاء المسردة المعتمدة",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "${approvals.size} من 30 جزءًا معتمدًا",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -199,6 +208,7 @@ fun SardJuzApprovalsCard(
                             showPicker = true
                         },
                         modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = HalaqatiDesignColors.GoldSoft,
                             contentColor = HalaqatiDesignColors.Ink,
@@ -213,6 +223,8 @@ fun SardJuzApprovalsCard(
                             text = "اعتماد جزء",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(start = 4.dp),
                         )
                     }
@@ -228,7 +240,7 @@ fun SardJuzApprovalsCard(
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "جاهز لسرد الجزء كاملًا",
@@ -236,30 +248,93 @@ fun SardJuzApprovalsCard(
                             fontWeight = FontWeight.Bold,
                             color = HalaqatiDesignColors.Ink,
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            suggestedJuzs.forEach { juz ->
-                                Button(
-                                    onClick = { approve(juz = juz, note = null) },
-                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = HalaqatiDesignColors.Hero,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                        suggestedJuzs.forEach { juz ->
+                            val range = SardJuzRules.pageRangeOf(juz)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (range != null) {
                                     Text(
-                                        text = "اعتماد الجزء $juz",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(start = 4.dp),
+                                        text = "الجزء $juz (صفحات ${range.first}–${range.last})",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = HalaqatiDesignColors.Ink,
                                     )
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (onStartFullJuzSard != null && range != null) {
+                                        Button(
+                                            onClick = { onStartFullJuzSard(juz, range) },
+                                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = HalaqatiDesignColors.Hero,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MenuBook,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "سرد الجزء $juz كاملًا بالمصحف",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(start = 6.dp),
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { approve(juz = juz, note = null) },
+                                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = HalaqatiDesignColors.Hero,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "اعتماد مباشرة",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HalaqatiDesignColors.Ink,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(start = 4.dp),
+                                            )
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { approve(juz = juz, note = null) },
+                                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = HalaqatiDesignColors.Hero,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "اعتماد مباشرة",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(start = 6.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

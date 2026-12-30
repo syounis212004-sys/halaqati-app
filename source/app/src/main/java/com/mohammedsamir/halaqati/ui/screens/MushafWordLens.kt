@@ -5,37 +5,94 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Region
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
+import com.mohammedsamir.halaqati.quran.TilawahMark
+import com.mohammedsamir.halaqati.quran.TilawahMarkGroup
+import com.mohammedsamir.halaqati.quran.TilawahMarks
 import com.mohammedsamir.halaqati.quran.dk.DkGlyph
 import com.mohammedsamir.halaqati.quran.dk.DkPage
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
+import com.mohammedsamir.halaqati.ui.components.nourPattern
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEffectsSpring
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiSpatialSpring
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 
 internal data class WordInk(val glyph: DkGlyph, val x: Float, val scale: Float)
 
@@ -67,11 +124,21 @@ internal fun wordInk(page: DkPage, ids: List<String>, id: String): List<WordInk>
 
 @Composable
 internal fun MushafWordLens(
-    p: DkPrepared, id: String, saved: MushafEngine.InkFocus? = null,
+    p: DkPrepared,
+    id: String,
+    saved: MushafEngine.InkFocus? = null,
     onApply: ((MarkKind, MushafEngine.InkFocus?) -> Unit)? = null,
     allowAyahStart: Boolean = true,
     markType: MushafEngine.MarkType? = null,
     palette: MushafPalette? = null,
+    tilawahMode: Boolean = false,
+    initialTilawahGroup: TilawahMarkGroup = TilawahMarkGroup.LAHN_JALI,
+    tilawahWordMarks: List<TilawahMark> = emptyList(),
+    tilawahBusy: Boolean = false,
+    tilawahError: String? = null,
+    onTilawahApply: ((MarkKind, MushafEngine.InkFocus?, TilawahMarkGroup, String) -> Unit)? = null,
+    onTilawahCorrect: ((String) -> Unit)? = null,
+    onTilawahRemove: ((String) -> Unit)? = null,
     close: () -> Unit,
 ) {
     val parts = remember(p, id) { wordInk(p.dk, p.ids, id) }
@@ -104,118 +171,660 @@ internal fun MushafWordLens(
     val original = saved?.takeIf { it.matchesGlyph(parts.getOrNull(it.index)?.glyph?.cp) }?.index ?: -1
     var selected by remember(p, id, original) { mutableIntStateOf(original) }
     var kind by remember(p, id) { mutableStateOf<MarkKind?>(null) }
-    val canEdit by rememberUpdatedState(onApply != null)
+
+    val existingDominantGroup = remember(tilawahWordMarks) { TilawahMarks.dominantGroup(tilawahWordMarks) }
+    val initialNote = remember(p, id) { tilawahWordMarks.firstOrNull { it.note.isNotBlank() }?.note.orEmpty() }
+    var selectedTilawahGroup by remember(p, id) { mutableStateOf(existingDominantGroup ?: initialTilawahGroup) }
+    var note by remember(p, id) { mutableStateOf(initialNote) }
+
+    val editable = onApply != null || (tilawahMode && onTilawahApply != null)
+    val canEdit by rememberUpdatedState(editable)
     val haptics = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
+    val dark = palette?.dark ?: (colors.background.luminance() < 0.5f)
     val prompt = markType == MushafEngine.MarkType.Prompt
-    val inkColor = when (markType) {
-        MushafEngine.MarkType.Prompt -> palette?.prompt ?: colors.primary
-        MushafEngine.MarkType.Mistake -> palette?.mistake ?: colors.error
-        null -> colors.primary
+    val wordLocation = remember(id) { MushafEngine.parseWordId(id) }
+
+    val shellBg = if (dark) Color(0xFF141E1A) else Color(0xFFFBFDFB)
+    val headerBg = if (dark) Color(0xFF132620) else Color(0xFFEDF4EF)
+    val headerPatternColor = if (dark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Hero
+    val headerInk = if (dark) Color(0xFFF5F1E6) else HalaqatiDesignColors.Ink
+    val canvasBg = if (dark) Color(0xFF1A2420) else Color(0xFFFFFCF5)
+    val canvasBorder = if (dark) Color(0xFF344940) else HalaqatiDesignColors.Border
+    val unselectedGlyphInk = if (dark) Color(0xFFF3EFE2) else Color(0xFF1E2D27)
+
+    val inkColor = when {
+        tilawahMode -> tilawahGroupColor(group = selectedTilawahGroup, dark = dark)
+        markType == MushafEngine.MarkType.Prompt -> palette?.prompt ?: colors.primary
+        markType == MushafEngine.MarkType.Mistake -> palette?.mistake ?: colors.error
+        else -> if (dark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Hero
     }
-    BackHandler(onBack = close)
-    Surface(shape = MaterialTheme.shapes.extraLarge, shadowElevation = 6.dp, tonalElevation = 4.dp) {
-        Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
-            if (onApply == null) Text("تكبير الكلمة", style = MaterialTheme.typography.titleSmall)
-            if (saved != null && original < 0) Text("تعذّرت مطابقة الرمز المحفوظ")
-            if (paths.isEmpty()) Text("تعذّر عرض الكلمة") else {
-                Surface(color = colors.surfaceVariant, shape = MaterialTheme.shapes.large) {
-                    Canvas(Modifier.fillMaxWidth().height(88.dp).padding(8.dp).onSizeChanged { size = it }
-                        .semantics {
-                            contentDescription = "الكلمة المكبّرة"
-                            stateDescription = if (selected < 0) "دون تحديد" else "الرمز ${digits(selected + 1)} من ${digits(shapes.size)}"
+    val selectedFill = remember(canvasBg, inkColor, dark) {
+        lerp(start = canvasBg, stop = inkColor, fraction = if (dark) 0.28f else 0.16f)
+    }
+
+    val reducedMotion = LocalReducedMotion.current
+    var entered by remember(p, id) { mutableStateOf(reducedMotion) }
+    LaunchedEffect(p, id, reducedMotion) {
+        entered = true
+    }
+    val entranceScale by animateFloatAsState(
+        targetValue = if (entered || reducedMotion) 1f else 0.95f,
+        animationSpec = if (reducedMotion) snap() else HalaqatiSpatialSpring,
+        label = "word-lens-scale",
+    )
+    val entranceAlpha by animateFloatAsState(
+        targetValue = if (entered || reducedMotion) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else HalaqatiEffectsSpring,
+        label = "word-lens-alpha",
+    )
+
+    val confirmEnabled = if (tilawahMode && onTilawahApply != null) {
+        !tilawahBusy && (kind == MarkKind.AyahStart || selected in shapes.indices || kind == null)
+    } else {
+        kind == MarkKind.AyahStart || (selected in shapes.indices && kind != null)
+    }
+
+    BackHandler(onBack = { if (!tilawahBusy) close() })
+    Surface(
+        modifier = Modifier.graphicsLayer {
+            scaleX = entranceScale
+            scaleY = entranceScale
+            alpha = entranceAlpha
+        },
+        shape = RoundedCornerShape(22.dp),
+        color = shellBg,
+        border = BorderStroke(width = 1.2.dp, color = HalaqatiDesignColors.AntiqueGold),
+        shadowElevation = 8.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.widthIn(max = 360.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(color = headerBg)
+                    .nourPattern(level = PatternLevel.Subtle, color = headerPatternColor)
+                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "تكبير الكلمة",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = headerInk,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (wordLocation != null) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (dark) HalaqatiDesignColors.GoldCtaBg else HalaqatiDesignColors.GoldSoft,
+                            border = BorderStroke(width = 0.8.dp, color = HalaqatiDesignColors.AntiqueGold),
+                        ) {
+                            Text(
+                                text = "آية ${digits(wordLocation.second)} · ك${digits(wordLocation.third)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = HalaqatiDesignColors.GoldCtaInk,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
                         }
-                        .pointerInput(shapes, parts) {
-                            detectTapGestures { point ->
-                                val hit = resolveInkHit(point, shapes)
-                                if (hit >= 0) {
-                                    val next = if (hit == selected) -1 else hit
-                                    selected = next
-                                    if (next >= 0) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (canEdit && kind == null) {
-                                            parts.getOrNull(next)?.let { kind = suggestMarkKindForCodePoint(it.glyph.cp) }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(
+                        onClick = { if (!tilawahBusy) close() },
+                        enabled = !tilawahBusy,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "إغلاق",
+                            tint = headerInk,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = HalaqatiDesignColors.AntiqueGold)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (saved != null && original < 0) {
+                    Text(
+                        text = "تعذّرت مطابقة الرمز المحفوظ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error,
+                    )
+                }
+                if (!tilawahError.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.errorContainer,
+                        border = BorderStroke(width = 1.dp, color = colors.error),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = colors.onErrorContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = tilawahError,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+                if (paths.isEmpty()) {
+                    Text(
+                        text = "تعذّر عرض الكلمة",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                } else {
+                    Surface(
+                        color = canvasBg,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(width = 1.dp, color = canvasBorder),
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(92.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .onSizeChanged { size = it }
+                                .semantics {
+                                    contentDescription = "الكلمة المكبّرة"
+                                    stateDescription = if (selected < 0) {
+                                        "دون تحديد"
+                                    } else {
+                                        "الرمز ${digits(selected + 1)} من ${digits(shapes.size)}"
+                                    }
+                                }
+                                .pointerInput(shapes, parts) {
+                                    detectTapGestures { point ->
+                                        val hit = resolveInkHit(point, shapes)
+                                        if (hit >= 0) {
+                                            val next = if (hit == selected) -1 else hit
+                                            selected = next
+                                            if (next >= 0) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (canEdit && kind == null) {
+                                                    parts.getOrNull(next)?.let {
+                                                        kind = suggestMarkKindForCodePoint(it.glyph.cp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .pointerInput(shapes, parts) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            val hit = resolveInkHit(start, shapes)
+                                            if (hit >= 0) {
+                                                if (hit != selected) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                selected = hit
+                                                if (canEdit && (kind == null || kind == MarkKind.Word || kind == MarkKind.Harakah)) {
+                                                    parts.getOrNull(hit)?.let {
+                                                        kind = suggestMarkKindForCodePoint(it.glyph.cp)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            val hit = resolveInkHit(change.position, shapes)
+                                            if (hit >= 0 && hit != selected) {
+                                                selected = hit
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (canEdit && (kind == null || kind == MarkKind.Word || kind == MarkKind.Harakah)) {
+                                                    parts.getOrNull(hit)?.let {
+                                                        kind = suggestMarkKindForCodePoint(it.glyph.cp)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    )
+                                },
+                        ) {
+                            shapes.forEachIndexed { i, shape ->
+                                if (selected == i) {
+                                    val box = shape.first.getBounds()
+                                    val pad = 4.dp.toPx()
+                                    val topLeft = Offset(box.left - pad, box.top - pad)
+                                    val rectSize = Size(box.width + pad * 2f, box.height + pad * 2f)
+                                    val corner = CornerRadius(6.dp.toPx())
+                                    drawRoundRect(
+                                        color = selectedFill,
+                                        topLeft = topLeft,
+                                        size = rectSize,
+                                        cornerRadius = corner,
+                                    )
+                                    drawRoundRect(
+                                        color = inkColor,
+                                        topLeft = topLeft,
+                                        size = rectSize,
+                                        cornerRadius = corner,
+                                        style = Stroke(width = 1.6.dp.toPx()),
+                                    )
+                                }
+                                drawPath(
+                                    path = shape.first,
+                                    color = if (selected == i) inkColor else unselectedGlyphInk,
+                                )
+                                if (selected == i) {
+                                    val box = shape.first.getBounds()
+                                    val stroke = 2.2.dp.toPx()
+                                    val lineY = (box.bottom + 2.dp.toPx()).coerceAtMost(this.size.height - stroke)
+                                    val dash = when {
+                                        tilawahMode && selectedTilawahGroup == TilawahMarkGroup.LAHN_KHAFI ->
+                                            PathEffect.dashPathEffect(floatArrayOf(stroke * 2.4f, stroke * 1.4f))
+                                        tilawahMode && selectedTilawahGroup == TilawahMarkGroup.GHUNNAH_MADD ->
+                                            PathEffect.dashPathEffect(floatArrayOf(stroke * 1.0f, stroke * 1.4f))
+                                        !tilawahMode && prompt ->
+                                            PathEffect.dashPathEffect(floatArrayOf(stroke * 2f, stroke))
+                                        else -> null
+                                    }
+                                    drawLine(
+                                        color = inkColor,
+                                        start = Offset(box.left, lineY),
+                                        end = Offset(box.right, lineY),
+                                        strokeWidth = stroke,
+                                        pathEffect = dash,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            enabled = shapes.isNotEmpty(),
+                            onClick = {
+                                selected = if (selected <= 0) shapes.lastIndex else selected - 1
+                            },
+                        ) {
+                            Text(text = "الرمز السابق", maxLines = 1, softWrap = false)
+                        }
+                        if (shapes.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (dark) Color(0xFF1F3029) else HalaqatiDesignColors.Soft,
+                                border = BorderStroke(width = 1.dp, color = canvasBorder),
+                            ) {
+                                Text(
+                                    text = if (selected < 0) {
+                                        "٠/${digits(shapes.size)}"
+                                    } else {
+                                        "${digits(selected + 1)}/${digits(shapes.size)}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dark) Color(0xFFF3EFE2) else HalaqatiDesignColors.Ink,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        TextButton(
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            enabled = shapes.isNotEmpty(),
+                            onClick = {
+                                selected = if (selected >= shapes.lastIndex) 0 else selected + 1
+                            },
+                        ) {
+                            Text(text = "الرمز التالي", maxLines = 1, softWrap = false)
+                        }
+                    }
+
+                    if (editable) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(MarkKind.Word, MarkKind.Harakah, MarkKind.AyahStart).forEach { option ->
+                                val isSelected = kind == option
+                                FilterChip(
+                                    enabled = !tilawahBusy && (option != MarkKind.AyahStart || allowAyahStart),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    selected = isSelected,
+                                    onClick = { kind = option },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) inkColor else canvasBorder,
+                                    ),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = if (dark) Color(0xFF1A2420) else Color.White,
+                                        labelColor = colors.onSurface,
+                                        selectedContainerColor = if (dark) Color(0xFF203A31) else HalaqatiDesignColors.Soft,
+                                        selectedLabelColor = if (dark) Color(0xFFF5F1E6) else HalaqatiDesignColors.Ink,
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = when (option) {
+                                                MarkKind.Word -> "حرف"
+                                                MarkKind.AyahStart -> "رأس آية"
+                                                MarkKind.Harakah -> option.labelAr()
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (tilawahMode) {
+                    if (editable && onTilawahApply != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TilawahMarkGroup.entries.forEach { group ->
+                                val accent = tilawahGroupColor(group = group, dark = dark)
+                                val isGroupSelected = selectedTilawahGroup == group
+                                val rowBg = if (isGroupSelected) {
+                                    lerp(start = shellBg, stop = accent, fraction = if (dark) 0.22f else 0.12f)
+                                } else {
+                                    if (dark) Color(0xFF1A2420) else Color.White
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = "${group.label} بخصم ${group.weight}"
+                                            role = Role.RadioButton
+                                            this.selected = isGroupSelected
+                                        },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = rowBg,
+                                    border = BorderStroke(
+                                        width = if (isGroupSelected) 1.5.dp else 1.dp,
+                                        color = if (isGroupSelected) accent else canvasBorder,
+                                    ),
+                                    onClick = { if (!tilawahBusy) selectedTilawahGroup = group },
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        TilawahGroupBadge(
+                                            group = group,
+                                            color = accent,
+                                            dark = dark,
+                                            size = 26.dp,
+                                        )
+                                        Text(
+                                            text = group.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isGroupSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (dark) Color(0xFF1F3029) else HalaqatiDesignColors.Soft,
+                                            border = BorderStroke(width = 0.8.dp, color = canvasBorder),
+                                        ) {
+                                            Text(
+                                                text = "-${group.weight}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (dark) Color(0xFFF3EFE2) else HalaqatiDesignColors.Ink,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
                                         }
                                     }
                                 }
                             }
                         }
-                        .pointerInput(shapes, parts) {
-                            detectDragGestures(
-                                onDragStart = { start ->
-                                    val hit = resolveInkHit(start, shapes)
-                                    if (hit >= 0) {
-                                        if (hit != selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selected = hit
-                                        if (canEdit && (kind == null || kind == MarkKind.Word || kind == MarkKind.Harakah)) {
-                                            parts.getOrNull(hit)?.let { kind = suggestMarkKindForCodePoint(it.glyph.cp) }
-                                        }
-                                    }
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    val hit = resolveInkHit(change.position, shapes)
-                                    if (hit >= 0 && hit != selected) {
-                                        selected = hit
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (canEdit && (kind == null || kind == MarkKind.Word || kind == MarkKind.Harakah)) {
-                                            parts.getOrNull(hit)?.let { kind = suggestMarkKindForCodePoint(it.glyph.cp) }
-                                        }
-                                    }
-                                },
-                            )
-                        }) {
-                        shapes.forEachIndexed { i, shape ->
-                            if (selected == i) {
-                                val box = shape.first.getBounds()
-                                val pad = 3.dp.toPx()
-                                drawRoundRect(
-                                    color = inkColor.copy(alpha = 0.14f),
-                                    topLeft = Offset(box.left - pad, box.top - pad),
-                                    size = androidx.compose.ui.geometry.Size(box.width + pad * 2, box.height + pad * 2),
-                                    cornerRadius = CornerRadius(4.dp.toPx()),
-                                )
-                            }
-                            drawPath(shape.first, if (selected == i) inkColor else colors.onSurfaceVariant)
-                            if (selected == i) {
-                                val box = shape.first.getBounds()
-                                val stroke = 2.dp.toPx()
-                                val dash = if (prompt) PathEffect.dashPathEffect(floatArrayOf(stroke * 2, stroke)) else null
-                                drawLine(inkColor, box.bottomLeft, box.bottomRight, stroke, pathEffect = dash)
-                            }
-                        }
+
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { note = it.take(500) },
+                            label = { Text("ملاحظة مختصرة (اختياري)") },
+                            singleLine = true,
+                            enabled = !tilawahBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(enabled = shapes.isNotEmpty(), onClick = {
-                        selected = if (selected <= 0) shapes.lastIndex else selected - 1
-                    }) { Text("الرمز السابق") }
-                    TextButton(enabled = shapes.isNotEmpty(), onClick = {
-                        selected = if (selected >= shapes.lastIndex) 0 else selected + 1
-                    }) { Text("الرمز التالي") }
-                }
-                if (onApply != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(MarkKind.Word, MarkKind.Harakah, MarkKind.AyahStart).forEach { option ->
-                            FilterChip(enabled = option != MarkKind.AyahStart || allowAyahStart, modifier = Modifier.heightIn(min = 48.dp), selected = kind == option, onClick = { kind = option },
-                                label = { Text(if (option == MarkKind.Word) "حرف" else if (option == MarkKind.AyahStart) "رأس آية" else option.labelAr()) })
+
+                    if (tilawahWordMarks.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            tilawahWordMarks.forEach { mark ->
+                                val group = TilawahMarks.groupOf(mark.category)
+                                val accent = tilawahGroupColor(group = group, dark = dark)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (dark) Color(0xFF1A2420) else Color.White,
+                                    border = BorderStroke(width = 1.dp, color = canvasBorder),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            TilawahGroupBadge(
+                                                group = group,
+                                                color = accent,
+                                                dark = dark,
+                                                size = 22.dp,
+                                            )
+                                            Text(
+                                                text = group.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (mark.occurrences > 1) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.secondaryContainer,
+                                                ) {
+                                                    Text(
+                                                        text = "×${digits(mark.occurrences)}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = colors.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = if (mark.corrected) colors.primaryContainer else HalaqatiDesignColors.GoldSoft,
+                                            ) {
+                                                Text(
+                                                    text = if (mark.corrected) "صُحح" else "مفتوح",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (mark.corrected) colors.onPrimaryContainer else HalaqatiDesignColors.GoldCtaInk,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        if (mark.subtype.isNotBlank() || mark.note.isNotBlank()) {
+                                            val extra = listOfNotNull(
+                                                mark.subtype.takeIf { it.isNotBlank() },
+                                                mark.note.takeIf { it.isNotBlank() },
+                                            ).joinToString(" · ")
+                                            Text(
+                                                text = extra,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (editable && (onTilawahCorrect != null || onTilawahRemove != null)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                if (onTilawahCorrect != null) {
+                                                    TextButton(
+                                                        onClick = { onTilawahCorrect(mark.markId) },
+                                                        enabled = !tilawahBusy,
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (mark.corrected) Icons.Default.Replay else Icons.Default.CheckCircle,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = if (mark.corrected) "إعادة فتح" else "تم التصحيح",
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                        )
+                                                    }
+                                                }
+                                                if (onTilawahRemove != null) {
+                                                    TextButton(
+                                                        onClick = { onTilawahRemove(mark.markId) },
+                                                        enabled = !tilawahBusy,
+                                                        modifier = Modifier.heightIn(min = 48.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.DeleteOutline,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(text = "حذف", maxLines = 1, softWrap = false)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = close) { Text(if (onApply == null) "إغلاق" else "إلغاء") }
-                if (onApply != null) Button(
-                    enabled = kind == MarkKind.AyahStart || (selected in shapes.indices && kind != null),
-                    onClick = {
-                        val chosen = kind
-                        if (chosen != null) {
-                            val focus = if (chosen == MarkKind.AyahStart) null
-                                else MushafEngine.InkFocus(selected, parts[selected].glyph.cp)
-                            onApply(chosen, focus)
-                            close()
-                        }
-                    }) { Text("اعتماد التحديد") }
+
+            HorizontalDivider(thickness = 1.dp, color = canvasBorder)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    enabled = !tilawahBusy,
+                    onClick = close,
+                ) {
+                    Text(
+                        text = if (!editable) "إغلاق" else "إلغاء",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (editable) {
+                    Button(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        enabled = confirmEnabled,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (dark) HalaqatiDesignColors.GoldCtaBg else HalaqatiDesignColors.Hero,
+                            contentColor = if (dark) HalaqatiDesignColors.GoldCtaInk else Color.White,
+                        ),
+                        onClick = {
+                            if (tilawahMode && onTilawahApply != null) {
+                                val chosenKind = kind ?: MarkKind.Word
+                                val focus = if (chosenKind != MarkKind.AyahStart && selected in shapes.indices) {
+                                    MushafEngine.InkFocus(selected, parts[selected].glyph.cp)
+                                } else {
+                                    null
+                                }
+                                onTilawahApply(chosenKind, focus, selectedTilawahGroup, note.trim())
+                            } else if (onApply != null) {
+                                val chosen = kind
+                                if (chosen != null) {
+                                    val focus = if (chosen == MarkKind.AyahStart) {
+                                        null
+                                    } else {
+                                        MushafEngine.InkFocus(selected, parts[selected].glyph.cp)
+                                    }
+                                    onApply(chosen, focus)
+                                    close()
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = if (tilawahBusy) "جارٍ الحفظ…" else "اعتماد التحديد",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
     }

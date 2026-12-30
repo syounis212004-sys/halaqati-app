@@ -1907,7 +1907,25 @@ fun SessionsScreen(
                 0 -> {
                     // An explicit start is a manual action, not an automatic schedule job.
                     // Reuse the same duplicate-safe local-first creation as the custom dialog.
-                    val type = SessionWorkflowRules.manualTypesForScope(group.optString("halaqa_type")).first()
+                    val allowedTypes = SessionWorkflowRules.manualTypesForScope(group.optString("halaqa_type"))
+                    val type = withContext(Dispatchers.IO) {
+                        val fallback = allowedTypes.first()
+                        if ("sard" !in allowedTypes && "review" !in allowedTypes) return@withContext fallback
+                        val batch = runCatching { AppGraph.repo.planSnapshotsForDisplay(LocalDate.parse(today), forceRefresh = false) }.getOrNull()
+                        val halaqaPlans = batch?.snapshots.orEmpty().filter { it.plan.halaqaId == halaqaId }
+                        if (halaqaPlans.isEmpty()) return@withContext fallback
+                        val scheduledKeys = halaqaPlans.flatMap { snap ->
+                            snap.activities.filter { it.scheduledToday }.map { it.key }
+                        }
+                        val sardCount = scheduledKeys.count { it == "sard" }
+                        val hifzCount = scheduledKeys.count { it == "hifz" || it == "tathbit" }
+                        val reviewCount = scheduledKeys.count { it == "review" }
+                        when {
+                            sardCount > 0 && hifzCount == 0 && "sard" in allowedTypes -> "sard"
+                            reviewCount > 0 && hifzCount == 0 && sardCount == 0 && "review" in allowedTypes -> "review"
+                            else -> fallback
+                        }
+                    }
                     val opened = withContext(Dispatchers.IO) {
                         val id = AppGraph.repo.createSession(halaqaId, today, type, "جلسة اليوم")
                         AppGraph.repo.sessions().firstOrNull { it.id == id && !it.archived && it.status != "cancelled" }
@@ -2728,6 +2746,8 @@ private data class SessionRecitationTarget(
     val activityType: String? = null,
     val snapshot: PlanSnapshot? = null,
     val existing: RecitationRow? = null,
+    val prefillPageRange: IntRange? = null,
+    val openMushafDirectly: Boolean = false,
 )
 
 private data class SessionRosterLoad(
@@ -3586,6 +3606,15 @@ internal fun SessionRosterScreen(
                                         canApprove = editable && !transitioning,
                                         todayIso = session.date,
                                         refreshKey = sardRecsForJuz.size,
+                                        onStartFullJuzSard = { _, pageRange ->
+                                            selected = SessionRecitationTarget(
+                                                student = student,
+                                                activityType = "sard",
+                                                snapshot = null,
+                                                prefillPageRange = pageRange,
+                                                openMushafDirectly = true,
+                                            )
+                                        },
                                     )
                                 }
 
@@ -3969,9 +3998,11 @@ internal fun SessionRosterScreen(
                 onChanged()
             },
             existing = existing,
-            prefillStartPage = existing?.startPage ?: assignment?.startPage,
-            prefillEndPage = existing?.endPage ?: assignment?.endPage,
-            prefillPages = existing?.pages ?: assignment?.pages,
+            prefillStartPage = existing?.startPage ?: target.prefillPageRange?.first ?: assignment?.startPage,
+            prefillEndPage = existing?.endPage ?: target.prefillPageRange?.last ?: assignment?.endPage,
+            prefillPages = existing?.pages
+                ?: target.prefillPageRange?.let { (it.last - it.first + 1).toDouble() }
+                ?: assignment?.pages,
             smartPlanId = if (existing != null) existing.smartPlanId else if (target.activityType == "tilawah") null else snapshot?.plan?.id,
             smartPlanPhaseId = if (existing != null) existing.smartPlanPhaseId else if (target.activityType == "tilawah") null else snapshot?.phase?.id,
             smartPlanType = if (existing != null) existing.smartPlanType else if (target.activityType == "tilawah") null else snapshot?.plan?.type,
@@ -3979,6 +4010,7 @@ internal fun SessionRosterScreen(
             qcfLineKeys = existing?.qcfLineKeys ?: assignment?.lineKeys.orEmpty(),
             prefillExactRange = assignment?.exactRange.takeIf { existing == null },
             activityTypeOverride = existing?.activityType ?: target.activityType,
+            openMushafImmediately = target.openMushafDirectly,
         )
     }
 }

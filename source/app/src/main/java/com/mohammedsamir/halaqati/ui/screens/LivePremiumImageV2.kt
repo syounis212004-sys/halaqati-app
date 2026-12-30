@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import com.mohammedsamir.halaqati.BuildConfig
 import com.mohammedsamir.halaqati.documents.reports.v2.nativepdf.NativeReportPdfV2
 import com.mohammedsamir.halaqati.data.HalaqatiRepository
+import com.mohammedsamir.halaqati.data.PerfLog
 import com.mohammedsamir.halaqati.data.report.LiveReportDraft
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.documents.reports.v2.export.LiveDiagnosticDownloadV2
@@ -23,23 +24,49 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 
 /** Rasterize a complete, watermarked page at 144 dpi, independent of preview zoom. */
 internal object LivePremiumImageV2 {
+    @Volatile private var lastNativeFallbackReason: String? = null
+
+    internal fun nativeFallbackReason(
+        draft: LiveReportDraft, paged: Boolean, compact: Boolean, economic: Boolean,
+        landscape: Boolean, style: LivePremiumStyle, api: Int = android.os.Build.VERSION.SDK_INT,
+        trial: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL,
+        signedCandidate: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_CANDIDATE,
+    ): String? {
+        if (!paged) return "unpaged"
+        if (api < 29) return "api:$api"
+        if (draft.type == ReportTypeV2.GUARDIAN) return "guardian_type"
+        if (draft.role == UserRole.GUARDIAN) return "guardian_role"
+        if (trial) return null
+        // The private release has direct rendering only for the verified layout and
+        // four comprehensive report families. All other settings retain WebView.
+        if (!signedCandidate) return "flag_off"
+        if (api !in 35..36) return "api:$api"
+        if (!landscape) return "orientation"
+        if (compact) return "compact"
+        if (economic) return "economic"
+        if (draft.emeraldScope == null) return "unscoped"
+        if (style != LivePremiumStyle()) return "style"
+        if (draft.type !in setOf(ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC,
+                ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)) return "type:${draft.type.name}"
+        return null
+    }
+
     internal fun canUseNative(
         draft: LiveReportDraft, paged: Boolean, compact: Boolean, economic: Boolean,
         landscape: Boolean, style: LivePremiumStyle, api: Int = android.os.Build.VERSION.SDK_INT,
         trial: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_TRIAL,
         signedCandidate: Boolean = BuildConfig.REPORT_V2_NATIVE_PDF_CANDIDATE,
     ): Boolean {
-        if (!paged || api < 29 || draft.type == ReportTypeV2.GUARDIAN || draft.role == UserRole.GUARDIAN) return false
-        if (trial) return true
-        // The private release has direct rendering only for the verified layout and
-        // four comprehensive report families. All other settings retain WebView.
-        return signedCandidate && api in 35..36 && landscape && !compact && !economic &&
-            draft.emeraldScope != null && style == LivePremiumStyle() &&
-            draft.type in setOf(ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC,
-                ReportTypeV2.WEEKLY, ReportTypeV2.MONTHLY)
+        val reason = nativeFallbackReason(draft, paged, compact, economic, landscape, style, api, trial, signedCandidate)
+        if (reason != null && lastNativeFallbackReason != reason) {
+            lastNativeFallbackReason = reason
+            PerfLog.record("pdf: native-skip:$reason", 0L)
+        }
+        return reason == null
     }
     /** One entry owned by a verified generation, never an Activity or persistent storage.
      * Only reached after fresh authorization, data and exact model verification. */
@@ -91,7 +118,7 @@ internal object LivePremiumImageV2 {
     /** One private staged file per mounted preview, not one rewrite per page.
      * The caller serializes access and owns close(); PdfRenderer owns its descriptor. */
     internal class PreviewPageReader private constructor(
-        private val file: File, private val renderer: PdfRenderer, private val count: Int,
+        private val ownedTempFile: File?, private val renderer: PdfRenderer, private val count: Int,
     ) : java.io.Closeable {
         private var closed = false
 
@@ -118,12 +145,32 @@ internal object LivePremiumImageV2 {
         override fun close() {
             if (closed) return
             closed = true
-            try { renderer.close() } finally { file.delete() }
+            try { renderer.close() } finally { ownedTempFile?.delete() }
         }
 
         companion object {
             fun open(context: Context, staged: LivePremiumPdfDraftV2.Staged): PreviewPageReader {
-                require(staged.bytes.isNotEmpty() && staged.bytes.size <= 32 * 1024 * 1024)
+                val expectedSize = staged.bytes.size
+                require(expectedSize in 1..(32 * 1024 * 1024))
+                val cached = staged.cachedFile?.takeIf { it.isFile && it.length() == expectedSize.toLong() }
+                if (cached != null) {
+                    val descriptor = try {
+                        ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
+                    } catch (_: FileNotFoundException) {
+                        null
+                    }
+                    if (descriptor != null) {
+                        val renderer = try { PdfRenderer(descriptor) } catch (e: Throwable) {
+                            descriptor.close()
+                            throw e
+                        }
+                        try {
+                            check(renderer.pageCount == staged.pageCount && staged.pageCount in 1..300)
+                            // Staged still owns cachedFile; do not delete it when closing this reader.
+                            return PreviewPageReader(ownedTempFile = null, renderer = renderer, count = staged.pageCount)
+                        } catch (e: Throwable) { renderer.close(); throw e }
+                    }
+                }
                 val file = File.createTempFile("draft-page-", ".pdf", context.cacheDir)
                 try {
                     file.writeBytes(staged.bytes)
@@ -137,7 +184,7 @@ internal object LivePremiumImageV2 {
                         // Android/Linux keeps the opened inode alive through the descriptor.
                         // Unlink immediately so a process crash cannot leave a named PDF cache file.
                         check(file.delete()) { "NATIVE_PREVIEW_TEMP_UNLINK" }
-                        return PreviewPageReader(file, renderer, staged.pageCount)
+                        return PreviewPageReader(ownedTempFile = file, renderer = renderer, count = staged.pageCount)
                     } catch (e: Throwable) { renderer.close(); throw e }
                 } catch (e: Throwable) {
                     file.delete()

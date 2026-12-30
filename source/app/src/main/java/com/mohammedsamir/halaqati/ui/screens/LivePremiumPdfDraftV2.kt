@@ -55,7 +55,7 @@ internal object LivePremiumPdfDraftV2 {
         while(n==0){
             n=withTimeout(3000L){evaluate(view,script)}
             check(n>=0){"PREMIUM_MEASUREMENT_FAILED"}
-            if(n==0)delay(100)
+            if(n==0)delay(25)
         }
         n
     }
@@ -86,6 +86,14 @@ internal object LivePremiumPdfDraftV2 {
         }
     }
 
+    private fun pruneStaleDraftFiles(cacheDir:File){
+        val cutoff=System.currentTimeMillis()-3_600_000L
+        runCatching{
+            cacheDir.listFiles{dir,name->dir==cacheDir&&name.startsWith("premium-v2-draft-")&&name.endsWith(".pdf")}
+                ?.forEach{old->if(old.isFile&&old.lastModified()<cutoff)old.delete()}
+        }
+    }
+
     internal suspend fun stage(context:Context,modelJson:String,compact:Boolean,economic:Boolean,landscape:Boolean,style:LivePremiumStyle=LivePremiumStyle(),
         onStage: ((String) -> Unit)? = null
     ):Staged=withContext(Dispatchers.IO){
@@ -98,6 +106,7 @@ internal object LivePremiumPdfDraftV2 {
             else -> error("INVALID_PAPER")
         }
         val media = if (landscape) paper.asLandscape() else paper.asPortrait()
+        pruneStaleDraftFiles(context.cacheDir)
         val file=File.createTempFile("premium-v2-draft-",".pdf",context.cacheDir)
         var keepFile=false
         try{
