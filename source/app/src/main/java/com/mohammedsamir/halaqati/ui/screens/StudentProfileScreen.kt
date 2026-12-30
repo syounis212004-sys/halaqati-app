@@ -724,7 +724,8 @@ private fun ScopedStudentProfile(
                                                 runCatching { com.mohammedsamir.halaqati.model.RecitationRow.from(row) }.getOrNull()
                                             }.filter { it.activityType == "sard" }
                                         }
-                                        val canApproveJuz = AppGraph.repo.observedProfile.value?.role !in setOf(
+                                        val observedProfile by AppGraph.repo.observedProfile.collectAsState()
+                                        val canApproveJuz = observedProfile?.role !in setOf(
                                             com.mohammedsamir.halaqati.model.UserRole.GUARDIAN,
                                             com.mohammedsamir.halaqati.model.UserRole.STUDENT,
                                             null,
