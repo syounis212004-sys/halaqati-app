@@ -11237,8 +11237,3 @@ internal fun sessionTypeQuery(sessionType: String): String = when (sessionType) 
     "tajweed", "tilawah" -> "&sessions.session_type=in.(tajweed,tilawah)"
     else -> "&sessions.session_type=eq.$sessionType"
 }
-(sessionType) {
-    "all" -> ""
-    "tajweed", "tilawah" -> "&sessions.session_type=in.(tajweed,tilawah)"
-    else -> "&sessions.session_type=eq.$sessionType"
-}

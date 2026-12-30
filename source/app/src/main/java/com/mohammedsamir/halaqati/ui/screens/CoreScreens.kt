@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.mohammedsamir.halaqati.ui.components.CollapsingFab
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.PlanSnapshot
 import com.mohammedsamir.halaqati.data.PlanMonthlyLastKnown
@@ -5415,7 +5416,7 @@ fun PlansScreen(
         }
     }
     if (canManage) {
-        com.mohammedsamir.halaqati.ui.components.CollapsingFab(
+        CollapsingFab(
             listState = plansListState,
             label = "خطة ذكية",
             icon = Icons.Default.Add,
