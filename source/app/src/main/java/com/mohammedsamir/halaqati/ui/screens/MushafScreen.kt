@@ -44,6 +44,7 @@ import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -59,10 +60,12 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,9 +128,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mohammedsamir.halaqati.quran.MushafEngine
+import com.mohammedsamir.halaqati.quran.QuranMetadata
 import com.mohammedsamir.halaqati.quran.TilawahCategory
 import com.mohammedsamir.halaqati.quran.TilawahMark
+import com.mohammedsamir.halaqati.quran.TilawahMarkGroup
 import com.mohammedsamir.halaqati.quran.TilawahMarks
+import com.mohammedsamir.halaqati.ui.components.HalaqatiDecoratedSheetHeader
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
 import kotlinx.coroutines.CancellationException
@@ -312,7 +318,8 @@ internal fun MushafScreenContent(
     var announce by remember { mutableStateOf("") }
     val tilawahById = remember(tilawahMarks) { tilawahMarks.orEmpty().groupBy { it.wordId } }
     var tilawahSelection by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
-    var tilawahCategory by rememberSaveable { mutableStateOf(TilawahCategory.WORD) }
+    var tilawahEditWord by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var tilawahGroup by rememberSaveable { mutableStateOf(TilawahMarkGroup.LAHN_JALI) }
     var tilawahPast by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
     var tilawahFuture by remember { mutableStateOf<List<List<TilawahMark>>>(emptyList()) }
     var tilawahBusy by remember { mutableStateOf(false) }
@@ -340,7 +347,8 @@ internal fun MushafScreenContent(
                 }
                 tick++
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                announce = "تم حفظ علامات التلاوة محليًا"
+                val c = TilawahMarks.counts(next)
+                announce = "تم تحديث علامات التلاوة. جلي ${c.jali}، خفي ${c.khafi}، غنة ومد ${c.ghunnahMadd}"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { tilawahError = e.message ?: "تعذر حفظ العلامات محليًا" }
             finally { tilawahBusy = false }
@@ -355,8 +363,20 @@ internal fun MushafScreenContent(
             val current = tilawahMarks.orEmpty()
             val next = when (tool) {
                 Tool.Erase -> TilawahMarks.eraseWords(current, allowed)
-                Tool.Tap -> TilawahMarks.toggleWord(current, allowed.single(), pg, tilawahCategory, previousTilawahRefs)
-                Tool.Highlight -> TilawahMarks.markSpan(current, allowed, pg, tilawahCategory, previousTilawahRefs)
+                Tool.Tap -> TilawahMarks.toggleWord(
+                    current = current,
+                    id = allowed.single(),
+                    page = pg,
+                    category = tilawahGroup.primaryCategory,
+                    previousRefs = previousTilawahRefs,
+                )
+                Tool.Highlight -> TilawahMarks.markSpanGroup(
+                    current = current,
+                    ids = allowed,
+                    page = pg,
+                    group = tilawahGroup,
+                    previousRefs = previousTilawahRefs,
+                )
             }
             changeTilawah(next)
         } catch (e: IllegalArgumentException) {
@@ -409,6 +429,10 @@ internal fun MushafScreenContent(
     fun actOnWord(id: String, pg: Int) {
         if (readOnly) { inspectWord(id); return }
         if (tilawah) {
+            if (tool == Tool.Tap && tilawahMarks.orEmpty().any { it.wordId == id }) {
+                tilawahEditWord = id to pg
+                return
+            }
             applyTilawah(listOf(id), pg)
             return
         }
@@ -560,11 +584,12 @@ internal fun MushafScreenContent(
                                 }) { Text("التالي", Modifier.semantics { contentDescription = "الموضع التالي" }) }
                             }
                         }
-                        // ---- the official V7 estimate on one line (more only when a page is over its limit)
+                        // ---- live Tilawah score strip or official Hifz/Sard V7 estimate
                         if (tilawah) {
                             TilawahScoreStrip(
-                                jaliCount = counters().first,
-                                score = score(),
+                                marks = tilawahMarks.orEmpty(),
+                                pages = score()?.pages ?: 1.0,
+                                pal = pal,
                                 errorText = tilawahError,
                             )
                         } else if (!readOnly) ScoreStrip(session, tick, counters(), score(), pal)
@@ -748,10 +773,10 @@ internal fun MushafScreenContent(
                                     onRedo = { tilawahFuture.lastOrNull()?.let { changeTilawah(it, redo = true) } },
                                     modifier = m,
                                     tilawah = TilawahDockState(
-                                        category = tilawahCategory,
+                                        group = tilawahGroup,
                                         marks = tilawahMarks.orEmpty(),
                                         busy = tilawahBusy,
-                                        onCategory = { tilawahCategory = it; if (tool == Tool.Erase) tool = Tool.Tap },
+                                        onGroup = { tilawahGroup = it; if (tool == Tool.Erase) tool = Tool.Tap },
                                     ),
                                 ) else MushafDock(
                                     side = side, expanded = dockOpen, onExpanded = { dockOpen = it }, counts = counters(), type = type, tool = tool,
@@ -854,6 +879,36 @@ internal fun MushafScreenContent(
             onRemove = { changeTilawah(TilawahMarks.remove(tilawahMarks.orEmpty(), it)) },
             onDismiss = { if (!tilawahBusy) tilawahSelection = null })
     }
+    tilawahEditWord?.takeUnless { readOnly }?.let { (wordId, pg) ->
+        TilawahQuickMarkDialog(
+            wordId = wordId,
+            existingMarks = tilawahMarks.orEmpty().filter { it.wordId == wordId },
+            pal = pal,
+            busy = tilawahBusy,
+            errorText = tilawahError,
+            onSelectGroup = { grp ->
+                try {
+                    changeTilawah(
+                        TilawahMarks.setWordGroup(
+                            current = tilawahMarks.orEmpty(),
+                            wordId = wordId,
+                            page = pg,
+                            group = grp,
+                            previousRefs = previousTilawahRefs,
+                        ),
+                    )
+                    tilawahEditWord = null
+                } catch (e: IllegalArgumentException) {
+                    tilawahError = e.message ?: "تعذر تغيير نوع العلامة"
+                }
+            },
+            onRemoveAll = {
+                changeTilawah(TilawahMarks.eraseWords(tilawahMarks.orEmpty(), listOf(wordId)))
+                tilawahEditWord = null
+            },
+            onDismiss = { if (!tilawahBusy) tilawahEditWord = null },
+        )
+    }
     if (jumpDialog) MushafJumpDialog(
         bookmarks = bookmarks, page = page, rangeStart = rangeStartPage, rangeEnd = rangeEndPage,
         onGo = { page = MushafEngine.clampPage(it); jumpDialog = false }, onDismiss = { jumpDialog = false },
@@ -862,17 +917,23 @@ internal fun MushafScreenContent(
 
 @Composable
 private fun TilawahScoreStrip(
-    jaliCount: Int,
-    score: MushafScore?,
+    marks: List<TilawahMark>,
+    pages: Double,
+    pal: MushafPalette,
     errorText: String?,
 ) {
     val cs = MaterialTheme.colorScheme
-    val label = score?.label.orEmpty()
-    val (pillBg, pillFg) = when {
-        label.contains("إعادة") -> cs.error to cs.onError
-        label.contains("ممتاز") -> cs.primary to cs.onPrimary
-        label.contains("جيد") -> HalaqatiDesignColors.GoldSoft to HalaqatiDesignColors.GoldCtaInk
+    val live = remember(marks, pages) { TilawahMarks.computeScore(current = marks, pages = pages) }
+    val (pillBg, pillFg) = when (live.gradeKey) {
+        "repeat" -> cs.error to cs.onError
+        "excellent" -> cs.primary to cs.onPrimary
+        "very_good", "good" -> HalaqatiDesignColors.GoldSoft to HalaqatiDesignColors.GoldCtaInk
         else -> cs.secondaryContainer to cs.onSecondaryContainer
+    }
+    val percentText = if (live.percent % 1.0 == 0.0) {
+        digits(live.percent.toInt())
+    } else {
+        digits(live.percent)
     }
     Column(
         modifier = Modifier
@@ -884,61 +945,85 @@ private fun TilawahScoreStrip(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = cs.surfaceContainerLow,
-            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (live.gradeKey == "repeat") cs.error else HalaqatiDesignColors.AntiqueGold,
+            ),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                HalaqatiGradientIconMedallion(
-                    gradientColors = listOf(HalaqatiDesignColors.Hero, cs.primary),
-                    ringColor = HalaqatiDesignColors.AntiqueGold,
-                    iconTint = Color.White,
-                    iconVector = Icons.Default.AutoStories,
-                    sizeDp = 30.dp,
-                    iconSizeDp = 16.dp,
-                )
-                Text(
-                    text = "اللحن الجلي:",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = cs.secondaryContainer,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = digits(jaliCount),
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = cs.onSecondaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    HalaqatiGradientIconMedallion(
+                        gradientColors = listOf(HalaqatiDesignColors.Hero, cs.primary),
+                        ringColor = HalaqatiDesignColors.AntiqueGold,
+                        iconTint = Color.White,
+                        iconVector = Icons.Default.AutoStories,
+                        sizeDp = 28.dp,
+                        iconSizeDp = 15.dp,
                     )
-                }
-                Spacer(Modifier.weight(1f))
-                if (label.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = pillBg,
                     ) {
                         Text(
-                            text = label,
+                            text = live.gradeLabel,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = pillFg,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                         )
                     }
+                    Text(
+                        text = "$percentText٪",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "الخصم: ${digits(live.totalDeduction)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TilawahCountPill(
+                        label = "جلي",
+                        count = live.counts.jali,
+                        accent = tilawahGroupColor(group = TilawahMarkGroup.LAHN_JALI, dark = pal.dark),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TilawahCountPill(
+                        label = "خفي",
+                        count = live.counts.khafi,
+                        accent = tilawahGroupColor(group = TilawahMarkGroup.LAHN_KHAFI, dark = pal.dark),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TilawahCountPill(
+                        label = "غُنّة/مد",
+                        count = live.counts.ghunnahMadd,
+                        accent = tilawahGroupColor(group = TilawahMarkGroup.GHUNNAH_MADD, dark = pal.dark),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -966,6 +1051,250 @@ private fun TilawahScoreStrip(
                         fontWeight = FontWeight.SemiBold,
                         color = cs.onErrorContainer,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TilawahCountPill(
+    label: String,
+    count: Int,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = cs.surfaceContainer,
+        border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(color = accent, shape = CircleShape),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = digits(count),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold,
+                color = cs.onSurface,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** Compact dialog opened when tapping an already-marked Tilawah word to change its category or remove it. */
+@Composable
+private fun TilawahQuickMarkDialog(
+    wordId: String,
+    existingMarks: List<TilawahMark>,
+    pal: MushafPalette,
+    busy: Boolean,
+    errorText: String?,
+    onSelectGroup: (TilawahMarkGroup) -> Unit,
+    onRemoveAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val loc = remember(wordId) { MushafEngine.parseWordId(wordId) }
+    val subtitle = remember(loc) {
+        loc?.let { "سورة ${QuranMetadata.surahName(it.first)} · آية ${digits(it.second)}" } ?: wordId
+    }
+    val dominant = remember(existingMarks) { TilawahMarks.dominantGroup(existingMarks) }
+    val hasLegacyDetails = remember(existingMarks) {
+        existingMarks.any { it.note.isNotBlank() || it.subtype.isNotBlank() || it.corrected || it.occurrences > 1 }
+    }
+    Dialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = cs.surface,
+            border = BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold),
+            tonalElevation = 6.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HalaqatiDecoratedSheetHeader(
+                    title = "تعديل علامة الكلمة",
+                    subtitle = subtitle,
+                    iconVector = Icons.Default.AutoStories,
+                    badgeText = dominant?.label,
+                    onClose = { if (!busy) onDismiss() },
+                )
+                if (!errorText.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.errorContainer,
+                        border = BorderStroke(width = 1.dp, color = cs.error),
+                    ) {
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TilawahMarkGroup.entries.forEach { group ->
+                        val accent = tilawahGroupColor(group = group, dark = pal.dark)
+                        val isCurrent = dominant == group
+                        val rowShape = RoundedCornerShape(14.dp)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "تغيير إلى ${group.label} بخصم ${digits(group.weight)}"
+                                    role = Role.RadioButton
+                                    selected = isCurrent
+                                },
+                            shape = rowShape,
+                            color = if (isCurrent) cs.surfaceContainerHighest else cs.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                color = if (isCurrent) accent else cs.outlineVariant,
+                            ),
+                            onClick = { if (!busy) onSelectGroup(group) },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TilawahGroupBadge(
+                                    group = group,
+                                    color = accent,
+                                    dark = pal.dark,
+                                    size = 28.dp,
+                                )
+                                Text(
+                                    text = group.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = cs.surfaceContainer,
+                                ) {
+                                    Text(
+                                        text = "خصم ${digits(group.weight)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (hasLegacyDetails) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = cs.surfaceContainerLow,
+                        border = BorderStroke(width = 1.dp, color = cs.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "تفاصيل محفوظة مسبقًا",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurfaceVariant,
+                            )
+                            existingMarks.forEach { m ->
+                                val status = if (m.corrected) " (مصححة)" else ""
+                                val countPart = if (m.occurrences > 1) " ×${digits(m.occurrences)}" else ""
+                                val extra = listOfNotNull(
+                                    m.subtype.takeIf { it.isNotBlank() },
+                                    m.note.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
+                                Text(
+                                    text = "${m.category.label}$countPart$status" + if (extra.isNotBlank()) " — $extra" else "",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = cs.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "إزالة العلامة عن هذه الكلمة"
+                            role = Role.Button
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    color = cs.errorContainer,
+                    border = BorderStroke(width = 1.dp, color = cs.error),
+                    onClick = { if (!busy) onRemoveAll() },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = cs.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "إزالة العلامة",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onErrorContainer,
+                        )
+                    }
                 }
             }
         }

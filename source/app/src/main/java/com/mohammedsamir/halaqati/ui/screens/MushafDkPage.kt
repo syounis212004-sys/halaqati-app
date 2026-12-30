@@ -70,6 +70,8 @@ import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
 import com.mohammedsamir.halaqati.quran.QuranMetadata
+import com.mohammedsamir.halaqati.quran.TilawahMarkGroup
+import com.mohammedsamir.halaqati.quran.TilawahMarks
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.quran.dk.DkBitmaps
 import com.mohammedsamir.halaqati.quran.dk.DkColors
@@ -290,24 +292,50 @@ internal fun DkReadyPage(
                             val mark = marksById[id]
                             val corrections = tilawahById[id].orEmpty()
                             val prev = id in preview
-                            val bg = when (mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type) {
-                                MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f)
-                                MarkType.Prompt -> pal.promptBg.copy(alpha = .10f)
-                                null -> if (prev) pal.rangeBg else Color.Transparent
+                            val dominant = TilawahMarks.dominantGroup(corrections)
+                            val allCorrected = corrections.isNotEmpty() && corrections.all { it.corrected }
+                            val bg = when {
+                                mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type == MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f)
+                                mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type == MarkType.Prompt -> pal.promptBg.copy(alpha = .10f)
+                                dominant != null -> {
+                                    val c = if (allCorrected) {
+                                        if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37)
+                                    } else {
+                                        tilawahGroupColor(group = dominant, dark = pal.dark)
+                                    }
+                                    c.copy(alpha = if (pal.dark) 0.18f else 0.12f)
+                                }
+                                prev -> pal.rangeBg
+                                else -> Color.Transparent
                             }
                             val corner = CornerRadius(r.height * 0.12f)
                             if (bg != Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
                             if (corrections.isNotEmpty()) {
-                                val open = corrections.filterNot { it.corrected }.map { it.category }.distinct()
-                                val colors = open.map { tilawahCategoryColor(it, pal.dark) }.toMutableList()
+                                val openGroups = corrections
+                                    .filterNot { it.corrected }
+                                    .map { TilawahMarks.groupOf(it.category) }
+                                    .distinct()
+                                    .sortedByDescending { it.weight }
+                                val colors = openGroups.map { tilawahGroupColor(group = it, dark = pal.dark) }.toMutableList()
                                 if (corrections.any { it.corrected }) colors.add(if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37))
                                 val step = r.width / colors.size.coerceAtLeast(1)
                                 colors.forEachIndexed { index, color ->
                                     val t = max(2f, r.height * .06f)
                                     val y = r.bottom - r.height * .08f
-                                    drawLine(color, Offset(r.left + index * step, y), Offset(r.left + (index + 1) * step, y), strokeWidth = t,
-                                        pathEffect = if (open.getOrNull(index)?.major == false) PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f)) else null)
+                                    val grp = openGroups.getOrNull(index)
+                                    val effect = when (grp) {
+                                        TilawahMarkGroup.LAHN_KHAFI -> PathEffect.dashPathEffect(floatArrayOf(t * 2.5f, t * 1.6f))
+                                        TilawahMarkGroup.GHUNNAH_MADD -> PathEffect.dashPathEffect(floatArrayOf(t * 1.1f, t * 1.4f))
+                                        else -> null
+                                    }
+                                    drawLine(
+                                        color = color,
+                                        start = Offset(r.left + index * step, y),
+                                        end = Offset(r.left + (index + 1) * step, y),
+                                        strokeWidth = t,
+                                        pathEffect = effect,
+                                    )
                                 }
                             }
                         }
@@ -406,7 +434,23 @@ internal fun DkReadyPage(
                         val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = pitch * .29f }
                         for ((id,r) in rects) {
                             if (onLongWord != null && id !in permitted) drawRect(pal.pageBg.copy(alpha = 0.62f), r.topLeft, r.size)
-                            val mark = marksById[id] ?: continue
+                            val mark = marksById[id]
+                            if (mark == null) {
+                                val tMarks = tilawahById[id].orEmpty()
+                                val dom = TilawahMarks.dominantGroup(tMarks)
+                                if (dom != null) {
+                                    val allCorrected = tMarks.all { it.corrected }
+                                    val tc = if (allCorrected) {
+                                        if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37)
+                                    } else {
+                                        tilawahGroupColor(group = dom, dark = pal.dark)
+                                    }
+                                    badge.color = tc.toArgb()
+                                    val glyph = if (allCorrected) "✓" else dom.shortBadge
+                                    drawContext.canvas.nativeCanvas.drawText(glyph, r.left, r.top + badge.textSize, badge)
+                                }
+                                continue
+                            }
                             val mistake = mark.type == MarkType.Mistake
                             val c = if (mistake) pal.mistake else pal.prompt
                             val t = max(2f,r.height*.05f)

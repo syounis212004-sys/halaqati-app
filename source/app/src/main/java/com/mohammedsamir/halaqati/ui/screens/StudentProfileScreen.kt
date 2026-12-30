@@ -717,6 +717,26 @@ private fun ScopedStudentProfile(
                                         examinerNames = examinerNames,
                                     )
                                 }
+                                if (!activity.program) {
+                                    item(key = "student-profile-sard-juz") {
+                                        val sardRows = remember(recitations) {
+                                            recitations.mapNotNull { row ->
+                                                runCatching { com.mohammedsamir.halaqati.model.RecitationRow.from(row) }.getOrNull()
+                                            }.filter { it.activityType == "sard" }
+                                        }
+                                        val canApproveJuz = AppGraph.repo.observedProfile.value?.role !in setOf(
+                                            com.mohammedsamir.halaqati.model.UserRole.GUARDIAN,
+                                            com.mohammedsamir.halaqati.model.UserRole.STUDENT,
+                                            null,
+                                        )
+                                        SardJuzApprovalsCard(
+                                            studentId = st.id,
+                                            halaqaId = st.halaqaId,
+                                            sardRecitations = sardRows,
+                                            canApprove = canApproveJuz,
+                                        )
+                                    }
+                                }
                             }
                             1 -> if (!activity.program) {
                                 if (!TrackActivityPolicy.isTathbit(st.track)) item { MonthlyPhaseSummaryCard(phases, phaseStates, snapshots, recitations) }

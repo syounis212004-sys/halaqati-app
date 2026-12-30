@@ -1,0 +1,429 @@
+package com.mohammedsamir.halaqati.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.data.SardJuzApproval
+import com.mohammedsamir.halaqati.data.SardJuzRules
+import com.mohammedsamir.halaqati.model.RecitationRow
+import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Shared emerald+gold card for full-Juz Sard certifications.
+ * Used in both the Sard student session sheet (with 1-tap approval/revoke)
+ * and StudentProfileScreen (visible to teachers, supervisors, admins, and guardians).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SardJuzApprovalsCard(
+    studentId: String,
+    halaqaId: String?,
+    sardRecitations: List<RecitationRow>,
+    canApprove: Boolean,
+    modifier: Modifier = Modifier,
+    todayIso: String = LocalDate.now().toString(),
+    refreshKey: Any? = null,
+    onChanged: (() -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    var approvals by remember(studentId) { mutableStateOf<List<SardJuzApproval>>(emptyList()) }
+    var loaded by remember(studentId) { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var pickerJuz by remember { mutableIntStateOf(30) }
+    var approvalNote by remember { mutableStateOf("") }
+    var revokeTarget by remember { mutableStateOf<SardJuzApproval?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(studentId, refreshKey) {
+        if (studentId.isBlank()) return@LaunchedEffect
+        val local = try {
+            withContext(Dispatchers.IO) {
+                AppGraph.repo.sardJuzApprovals(studentId = studentId, allowNetwork = false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        approvals = local
+        loaded = true
+        val remote = try {
+            withContext(Dispatchers.IO) {
+                AppGraph.repo.sardJuzApprovals(studentId = studentId, allowNetwork = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (remote != null) approvals = remote
+    }
+
+    val approvedSet = remember(approvals) { approvals.map { it.juz }.toSet() }
+    val suggestedJuzs = remember(sardRecitations, approvedSet) {
+        SardJuzRules.readyForApproval(recitations = sardRecitations, approvedJuzs = approvedSet)
+    }
+
+    if (loaded && approvals.isEmpty() && suggestedJuzs.isEmpty() && !canApprove) {
+        return
+    }
+
+    fun approve(juz: Int, note: String?) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppGraph.repo.approveSardJuz(
+                        studentId = studentId,
+                        halaqaId = halaqaId,
+                        juz = juz,
+                        approvedOn = todayIso,
+                        note = note,
+                    )
+                }
+                approvals = withContext(Dispatchers.IO) {
+                    AppGraph.repo.sardJuzApprovals(studentId = studentId, allowNetwork = false)
+                }
+                statusMessage = "تم اعتماد سرد الجزء $juz كاملًا"
+                showPicker = false
+                approvalNote = ""
+                onChanged?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                statusMessage = e.message ?: "تعذر اعتماد الجزء"
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(HalaqatiDesignColors.GoldSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Verified,
+                            contentDescription = null,
+                            tint = HalaqatiDesignColors.Hero,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "الأجزاء المسردة المعتمدة",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${approvals.size} من 30 جزءًا معتمدًا",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (canApprove) {
+                    FilledTonalButton(
+                        onClick = {
+                            pickerJuz = suggestedJuzs.firstOrNull()
+                                ?: (30 downTo 1).firstOrNull { it !in approvedSet }
+                                ?: 30
+                            showPicker = true
+                        },
+                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = HalaqatiDesignColors.GoldSoft,
+                            contentColor = HalaqatiDesignColors.Ink,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "اعتماد جزء",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            if (canApprove && suggestedJuzs.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = HalaqatiDesignColors.GoldSoft,
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "جاهز لسرد الجزء كاملًا",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = HalaqatiDesignColors.Ink,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            suggestedJuzs.forEach { juz ->
+                                Button(
+                                    onClick = { approve(juz = juz, note = null) },
+                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = HalaqatiDesignColors.Hero,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "اعتماد الجزء $juz",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(start = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (approvals.isEmpty()) {
+                Text(
+                    text = if (canApprove) "لم يُعتمد أي جزء كامل بعد." else "لا توجد أجزاء معتمدة حتى الآن.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    approvals.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, HalaqatiDesignColors.Hero),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = if (canApprove) 2.dp else 10.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Verified,
+                                    contentDescription = null,
+                                    tint = HalaqatiDesignColors.Hero,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = "الجزء ${item.juz} · معتمد",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                    if (item.approvedOn.isNotBlank() || !item.note.isNullOrBlank()) {
+                                        val detail = listOfNotNull(
+                                            item.approvedOn.takeIf { it.isNotBlank() },
+                                            item.note?.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                        Text(
+                                            text = detail,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (canApprove) {
+                                    IconButton(
+                                        onClick = { revokeTarget = item },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "إلغاء اعتماد الجزء ${item.juz}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = HalaqatiDesignColors.Hero,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    if (showPicker) {
+        HalaqatiAlertDialog(
+            onDismissRequest = { showPicker = false },
+            icon = { Icon(imageVector = Icons.Default.Verified, contentDescription = null, tint = HalaqatiDesignColors.Hero) },
+            title = { Text("اعتماد سرد جزء كامل") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { pickerJuz = if (pickerJuz <= 1) 30 else pickerJuz - 1 },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        ) { Text("-") }
+                        Text(
+                            text = "الجزء $pickerJuz",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        OutlinedButton(
+                            onClick = { pickerJuz = if (pickerJuz >= 30) 1 else pickerJuz + 1 },
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        ) { Text("+") }
+                    }
+                    OutlinedTextField(
+                        value = approvalNote,
+                        onValueChange = { approvalNote = it.take(120) },
+                        label = { Text("ملاحظة اختيارية") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { approve(juz = pickerJuz, note = approvalNote) },
+                    colors = ButtonDefaults.buttonColors(containerColor = HalaqatiDesignColors.Hero),
+                ) { Text("اعتماد") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPicker = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
+    revokeTarget?.let { target ->
+        HalaqatiAlertDialog(
+            onDismissRequest = { revokeTarget = null },
+            title = { Text("إلغاء اعتماد الجزء ${target.juz}") },
+            text = { Text("سيُزال وسم الاعتماد عن الجزء ${target.juz} ويمكنك إعادة اعتماده في أي وقت.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        revokeTarget = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    AppGraph.repo.revokeSardJuz(studentId = studentId, juz = target.juz)
+                                }
+                                approvals = withContext(Dispatchers.IO) {
+                                    AppGraph.repo.sardJuzApprovals(studentId = studentId, allowNetwork = false)
+                                }
+                                statusMessage = "تم إلغاء اعتماد الجزء ${target.juz}"
+                                onChanged?.invoke()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                statusMessage = e.message ?: "تعذر إلغاء الاعتماد"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("إلغاء الاعتماد") }
+            },
+            dismissButton = {
+                TextButton(onClick = { revokeTarget = null }) { Text("تراجع") }
+            },
+        )
+    }
+}

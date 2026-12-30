@@ -53,13 +53,16 @@ class OfflineQueue(private val db: HalaqatiOfflineDatabase) {
     /** Targeted Room query for a single session's pending/blocked/conflict operations. */
     fun sessionSnapshot(ownerUserId: String, sessionId: String): List<SnapshotItem> =
         if (ownerUserId.isBlank() || sessionId.isBlank()) emptyList()
-        else db.outbox().snapshotByDedupePrefixes(
+        else (db.outbox().snapshotByDedupePrefixes(
             owner = ownerUserId,
             p1 = "attendance:$sessionId:",
             p2 = "note:$sessionId:",
             p3 = "recitation:$sessionId:",
             p4 = "education:$sessionId:",
-        ).map(::toSnapshotItem)
+        ) + db.outbox().snapshotByDedupePrefix(
+            owner = ownerUserId,
+            prefix = "recitation-delete:$sessionId:",
+        )).map(::toSnapshotItem)
 
     private fun toSnapshotItem(it: OutboxEntity) = SnapshotItem(
         it.id, it.method, it.path, it.attempts,

@@ -3388,7 +3388,10 @@ internal fun SessionRosterScreen(
                                             listOfNotNull(
                                                 if (studentPage != null && !isProgramSession) SessionDisplayRules.studentTrackLabel(student.track) else null,
                                                 when (state) {
-                                                    SessionWorkflowRules.StudentState.UNMARKED -> "لم يُرصد بعد"
+                                                    SessionWorkflowRules.StudentState.UNMARKED -> {
+                                                        val visibleRecCount = recitations[student.id].orEmpty().count { it.id !in hiddenRecitationIds }
+                                                        if (visibleRecCount > 0 && !educational) "$activityDoneLabel $visibleRecCount" else "لم يُرصد بعد"
+                                                    }
                                                     SessionWorkflowRules.StudentState.NOT_RECITED -> activityMissingLabel
                                                     SessionWorkflowRules.StudentState.RECITED -> if (educational) "$activityDoneLabel · ${educationScores[student.id]?.get(EducationScoreRules.GENERAL) ?: "—"}/5" else "$activityDoneLabel ${recitations[student.id].orEmpty().size}"
                                                     SessionWorkflowRules.StudentState.ABSENT -> "غائب"
@@ -3570,6 +3573,19 @@ internal fun SessionRosterScreen(
                                             ) { Icon(Icons.Default.DeleteOutline, contentDescription = "حذف التسميع") }
                                         }
                                     }
+                                }
+
+                                if (studentPage != null && session.type == "sard") {
+                                    val sardRecsForJuz = recitations[student.id].orEmpty()
+                                        .filter { it.id !in hiddenRecitationIds && it.activityType == "sard" }
+                                    SardJuzApprovalsCard(
+                                        studentId = student.id,
+                                        halaqaId = session.halaqaId,
+                                        sardRecitations = sardRecsForJuz,
+                                        canApprove = editable && !transitioning,
+                                        todayIso = session.date,
+                                        refreshKey = sardRecsForJuz.size,
+                                    )
                                 }
 
                                 if (editable && !transitioning) {
@@ -4274,12 +4290,13 @@ private fun SessionSmartPlanCard(
                 ) {
                     if (tathbit != null) {
                         val (tSnapshot, tState) = tathbit
+                        val effectiveAssignment = tState.assignment ?: tState.extraAssignment ?: tState.nextDuty?.assignment
                         SmartActivityDutyRow(
                             title = "مقرر التثبيت اليوم",
-                            text = tState.assignment?.let(::planAssignmentText)
+                            text = effectiveAssignment?.let(::planAssignmentText)
                                 ?: if (tState.needsStart) "التثبيت مقرر اليوم ويحتاج تحديد نقطة البداية أول مرة."
                                 else "التثبيت مقرر اليوم؛ اختر النطاق المطلوب.",
-                            structuredRange = tState.assignment?.let(::assignmentStructuredRange),
+                            structuredRange = effectiveAssignment?.let(::assignmentStructuredRange),
                             icon = Icons.Default.MenuBook,
                             actionLabel = if (tState.needsStart) "تحديد بداية التثبيت" else "تسميع التثبيت",
                             primary = primaryKey == "tathbit",
@@ -5140,6 +5157,7 @@ fun PlansScreen(
     var showRangeRebase by remember { mutableStateOf(false) }
     var showPlanActions by remember { mutableStateOf(false) }
     var expandedPlanKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val plansListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     fun reload(force: Boolean = false) {
         vm.reload(profile = profile, force = force)
@@ -5188,6 +5206,7 @@ fun PlansScreen(
     }
     val healthCounts = rows.groupingBy { it.progress.health }.eachCount()
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         AppTopBar(
             title = if (profile.role == UserRole.GUARDIAN) "خطط الأبناء" else "الخطط الذكية",
@@ -5298,7 +5317,7 @@ fun PlansScreen(
             modifier = Modifier.weight(1f),
         ) {
         LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            state = plansListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -5394,6 +5413,18 @@ fun PlansScreen(
             item { Spacer(Modifier.height(120.dp)) }
         }
         }
+    }
+    if (canManage) {
+        com.mohammedsamir.halaqati.ui.components.CollapsingFab(
+            listState = plansListState,
+            label = "خطة ذكية",
+            icon = Icons.Default.Add,
+        ) {
+            overrideParent = null
+            editPlan = null
+            showEditor = true
+        }
+    }
     }
 
     historyStudent?.let { student ->
@@ -6261,86 +6292,39 @@ private fun SmartPlanEditorDialog(
                     )
                     if (scopedCategories.isEmpty()) Text("لا توجد فئات فعالة في الحلقة", color = MaterialTheme.colorScheme.error)
                 }
-                item {
-                    Text("نوع الخطة", style = MaterialTheme.typography.labelLarge)
-                    val legacySard = current?.type == "sard"
-                    val typeOptions = when {
-                        scopeType == "student" && selectedStudentIsTathbit -> listOf("tathbit" to "تثبيت")
-                        scopeType == "student" -> buildList {
-                            add("hifz" to "حفظ")
-                            add("review" to "مراجعة")
-                            if (legacySard) add("sard" to "سرد (قديم)")
-                        }
-                        else -> buildList {
-                            add("hifz" to "حفظ")
-                            add("review" to "مراجعة")
-                            add("tathbit" to "تثبيت")
-                            if (legacySard) add("sard" to "سرد (قديم)")
-                        }
-                    }
-                    ResponsiveChipGrid(items = typeOptions, minItemWidth = 110.dp, maxColumns = 3) { pair, itemModifier ->
-                        ProFilterChip(
-                            selected = type == pair.first,
-                            onClick = {
-                                if (!phaseManaged) {
-                                    type = pair.first
-                                    if (current == null && template == null) routeDirection = defaultSmartPlanRouteDirection(pair.first)
+                if (!(scopeType == "student" && selectedStudentIsTathbit)) item {
+                    SmartPlanPresetsBar(
+                        selected = SmartPlanQuickPreset.fromState(
+                            type = type,
+                            enabledActivities = enabledActivities,
+                        ),
+                        enabled = !phaseManaged,
+                        onSelect = { preset ->
+                            if (!phaseManaged) {
+                                type = preset.planType
+                                enabledActivities = preset.enabledActivities
+                                if (current == null && template == null) {
+                                    routeDirection = defaultSmartPlanRouteDirection(preset.planType)
                                 }
-                            },
-                            label = pair.second,
-                            modifier = itemModifier.fillMaxWidth(),
-                            showCheckIcon = false,
-                        )
-                    }
-                    if (scopeType == "student") {
-                        Text(
-                            if (selectedStudentIsTathbit) "طالب التثبيت يملك خطة تثبيت فقط؛ السرد ليس مساراً مستقلاً."
-                            else "طالب الحفظ العام يستخدم الحفظ، ويمكن إضافة السرد كنشاط/مرحلة داخل خطة الحفظ.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                            }
+                        },
+                    )
+                } else item {
+                    Text(
+                        "طالب التثبيت يملك خطة تثبيت فقط؛ السرد ليس مساراً مستقلاً.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                if (type == "hifz") item {
-                    Text("أنشطة الخطة", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(items = listOf("hifz" to "حفظ", "sard" to "سرد"), minItemWidth = 118.dp, maxColumns = 2) { pair, itemModifier ->
-                        ProFilterChip(
-                            selected = pair.first == "hifz" || "sard" in enabledActivities,
-                            onClick = {
-                                if (pair.first == "sard" && !phaseManaged) enabledActivities = if ("sard" in enabledActivities) enabledActivities - "sard" else enabledActivities + "sard"
-                            },
-                            label = pair.second,
-                            modifier = itemModifier.fillMaxWidth(),
-                            showCheckIcon = false,
-                        )
-                    }
-                    Text("الحفظ والسرد يتقدمان من آخر تسميع معتمد لكل نشاط بشكل مستقل.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if ("sard" in enabledActivities) {
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = sardTarget,
-                            onValueChange = { sardTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("هدف السرد خلال الخطة بالصفحات") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            enabled = !phaseManaged,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text("اتجاه السرد", style = MaterialTheme.typography.labelMedium)
-                        ResponsiveChipGrid(
-                            items = listOf("forward_surahs_forward_ayahs" to "من البقرة إلى الناس", "reverse_surahs_forward_ayahs" to "من الناس إلى البقرة"),
-                            minItemWidth = 160.dp,
-                            maxColumns = 2,
-                        ) { pair, itemModifier ->
-                            ProFilterChip(
-                                selected = sardRouteDirection == pair.first,
-                                onClick = { if (!phaseManaged) sardRouteDirection = pair.first },
-                                label = pair.second,
-                                modifier = itemModifier.fillMaxWidth(),
-                                showCheckIcon = false,
-                            )
-                        }
-                    }
+                if (type == "hifz" && "sard" in enabledActivities) item {
+                    OutlinedTextField(
+                        value = sardTarget,
+                        onValueChange = { sardTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("هدف السرد خلال الخطة بالصفحات") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !phaseManaged,
+                    )
                 }
                 item {
                     OutlinedTextField(title, { title = it }, label = { Text("عنوان الخطة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -6458,13 +6442,33 @@ private fun SmartPlanEditorDialog(
                     }
                 }
                 item {
-                    TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(if (showAdvanced) "إخفاء قواعد الخطة" else "قواعد الخطة الذكية")
-                        Spacer(Modifier.width(6.dp))
-                        Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                    }
+                    SmartPlanAdvancedToggleRow(
+                        expanded = showAdvanced,
+                        onToggle = { showAdvanced = !showAdvanced },
+                    )
                 }
                 if (showAdvanced) {
+                    if (type == "hifz" && "sard" in enabledActivities) {
+                        item {
+                            Text("اتجاه السرد", style = MaterialTheme.typography.labelLarge)
+                            ResponsiveChipGrid(
+                                items = listOf(
+                                    "forward_surahs_forward_ayahs" to "من البقرة إلى الناس",
+                                    "reverse_surahs_forward_ayahs" to "من الناس إلى البقرة",
+                                ),
+                                minItemWidth = 160.dp,
+                                maxColumns = 2,
+                            ) { pair, itemModifier ->
+                                ProFilterChip(
+                                    selected = sardRouteDirection == pair.first,
+                                    onClick = { if (!phaseManaged) sardRouteDirection = pair.first },
+                                    label = pair.second,
+                                    modifier = itemModifier.fillMaxWidth(),
+                                    showCheckIcon = false,
+                                )
+                            }
+                        }
+                    }
                     item {
                         Text("أقل تقييم للاجتياز", style = MaterialTheme.typography.labelLarge)
                         ResponsiveChipGrid(items = listOf("excellent" to "ممتاز", "very_good" to "جيد جداً", "good" to "جيد"), minItemWidth = 105.dp, maxColumns = 3) { pair, itemModifier ->

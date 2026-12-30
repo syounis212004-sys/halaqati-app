@@ -68,4 +68,118 @@ class TilawahMarksTest {
         assertTrue(runCatching { TilawahMarks.add(emptyList(), listOf("invalid"), 1, TilawahCategory.LETTER) }.isFailure)
         assertTrue(runCatching { TilawahMarks.add(emptyList(), listOf("2:1:1"), 605, TilawahCategory.LETTER) }.isFailure)
     }
+
+    @Test fun mapsAllLegacyCategoriesToThreeGroupsWithExactWeights() {
+        assertEquals(1.0, TilawahMarkGroup.LAHN_JALI.weight, 0.0)
+        assertEquals(0.5, TilawahMarkGroup.LAHN_KHAFI.weight, 0.0)
+        assertEquals(0.25, TilawahMarkGroup.GHUNNAH_MADD.weight, 0.0)
+
+        assertEquals(TilawahMarkGroup.LAHN_JALI, TilawahMarks.groupOf(TilawahCategory.WORD))
+        assertEquals(TilawahMarkGroup.LAHN_JALI, TilawahMarks.groupOf(TilawahCategory.LETTER))
+        assertEquals(TilawahMarkGroup.LAHN_JALI, TilawahMarks.groupOf(TilawahCategory.HARAKAH))
+
+        assertEquals(TilawahMarkGroup.GHUNNAH_MADD, TilawahMarks.groupOf(TilawahCategory.GHUNNAH))
+        assertEquals(TilawahMarkGroup.GHUNNAH_MADD, TilawahMarks.groupOf(TilawahCategory.MADD))
+
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.groupOf(TilawahCategory.MAKHARIJ))
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.groupOf(TilawahCategory.IKHFA_IDGHAM))
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.groupOf(TilawahCategory.QALQALAH))
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.groupOf(TilawahCategory.WAQF))
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.groupOf(TilawahCategory.TAFKHIM))
+    }
+
+    @Test fun computesLiveScoreFromWeightedDeductionsAndPages() {
+        val empty = TilawahMarks.computeScore(emptyList(), pages = 1.0)
+        assertEquals(100.0, empty.percent, 0.001)
+        assertEquals("excellent", empty.gradeKey)
+        assertEquals("ممتاز", empty.gradeLabel)
+        assertEquals(0.0, empty.totalDeduction, 0.001)
+
+        val oneJali = TilawahMarks.add(emptyList(), listOf("2:181:1"), 27, TilawahMarkGroup.LAHN_JALI.primaryCategory)
+        val jaliScore = TilawahMarks.computeScore(oneJali, pages = 1.0)
+        assertEquals(92.0, jaliScore.percent, 0.001)
+        assertEquals(1.0, jaliScore.totalDeduction, 0.001)
+        assertEquals(1, jaliScore.counts.jali)
+
+        val oneKhafi = TilawahMarks.add(emptyList(), listOf("2:181:2"), 27, TilawahMarkGroup.LAHN_KHAFI.primaryCategory)
+        val khafiScore = TilawahMarks.computeScore(oneKhafi, pages = 1.0)
+        assertEquals(96.0, khafiScore.percent, 0.001)
+        assertEquals(0.5, khafiScore.totalDeduction, 0.001)
+        assertEquals(1, khafiScore.counts.khafi)
+
+        val oneGhunnah = TilawahMarks.add(emptyList(), listOf("2:181:3"), 27, TilawahMarkGroup.GHUNNAH_MADD.primaryCategory)
+        val ghunnahScore = TilawahMarks.computeScore(oneGhunnah, pages = 1.0)
+        assertEquals(98.0, ghunnahScore.percent, 0.001)
+        assertEquals(0.25, ghunnahScore.totalDeduction, 0.001)
+        assertEquals(1, ghunnahScore.counts.ghunnahMadd)
+
+        val mixed = oneJali + oneKhafi +
+            TilawahMarks.add(emptyList(), listOf("2:181:3", "2:181:4"), 27, TilawahMarkGroup.GHUNNAH_MADD.primaryCategory)
+        val mixedScore = TilawahMarks.computeScore(mixed, pages = 1.0)
+        assertEquals(2.0, mixedScore.totalDeduction, 0.001)
+        assertEquals(84.0, mixedScore.percent, 0.001)
+        assertEquals("very_good", mixedScore.gradeKey)
+        assertEquals("جيد جدًا", mixedScore.gradeLabel)
+
+        val twoPages = TilawahMarks.computeScore(mixed, pages = 2.0)
+        assertEquals(92.0, twoPages.percent, 0.001)
+        assertEquals("excellent", twoPages.gradeKey)
+
+        // Short/zero pages clamp effectivePages to 1.0
+        val shortPage = TilawahMarks.computeScore(oneJali, pages = 0.0)
+        assertEquals(92.0, shortPage.percent, 0.001)
+
+        // Grade boundaries: good and repeat
+        val threeJali = TilawahMarks.add(emptyList(), listOf("2:181:1", "2:181:2", "2:181:3"), 27, TilawahCategory.WORD)
+        assertEquals("good", TilawahMarks.computeScore(threeJali, pages = 1.0).gradeKey)
+        val fourJali = TilawahMarks.add(threeJali, listOf("2:181:4"), 27, TilawahCategory.WORD)
+        assertEquals("repeat", TilawahMarks.computeScore(fourJali, pages = 1.0).gradeKey)
+        assertEquals(68.0, TilawahMarks.computeScore(fourJali, pages = 1.0).percent, 0.001)
+    }
+
+    @Test fun setWordGroupReplacesLegacyCategoriesOnWord() {
+        val word = "2:181:5"
+        val other = "2:181:6"
+        val initial = TilawahMarks.add(emptyList(), listOf(word), 27, TilawahCategory.LETTER)
+        val withExtra = TilawahMarks.add(initial, listOf(word), 27, TilawahCategory.MADD)
+        val withOther = TilawahMarks.add(withExtra, listOf(other), 27, TilawahCategory.WAQF)
+
+        val updated = TilawahMarks.setWordGroup(withOther, word, 27, TilawahMarkGroup.GHUNNAH_MADD)
+        val forWord = updated.filter { it.wordId == word }
+        assertEquals(1, forWord.size)
+        assertEquals(TilawahMarkGroup.GHUNNAH_MADD.primaryCategory, forWord.single().category)
+        assertEquals(1, updated.count { it.wordId == other })
+
+        assertTrue(runCatching { TilawahMarks.setWordGroup(updated, word, 28, TilawahMarkGroup.LAHN_JALI) }.isFailure)
+    }
+
+    @Test fun markSpanGroupIsNoOpWhenGroupAlreadyPresentOnWord() {
+        val a = "2:181:1"; val b = "2:181:2"; val c = "2:181:3"
+        val legacy = TilawahMarks.add(emptyList(), listOf(a), 27, TilawahCategory.LETTER)
+        val span = TilawahMarks.markSpanGroup(legacy, listOf(a, b), 27, TilawahMarkGroup.LAHN_JALI)
+        assertEquals(2, span.size)
+        assertEquals(TilawahCategory.LETTER, span.first { it.wordId == a }.category)
+        assertEquals(TilawahCategory.WORD, span.first { it.wordId == b }.category)
+        assertEquals(span, TilawahMarks.markSpanGroup(span, listOf(a, b), 27, TilawahMarkGroup.LAHN_JALI))
+        val extended = TilawahMarks.markSpanGroup(span, listOf(b, c), 27, TilawahMarkGroup.LAHN_JALI)
+        assertEquals(3, TilawahMarks.counts(extended).jali)
+    }
+
+    @Test fun dominantGroupPrefersOpenMarksAndHighestWeight() {
+        val word = "2:181:5"
+        val marks = TilawahMarks.add(
+            TilawahMarks.add(emptyList(), listOf(word), 27, TilawahCategory.GHUNNAH),
+            listOf(word), 27, TilawahCategory.MAKHARIJ,
+        )
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.dominantGroup(marks))
+        val jaliCorrected = TilawahMarks.correct(
+            TilawahMarks.add(marks, listOf(word), 27, TilawahCategory.WORD),
+            "$word:${TilawahCategory.WORD.key}",
+        )
+        // Open LAHN_KHAFI takes precedence over corrected LAHN_JALI
+        assertEquals(TilawahMarkGroup.LAHN_KHAFI, TilawahMarks.dominantGroup(jaliCorrected))
+        val allCorrected = jaliCorrected.map { it.copy(corrected = true) }
+        assertEquals(TilawahMarkGroup.LAHN_JALI, TilawahMarks.dominantGroup(allCorrected))
+        assertNull(TilawahMarks.dominantGroup(emptyList()))
+    }
 }

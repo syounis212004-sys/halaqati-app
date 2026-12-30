@@ -88,8 +88,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
-import com.mohammedsamir.halaqati.quran.TilawahCategory
 import com.mohammedsamir.halaqati.quran.TilawahMark
+import com.mohammedsamir.halaqati.quran.TilawahMarkGroup
 import com.mohammedsamir.halaqati.quran.TilawahMarks
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
@@ -131,11 +131,27 @@ private fun CappedFontScale(content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(d.density, min(d.fontScale, 1.2f))) { content() }
 }
 
+/** Shared accessible colors for the 3 unified Tilawah word-mark groups (dock, score strip, page overlay). */
+internal fun tilawahGroupColor(group: TilawahMarkGroup, dark: Boolean): Color = when (group) {
+    TilawahMarkGroup.LAHN_JALI -> if (dark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+    TilawahMarkGroup.LAHN_KHAFI -> if (dark) Color(0xFFFFD54F) else Color(0xFF9A6700)
+    TilawahMarkGroup.GHUNNAH_MADD -> if (dark) Color(0xFFA5B4FC) else Color(0xFF3949AB)
+}
+
+internal fun tilawahGroupCount(marks: List<TilawahMark>, group: TilawahMarkGroup): Int {
+    val c = TilawahMarks.counts(marks)
+    return when (group) {
+        TilawahMarkGroup.LAHN_JALI -> c.jali
+        TilawahMarkGroup.LAHN_KHAFI -> c.khafi
+        TilawahMarkGroup.GHUNNAH_MADD -> c.ghunnahMadd
+    }
+}
+
 internal data class TilawahDockState(
-    val category: TilawahCategory,
+    val group: TilawahMarkGroup,
     val marks: List<TilawahMark>,
     val busy: Boolean,
-    val onCategory: (TilawahCategory) -> Unit,
+    val onGroup: (TilawahMarkGroup) -> Unit,
 )
 
 @Composable
@@ -164,7 +180,7 @@ internal fun MushafDock(
         onUndo = onUndo, onRedo = onRedo,
         toggle = { haptics.performHapticFeedback(HapticFeedbackType.ContextClick); onExpanded(it) },
         tilawah = tilawah?.let { state ->
-            state.copy(onCategory = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); state.onCategory(it) })
+            state.copy(onGroup = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); state.onGroup(it) })
         },
     )
     CappedFontScale {
@@ -218,19 +234,25 @@ private fun BottomDock(expanded: Boolean, a: DockActions, modifier: Modifier) {
             AnimatedVisibility(visible = expanded, enter = enter, exit = exit, label = "dock-tools") {
                 val tilawahState = a.tilawah
                 if (tilawahState != null) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val tCell = ((width.value - 12f - 9f) / 6f).dp.coerceAtLeast(DockSpec.Touch)
+                    val tBtn = DockSpec.buttonFor(tCell)
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        TilawahCategoryRow(tilawahState, a.tool, a.pal)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            ToolCells(a, btn, cell.coerceAtLeast(DockSpec.Touch))
+                        TilawahMarkGroup.entries.forEach { grp ->
+                            TilawahGroupCell(
+                                state = tilawahState,
+                                group = grp,
+                                tool = a.tool,
+                                pal = a.pal,
+                                btn = tBtn,
+                                cell = tCell,
+                            )
                         }
+                        DockDivider(vertical = true)
+                        ToolCells(a = a, btn = tBtn, cell = tCell)
                     }
                 } else {
                     Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -263,8 +285,14 @@ private fun DockStrip(expanded: Boolean, single: Boolean, a: DockActions) {
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (!expanded) {
             if (tilawahState != null) {
-                TilawahCategory.entries.filter { it.major }.forEach { cat ->
-                    MiniTilawahChip(tilawahState, cat, a.tool, a.pal, Modifier.weight(1f))
+                TilawahMarkGroup.entries.forEach { grp ->
+                    MiniTilawahGroup(
+                        state = tilawahState,
+                        group = grp,
+                        tool = a.tool,
+                        pal = a.pal,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             } else {
                 MiniType(a, MarkType.Mistake)
@@ -327,14 +355,14 @@ private fun SideRail(expanded: Boolean, a: DockActions, modifier: Modifier) {
             if (expanded) {
                 val btn = DockSpec.ButtonCompact
                 val cells: List<@Composable () -> Unit> = if (tilawahState != null) {
-                    val cats = TilawahCategory.entries.filter { it.major }.map { cat ->
-                        val fn: @Composable () -> Unit = { TilawahCategoryCell(tilawahState, cat, a.tool, a.pal, btn, cell) }
+                    val groups = TilawahMarkGroup.entries.map { grp ->
+                        val fn: @Composable () -> Unit = { TilawahGroupCell(tilawahState, grp, a.tool, a.pal, btn, cell) }
                         fn
                     }
-                    cats + listOf(
+                    groups + listOf(
                         { ToolCell(a, Tool.Tap, "لمس", Icons.Default.TouchApp, a.pal.chromeInk, btn, cell) },
                         { ToolCell(a, Tool.Highlight, "تظليل", Icons.Default.BorderColor, a.pal.highlight, btn, cell) },
-                        { ToolCell(a, Tool.Erase, "محو", Icons.Default.AutoFixNormal, a.pal.chromeInk, btn, cell) },
+                        { ToolCell(a, Tool.Erase, "ممحاة", Icons.Default.AutoFixNormal, a.pal.chromeInk, btn, cell) },
                         { ActionCell("تراجع", Icons.AutoMirrored.Filled.Undo, !a.busy && a.canUndo, a.pal, btn, cell, a.onUndo) },
                         { ActionCell("إعادة", Icons.AutoMirrored.Filled.Redo, !a.busy && a.canRedo, a.pal, btn, cell, a.onRedo) },
                     )
@@ -354,8 +382,14 @@ private fun SideRail(expanded: Boolean, a: DockActions, modifier: Modifier) {
                 else cells.forEachIndexed { i, c -> c(); if (i == div1 || i == div2) DockDivider(vertical = false) }
             } else {
                 if (tilawahState != null) {
-                    TilawahCategory.entries.filter { it.major }.forEach { cat ->
-                        MiniTilawahChip(tilawahState, cat, a.tool, a.pal, Modifier.fillMaxWidth())
+                    TilawahMarkGroup.entries.forEach { grp ->
+                        MiniTilawahGroup(
+                            state = tilawahState,
+                            group = grp,
+                            tool = a.tool,
+                            pal = a.pal,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 } else {
                     MiniType(a, MarkType.Mistake)
@@ -371,113 +405,109 @@ private fun SideRail(expanded: Boolean, a: DockActions, modifier: Modifier) {
 
 // ------------------------------------------------------------------ groups
 
+/** Non-color badge cue matching the underline style drawn on the Mushaf page for each Tilawah group. */
 @Composable
-private fun TilawahCategoryRow(state: TilawahDockState, tool: Tool, pal: MushafPalette) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TilawahCategory.entries.filter { it.major }.forEach { item ->
-            val accent = tilawahCategoryColor(category = item, dark = pal.dark)
-            val count = TilawahMarks.count(state.marks, item)
-            val active = state.category == item && tool != Tool.Erase
-            val chipShape = RoundedCornerShape(14.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = DockSpec.Touch)
-                    .clip(chipShape)
-                    .background(if (active) cs.surfaceContainerHighest else cs.surfaceContainerLow, chipShape)
-                    .border(if (active) 1.5.dp else 1.dp, if (active) accent else cs.outlineVariant, chipShape)
-                    .clickable(enabled = !state.busy, role = Role.RadioButton) { state.onCategory(item) }
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "${item.label}، العدد ${digits(count)}"
-                        role = Role.RadioButton
-                        selected = active
+internal fun TilawahGroupBadge(
+    group: TilawahMarkGroup,
+    color: Color,
+    dark: Boolean,
+    size: Dp,
+) {
+    val solid = group == TilawahMarkGroup.LAHN_JALI
+    val dashed = group == TilawahMarkGroup.LAHN_KHAFI
+    Box(
+        modifier = Modifier
+            .size(size)
+            .drawBehind {
+                val w = this.size.minDimension
+                if (solid) {
+                    drawCircle(color = color)
+                } else {
+                    val dash = if (dashed) {
+                        androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(w * 0.18f, w * 0.12f))
+                    } else {
+                        androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(w * 0.08f, w * 0.10f))
                     }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Box(Modifier.size(8.dp).background(accent, CircleShape))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) cs.onSurface else cs.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                    drawCircle(
+                        color = color,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.10f, pathEffect = dash),
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (active) accent else cs.surfaceContainer,
-                    ) {
-                        Text(
-                            text = digits(count),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (active) (if (pal.dark) Color(0xFF1A1A1A) else Color.White) else cs.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
                 }
-            }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val textColor = if (solid) {
+            if (dark) Color(0xFF1A1A1A) else Color.White
+        } else {
+            color
         }
+        Text(
+            text = group.shortBadge,
+            color = textColor,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = with(LocalDensity.current) { (size * 0.50f).toSp() },
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
-private fun TilawahCategoryCell(
+private fun TilawahGroupCell(
     state: TilawahDockState,
-    item: TilawahCategory,
+    group: TilawahMarkGroup,
     tool: Tool,
     pal: MushafPalette,
     btn: Dp,
     cell: Dp,
 ) {
-    val accent = tilawahCategoryColor(category = item, dark = pal.dark)
-    val count = TilawahMarks.count(state.marks, item)
-    val active = state.category == item && tool != Tool.Erase
+    val accent = tilawahGroupColor(group = group, dark = pal.dark)
+    val count = tilawahGroupCount(marks = state.marks, group = group)
+    val active = state.group == group && tool != Tool.Erase
+    val shortLabel = when (group) {
+        TilawahMarkGroup.LAHN_JALI -> "جلي"
+        TilawahMarkGroup.LAHN_KHAFI -> "خفي"
+        TilawahMarkGroup.GHUNNAH_MADD -> "غُنّة/مد"
+    }
     SquircleCell(
-        label = item.label,
+        label = shortLabel,
         selected = active,
         enabled = !state.busy,
         accent = accent,
         pal = pal,
         btn = btn,
         cellW = cell,
-        description = "${item.label}، العدد ${digits(count)}",
+        description = "${group.label}، خصم ${digits(group.weight)}، العدد ${digits(count)}",
         selectable = true,
         badge = count,
-        onClick = { state.onCategory(item) },
+        onClick = { state.onGroup(group) },
     ) {
-        Box(
-            Modifier.size(16.dp).background(accent, CircleShape)
-                .border(1.5.dp, Color.White, CircleShape),
+        TilawahGroupBadge(
+            group = group,
+            color = accent,
+            dark = pal.dark,
+            size = btn * 0.58f,
         )
     }
 }
 
 @Composable
-private fun MiniTilawahChip(
+private fun MiniTilawahGroup(
     state: TilawahDockState,
-    item: TilawahCategory,
+    group: TilawahMarkGroup,
     tool: Tool,
     pal: MushafPalette,
     modifier: Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    val accent = tilawahCategoryColor(category = item, dark = pal.dark)
-    val count = TilawahMarks.count(state.marks, item)
-    val active = state.category == item && tool != Tool.Erase
+    val accent = tilawahGroupColor(group = group, dark = pal.dark)
+    val count = tilawahGroupCount(marks = state.marks, group = group)
+    val active = state.group == group && tool != Tool.Erase
+    val shortLabel = when (group) {
+        TilawahMarkGroup.LAHN_JALI -> "جلي"
+        TilawahMarkGroup.LAHN_KHAFI -> "خفي"
+        TilawahMarkGroup.GHUNNAH_MADD -> "غُنّة/مد"
+    }
     val chipShape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
@@ -485,13 +515,13 @@ private fun MiniTilawahChip(
             .clip(chipShape)
             .background(if (active) cs.surfaceContainerHighest else cs.surfaceContainerLow, chipShape)
             .border(if (active) 1.5.dp else 1.dp, if (active) accent else cs.outlineVariant, chipShape)
-            .clickable(enabled = !state.busy, role = Role.RadioButton) { state.onCategory(item) }
+            .clickable(enabled = !state.busy, role = Role.RadioButton) { state.onGroup(group) }
             .semantics(mergeDescendants = true) {
-                contentDescription = "${item.label}، العدد ${digits(count)}"
+                contentDescription = "${group.label}، العدد ${digits(count)}"
                 role = Role.RadioButton
                 selected = active
             }
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(horizontal = 3.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -513,7 +543,7 @@ private fun MiniTilawahChip(
                 )
             }
             Text(
-                text = item.label,
+                text = shortLabel,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 color = if (active) cs.onSurface else cs.onSurfaceVariant,
@@ -535,7 +565,7 @@ private fun TypeCells(a: DockActions, btn: Dp, cell: Dp) {
 private fun ToolCells(a: DockActions, btn: Dp, cell: Dp) {
     ToolCell(a, Tool.Tap, "لمس", Icons.Default.TouchApp, a.pal.chromeInk, btn, cell)
     ToolCell(a, Tool.Highlight, "تظليل", Icons.Default.BorderColor, a.pal.highlight, btn, cell)
-    ToolCell(a, Tool.Erase, if (a.tilawah != null) "محو" else "ممحاة", Icons.Default.AutoFixNormal, a.pal.chromeInk, btn, cell)
+    ToolCell(a, Tool.Erase, "ممحاة", Icons.Default.AutoFixNormal, a.pal.chromeInk, btn, cell)
 }
 
 @Composable
@@ -637,7 +667,11 @@ private fun SquircleCell(
                 containerColor = accent,
                 contentColor = if (pal.dark && isCategory) Color(0xFF1A1A1A) else Color.White,
             ) {
-                Text(digits(badge), fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = digits(badge),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.ExtraBold,
+                )
             }
         }) {
             Box(
@@ -680,7 +714,7 @@ private fun MiniTool(a: DockActions) {
     val (label, icon, accent) = when (a.tool) {
         Tool.Tap -> Triple("لمس", Icons.Default.TouchApp, a.pal.chromeInk)
         Tool.Highlight -> Triple("تظليل", Icons.Default.BorderColor, a.pal.highlight)
-        Tool.Erase -> Triple(if (a.tilawah != null) "محو" else "ممحاة", Icons.Default.AutoFixNormal, a.pal.chromeInk)
+        Tool.Erase -> Triple("ممحاة", Icons.Default.AutoFixNormal, a.pal.chromeInk)
     }
     SquircleCell(
         label = label, selected = true, enabled = !a.busy, accent = accent, pal = a.pal, btn = 40.dp, cellW = DockSpec.Touch,

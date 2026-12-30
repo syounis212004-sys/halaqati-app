@@ -9664,14 +9664,142 @@ class HalaqatiRepository(
         require(sessionId.isNotBlank()) { "معرّف الجلسة غير صالح" }
         require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
         require(recitationId.isNotBlank()) { "معرّف التسميع غير صالح" }
-        delete(
-            "recitation_entries",
-            "id=eq.$recitationId",
-            dedupe = "recitation-delete:$sessionId:$studentId:$recitationId",
+        val owner = queueOwnerId()
+        val discardedPendingPost = queue.discardPendingDedupesIfComplete(
+            owner,
+            listOf("recitation:$sessionId:$studentId:$recitationId"),
         )
+        if (!discardedPendingPost) {
+            queued(
+                method = "DELETE",
+                path = "/rest/v1/recitation_entries?id=eq.$recitationId",
+                obj = null,
+                dedupe = "recitation-delete:$sessionId:$studentId:$recitationId",
+                entityTable = "recitation_entries",
+                entityId = recitationId,
+            )
+        }
         removeSessionScopedCacheRow(CACHE_SESSION_RECITATIONS_PREFIX, sessionId, recitationId)
         removePlanRecitationCacheRow(recitationId)
         invalidatePlanSnapshotMemory()
+    }
+
+    private fun sardJuzCacheKey(studentId: String): String = "sard:juz:approvals:$studentId"
+
+    /** Reads approved full-Juz Sard certifications for one student (cache-first with pending outbox overlay). */
+    fun sardJuzApprovals(studentId: String, allowNetwork: Boolean = true): List<SardJuzApproval> {
+        if (studentId.isBlank()) return emptyList()
+        val owner = currentUserId()
+        val key = sardJuzCacheKey(studentId)
+        var arr = owner?.let { cache.get(it, key, maxAge = null) }?.let { runCatching { JSONArray(it) }.getOrNull() }
+        if (allowNetwork && online()) {
+            val fresh = runCatching {
+                withAuthRetry {
+                    api.select(
+                        "sard_juz_approvals",
+                        "select=id,student_id,halaqa_id,juz,approved_on,note,approved_by" +
+                            "&student_id=eq.$studentId&order=juz.asc&limit=30",
+                    )
+                }
+            }.getOrNull()
+            if (fresh != null) {
+                arr = fresh
+                if (owner != null) cache.put(owner, key, fresh.toString())
+            }
+        }
+        val byJuz = linkedMapOf<Int, SardJuzApproval>()
+        val source = arr ?: JSONArray()
+        for (i in 0 until source.length()) {
+            source.optJSONObject(i)?.let { SardJuzApproval.from(it) }?.let { byJuz[it.juz] = it }
+        }
+        if (owner != null) {
+            queue.snapshot(owner, 400).forEach { item ->
+                val d = item.dedupe.orEmpty()
+                when {
+                    d.startsWith("sard-juz-approve:$studentId:") -> {
+                        val body = item.body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@forEach
+                        SardJuzApproval.from(body, pending = true)?.let { byJuz[it.juz] = it }
+                    }
+                    d.startsWith("sard-juz-revoke:$studentId:") -> {
+                        val juz = d.substringAfterLast(':').toIntOrNull() ?: return@forEach
+                        byJuz.remove(juz)
+                    }
+                }
+            }
+        }
+        return byJuz.values.sortedBy { it.juz }
+    }
+
+    /** Approves a full Juz as completed in Sard (1-tap idempotent upsert, offline-safe). */
+    fun approveSardJuz(
+        studentId: String,
+        halaqaId: String?,
+        juz: Int,
+        approvedOn: String,
+        note: String? = null,
+    ) {
+        require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
+        require(juz in 1..30) { "رقم الجزء غير صالح" }
+        val owner = queueOwnerId()
+        queue.discardPendingDedupesIfComplete(owner, listOf("sard-juz-revoke:$studentId:$juz"))
+        val cleanNote = note?.trim()?.takeIf { it.isNotBlank() }
+        val payload = JSONObject()
+            .put("student_id", studentId)
+            .put("juz", juz)
+            .put("approved_on", approvedOn)
+            .put("approved_by", owner)
+        if (!halaqaId.isNullOrBlank()) payload.put("halaqa_id", halaqaId)
+        if (cleanNote != null) payload.put("note", cleanNote) else payload.put("note", JSONObject.NULL)
+        queued(
+            method = "POST",
+            path = "/rest/v1/sard_juz_approvals?on_conflict=student_id,juz",
+            obj = payload,
+            dedupe = "sard-juz-approve:$studentId:$juz",
+            entityTable = "sard_juz_approvals",
+            entityId = "$studentId:$juz",
+        )
+        val key = sardJuzCacheKey(studentId)
+        cache.update(owner, key) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+            val next = JSONArray()
+            for (i in 0 until current.length()) {
+                val obj = current.optJSONObject(i) ?: continue
+                if (obj.optInt("juz", 0) != juz) next.put(obj)
+            }
+            next.put(payload)
+            next.toString()
+        }
+    }
+
+    /** Revokes a previously approved full-Juz Sard certification (offline-safe). */
+    fun revokeSardJuz(studentId: String, juz: Int) {
+        require(studentId.isNotBlank()) { "معرّف الطالب غير صالح" }
+        require(juz in 1..30) { "رقم الجزء غير صالح" }
+        val owner = queueOwnerId()
+        val cancelledPending = queue.discardPendingDedupesIfComplete(
+            owner,
+            listOf("sard-juz-approve:$studentId:$juz"),
+        )
+        if (!cancelledPending) {
+            queued(
+                method = "DELETE",
+                path = "/rest/v1/sard_juz_approvals?student_id=eq.$studentId&juz=eq.$juz",
+                obj = null,
+                dedupe = "sard-juz-revoke:$studentId:$juz",
+                entityTable = "sard_juz_approvals",
+                entityId = "$studentId:$juz",
+            )
+        }
+        val key = sardJuzCacheKey(studentId)
+        cache.update(owner, key) { raw ->
+            val current = raw?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return@update null
+            val next = JSONArray()
+            for (i in 0 until current.length()) {
+                val obj = current.optJSONObject(i) ?: continue
+                if (obj.optInt("juz", 0) != juz) next.put(obj)
+            }
+            next.toString()
+        }
     }
 
     /** RC9.2 roster Undo for a newly-created recitation. Synced historical entries are edited,
@@ -11105,6 +11233,11 @@ internal fun hifzSpanEntryOf(row: JSONObject): com.mohammedsamir.halaqati.plans.
 
 /** RC27.8: "التلاوة والتجويد" is one program: filtering by either session type matches both. */
 internal fun sessionTypeQuery(sessionType: String): String = when (sessionType) {
+    "all" -> ""
+    "tajweed", "tilawah" -> "&sessions.session_type=in.(tajweed,tilawah)"
+    else -> "&sessions.session_type=eq.$sessionType"
+}
+(sessionType) {
     "all" -> ""
     "tajweed", "tilawah" -> "&sessions.session_type=in.(tajweed,tilawah)"
     else -> "&sessions.session_type=eq.$sessionType"
