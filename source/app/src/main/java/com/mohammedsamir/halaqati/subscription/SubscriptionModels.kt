@@ -2,10 +2,10 @@ package com.mohammedsamir.halaqati.subscription
 
 /**
  * Compile-time feature gate for Subscription V2.
- * Kept OFF by default until staging verification and server RPC rollout complete.
+ * Activated against the live Supabase RPC schema (`20261231_subscription_v2_live_activation.sql`).
  */
 object SubscriptionV2Feature {
-    const val ENABLED: Boolean = false
+    const val ENABLED: Boolean = true
 }
 
 /**
@@ -58,24 +58,25 @@ enum class SubscriptionState(val wireValue: String) {
 /**
  * Account-based fee exemption scopes.
  *
- * Exemption resolution precedence (enforced server-side by `resolve_account_exemption`):
- * 1. Direct account exemption (guardian, teacher, or independent student account).
+ * Exemption resolution precedence (enforced server-side by `billing.resolve_account_exemption`):
+ * 1. Direct account exemption (`guardian`, `student`, or `staff`).
  *    - Student accounts are independent: their exemption/subscription is evaluated on their own account.
- *    - Guardian exemption covers the guardian account (and linked-child views under it) without altering
- *      any linked student's independent account.
- * 2. Active halaqa exemption covering that halaqa's scope.
+ *    - Guardian exemption covers the guardian account without altering any linked student's independent account.
+ * 2. Active halaqa exemption covering teachers assigned to that halaqa and students linked to it.
  * 3. Otherwise NULL (no exemption).
  */
 enum class ExemptionScope(val wireValue: String) {
     HALAQA("halaqa"),
     STUDENT("student"),
-    GUARDIAN("guardian");
+    GUARDIAN("guardian"),
+    STAFF("staff");
 
     val arabicLabel: String
         get() = when (this) {
             HALAQA -> "حلقة"
             STUDENT -> "طالب"
             GUARDIAN -> "ولي أمر"
+            STAFF -> "محفظ / مشرف"
         }
 
     val filterLabel: String
@@ -83,6 +84,7 @@ enum class ExemptionScope(val wireValue: String) {
             HALAQA -> "حلقات"
             STUDENT -> "طلاب"
             GUARDIAN -> "أولياء أمور"
+            STAFF -> "الكادر"
         }
 
     companion object {
@@ -94,11 +96,20 @@ enum class ExemptionScope(val wireValue: String) {
 }
 
 /**
+ * Search result returned by `sub_v2_search_exemption_targets` so the owner picks a real entity by name.
+ */
+data class ExemptionTarget(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+)
+
+/**
  * Resolution precedence note exposed for UI/documentation parity with the server RPC.
  */
 object ExemptionPrecedence {
     const val SUMMARY_AR: String =
-        "تُفحص الإعفاءات المباشرة على الحساب أولاً (ولي الأمر / المعلم / الطالب المستقل)، ثم إعفاء الحلقة النشط. " +
+        "تُفحص الإعفاءات المباشرة على الحساب أولاً (ولي الأمر / الكادر / الطالب المستقل)، ثم إعفاء الحلقة النشط. " +
             "حساب الطالب مستقل، وإعفاء ولي الأمر لا يغيّر حالة حساب الطالب المستقل."
 }
 
@@ -116,6 +127,9 @@ data class SubscriptionStatus(
     val exemptionExpiresAtIso: String? = null,
     val pendingRequestId: String? = null,
     val serverUpdatedAtIso: String? = null,
+    val priceMinor: Long = 0L,
+    val currency: String = "ILS",
+    val quotes: List<SubscriptionPlanQuote> = emptyList(),
 ) {
     val isExempt: Boolean
         get() = state == SubscriptionState.EXEMPT || exemptionScope != null

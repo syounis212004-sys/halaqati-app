@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,6 +68,9 @@ data class GoldenShellActions(
     val openDrawer: () -> Unit,
     val openNotifications: () -> Unit,
     val openSyncCenter: () -> Unit,
+    val subscriptionState: com.mohammedsamir.halaqati.subscription.SubscriptionState? = null,
+    val subscriptionDaysRemaining: Int? = null,
+    val onOpenSubscription: (() -> Unit)? = null,
 )
 
 val LocalGoldenShellActions = staticCompositionLocalOf<GoldenShellActions?> { null }
@@ -104,12 +108,21 @@ fun GoldenNavIcon(
     modifier: Modifier = Modifier,
     tint: Color = LocalContentColor.current,
 ) {
-    Icon(
-        painter = painterResource(goldenIconRes(key)),
-        contentDescription = contentDescription,
-        modifier = modifier,
-        tint = tint,
-    )
+    if (key == "subscription") {
+        Icon(
+            imageVector = Icons.Outlined.WorkspacePremium,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            tint = tint,
+        )
+    } else {
+        Icon(
+            painter = painterResource(goldenIconRes(key)),
+            contentDescription = contentDescription,
+            modifier = modifier,
+            tint = tint,
+        )
+    }
 }
 
 @Composable
@@ -228,7 +241,7 @@ private fun drawerGroupOf(destination: AppDestination): Int = when (destination)
     AppDestination.Rankings, AppDestination.Insights, AppDestination.GuardianCompetition, AppDestination.GuardianAchievements,
     AppDestination.Certificates, AppDestination.Awards, AppDestination.Support, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.DonorStats, AppDestination.Contests, AppDestination.Reports, AppDestination.Supervision, AppDestination.Visits, AppDestination.GuardianProfile -> 1
     AppDestination.Community, AppDestination.Mushaf, AppDestination.Quran, AppDestination.ImportExport -> 2
-    AppDestination.Notifications, AppDestination.SyncCenter, AppDestination.Settings -> 4
+    AppDestination.Notifications, AppDestination.SyncCenter, AppDestination.Subscription, AppDestination.SubscriptionAdmin, AppDestination.Settings -> 4
     else -> 3
 }
 

@@ -18,6 +18,7 @@ object SubscriptionApi {
     const val DEFAULT_PAGE_LIMIT: Int = 20
     const val MAX_PAGE_LIMIT: Int = 100
 
+    private const val RPC_IS_OWNER = "sub_v2_is_owner"
     private const val RPC_STATUS = "sub_v2_status"
     private const val RPC_HISTORY = "sub_v2_history"
     private const val RPC_PENDING = "sub_v2_pending_requests"
@@ -25,6 +26,7 @@ object SubscriptionApi {
     private const val RPC_APPROVE = "sub_v2_approve_request"
     private const val RPC_REJECT = "sub_v2_reject_request"
     private const val RPC_LIST_EXEMPTIONS = "sub_v2_list_exemptions"
+    private const val RPC_SEARCH_TARGETS = "sub_v2_search_exemption_targets"
     private const val RPC_GRANT_EXEMPTION = "grant_exemption"
     private const val RPC_REVOKE_EXEMPTION = "revoke_exemption"
 
@@ -41,6 +43,11 @@ object SubscriptionApi {
     }
 
     private fun clampLimit(limit: Int): Int = limit.coerceIn(1, MAX_PAGE_LIMIT)
+
+    fun isOwner(): Boolean {
+        val raw = invokeRpc(RPC_IS_OWNER).trim().trim('"').lowercase()
+        return raw == "true"
+    }
 
     fun status(): SubscriptionStatus {
         val raw = invokeRpc(RPC_STATUS)
@@ -88,13 +95,19 @@ object SubscriptionApi {
 
     fun approve(
         requestId: String,
+        verifiedRef: String,
+        receivedMinor: Int,
         note: String? = null,
         idempotencyKey: String,
     ): SubscriptionRequest {
         require(requestId.isNotBlank()) { "معرّف الطلب مطلوب" }
+        require(verifiedRef.trim().isNotEmpty()) { "رقم المرجع المؤكد مطلوب" }
+        require(receivedMinor > 0) { "المبلغ المستلم يجب أن يكون أكبر من صفر" }
         require(isValidUuid(idempotencyKey)) { "مفتاح عدم التكرار غير صالح" }
         val args = JSONObject()
             .put("p_request_id", requestId.trim())
+            .put("p_verified_ref", verifiedRef.trim())
+            .put("p_received_minor", receivedMinor)
             .put("p_note", note?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
             .put("p_idempotency_key", idempotencyKey.trim())
         val raw = invokeRpc(RPC_APPROVE, args)
@@ -107,7 +120,7 @@ object SubscriptionApi {
         idempotencyKey: String,
     ): SubscriptionRequest {
         require(requestId.isNotBlank()) { "معرّف الطلب مطلوب" }
-        require(reason.trim().isNotEmpty()) { "سبب الرفض مطلوب" }
+        require(reason.trim().length in 3..500) { "سبب الرفض يجب أن يكون بين 3 و500 حرف" }
         require(isValidUuid(idempotencyKey)) { "مفتاح عدم التكرار غير صالح" }
         val args = JSONObject()
             .put("p_request_id", requestId.trim())
@@ -133,6 +146,17 @@ object SubscriptionApi {
         }
         val raw = invokeRpc(RPC_LIST_EXEMPTIONS, args)
         return parseExemptionPage(JSONObject(raw))
+    }
+
+    fun searchExemptionTargets(
+        scope: ExemptionScope,
+        query: String = "",
+    ): List<ExemptionTarget> {
+        val args = JSONObject()
+            .put("p_scope", scope.wireValue)
+            .put("p_query", query.trim())
+        val raw = invokeRpc(RPC_SEARCH_TARGETS, args)
+        return parseTargets(JSONArray(raw))
     }
 
     fun grantExemption(
@@ -185,6 +209,39 @@ object SubscriptionApi {
     private fun JSONObject.optIntOrNull(key: String): Int? =
         if (!has(key) || isNull(key)) null else optInt(key)
 
+    private fun parseQuotes(arr: JSONArray?): List<SubscriptionPlanQuote> {
+        if (arr == null) return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val months = item.optInt("months", 0)
+                if (months <= 0) continue
+                add(
+                    SubscriptionPlanQuote(
+                        months = months,
+                        currency = item.optStringOrNull("currency") ?: "ILS",
+                        amountMinor = item.optLong("amount_minor", 0L),
+                        labelAr = item.optStringOrNull("label_ar") ?: SubscriptionDurations.monthsLabelAr(months),
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseTargets(arr: JSONArray): List<ExemptionTarget> = buildList(arr.length()) {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optStringOrNull("id") ?: continue
+            add(
+                ExemptionTarget(
+                    id = id,
+                    label = item.optStringOrNull("label") ?: id,
+                    subtitle = item.optStringOrNull("subtitle").orEmpty(),
+                )
+            )
+        }
+    }
+
     private fun parseStatus(obj: JSONObject): SubscriptionStatus = SubscriptionStatus(
         accountId = obj.optString("account_id"),
         state = SubscriptionState.fromWire(obj.optStringOrNull("state")),
@@ -196,6 +253,9 @@ object SubscriptionApi {
         exemptionExpiresAtIso = obj.optStringOrNull("exemption_expires_at"),
         pendingRequestId = obj.optStringOrNull("pending_request_id"),
         serverUpdatedAtIso = obj.optStringOrNull("server_updated_at"),
+        priceMinor = obj.optLong("price_minor", 0L),
+        currency = obj.optStringOrNull("currency") ?: "ILS",
+        quotes = parseQuotes(obj.optJSONArray("quotes")),
     )
 
     private fun parseRequest(obj: JSONObject): SubscriptionRequest = SubscriptionRequest(
@@ -204,7 +264,7 @@ object SubscriptionApi {
         requesterName = obj.optString("requester_name"),
         requesterRoleLabel = obj.optString("requester_role_label"),
         months = obj.optInt("months", 1),
-        currency = obj.optString("currency", "ILS"),
+        currency = obj.optStringOrNull("currency") ?: "ILS",
         amountMinor = obj.optLong("amount_minor", 0L),
         referenceCode = obj.optStringOrNull("reference_code"),
         receiptObjectPath = obj.optStringOrNull("receipt_object_path"),

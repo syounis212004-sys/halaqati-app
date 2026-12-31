@@ -169,6 +169,17 @@ fun AppTopBar(
                 .size(ringSize)
                 .border(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
                 .background(Color.White.copy(alpha = 0.08f), CircleShape)
+            if (isHome) {
+                val subState = shell?.subscriptionState
+                val onOpenSub = shell?.onOpenSubscription
+                if (subState != null && onOpenSub != null) {
+                    SubscriptionHeaderBadge(
+                        state = subState,
+                        daysRemaining = shell.subscriptionDaysRemaining,
+                        onClick = onOpenSub,
+                    )
+                }
+            }
             if (showSyncStatus) {
                 val statusDescription = when {
                     !online && pendingCount > 0 -> "دون اتصال، $pendingCount عمليات معلّقة. فتح مركز المزامنة"

@@ -594,9 +594,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/HalaqatiApp.kt": {
-    "mtime": 1798734643.4852705,
-    "seen": 1798734837.3781664,
-    "ast_hash": "6bb34d6b656c83eb6066add9c3ba2a15",
+    "mtime": 1798735501.7599952,
+    "seen": 1798735764.5791113,
+    "ast_hash": "012062ce78e0e15ecaf55590edde856d",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/Navigation.kt": {
@@ -630,9 +630,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Components.kt": {
-    "mtime": 1798534013.088596,
-    "seen": 1798624222.3899488,
-    "ast_hash": "b4f938aec0f9c5d072193007fa7c036c",
+    "mtime": 1798735485.830463,
+    "seen": 1798735764.5791276,
+    "ast_hash": "6139e9c90f81a3eefef8adcfc45601b4",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/EntityKit.kt": {
@@ -660,9 +660,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/GoldenShell.kt": {
-    "mtime": 1798703471.1853426,
-    "seen": 1798703802.0359516,
-    "ast_hash": "beac6d6281f7f8bef2cd97535815facd",
+    "mtime": 1798735504.61627,
+    "seen": 1798735764.5791445,
+    "ast_hash": "638ca8db6be531f05ee50fa6c54658d5",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqaCard.kt": {
@@ -948,9 +948,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/AppDestination.kt": {
-    "mtime": 1798354956.9191437,
-    "seen": 1798624222.3900938,
-    "ast_hash": "43c37bf3b5993041d06593d8d28ced94",
+    "mtime": 1798735481.174015,
+    "seen": 1798735764.5792735,
+    "ast_hash": "8a200f02b299f81b0d2b08a51dd35036",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/NavigationContract.kt": {
@@ -960,9 +960,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/navigation/RoleNavigationPolicy.kt": {
-    "mtime": 1798722029.4848835,
-    "seen": 1798722279.2527003,
-    "ast_hash": "f7c54b1e7f1102f4c555873afda5ac17",
+    "mtime": 1798735500.5358775,
+    "seen": 1798735764.579284,
+    "ast_hash": "f9fe9ee16a19f9e66b3a573719bb42bc",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/presentation/SyncPresentationRules.kt": {
@@ -1494,9 +1494,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/navigation/RoleNavigationPolicyTest.kt": {
-    "mtime": 1798624338.1622474,
-    "seen": 1798624830.5849047,
-    "ast_hash": "81e80b1cc052d1dd99705cc4575af876",
+    "mtime": 1798735709.9240887,
+    "seen": 1798735764.579874,
+    "ast_hash": "5e04790ddec2ae7a964ecd01fb8bfad0",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/plans/PhaseDaysRulesTest.kt": {
@@ -2292,9 +2292,9 @@
     "semantic_hash": ""
   },
   "source/scripts/compiler-regression-check.py": {
-    "mtime": 1798354957.1189678,
-    "seen": 1798624222.3919168,
-    "ast_hash": "729b2288d97162e3e018521c498a2e19",
+    "mtime": 1798735344.9449618,
+    "seen": 1798735764.581077,
+    "ast_hash": "d63a1881d3c6587f5b0ae860e1efa9bb",
     "semantic_hash": ""
   },
   "source/scripts/compose-risk-check.py": {
@@ -9390,15 +9390,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/subscription/SubscriptionApi.kt": {
-    "mtime": 1798734643.2052433,
-    "seen": 1798734837.378152,
-    "ast_hash": "a33dae53c97308a8f0234207cddaedf7",
+    "mtime": 1798735535.5992537,
+    "seen": 1798735764.579096,
+    "ast_hash": "5a6d798b073c6ce089ea0b7f8cbf1f9d",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/subscription/SubscriptionModels.kt": {
-    "mtime": 1798734640.8330116,
-    "seen": 1798734837.378155,
-    "ast_hash": "9ade7fd5a8e481f2a2695beceb51073e",
+    "mtime": 1798735527.7745,
+    "seen": 1798735764.5791001,
+    "ast_hash": "e527f7be3ce9bb46e9402a7d92e147c6",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/subscription/SubscriptionStore.kt": {
@@ -9414,15 +9414,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/subscription/SubscriptionAdminScreen.kt": {
-    "mtime": 1798734689.7817953,
-    "seen": 1798734837.3787122,
-    "ast_hash": "41f39402cc074377360a02bbdc248db7",
+    "mtime": 1798735624.9798765,
+    "seen": 1798735764.579565,
+    "ast_hash": "ba63a9a015919500a9c4615b4a1327bd",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/subscription/SubscriptionScreen.kt": {
-    "mtime": 1798734689.21774,
-    "seen": 1798734837.3787148,
-    "ast_hash": "626f5c6728813077a0a27d6b3b0656d3",
+    "mtime": 1798735566.8982706,
+    "seen": 1798735764.5795712,
+    "ast_hash": "a6fa3cc59e33891ed65307bf7857aa77",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/AccountSnapshotStoreTest.kt": {
@@ -9438,9 +9438,9 @@
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/subscription/SubscriptionModelsTest.kt": {
-    "mtime": 1798734706.927473,
-    "seen": 1798734837.3790543,
-    "ast_hash": "846a807089b24c88778cab59dccedca3",
+    "mtime": 1798735535.739267,
+    "seen": 1798735764.5799565,
+    "ast_hash": "73af3ba13f39c8d3cb9e099b8ec65aa1",
     "semantic_hash": ""
   },
   "source/migration/20261231_subscription_v2_exemptions_DRAFT.sql": {
@@ -9453,6 +9453,24 @@
     "mtime": 1798734706.559437,
     "seen": 1798734837.3799078,
     "ast_hash": "048fabf934c7e5faaf5fd57e2a88c992",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/subscription/SubscriptionRoutes.kt": {
+    "mtime": 1798735643.7416892,
+    "seen": 1798735764.5795684,
+    "ast_hash": "9729007ff17c4e35c9bf82f406b06fdc",
+    "semantic_hash": ""
+  },
+  "source/migration/20261231_subscription_v2_live_activation.sql": {
+    "mtime": 1798735290.391767,
+    "seen": 1798735764.5802724,
+    "ast_hash": "fc6bcfe2fb9850e3ac17c791347aaed0",
+    "semantic_hash": ""
+  },
+  "source/migration/rollback/20261231_subscription_v2_live_activation_rollback.sql": {
+    "mtime": 1798735294.0121112,
+    "seen": 1798735764.58071,
+    "ast_hash": "f2f9068738e20228edf3f2777628b80d",
     "semantic_hash": ""
   }
 }

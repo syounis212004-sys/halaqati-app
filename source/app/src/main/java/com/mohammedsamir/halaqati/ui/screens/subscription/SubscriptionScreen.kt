@@ -1,10 +1,18 @@
 package com.mohammedsamir.halaqati.ui.screens.subscription
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,10 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -40,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +70,14 @@ import com.mohammedsamir.halaqati.subscription.SubscriptionRequest
 import com.mohammedsamir.halaqati.subscription.SubscriptionState
 import com.mohammedsamir.halaqati.subscription.SubscriptionStatus
 import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedAccelerate
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
+import com.mohammedsamir.halaqati.ui.theme.calmContentSize
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import com.mohammedsamir.halaqati.ui.theme.statusColors
 
@@ -90,14 +104,25 @@ fun SubscriptionScreen(
     selectedReceiptLabel: String?,
     onSubmitTransfer: (months: Int, referenceCode: String, note: String) -> Unit,
     onLoadMoreHistory: () -> Unit,
+    onOpenAdmin: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val pendingRequest = remember(history) {
+        history.firstOrNull { it.status == SubscriptionState.PENDING }
+    }
     var activeStep by remember { mutableIntStateOf(0) }
     var selectedMonths by remember(quotes) {
         mutableIntStateOf(quotes.firstOrNull()?.months ?: SubscriptionDurations.SUPPORTED_MONTHS.first())
     }
     var referenceCode by remember { mutableStateOf("") }
     var transferNote by remember { mutableStateOf("") }
+
+    // Move smoothly to tracking once the server actually records a pending request.
+    LaunchedEffect(pendingRequest?.id, status?.pendingRequestId) {
+        if (pendingRequest != null || !status?.pendingRequestId.isNullOrBlank()) {
+            activeStep = 2
+        }
+    }
 
     Column(
         modifier = modifier
@@ -135,6 +160,21 @@ fun SubscriptionScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (onOpenAdmin != null) {
+                    IconButton(
+                        onClick = onOpenAdmin,
+                        modifier = Modifier.sizeIn(
+                            minWidth = HalaqatiUiTokens.TouchTarget,
+                            minHeight = HalaqatiUiTokens.TouchTarget,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AdminPanelSettings,
+                            contentDescription = "إدارة الاشتراكات",
+                            tint = HalaqatiDesignColors.AntiqueGold,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onRefresh,
                     enabled = !isLoading,
@@ -190,12 +230,12 @@ fun SubscriptionScreen(
                         onTransferNoteChange = { transferNote = it },
                         selectedReceiptLabel = selectedReceiptLabel,
                         onPickReceipt = onPickReceipt,
-                        pendingRequest = history.firstOrNull { it.status == SubscriptionState.PENDING },
+                        pendingRequest = pendingRequest,
+                        hasServerPending = !status?.pendingRequestId.isNullOrBlank(),
                         isOnline = isOnline,
                         isSubmitting = isSubmitting,
                         onSubmit = {
                             onSubmitTransfer(selectedMonths, referenceCode.trim(), transferNote.trim())
-                            activeStep = 2
                         },
                     )
                 }
@@ -232,7 +272,7 @@ fun SubscriptionScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = cardHairline(),
+                        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
                     ) {
                         Column(
                             modifier = Modifier
@@ -241,11 +281,13 @@ fun SubscriptionScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ReceiptLong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(28.dp),
+                            HalaqatiGradientIconMedallion(
+                                gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                                ringColor = HalaqatiDesignColors.AntiqueGold,
+                                iconTint = HalaqatiDesignColors.AntiqueGold,
+                                iconVector = Icons.Outlined.ReceiptLong,
+                                sizeDp = 44.dp,
+                                iconSizeDp = 22.dp,
                             )
                             Text(
                                 text = "لا توجد طلبات اشتراك سابقة",
@@ -328,9 +370,10 @@ private fun CalmSubscriptionStatusCard(
     status: SubscriptionStatus?,
     isLoading: Boolean,
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .calmContentSize(),
         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusLarge),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
@@ -347,24 +390,19 @@ private fun CalmSubscriptionStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isDark) HalaqatiDesignColors.Hero else HalaqatiDesignColors.GoldSoft,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Verified,
-                                contentDescription = null,
-                                tint = if (isDark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                    }
-                    Column {
+                    HalaqatiGradientIconMedallion(
+                        gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                        ringColor = HalaqatiDesignColors.AntiqueGold,
+                        iconTint = HalaqatiDesignColors.AntiqueGold,
+                        iconVector = Icons.Outlined.Verified,
+                        sizeDp = 42.dp,
+                        iconSizeDp = 22.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "ملخص الاشتراك",
                             style = MaterialTheme.typography.titleMedium,
@@ -375,7 +413,7 @@ private fun CalmSubscriptionStatusCard(
                         )
                         status?.serverUpdatedAtIso?.let { updated ->
                             Text(
-                                text = "آخر تحديث: $updated",
+                                text = "آخر تحديث: ${formatShortIsoDate(updated)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -384,6 +422,8 @@ private fun CalmSubscriptionStatusCard(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
 
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -421,7 +461,7 @@ private fun CalmSubscriptionStatusCard(
                     }
                     status.exemptionExpiresAtIso?.let { expiry ->
                         Text(
-                            text = "صالح حتى: $expiry",
+                            text = "صالح حتى: ${formatShortIsoDate(expiry)}",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -444,12 +484,44 @@ private fun CalmSubscriptionStatusCard(
                         )
                         StatusMetricColumn(
                             label = "ينتهي في",
-                            value = status.activeUntilIso ?: "—",
+                            value = status.activeUntilIso?.let(::formatShortIsoDate) ?: "—",
                         )
                         StatusMetricColumn(
-                            label = "نهاية السماح",
-                            value = status.graceUntilIso ?: "—",
+                            label = "الرسم الشهري",
+                            value = if (status.priceMinor > 0L) {
+                                formatMinorAmount(status.priceMinor, status.currency)
+                            } else {
+                                status.graceUntilIso?.let(::formatShortIsoDate) ?: "—"
+                            },
                         )
+                    }
+                    if (!status.pendingRequestId.isNullOrBlank()) {
+                        val (bg, fg) = statusColors("warning")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = bg,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HourglassTop,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "لديك طلب تفعيل قيد المراجعة لدى إدارة المنصة.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -492,15 +564,21 @@ private fun GuidedPaymentFlowCard(
     selectedReceiptLabel: String?,
     onPickReceipt: () -> Unit,
     pendingRequest: SubscriptionRequest?,
+    hasServerPending: Boolean,
     isOnline: Boolean,
     isSubmitting: Boolean,
     onSubmit: () -> Unit,
 ) {
-    val steps = listOf("اختر المدة", "التحويل ورفع الإيصال", "تتبع الحالة")
+    val reducedMotion = LocalReducedMotion.current
+    val steps = listOf("اختر المدة", "التحويل والإيصال", "تتبع الحالة")
     val selectedQuote = quotes.firstOrNull { it.months == selectedMonths }
+    val hasProof = referenceCode.isNotBlank() || !selectedReceiptLabel.isNullOrBlank()
+    val hasPending = pendingRequest != null || hasServerPending
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .calmContentSize(),
         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusLarge),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
@@ -537,182 +615,239 @@ private fun GuidedPaymentFlowCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            when (activeStep) {
-                0 -> {
-                    Text(
-                        text = "الأسعار تُحسب مباشرة من الخادم:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    DurationPillsGrid(
-                        quotes = quotes,
-                        selectedMonths = selectedMonths,
-                        onSelectMonths = onSelectMonths,
-                    )
-                    Button(
-                        onClick = { onSelectStep(1) },
-                        enabled = selectedQuote != null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HalaqatiDesignColors.GoldCtaBg,
-                            contentColor = HalaqatiDesignColors.GoldCtaInk,
-                        ),
-                    ) {
-                        Text(
-                            text = "متابعة إلى التحويل",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                1 -> {
-                    if (selectedQuote != null) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(HalaqatiUiTokens.SpaceMd),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = selectedQuote.labelAr,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = selectedQuote.formattedAmount(),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = referenceCode,
-                        onValueChange = onReferenceCodeChange,
-                        label = { Text("رقم المرجع / الحوالة", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedButton(
-                        onClick = onPickReceipt,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.UploadFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
-                        Text(
-                            text = selectedReceiptLabel?.takeIf { it.isNotBlank() } ?: "إرفاق إيصال التحويل",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = transferNote,
-                        onValueChange = onTransferNoteChange,
-                        label = { Text("ملاحظة اختيارية", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Button(
-                        onClick = onSubmit,
-                        enabled = isOnline && !isSubmitting && selectedQuote != null && referenceCode.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HalaqatiDesignColors.Hero,
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        if (isSubmitting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = HalaqatiDesignColors.AntiqueGold,
-                            )
-                        } else {
-                            Text(
-                                text = "إرسال طلب التفعيل للمراجعة",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    if (pendingRequest != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.HourglassTop,
-                                contentDescription = null,
-                                tint = HalaqatiDesignColors.AntiqueGold,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "طلبك قيد المراجعة لدى إدارة المنصة",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "المدة: ${SubscriptionDurations.monthsLabelAr(pendingRequest.months)} • ${pendingRequest.createdAtIso}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+            AnimatedContent(
+                targetState = activeStep,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
-                            )
+                        val forward = targetState >= initialState
+                        val enter = fadeIn(
+                            animationSpec = tween(220, easing = HalaqatiEmphasizedDecelerate),
+                        ) + slideInHorizontally(
+                            animationSpec = tween(220, easing = HalaqatiEmphasizedDecelerate),
+                            initialOffsetX = { fullWidth -> if (forward) fullWidth / 10 else -fullWidth / 10 },
+                        )
+                        val exit = fadeOut(
+                            animationSpec = tween(160, easing = HalaqatiEmphasizedAccelerate),
+                        ) + slideOutHorizontally(
+                            animationSpec = tween(160, easing = HalaqatiEmphasizedAccelerate),
+                            targetOffsetX = { fullWidth -> if (forward) -fullWidth / 12 else fullWidth / 12 },
+                        )
+                        enter togetherWith exit
+                    }
+                },
+                label = "subscription_step_transition",
+            ) { step ->
+                Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceMd)) {
+                    when (step) {
+                        0 -> {
                             Text(
-                                text = "لا يوجد طلب معلق حالياً. يمكنك اختيار المدة وإرسال طلب جديد.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "الأسعار تُحسب مباشرة من الخادم:",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            DurationPillsGrid(
+                                quotes = quotes,
+                                selectedMonths = selectedMonths,
+                                onSelectMonths = onSelectMonths,
+                            )
+                            Button(
+                                onClick = { onSelectStep(1) },
+                                enabled = selectedQuote != null && !hasPending,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.GoldCtaBg,
+                                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                                ),
+                            ) {
+                                Text(
+                                    text = if (hasPending) "يوجد طلب قيد المراجعة" else "متابعة إلى التحويل",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        1 -> {
+                            if (selectedQuote != null) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(HalaqatiUiTokens.SpaceMd),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = selectedQuote.labelAr,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = selectedQuote.formattedAmount(),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = referenceCode,
+                                onValueChange = onReferenceCodeChange,
+                                label = { Text("رقم المرجع / الحوالة", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            OutlinedButton(
+                                onClick = onPickReceipt,
+                                enabled = !isSubmitting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.UploadFile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
+                                Text(
+                                    text = selectedReceiptLabel?.takeIf { it.isNotBlank() } ?: "إرفاق إيصال التحويل (اختياري)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Text(
+                                text = "أدخل رقم المرجع أو أرفق صورة الإيصال (JPEG/PNG/WEBP حتى 5 ميجابايت).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            OutlinedTextField(
+                                value = transferNote,
+                                onValueChange = onTransferNoteChange,
+                                label = { Text("ملاحظة اختيارية", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            Button(
+                                onClick = onSubmit,
+                                enabled = isOnline && !isSubmitting && !hasPending && selectedQuote != null && hasProof,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.Hero,
+                                    contentColor = Color.White,
+                                ),
+                            ) {
+                                if (isSubmitting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = HalaqatiDesignColors.AntiqueGold,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (hasPending) "يوجد طلب قيد المراجعة" else "إرسال طلب التفعيل للمراجعة",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            if (pendingRequest != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                                ) {
+                                    HalaqatiGradientIconMedallion(
+                                        gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                                        ringColor = HalaqatiDesignColors.AntiqueGold,
+                                        iconTint = HalaqatiDesignColors.AntiqueGold,
+                                        iconVector = Icons.Outlined.HourglassTop,
+                                        sizeDp = 38.dp,
+                                        iconSizeDp = 20.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "طلبك قيد المراجعة لدى إدارة المنصة",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "${SubscriptionDurations.monthsLabelAr(pendingRequest.months)} • ${formatMinorAmount(pendingRequest.amountMinor, pendingRequest.currency)} • ${formatShortIsoDate(pendingRequest.createdAtIso)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            } else if (hasServerPending) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                                ) {
+                                    HalaqatiGradientIconMedallion(
+                                        gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                                        ringColor = HalaqatiDesignColors.AntiqueGold,
+                                        iconTint = HalaqatiDesignColors.AntiqueGold,
+                                        iconVector = Icons.Outlined.HourglassTop,
+                                        sizeDp = 38.dp,
+                                        iconSizeDp = 20.dp,
+                                    )
+                                    Text(
+                                        text = "لديك طلب تفعيل قيد المراجعة حالياً.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Text(
+                                        text = "لا يوجد طلب معلق حالياً. يمكنك اختيار المدة وإرسال طلب جديد.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -750,12 +885,14 @@ private fun StepChip(
                 fontWeight = FontWeight.Bold,
                 color = if (selected) HalaqatiDesignColors.AntiqueGold else fg,
                 maxLines = 1,
+                softWrap = false,
             )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = fg,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -774,7 +911,7 @@ private fun DurationPillsGrid(
         SubscriptionDurations.SUPPORTED_MONTHS.map { months ->
             SubscriptionPlanQuote(
                 months = months,
-                currency = "",
+                currency = "ILS",
                 amountMinor = 0L,
                 labelAr = SubscriptionDurations.monthsLabelAr(months),
             )
@@ -793,6 +930,12 @@ private fun DurationPillsGrid(
                         isSelected && isDark -> HalaqatiDesignColors.Hero
                         isSelected -> HalaqatiDesignColors.GoldSoft
                         else -> MaterialTheme.colorScheme.surfaceContainer
+                    }
+                    val titleColor = if (isSelected && isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                    val priceColor = when {
+                        isSelected && isDark -> HalaqatiDesignColors.AntiqueGold
+                        isSelected -> HalaqatiDesignColors.Gold
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     val border = if (isSelected) {
                         BorderStroke(1.5.dp, HalaqatiDesignColors.AntiqueGold)
@@ -816,15 +959,17 @@ private fun DurationPillsGrid(
                                 text = quote.labelAr,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = titleColor,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = if (quote.amountMinor > 0L) quote.formattedAmount() else "بانتظار السعر",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = if (isSelected && !isDark) HalaqatiDesignColors.Gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = priceColor,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -858,14 +1003,15 @@ private fun SubscriptionHistoryRow(request: SubscriptionRequest) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = SubscriptionDurations.monthsLabelAr(request.months),
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "${SubscriptionDurations.monthsLabelAr(request.months)} • ${formatMinorAmount(request.amountMinor, request.currency)}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
                 StatePill(state = request.status)
             }
             Row(
@@ -873,7 +1019,7 @@ private fun SubscriptionHistoryRow(request: SubscriptionRequest) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = request.createdAtIso,
+                    text = formatShortIsoDate(request.createdAtIso),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -924,5 +1070,22 @@ internal fun StatePill(state: SubscriptionState) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
+    }
+}
+
+internal fun formatMinorAmount(amountMinor: Long, currency: String = "ILS"): String =
+    SubscriptionPlanQuote(
+        months = 1,
+        currency = currency.ifBlank { "ILS" },
+        amountMinor = amountMinor,
+        labelAr = "",
+    ).formattedAmount()
+
+internal fun formatShortIsoDate(iso: String): String {
+    val trimmed = iso.trim()
+    return if (trimmed.length >= 10 && trimmed[4] == '-' && trimmed[7] == '-') {
+        trimmed.substring(0, 10)
+    } else {
+        trimmed
     }
 }

@@ -185,4 +185,16 @@ class RoleNavigationPolicyTest {
             assertTrue(RoleNavigationPolicy.drawerItems(staff).any { it.destination == AppDestination.Approvals })
         }
     }
+
+    @Test fun subscriptionRoutesFollowAccountBillingPolicy() {
+        assertTrue(RoleNavigationPolicy.canOpen(UserRole.ADMIN, AppDestination.Subscription))
+        assertTrue(RoleNavigationPolicy.canOpen(UserRole.ADMIN, AppDestination.SubscriptionAdmin))
+        for (paid in listOf(UserRole.SUPERVISOR, UserRole.TEACHER, UserRole.GUARDIAN, UserRole.STUDENT)) {
+            assertTrue("$paid can open subscription", RoleNavigationPolicy.canOpen(paid, AppDestination.Subscription))
+            assertFalse("$paid cannot open subscription admin", RoleNavigationPolicy.canOpen(paid, AppDestination.SubscriptionAdmin))
+            assertTrue("$paid sees subscription in drawer", RoleNavigationPolicy.drawerItems(paid).any { it.destination == AppDestination.Subscription })
+        }
+        assertFalse(RoleNavigationPolicy.canOpen(UserRole.OBSERVER, AppDestination.Subscription))
+        assertFalse(RoleNavigationPolicy.canOpen(UserRole.OBSERVER, AppDestination.SubscriptionAdmin))
+    }
 }

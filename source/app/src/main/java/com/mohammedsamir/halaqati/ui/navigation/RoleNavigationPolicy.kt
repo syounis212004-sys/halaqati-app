@@ -12,7 +12,7 @@ object RoleNavigationPolicy {
         AppDestination.Students, AppDestination.Plans, AppDestination.Certificates, AppDestination.Exams, AppDestination.Awards, AppDestination.Support, AppDestination.DonorChats, AppDestination.Contests, AppDestination.Contribute,
         AppDestination.Reports, AppDestination.Mushaf, AppDestination.Quran, AppDestination.Rankings, AppDestination.Insights,
         AppDestination.ImportExport, AppDestination.SyncCenter, AppDestination.Supervision, AppDestination.Visits,
-        AppDestination.Users, AppDestination.Approvals, AppDestination.ObserverRequests, AppDestination.Org, AppDestination.Team, AppDestination.Settings,
+        AppDestination.Users, AppDestination.Approvals, AppDestination.ObserverRequests, AppDestination.Org, AppDestination.Team, AppDestination.Subscription, AppDestination.SubscriptionAdmin, AppDestination.Settings,
     )
     // RC53: the supervisor has his own, smaller set of pages: follow-up of teachers and halaqat, no smart plans, certificates,
     // quick memorization or data import. Reports stay (he needs them).
@@ -20,22 +20,23 @@ object RoleNavigationPolicy {
         AppDestination.Home, AppDestination.Notifications, AppDestination.Halaqas, AppDestination.Community,
         AppDestination.Sessions, AppDestination.Students, AppDestination.Exams, AppDestination.Awards, AppDestination.Reports, AppDestination.Mushaf, AppDestination.Rankings,
         AppDestination.Insights, AppDestination.Supervision, AppDestination.Visits, AppDestination.Contests, AppDestination.Contribute, AppDestination.Approvals, AppDestination.Org, AppDestination.Team,
-        AppDestination.SyncCenter, AppDestination.Settings,
+        AppDestination.SyncCenter, AppDestination.Subscription, AppDestination.Settings,
     )
     private val teacher = admin.filterNot {
         it == AppDestination.Users || it == AppDestination.Org || it == AppDestination.Team || it == AppDestination.ObserverRequests ||
-            it == AppDestination.Support || it == AppDestination.DonorChats || it == AppDestination.Supervision || it == AppDestination.Visits
+            it == AppDestination.Support || it == AppDestination.DonorChats || it == AppDestination.Supervision || it == AppDestination.Visits ||
+            it == AppDestination.SubscriptionAdmin
     }
     private val guardian = listOf(
         AppDestination.Home, AppDestination.Notifications, AppDestination.Community,
         AppDestination.Plans, AppDestination.Exams, AppDestination.Contests, AppDestination.Contribute, AppDestination.Reports, AppDestination.Mushaf, AppDestination.GuardianCompetition,
         AppDestination.GuardianAchievements, AppDestination.GuardianProfile, AppDestination.Awards,
-        AppDestination.SyncCenter, AppDestination.Settings,
+        AppDestination.SyncCenter, AppDestination.Subscription, AppDestination.Settings,
     )
     // RC32: the observer sees one read-only page (Home) plus notifications; all data comes from dedicated RPCs.
     private val observer = listOf(AppDestination.Home, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.DonorStats, AppDestination.Contests, AppDestination.Notifications, AppDestination.SyncCenter, AppDestination.Settings)
     private val limited = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Settings)
-    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.GuardianCompetition, AppDestination.Mushaf, AppDestination.Contests, AppDestination.Settings)
+    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.GuardianCompetition, AppDestination.Mushaf, AppDestination.Contests, AppDestination.Subscription, AppDestination.Settings)
 
     fun destinations(role: UserRole): List<AppDestination> = rawDestinations(role).let { all -> if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled) all else all.filterNot { it == AppDestination.Contests } }
 
@@ -115,6 +116,8 @@ object RoleNavigationPolicy {
             item(AppDestination.Org, "الهيكل الإداري"),
             item(AppDestination.Team, "كادر الحلقات"),
             item(AppDestination.Users, "الحسابات والصلاحيات"),
+            item(AppDestination.Subscription, "الاشتراك"),
+            item(AppDestination.SubscriptionAdmin, "إدارة الاشتراكات"),
             item(AppDestination.Settings, "الإعدادات"),
         )
         UserRole.SUPERVISOR -> listOf(
@@ -137,6 +140,7 @@ object RoleNavigationPolicy {
             item(AppDestination.Approvals, "طلبات المحفّظين"),
             item(AppDestination.Org, "الهيكل الإداري"),
             item(AppDestination.Team, "كادر الحلقات"),
+            item(AppDestination.Subscription, "الاشتراك"),
             item(AppDestination.Settings, "الإعدادات"),
         )
         UserRole.TEACHER -> listOf(
@@ -158,6 +162,7 @@ object RoleNavigationPolicy {
             item(AppDestination.Insights, "المتابعة والمقارنة"),
             item(AppDestination.ImportExport, "تصدير البيانات"),
             item(AppDestination.Approvals, "طلبات أولياء الأمور"),
+            item(AppDestination.Subscription, "الاشتراك"),
             item(AppDestination.Settings, "الإعدادات"),
         )
         UserRole.GUARDIAN -> listOf(
@@ -174,6 +179,7 @@ object RoleNavigationPolicy {
             item(AppDestination.GuardianCompetition, "إحصائيات ومنافسة"),
             item(AppDestination.GuardianAchievements, "الإنجازات"),
             item(AppDestination.GuardianProfile, "ملف الطالب"),
+            item(AppDestination.Subscription, "الاشتراك"),
             item(AppDestination.Settings, "الإعدادات"),
         )
         UserRole.OBSERVER -> listOf(
@@ -192,6 +198,7 @@ object RoleNavigationPolicy {
             item(AppDestination.GuardianCompetition, "ترتيبي ومنافستي"),
             item(AppDestination.Mushaf, "مصحف أخطائي"),
             item(AppDestination.Contests, "المسابقات"),
+            item(AppDestination.Subscription, "الاشتراك"),
             item(AppDestination.Settings, "الإعدادات"),
         )
         else -> listOf(
@@ -216,7 +223,7 @@ object RoleNavigationPolicy {
             sec("التقارير والأدوات", AppDestination.Reports, AppDestination.Mushaf, AppDestination.ImportExport),
             sec("التواصل", AppDestination.Notifications, AppDestination.Community),
             sec("الإدارة والصلاحيات", AppDestination.Approvals, AppDestination.Org, AppDestination.Team, AppDestination.Users),
-            sec("النظام", AppDestination.SyncCenter, AppDestination.Settings),
+            sec("النظام", AppDestination.SyncCenter, AppDestination.Subscription, AppDestination.SubscriptionAdmin, AppDestination.Settings),
         )
     }
 

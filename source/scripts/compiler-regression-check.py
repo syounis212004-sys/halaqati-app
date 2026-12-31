@@ -27,7 +27,7 @@ assert 'cachedSessions(owner, maxAge = null).orEmpty().map { it.id }' in repo, '
 reports=(root/'app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt').read_text()
 assert 'BorderStroke(' not in reports or 'import androidx.compose.foundation.BorderStroke' in reports, 'BorderStroke usage requires explicit androidx.compose.foundation.BorderStroke import'
 assert 'RoundedCornerShape(' not in reports or 'import androidx.compose.foundation.shape.RoundedCornerShape' in reports, 'RoundedCornerShape usage requires explicit androidx.compose.foundation.shape.RoundedCornerShape import'
-calculator=reports.split('fun QuranCalculatorScreen()',1)[1].split('fun RankingsScreen',1)[0]
+calculator=reports.split('fun QuranCalculatorScreen(',1)[1].split('fun RankingsScreen',1)[0]
 assert 'QuranRangePickerDialog(' in calculator, 'Quran calculator picker missing'
 assert 'track = "tathbit"' in calculator, 'Quran calculator picker must pass a traversal track'
 assert 'activityType = "review_near"' in calculator, 'Quran calculator picker must pass an activity type'

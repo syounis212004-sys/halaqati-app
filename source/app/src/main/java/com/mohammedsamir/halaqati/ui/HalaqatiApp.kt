@@ -416,6 +416,54 @@ private fun MainShell(
         }
     }
 
+    val subscriptionEnabled = com.mohammedsamir.halaqati.subscription.SubscriptionV2Feature.ENABLED &&
+        profile.role != com.mohammedsamir.halaqati.model.UserRole.OBSERVER
+    var subscriptionStatus by remember(profile.id) {
+        mutableStateOf(
+            if (subscriptionEnabled) com.mohammedsamir.halaqati.subscription.SubscriptionStore.getStatus(profile.id) else null,
+        )
+    }
+    var subscriptionIsOwner by remember(profile.id) { mutableStateOf(false) }
+    LaunchedEffect(profile.id, sync.online, subscriptionEnabled) {
+        if (!subscriptionEnabled) {
+            subscriptionStatus = null
+            subscriptionIsOwner = false
+            return@LaunchedEffect
+        }
+        val expectedOwner = profile.id
+        subscriptionStatus = com.mohammedsamir.halaqati.subscription.SubscriptionStore.getStatus(expectedOwner)
+        if (!sync.online) return@LaunchedEffect
+        val loadedStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatchingCancellable {
+                com.mohammedsamir.halaqati.subscription.SubscriptionApi.status()
+            }.getOrNull()
+        }
+        if (loadedStatus != null && com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId == expectedOwner) {
+            com.mohammedsamir.halaqati.subscription.SubscriptionStore.putStatus(expectedOwner, loadedStatus)
+            subscriptionStatus = loadedStatus
+        }
+        if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
+            val ownerFlag = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatchingCancellable {
+                    com.mohammedsamir.halaqati.subscription.SubscriptionApi.isOwner()
+                }.getOrNull()
+            }
+            if (ownerFlag != null && com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId == expectedOwner) {
+                subscriptionIsOwner = ownerFlag
+            }
+        }
+    }
+    val openSubscription: (() -> Unit)? = if (subscriptionEnabled) {
+        {
+            val target = if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN && subscriptionIsOwner) {
+                AppDestination.SubscriptionAdmin
+            } else {
+                AppDestination.Subscription
+            }
+            navigateTo(target)
+        }
+    } else null
+
     CompositionLocalProvider(
         com.mohammedsamir.halaqati.ui.navigation.LocalDraftExitGuard provides draftExit,
         LocalGoldenShellActions provides GoldenShellActions(
@@ -425,6 +473,9 @@ private fun MainShell(
             openDrawer = { scope.launch { drawerState.open() } },
             openNotifications = { navigateTo(AppDestination.Notifications) },
             openSyncCenter = { navigateTo(AppDestination.SyncCenter) },
+            subscriptionState = if (subscriptionEnabled) subscriptionStatus?.state else null,
+            subscriptionDaysRemaining = if (subscriptionEnabled) subscriptionStatus?.daysRemaining else null,
+            onOpenSubscription = openSubscription,
         ),
     ) {
     if (quickAddOpen && staffMode) {
@@ -633,6 +684,17 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "donor_chats"->com.mohammedsamir.halaqati.ui.screens.DonorChatsScreen(profile,sync.pending,onSync)
         "insights"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR) SupervisorInsightsScreen(profile,sync.pending,onSync,navigate) else com.mohammedsamir.halaqati.ui.screens.InsightsScreen(profile,sync.pending,onSync,navigate)
         "guardian_profile"->GuardianProfileNativeScreen(profile,sync.online,sync.pending,onSync,initialStudentId=deepLinkedStudentId)
+        "subscription"->com.mohammedsamir.halaqati.ui.screens.subscription.SubscriptionRoute(
+            profile = profile,
+            online = sync.online,
+            onBack = { navigate(AppDestination.Home.route) },
+            onOpenAdmin = if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) ({ navigate(AppDestination.SubscriptionAdmin.route) }) else null,
+        )
+        "subscription_admin"->com.mohammedsamir.halaqati.ui.screens.subscription.SubscriptionAdminRoute(
+            profile = profile,
+            online = sync.online,
+            onBack = { navigate(AppDestination.Home.route) },
+        )
         "settings"->SettingsScreen(profile,onLogout)
         else->UnknownRouteScreen(destination.route){navigate(AppDestination.Home.route)}
     }

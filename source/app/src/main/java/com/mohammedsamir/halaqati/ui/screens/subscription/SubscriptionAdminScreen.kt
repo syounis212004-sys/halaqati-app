@@ -1,5 +1,12 @@
 package com.mohammedsamir.halaqati.ui.screens.subscription
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,18 +20,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,29 +58,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.subscription.ExemptionPrecedence
 import com.mohammedsamir.halaqati.subscription.ExemptionScope
+import com.mohammedsamir.halaqati.subscription.ExemptionTarget
 import com.mohammedsamir.halaqati.subscription.FeeExemption
 import com.mohammedsamir.halaqati.subscription.SubscriptionDurations
 import com.mohammedsamir.halaqati.subscription.SubscriptionRequest
 import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
+import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
 import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedAccelerate
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiEmphasizedDecelerate
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
+import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import com.mohammedsamir.halaqati.ui.theme.statusColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * Dedicated platform-owner review & fee exemptions screen.
  *
  * Tabs:
- * 0. `طابور المراجعة`: approve / reject manual transfer requests with reason confirmation.
- * 1. `الإعفاءات`: filter chips (`الكل` / `حلقات` / `طلاب` / `أولياء أمور`), grant form
- *    (scope, target id, reason, optional expiry), and revoke confirmation dialog.
+ * 0. `طابور المراجعة`: approve (with verified reference & received amount dialog) / reject requests.
+ * 1. `الإعفاءات`: filter chips (`الكل` / `حلقات` / `طلاب` / `أولياء أمور` / `الكادر`), live-search
+ *    grant dialog picking real targets by name, and revoke confirmation dialog.
  */
 @Composable
 fun SubscriptionAdminScreen(
@@ -77,16 +104,20 @@ fun SubscriptionAdminScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSelectScopeFilter: (ExemptionScope?) -> Unit,
-    onApprove: (requestId: String) -> Unit,
+    onApprove: (requestId: String, verifiedRef: String, receivedMinor: Int, note: String?) -> Unit,
     onReject: (requestId: String, reason: String) -> Unit,
+    onSearchTargets: suspend (scope: ExemptionScope, query: String) -> List<ExemptionTarget>,
     onGrantExemption: (scope: ExemptionScope, targetId: String, reason: String, expiresAtIso: String?) -> Unit,
-    onRevokeExemption: (exemptionId: String) -> Unit,
+    onRevokeExemption: (exemptionId: String, reason: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = LocalReducedMotion.current
     var activeTab by remember { mutableIntStateOf(0) }
+    var approvingRequest by remember { mutableStateOf<SubscriptionRequest?>(null) }
     var rejectingRequest by remember { mutableStateOf<SubscriptionRequest?>(null) }
     var rejectionReason by remember { mutableStateOf("") }
     var revokingExemption by remember { mutableStateOf<FeeExemption?>(null) }
+    var revokeReason by remember { mutableStateOf("") }
     var showGrantDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -164,136 +195,178 @@ fun SubscriptionAdminScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = HalaqatiUiTokens.ScreenHorizontal,
-                vertical = HalaqatiUiTokens.SpaceLg,
-            ),
-            verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceMd),
-        ) {
-            if (!errorMessage.isNullOrBlank()) {
-                item(key = "admin-error") {
-                    val (bg, fg) = statusColors("danger")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                        color = bg,
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = fg,
-                            modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
-                        )
+        AnimatedContent(
+            targetState = activeTab,
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(200, easing = HalaqatiEmphasizedDecelerate)) togetherWith
+                        fadeOut(tween(150, easing = HalaqatiEmphasizedAccelerate))
+                }
+            },
+            label = "subscription_admin_tab",
+        ) { tab ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    horizontal = HalaqatiUiTokens.ScreenHorizontal,
+                    vertical = HalaqatiUiTokens.SpaceLg,
+                ),
+                verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceMd),
+            ) {
+                if (!errorMessage.isNullOrBlank()) {
+                    item(key = "admin-error") {
+                        val (bg, fg) = statusColors("danger")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = bg,
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = fg,
+                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                            )
+                        }
                     }
                 }
-            }
 
-            if (activeTab == 0) {
-                if (pendingRequests.isEmpty()) {
-                    item(key = "queue-empty") {
-                        EmptyAdminState("لا توجد طلبات اشتراك بانتظار المراجعة")
+                if (tab == 0) {
+                    if (pendingRequests.isEmpty()) {
+                        item(key = "queue-empty") {
+                            EmptyAdminState(
+                                message = "لا توجد طلبات اشتراك بانتظار المراجعة",
+                                icon = Icons.Outlined.ReceiptLong,
+                            )
+                        }
+                    } else {
+                        items(items = pendingRequests, key = { it.id }) { req ->
+                            PendingReviewCard(
+                                request = req,
+                                enabled = isOnline && !isBusy,
+                                onApproveClick = { approvingRequest = req },
+                                onRejectClick = {
+                                    rejectionReason = ""
+                                    rejectingRequest = req
+                                },
+                            )
+                        }
                     }
                 } else {
-                    items(items = pendingRequests, key = { it.id }) { req ->
-                        PendingReviewCard(
-                            request = req,
+                    item(key = "exemption-precedence-note") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+                        ) {
+                            Text(
+                                text = ExemptionPrecedence.SUMMARY_AR,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                            )
+                        }
+                    }
+
+                    item(key = "exemption-filters") {
+                        ExemptionFilterRow(
+                            selectedScope = selectedScopeFilter,
+                            onSelectScope = onSelectScopeFilter,
+                        )
+                    }
+
+                    item(key = "grant-exemption-cta") {
+                        Button(
+                            onClick = { showGrantDialog = true },
                             enabled = isOnline && !isBusy,
-                            onApprove = { onApprove(req.id) },
-                            onRejectClick = {
-                                rejectionReason = ""
-                                rejectingRequest = req
-                            },
-                        )
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HalaqatiDesignColors.GoldCtaBg,
+                                contentColor = HalaqatiDesignColors.GoldCtaInk,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = "منح إعفاء جديد",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
                     }
-                }
-            } else {
-                item(key = "exemption-precedence-note") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
-                    ) {
-                        Text(
-                            text = ExemptionPrecedence.SUMMARY_AR,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
-                        )
+
+                    if (exemptions.isEmpty()) {
+                        item(key = "exemptions-empty") {
+                            EmptyAdminState(
+                                message = "لا توجد إعفاءات مطابقة للتصفية الحالية",
+                                icon = Icons.Outlined.Verified,
+                            )
+                        }
+                    } else {
+                        items(items = exemptions, key = { it.id }) { exemption ->
+                            ExemptionCard(
+                                exemption = exemption,
+                                enabled = isOnline && !isBusy && exemption.isActive,
+                                onRevokeClick = {
+                                    revokeReason = ""
+                                    revokingExemption = exemption
+                                },
+                            )
+                        }
                     }
                 }
 
-                item(key = "exemption-filters") {
-                    ExemptionFilterRow(
-                        selectedScope = selectedScopeFilter,
-                        onSelectScope = onSelectScopeFilter,
-                    )
+                item(key = "admin-bottom-spacer") {
+                    Spacer(modifier = Modifier.height(HalaqatiUiTokens.SpaceXl))
                 }
-
-                item(key = "grant-exemption-cta") {
-                    Button(
-                        onClick = { showGrantDialog = true },
-                        enabled = isOnline && !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HalaqatiDesignColors.GoldCtaBg,
-                            contentColor = HalaqatiDesignColors.GoldCtaInk,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = null,
-                        )
-                        Text(
-                            text = "منح إعفاء جديد",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
-                }
-
-                if (exemptions.isEmpty()) {
-                    item(key = "exemptions-empty") {
-                        EmptyAdminState("لا توجد إعفاءات مطابقة للتصفية الحالية")
-                    }
-                } else {
-                    items(items = exemptions, key = { it.id }) { exemption ->
-                        ExemptionCard(
-                            exemption = exemption,
-                            enabled = isOnline && !isBusy && exemption.isActive,
-                            onRevokeClick = { revokingExemption = exemption },
-                        )
-                    }
-                }
-            }
-
-            item(key = "admin-bottom-spacer") {
-                Spacer(modifier = Modifier.height(HalaqatiUiTokens.SpaceXl))
             }
         }
     }
 
+    approvingRequest?.let { req ->
+        ApproveRequestDialog(
+            request = req,
+            onDismiss = { approvingRequest = null },
+            onConfirm = { verifiedRef, receivedMinor, note ->
+                onApprove(req.id, verifiedRef, receivedMinor, note)
+                approvingRequest = null
+            },
+        )
+    }
+
     rejectingRequest?.let { req ->
+        val trimmed = rejectionReason.trim()
+        val isReasonValid = trimmed.length in 3..500
         AlertDialog(
             onDismissRequest = { rejectingRequest = null },
             title = { Text("رفض طلب الاشتراك", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
                     Text(
-                        text = "الحساب: ${req.requesterName}",
+                        text = "الحساب: ${req.requesterName.ifBlank { req.accountId }}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedTextField(
                         value = rejectionReason,
                         onValueChange = { rejectionReason = it },
                         label = { Text("سبب الرفض", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingText = {
+                            if (trimmed.isNotEmpty() && !isReasonValid) {
+                                Text("أدخل سبباً بين 3 و500 حرف.")
+                            }
+                        },
+                        isError = trimmed.isNotEmpty() && !isReasonValid,
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -302,13 +375,12 @@ fun SubscriptionAdminScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val trimmed = rejectionReason.trim()
-                        if (trimmed.isNotEmpty()) {
+                        if (isReasonValid) {
                             onReject(req.id, trimmed)
                             rejectingRequest = null
                         }
                     },
-                    enabled = rejectionReason.isNotBlank(),
+                    enabled = isReasonValid,
                     modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                 ) {
                     Text("تأكيد الرفض", color = MaterialTheme.colorScheme.error)
@@ -330,15 +402,27 @@ fun SubscriptionAdminScreen(
             onDismissRequest = { revokingExemption = null },
             title = { Text("تأكيد إلغاء الإعفاء", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
-                Text(
-                    text = "هل تريد إلغاء إعفاء ${exemption.scope.arabicLabel}: ${exemption.targetLabel}؟",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
+                    Text(
+                        text = "هل تريد إلغاء إعفاء ${exemption.scope.arabicLabel}: ${exemption.targetLabel.ifBlank { exemption.targetId }}؟",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = revokeReason,
+                        onValueChange = { revokeReason = it },
+                        label = { Text("سبب الإلغاء (اختياري)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onRevokeExemption(exemption.id)
+                        onRevokeExemption(
+                            exemption.id,
+                            revokeReason.trim().takeIf { it.isNotEmpty() },
+                        )
                         revokingExemption = null
                     },
                     modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
@@ -359,6 +443,8 @@ fun SubscriptionAdminScreen(
 
     if (showGrantDialog) {
         GrantExemptionDialog(
+            isOnline = isOnline,
+            onSearchTargets = onSearchTargets,
             onDismiss = { showGrantDialog = false },
             onConfirm = { scope, targetId, reason, expiresAt ->
                 onGrantExemption(scope, targetId, reason, expiresAt)
@@ -366,6 +452,97 @@ fun SubscriptionAdminScreen(
             },
         )
     }
+}
+
+@Composable
+private fun ApproveRequestDialog(
+    request: SubscriptionRequest,
+    onDismiss: () -> Unit,
+    onConfirm: (verifiedRef: String, receivedMinor: Int, note: String?) -> Unit,
+) {
+    var verifiedRef by remember(request.id) { mutableStateOf(request.referenceCode.orEmpty()) }
+    var receivedAmountText by remember(request.id) { mutableStateOf(formatEditableAmount(request.amountMinor)) }
+    var note by remember(request.id) { mutableStateOf("") }
+
+    val parsedMinor = remember(receivedAmountText) { parseAmountToMinor(receivedAmountText) }
+    val amountValid = parsedMinor != null && parsedMinor > 0
+    val amountMatches = parsedMinor != null && parsedMinor.toLong() == request.amountMinor
+    val refValid = verifiedRef.trim().isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تأكيد اعتماد الطلب", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
+                Text(
+                    text = "الحساب: ${request.requesterName.ifBlank { request.accountId }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "المبلغ المتوقع: ${formatMinorAmount(request.amountMinor, request.currency)} (${SubscriptionDurations.monthsLabelAr(request.months)})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = verifiedRef,
+                    onValueChange = { verifiedRef = it },
+                    label = { Text("رقم المرجع المؤكد", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = receivedAmountText,
+                    onValueChange = { receivedAmountText = it },
+                    label = { Text("المبلغ المستلم (${request.currency})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    isError = receivedAmountText.isNotBlank() && !amountMatches,
+                    supportingText = {
+                        when {
+                            receivedAmountText.isNotBlank() && !amountValid -> Text("أدخل مبلغاً رقمياً صحيحاً.")
+                            receivedAmountText.isNotBlank() && !amountMatches -> Text("تنبيه: يختلف عن المبلغ المتوقع للطلب.")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("ملاحظة إدارية (اختياري)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val minor = parsedMinor
+                    val trimmedRef = verifiedRef.trim()
+                    if (minor != null && minor > 0 && trimmedRef.isNotEmpty()) {
+                        onConfirm(
+                            trimmedRef,
+                            minor,
+                            note.trim().takeIf { it.isNotEmpty() },
+                        )
+                    }
+                },
+                enabled = refValid && amountValid,
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) {
+                Text("اعتماد وتفعيل", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) {
+                Text("إلغاء")
+            }
+        },
+    )
 }
 
 @Composable
@@ -397,6 +574,7 @@ private fun AdminTabButton(
                 fontWeight = FontWeight.Bold,
                 color = fg,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -404,6 +582,7 @@ private fun AdminTabButton(
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = fg,
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -419,6 +598,7 @@ private fun ExemptionFilterRow(
         ExemptionScope.HALAQA to ExemptionScope.HALAQA.filterLabel,
         ExemptionScope.STUDENT to ExemptionScope.STUDENT.filterLabel,
         ExemptionScope.GUARDIAN to ExemptionScope.GUARDIAN.filterLabel,
+        ExemptionScope.STAFF to ExemptionScope.STAFF.filterLabel,
     )
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
@@ -446,6 +626,7 @@ private fun ExemptionFilterRow(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -458,7 +639,7 @@ private fun ExemptionFilterRow(
 private fun PendingReviewCard(
     request: SubscriptionRequest,
     enabled: Boolean,
-    onApprove: () -> Unit,
+    onApproveClick: () -> Unit,
     onRejectClick: () -> Unit,
 ) {
     Surface(
@@ -495,7 +676,28 @@ private fun PendingReviewCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
                 StatePill(state = request.status)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatMinorAmount(request.amountMinor, request.currency),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = formatShortIsoDate(request.createdAtIso),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
 
             if (!request.referenceCode.isNullOrBlank()) {
@@ -504,6 +706,35 @@ private fun PendingReviewCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!request.receiptObjectPath.isNullOrBlank()) {
+                val (infoBg, infoFg) = statusColors("info")
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = infoBg,
+                ) {
+                    Text(
+                        text = "إيصال مرفق",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = infoFg,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            if (!request.note.isNullOrBlank()) {
+                Text(
+                    text = "ملاحظة: ${request.note}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -528,7 +759,7 @@ private fun PendingReviewCard(
                     )
                 }
                 Button(
-                    onClick = onApprove,
+                    onClick = onApproveClick,
                     enabled = enabled,
                     modifier = Modifier
                         .weight(1f)
@@ -584,6 +815,7 @@ private fun ExemptionCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = badgeBg,
@@ -594,6 +826,7 @@ private fun ExemptionCard(
                         fontWeight = FontWeight.Bold,
                         color = badgeFg,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
@@ -610,7 +843,7 @@ private fun ExemptionCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = exemption.expiresAtIso?.let { "ينتهي: $it" } ?: "بدون تاريخ انتهاء",
+                    text = exemption.expiresAtIso?.let { "ينتهي: ${formatShortIsoDate(it)}" } ?: "بدون تاريخ انتهاء",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -635,58 +868,231 @@ private fun ExemptionCard(
 
 @Composable
 private fun GrantExemptionDialog(
+    isOnline: Boolean,
+    onSearchTargets: suspend (scope: ExemptionScope, query: String) -> List<ExemptionTarget>,
     onDismiss: () -> Unit,
     onConfirm: (scope: ExemptionScope, targetId: String, reason: String, expiresAtIso: String?) -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var selectedScope by remember { mutableStateOf(ExemptionScope.HALAQA) }
-    var targetId by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    var targets by remember { mutableStateOf<List<ExemptionTarget>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var selectedTarget by remember { mutableStateOf<ExemptionTarget?>(null) }
     var reason by remember { mutableStateOf("") }
     var expiresAt by remember { mutableStateOf("") }
+
+    LaunchedEffect(selectedScope, searchQuery, isOnline) {
+        if (!isOnline) {
+            targets = emptyList()
+            isSearching = false
+            searchError = "يلزم اتصال بالإنترنت للبحث عن الجهات."
+            return@LaunchedEffect
+        }
+        if (searchQuery.isNotBlank()) {
+            delay(250)
+        }
+        isSearching = true
+        searchError = null
+        try {
+            val result = onSearchTargets(selectedScope, searchQuery.trim())
+            targets = result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            targets = emptyList()
+            searchError = "تعذر تحميل قائمة النتائج. حاول مجدداً."
+        } finally {
+            isSearching = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("منح إعفاء من الرسوم", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ExemptionScope.entries.forEach { scope ->
-                        val selected = scope == selectedScope
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = HalaqatiUiTokens.TouchTarget)
-                                .clickable(role = Role.RadioButton) { selectedScope = scope },
-                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                            color = if (selected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
-                            border = if (selected) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                // 2x2 scope grid keeps all Arabic labels crisp on a single line.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExemptionScope.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 4.dp),
-                            ) {
-                                Text(
-                                    text = scope.arabicLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            pair.forEach { scope ->
+                                val selected = scope == selectedScope
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                        .clickable(role = Role.RadioButton) {
+                                            if (selectedScope != scope) {
+                                                selectedScope = scope
+                                                selectedTarget = null
+                                                searchQuery = ""
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                                    color = if (selected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
+                                    border = if (selected) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = scope.arabicLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
+
                 OutlinedTextField(
-                    value = targetId,
-                    onValueChange = { targetId = it },
-                    label = { Text("معرّف الجهة (UUID)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("ابحث بالاسم (${selectedScope.arabicLabel})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp, max = 180.dp),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    when {
+                        isSearching -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(HalaqatiUiTokens.SpaceMd),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = HalaqatiDesignColors.AntiqueGold,
+                                )
+                                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
+                                Text(
+                                    text = "جارٍ البحث...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        searchError != null -> {
+                            Text(
+                                text = searchError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                            )
+                        }
+
+                        targets.isEmpty() -> {
+                            Text(
+                                text = "لا توجد نتائج مطابقة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                            )
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(items = targets, key = { it.id }) { target ->
+                                    val isSelected = selectedTarget?.id == target.id
+                                    val rowBg = when {
+                                        isSelected && isDark -> HalaqatiDesignColors.Hero
+                                        isSelected -> HalaqatiDesignColors.GoldSoft
+                                        else -> Color.Transparent
+                                    }
+                                    val labelColor = if (isSelected && isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                                    val subColor = if (isSelected && isDark) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                            .background(rowBg)
+                                            .clickable(role = Role.RadioButton) { selectedTarget = target }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = target.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = labelColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (target.subtitle.isNotBlank()) {
+                                                Text(
+                                                    text = target.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = subColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = "محدد",
+                                                tint = if (isDark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                selectedTarget?.let { picked ->
+                    Text(
+                        text = "الجهة المختارة: ${picked.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
@@ -706,18 +1112,18 @@ private fun GrantExemptionDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val trimmedId = targetId.trim()
+                    val picked = selectedTarget
                     val trimmedReason = reason.trim()
-                    if (trimmedId.isNotEmpty() && trimmedReason.isNotEmpty()) {
+                    if (picked != null && trimmedReason.isNotEmpty()) {
                         onConfirm(
                             selectedScope,
-                            trimmedId,
+                            picked.id,
                             trimmedReason,
                             expiresAt.trim().takeIf { it.isNotEmpty() },
                         )
                     }
                 },
-                enabled = targetId.isNotBlank() && reason.isNotBlank(),
+                enabled = selectedTarget != null && reason.isNotBlank(),
                 modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
             ) {
                 Text("حفظ الإعفاء", fontWeight = FontWeight.Bold)
@@ -735,18 +1141,66 @@ private fun GrantExemptionDialog(
 }
 
 @Composable
-private fun EmptyAdminState(message: String) {
+private fun EmptyAdminState(
+    message: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = cardHairline(),
+        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
     ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(HalaqatiUiTokens.SpaceXl),
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(HalaqatiUiTokens.SpaceXl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+        ) {
+            HalaqatiGradientIconMedallion(
+                gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                ringColor = HalaqatiDesignColors.AntiqueGold,
+                iconTint = HalaqatiDesignColors.AntiqueGold,
+                iconVector = icon,
+                sizeDp = 44.dp,
+                iconSizeDp = 22.dp,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatEditableAmount(amountMinor: Long): String {
+    val major = amountMinor / 100
+    val minor = kotlin.math.abs(amountMinor % 100)
+    return if (minor == 0L) major.toString() else "$major.${minor.toString().padStart(2, '0')}"
+}
+
+internal fun parseAmountToMinor(raw: String): Int? {
+    val normalized = buildString(raw.length) {
+        raw.trim().forEach { ch ->
+            when (ch) {
+                in '٠'..'٩' -> append('0' + (ch - '٠'))
+                in '۰'..'۹' -> append('0' + (ch - '۰'))
+                ',' -> append('.')
+                else -> append(ch)
+            }
+        }
+    }
+    if (normalized.isEmpty()) return null
+    return try {
+        val bd = BigDecimal(normalized)
+        if (bd <= BigDecimal.ZERO) return null
+        val scaled = bd.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY)
+        scaled.intValueExact()
+    } catch (_: NumberFormatException) {
+        null
+    } catch (_: ArithmeticException) {
+        null
     }
 }
