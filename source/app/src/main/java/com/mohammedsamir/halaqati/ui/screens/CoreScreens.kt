@@ -3558,14 +3558,12 @@ internal fun SessionRosterScreen(
                                 val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
                                 val hasActiveTodayPlan = if (!isProgramSession) {
                                     val expectedKeys = SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).toSet()
-                                    val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrNull()
                                     studentSnapshots.any { snap ->
                                         snap.evidenceState != com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete &&
                                             snap.activities.any { act ->
                                                 act.key in expectedKeys &&
                                                     act.scheduledToday &&
-                                                    act.pages > 0.001 &&
-                                                    (sessionDay == null || snap.date == sessionDay)
+                                                    (act.assignment != null || act.targetPages > 0.001)
                                             }
                                     }
                                 } else {
