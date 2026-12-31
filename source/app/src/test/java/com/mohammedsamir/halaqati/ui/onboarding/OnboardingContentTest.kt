@@ -28,7 +28,7 @@ class OnboardingContentTest {
         }
         assertFalse(pagesForRole(1).drop(7).any { it.title.contains("الخطط") || it.title.contains("الشهادات") })
         assertEquals(pagesForRole(-1), pagesForRole(99))
-        assertEquals(23, storyboardPages.size)
+        assertEquals(8 + roles.size * 3, storyboardPages.size)
         storyboardPages.forEachIndexed { index, page ->
             val (role, chapter) = previewRoute(index)
             assertEquals(page, pagesForRole(role)[chapter])
