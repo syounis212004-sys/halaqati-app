@@ -70,9 +70,17 @@ import com.mohammedsamir.halaqati.data.ReportNetworkStats
 import com.mohammedsamir.halaqati.data.report.EmeraldRosterStudent
 import com.mohammedsamir.halaqati.data.report.ReportStudioLiveReader
 import com.mohammedsamir.halaqati.data.report.audienceTypes
+import com.mohammedsamir.halaqati.data.ExistingStudentSnapshot
 import com.mohammedsamir.halaqati.data.ImportRules
 import com.mohammedsamir.halaqati.data.LocalAccountScopeRules
 import com.mohammedsamir.halaqati.data.SafetyScoring
+import com.mohammedsamir.halaqati.data.StudentImportAnalysis
+import com.mohammedsamir.halaqati.data.StudentImportCommitStatus
+import com.mohammedsamir.halaqati.data.StudentImportCommitSummary
+import com.mohammedsamir.halaqati.data.StudentImportEngine
+import com.mohammedsamir.halaqati.data.StudentImportMapping
+import com.mohammedsamir.halaqati.data.StudentImportMode
+import com.mohammedsamir.halaqati.data.StudentImportRowStatus
 import com.mohammedsamir.halaqati.data.StudentTrackRules
 import com.mohammedsamir.halaqati.data.ThemeMode
 import com.mohammedsamir.halaqati.data.UiDensity
@@ -3760,6 +3768,9 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var showManualPaste by remember { mutableStateOf(false) }
     var mappingEpoch by remember { mutableIntStateOf(0) }
     var mappingEditorOpen by remember { mutableStateOf(false) }
+    var studentImportMode by remember { mutableStateOf(StudentImportMode.ADD_AND_FILL) }
+    var existingSnapshots by remember { mutableStateOf<List<ExistingStudentSnapshot>>(emptyList()) }
+    var importErrors by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val canImport = profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER)
     val advanced = profile.role in setOf(UserRole.ADMIN, UserRole.SUPERVISOR)
@@ -3774,6 +3785,37 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
             halaqas = it
             if (selectedHalaqaId.isBlank()) selectedHalaqaId = it.firstOrNull()?.optString("id").orEmpty()
         }.onFailure { status = "تعذر تحميل الحلقات: ${it.message ?: "خطأ"}" }
+    }
+
+    LaunchedEffect(selectedHalaqaId, importedCount) {
+        if (selectedHalaqaId.isBlank()) {
+            existingSnapshots = emptyList()
+            return@LaunchedEffect
+        }
+        com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+            withContext(Dispatchers.IO) {
+                AppGraph.repo.students()
+                    .filter { it.halaqaId == selectedHalaqaId }
+                    .map {
+                        ExistingStudentSnapshot(
+                            id = it.id,
+                            fullName = it.fullName,
+                            halaqaId = it.halaqaId,
+                            trackCode = it.track,
+                            categoryId = it.categoryId,
+                            gender = it.gender,
+                            nationalId = it.nationalId,
+                            dateOfBirth = it.dateOfBirth,
+                            schoolGrade = it.schoolGrade,
+                            phone = it.phone,
+                            guardianEmail = it.guardianEmail,
+                            guardianPhone = it.guardianPhone,
+                            address = it.address,
+                            notes = it.notes,
+                        )
+                    }
+            }
+        }.onSuccess { existingSnapshots = it }
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -3861,8 +3903,25 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
     var studentMapping by remember(mappingEpoch, headers) { mutableStateOf(ImportMapping.detect(headers)) }
     var recitationMapping by remember(mappingEpoch, headers) { mutableStateOf(RecitationImportMapping.detect(headers)) }
     var monthlyPlanMapping by remember(mappingEpoch, headers) { mutableStateOf(MonthlyPlanImportMapping.detect(headers)) }
-    val preflight = remember(rows, importKind, studentMapping, recitationMapping, monthlyPlanMapping) {
-        importPreflight(rows, importKind, studentMapping, recitationMapping, monthlyPlanMapping)
+    val studentAnalysis = remember(rows, studentMapping, existingSnapshots, selectedHalaqaId, studentImportMode) {
+        StudentImportEngine.analyze(
+            rows = rows,
+            mapping = studentMapping.toEngineMapping(),
+            existingStudents = existingSnapshots,
+            halaqaId = selectedHalaqaId,
+            mode = studentImportMode,
+        )
+    }
+    val preflight = remember(rows, importKind, studentAnalysis, studentMapping, recitationMapping, monthlyPlanMapping) {
+        if (importKind == "students") {
+            ImportPreflight(
+                valid = studentAnalysis.actionableCount,
+                skipped = studentAnalysis.skippedDuplicate,
+                invalid = studentAnalysis.invalid,
+            )
+        } else {
+            importPreflight(rows, importKind, studentMapping, recitationMapping, monthlyPlanMapping)
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -3907,6 +3966,23 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                         onSelected = { selectedHalaqaId = it },
                         modifier = Modifier.fillMaxWidth(),
                         searchable = halaqas.size > 8,
+                    )
+                }
+                if (importKind == "students") {
+                    Text("وضع استيراد الطلاب", style = MaterialTheme.typography.labelLarge)
+                    ResponsiveChipGrid(items = StudentImportMode.entries, minItemWidth = 140.dp, maxColumns = 2) { mode, itemModifier ->
+                        ProFilterChip(
+                            selected = studentImportMode == mode,
+                            onClick = { studentImportMode = mode },
+                            label = mode.labelAr,
+                            modifier = itemModifier.fillMaxWidth(),
+                            showCheckIcon = false,
+                        )
+                    }
+                    Text(
+                        studentImportMode.descriptionAr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -3982,13 +4058,25 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                             Text("تعديل ربط الأعمدة")
                         }
                         Text("فحص ما قبل الاعتماد", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ImportResultBadge("صالح", preflight.valid, Modifier.weight(1f))
-                            ImportResultBadge("سيتجاوز", preflight.skipped, Modifier.weight(1f))
-                            ImportResultBadge("يحتاج تصحيح", preflight.invalid, Modifier.weight(1f))
+                        if (importKind == "students") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ImportResultBadge("جديد", studentAnalysis.readyNew, Modifier.weight(1f))
+                                ImportResultBadge("استكمال", studentAnalysis.readyFill, Modifier.weight(1f))
+                                ImportResultBadge("تحديث", studentAnalysis.readyUpdate, Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ImportResultBadge("متطابق/تخطي", studentAnalysis.skippedDuplicate, Modifier.weight(1f))
+                                ImportResultBadge("مرفوض/مراجعة", studentAnalysis.invalid, Modifier.weight(1f))
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ImportResultBadge("صالح", preflight.valid, Modifier.weight(1f))
+                                ImportResultBadge("سيتجاوز", preflight.skipped, Modifier.weight(1f))
+                                ImportResultBadge("يحتاج تصحيح", preflight.invalid, Modifier.weight(1f))
+                            }
                         }
                         if (preflight.invalid > 0) {
-                            StateNotice("يوجد ${preflight.invalid} صف غير صالح بنيويًا. لن يتم تحويل القيم المجهولة أو السالبة إلى بيانات صحيحة تلقائيًا.", kind = "warning")
+                            StateNotice("يوجد ${preflight.invalid} صف مرفوض أو يحتاج مراجعة. لن يتم تحويل القيم غير الصالحة تلقائيًا.", kind = "warning")
                         }
                     }
 
@@ -3998,27 +4086,36 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                                 add("الاسم: ${studentMapping.fullName?.let { headers.getOrNull(it) } ?: "غير مكتشف"}")
                                 studentMapping.track?.let { add("المسار: ${headers.getOrNull(it)}") }
                                 studentMapping.category?.let { add("الفئة: ${headers.getOrNull(it)}") }
+                                studentMapping.phone?.let { add("جوال الطالب: ${headers.getOrNull(it)}") }
                                 studentMapping.guardianPhone?.let { add("جوال ولي الأمر: ${headers.getOrNull(it)}") }
+                                studentMapping.notes?.let { add("الملاحظات: ${headers.getOrNull(it)}") }
                             }
                             Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = if (studentMapping.fullName == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                             ImportCommitButton(
                                 importing = importing,
-                                enabled = rows.isNotEmpty() && studentMapping.fullName != null && selectedHalaqaId.isNotBlank(),
-                                label = "اعتماد الطلاب بعد المراجعة",
+                                enabled = rows.isNotEmpty() && studentMapping.fullName != null && selectedHalaqaId.isNotBlank() && studentAnalysis.actionableCount > 0,
+                                label = "اعتماد الطلاب بعد المراجعة (${studentAnalysis.actionableCount})",
                             ) {
                                 importing = true
+                                val snapshotAnalysis = studentAnalysis
                                 scope.launch {
                                     try {
-                                        val result = withContext(Dispatchers.IO) {
-                                            importStudentsReviewed(rows, studentMapping, fileName.ifBlank { "import" }, selectedHalaqaId)
+                                        val commitSummary = withContext(Dispatchers.IO) {
+                                            importStudentsReviewed(snapshotAnalysis, fileName.ifBlank { "import" }, selectedHalaqaId)
                                         }
-                                        importedCount = result.imported; failedCount = result.failed; skippedCount = result.skipped
-                                        status = importResultText(result)
+                                        importedCount = commitSummary.addedNew + commitSummary.filled + commitSummary.updated
+                                        skippedCount = commitSummary.skippedDuplicate
+                                        failedCount = commitSummary.reviewOrRejected
+                                        importErrors = commitSummary.errors
+                                        status = commitSummary.formatArabic()
                                         onRefresh()
                                     } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) { status = e.message ?: "تعذر اعتماد الاستيراد" }
-                                    finally { importing = false }
+                                        throw e
+                                    } catch (e: Exception) {
+                                        status = e.message ?: "تعذر اعتماد الاستيراد"
+                                    } finally {
+                                        importing = false
+                                    }
                                 }
                             }
                         }
@@ -4075,31 +4172,62 @@ fun ImportExportScreen(profile: Profile, pending: Int, onRefresh: () -> Unit) {
                     }
                     if (importedCount + failedCount + skippedCount > 0) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ImportResultBadge("مضاف/محدّث", importedCount, Modifier.weight(1f))
+                            ImportResultBadge(
+                                if (importKind == "students") "حُفظ/استُكمل" else "مضاف/محدّث",
+                                importedCount,
+                                Modifier.weight(1f),
+                            )
                             ImportResultBadge("متجاوز", skippedCount, Modifier.weight(1f))
-                            ImportResultBadge("فشل", failedCount, Modifier.weight(1f))
+                            ImportResultBadge("مرفوض/فشل", failedCount, Modifier.weight(1f))
                         }
+                    }
+                    if (importErrors.isNotEmpty()) {
+                        StateNotice(
+                            importErrors.take(10).joinToString("\n") +
+                                if (importErrors.size > 10) "\n... و${importErrors.size - 10} أخطاء أخرى" else "",
+                            kind = "warning",
+                        )
                     }
                 }
             }
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 rows.take(40).forEachIndexed { index, row ->
+                    val studentResult = if (importKind == "students") studentAnalysis.rows.getOrNull(index) else null
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("صف ${index + 2}", style = MaterialTheme.typography.labelMedium, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                                val disposition = importRowDisposition(row, importKind, studentMapping, recitationMapping, monthlyPlanMapping)
-                                StatusPill(
-                                    text = when (disposition) {
-                                        ImportRules.RowDisposition.VALID -> "صالح"
-                                        ImportRules.RowDisposition.SKIP -> "سيتجاوز"
-                                        ImportRules.RowDisposition.INVALID -> "يحتاج تصحيح"
-                                    },
-                                    kind = when (disposition) {
-                                        ImportRules.RowDisposition.VALID -> "success"
-                                        ImportRules.RowDisposition.SKIP -> "info"
-                                        ImportRules.RowDisposition.INVALID -> "warning"
-                                    },
+                                if (studentResult != null) {
+                                    StatusPill(
+                                        text = studentResult.status.labelAr,
+                                        kind = studentResult.status.badgeKind,
+                                    )
+                                } else {
+                                    val disposition = importRowDisposition(row, importKind, studentMapping, recitationMapping, monthlyPlanMapping)
+                                    StatusPill(
+                                        text = when (disposition) {
+                                            ImportRules.RowDisposition.VALID -> "صالح"
+                                            ImportRules.RowDisposition.SKIP -> "سيتجاوز"
+                                            ImportRules.RowDisposition.INVALID -> "يحتاج تصحيح"
+                                        },
+                                        kind = when (disposition) {
+                                            ImportRules.RowDisposition.VALID -> "success"
+                                            ImportRules.RowDisposition.SKIP -> "info"
+                                            ImportRules.RowDisposition.INVALID -> "warning"
+                                        },
+                                    )
+                                }
+                            }
+                            if (studentResult != null && studentResult.summaryReasonAr.isNotBlank()) {
+                                val reasonColor = when (studentResult.status) {
+                                    StudentImportRowStatus.INVALID -> MaterialTheme.colorScheme.error
+                                    StudentImportRowStatus.READY_NEW -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Text(
+                                    studentResult.summaryReasonAr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = reasonColor,
                                 )
                             }
                             Text(row.joinToString(" | "), style = MaterialTheme.typography.bodyMedium)
@@ -4213,9 +4341,11 @@ private fun StudentImportMappingEditor(headers: List<String>, m: ImportMapping, 
     ImportColumnField("رقم الهوية", headers, m.nationalId) { onChange(m.copy(nationalId = it)) }
     ImportColumnField("تاريخ الميلاد", headers, m.dateOfBirth) { onChange(m.copy(dateOfBirth = it)) }
     ImportColumnField("المرحلة الدراسية", headers, m.schoolGrade) { onChange(m.copy(schoolGrade = it)) }
+    ImportColumnField("جوال الطالب", headers, m.phone) { onChange(m.copy(phone = it)) }
     ImportColumnField("بريد ولي الأمر", headers, m.guardianEmail) { onChange(m.copy(guardianEmail = it)) }
     ImportColumnField("جوال ولي الأمر", headers, m.guardianPhone) { onChange(m.copy(guardianPhone = it)) }
     ImportColumnField("العنوان", headers, m.address) { onChange(m.copy(address = it)) }
+    ImportColumnField("الملاحظات", headers, m.notes) { onChange(m.copy(notes = it)) }
 }
 
 @Composable
@@ -4315,21 +4445,40 @@ private fun importRowDisposition(
 
 data class ImportMapping(
     val fullName: Int?, val track: Int?, val category: Int?, val gender: Int?, val nationalId: Int?,
-    val dateOfBirth: Int?, val schoolGrade: Int?, val guardianEmail: Int?, val guardianPhone: Int?, val address: Int?,
+    val dateOfBirth: Int?, val schoolGrade: Int?, val phone: Int? = null, val guardianEmail: Int?,
+    val guardianPhone: Int?, val address: Int?, val notes: Int? = null,
 ) {
+    fun toEngineMapping(): StudentImportMapping = StudentImportMapping(
+        fullName = fullName,
+        track = track,
+        category = category,
+        gender = gender,
+        nationalId = nationalId,
+        dateOfBirth = dateOfBirth,
+        schoolGrade = schoolGrade,
+        phone = phone,
+        guardianEmail = guardianEmail,
+        guardianPhone = guardianPhone,
+        address = address,
+        notes = notes,
+    )
+
     companion object {
         fun detect(headers: List<String>): ImportMapping {
-            val n = headers.map(::normalizeImportHeader)
-            fun find(vararg names: String): Int? = findImportColumn(n, *names)
+            val d = StudentImportEngine.detectMapping(headers)
             return ImportMapping(
-                fullName = find("اسم الطالب", "الاسم", "full name", "full_name", "name"),
-                track = find("المسار", "track", "track_code"), category = find("الفئة", "category"),
-                gender = find("الجنس", "gender"), nationalId = find("رقم الهوية", "الهوية", "national id", "national_id"),
-                dateOfBirth = find("تاريخ الميلاد", "date of birth", "date_of_birth", "birth"),
-                schoolGrade = find("المرحلة الدراسية", "الصف", "school grade", "school_grade", "grade"),
-                guardianEmail = find("بريد ولي الأمر", "guardian email", "guardian_email"),
-                guardianPhone = find("جوال ولي الأمر", "هاتف ولي الأمر", "guardian phone", "guardian_phone"),
-                address = find("العنوان", "address"),
+                fullName = d.fullName,
+                track = d.track,
+                category = d.category,
+                gender = d.gender,
+                nationalId = d.nationalId,
+                dateOfBirth = d.dateOfBirth,
+                schoolGrade = d.schoolGrade,
+                phone = d.phone,
+                guardianEmail = d.guardianEmail,
+                guardianPhone = d.guardianPhone,
+                address = d.address,
+                notes = d.notes,
             )
         }
     }
@@ -4413,13 +4562,25 @@ private fun importDate(value: String): LocalDate? = ImportRules.date(value)
 private fun importMonth(value: String): YearMonth? = ImportRules.month(value)
 private fun activityTypeFromImport(value: String): String? = ImportRules.activityType(value)
 
-private fun importStudentsReviewed(rows: List<List<String>>, mapping: ImportMapping, fileName: String, halaqaId: String): ImportCommitResult {
-    val nameIndex = mapping.fullName ?: error("تعذر اكتشاف عمود اسم الطالب")
+private fun importStudentsReviewed(
+    analysis: StudentImportAnalysis,
+    fileName: String,
+    halaqaId: String,
+): StudentImportCommitSummary {
     require(halaqaId.isNotBlank()) { "اختر الحلقة المستهدفة" }
-    val existing = AppGraph.repo.students().filter { it.halaqaId == halaqaId }.map { normalizedStudentName(it.fullName) }.toMutableSet()
-    val categories = AppGraph.repo.table("student_categories", "select=id,name,halaqa_id,active&halaqa_id=eq.$halaqaId&limit=500").let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.toMutableList()
+    val categories = AppGraph.repo.table(
+        "student_categories",
+        "select=id,name,halaqa_id,active&halaqa_id=eq.$halaqaId&limit=500",
+    ).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.toMutableList()
     val uid = AppGraph.repo.store.load()?.userId
-    var imported = 0; var failed = 0; var skipped = 0
+
+    var addedNew = 0
+    var filled = 0
+    var updated = 0
+    var skippedDuplicate = 0
+    var invalid = 0
+    var failed = 0
+    val errors = mutableListOf<String>()
 
     fun categoryId(name: String): String? {
         if (name.isBlank()) return null
@@ -4433,28 +4594,88 @@ private fun importStudentsReviewed(rows: List<List<String>>, mapping: ImportMapp
         return id
     }
 
-    rows.forEach { row ->
-        try {
-            val fullName = row.getOrNull(nameIndex).orEmpty().trim()
-            if (fullName.length < 2) { skipped++; return@forEach }
-            val normalized = normalizedStudentName(fullName)
-            if (normalized in existing) { skipped++; return@forEach }
-            val parsedTrack = trackFromImport(cell(row, mapping.track)) ?: run { skipped++; return@forEach }
-            val obj = JSONObject().put("full_name", fullName).put("halaqa_id", halaqaId).put("status", "active").put("track_code", parsedTrack)
-            categoryId(cell(row, mapping.category))?.let { obj.put("category_id", it) }
-            genderFromImport(cell(row, mapping.gender))?.let { obj.put("gender", it) }
-            cell(row, mapping.nationalId).takeIf { it.isNotBlank() }?.let { obj.put("national_id", it) }
-            importDate(cell(row, mapping.dateOfBirth))?.let { obj.put("date_of_birth", it.toString()) }
-            cell(row, mapping.schoolGrade).takeIf { it.isNotBlank() }?.let { obj.put("school_grade", it) }
-            cell(row, mapping.guardianEmail).takeIf { it.isNotBlank() }?.let { obj.put("guardian_email", it) }
-            cell(row, mapping.guardianPhone).takeIf { it.isNotBlank() }?.let { obj.put("guardian_phone", it) }
-            cell(row, mapping.address).takeIf { it.isNotBlank() }?.let { obj.put("address", it) }
-            AppGraph.repo.write("students", obj, dedupe = "import-student:$halaqaId:$normalized")
-            existing.add(normalized); imported++
-        } catch (_: Exception) { failed++ }
+    analysis.rows.forEach { row ->
+        when (row.status) {
+            StudentImportRowStatus.INVALID -> {
+                invalid++
+                errors.add("صف ${row.rowNumber}: ${row.summaryReasonAr}")
+            }
+
+            StudentImportRowStatus.SKIPPED_DUPLICATE -> {
+                skippedDuplicate++
+            }
+
+            StudentImportRowStatus.READY_NEW -> {
+                try {
+                    val obj = JSONObject()
+                        .put("halaqa_id", halaqaId)
+                        .put("status", "active")
+                    row.fieldsToWrite.forEach { (k, v) -> obj.put(k, v) }
+                    row.parsed?.categoryName?.takeIf { it.isNotBlank() }?.let { catName ->
+                        categoryId(catName)?.let { obj.put("category_id", it) }
+                    }
+                    val dedupe = row.dedupeKey ?: "import-student:$halaqaId:row:${row.rowNumber}"
+                    AppGraph.repo.write("students", obj, dedupe = dedupe)
+                    addedNew++
+                } catch (e: Exception) {
+                    failed++
+                    errors.add("صف ${row.rowNumber}: ${e.message ?: "تعذر حفظ الطالب الجديد"}")
+                }
+            }
+
+            StudentImportRowStatus.READY_FILL, StudentImportRowStatus.READY_UPDATE -> {
+                val targetId = row.matchedStudentId
+                if (targetId.isNullOrBlank()) {
+                    failed++
+                    errors.add("صف ${row.rowNumber}: تعذر تحديد معرف الطالب الموجود")
+                } else {
+                    try {
+                        val patch = JSONObject()
+                        row.fieldsToWrite.forEach { (k, v) ->
+                            // Never touch status or halaqa_id during fill/update import.
+                            if (k != "status" && k != "halaqa_id") {
+                                patch.put(k, v)
+                            }
+                        }
+                        if (row.status == StudentImportRowStatus.READY_UPDATE) {
+                            row.parsed?.categoryName?.takeIf { it.isNotBlank() }?.let { catName ->
+                                categoryId(catName)?.let { patch.put("category_id", it) }
+                            }
+                        }
+                        if (patch.length() == 0) {
+                            skippedDuplicate++
+                        } else {
+                            AppGraph.repo.patch(
+                                "students",
+                                "id=eq.$targetId",
+                                patch,
+                                dedupe = row.dedupeKey ?: "import-student:$halaqaId:patch:$targetId",
+                            )
+                            if (row.status == StudentImportRowStatus.READY_FILL) filled++ else updated++
+                        }
+                    } catch (e: Exception) {
+                        failed++
+                        errors.add("صف ${row.rowNumber}: ${e.message ?: "تعذر تحديث بيانات الطالب"}")
+                    }
+                }
+            }
+        }
     }
-    recordImportJob(halaqaId, fileName, "students", rows.size, imported, failed, skipped)
-    return ImportCommitResult(imported, failed, skipped)
+
+    val totalSaved = addedNew + filled + updated
+    val totalRejectedOrFailed = invalid + failed
+    recordImportJob(halaqaId, fileName, "students", analysis.rows.size, totalSaved, totalRejectedOrFailed, skippedDuplicate)
+    // Writes go through AppGraph.repo Outbox first; never falsely claim confirmed server approval here.
+    return StudentImportCommitSummary(
+        commitStatus = StudentImportCommitStatus.QUEUED_LOCAL_PENDING_SYNC,
+        addedNew = addedNew,
+        filled = filled,
+        updated = updated,
+        skippedDuplicate = skippedDuplicate,
+        invalid = invalid,
+        failed = failed,
+        errors = errors,
+    )
 }
 
 private fun importRecitationsReviewed(rows: List<List<String>>, mapping: RecitationImportMapping, fileName: String, halaqaId: String): ImportCommitResult {

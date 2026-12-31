@@ -298,9 +298,10 @@ internal fun DkReadyPage(
                         for ((id, r) in rects) {
                             val mark = marksById[id]
                             val corrections = tilawahById[id].orEmpty()
+                            val wholeWordCorrections = corrections.filter { it.focus == null }
                             val prev = id in preview
-                            val dominant = TilawahMarks.dominantGroup(corrections)
-                            val allCorrected = corrections.isNotEmpty() && corrections.all { it.corrected }
+                            val dominant = TilawahMarks.dominantGroup(wholeWordCorrections)
+                            val allCorrected = wholeWordCorrections.isNotEmpty() && wholeWordCorrections.all { it.corrected }
                             val bg = when {
                                 mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type == MarkType.Mistake -> pal.mistakeBg.copy(alpha = .10f)
                                 mark?.takeIf { it.kind == MarkKind.Word && it.focus == null }?.type == MarkType.Prompt -> pal.promptBg.copy(alpha = .10f)
@@ -318,14 +319,14 @@ internal fun DkReadyPage(
                             val corner = CornerRadius(r.height * 0.12f)
                             if (bg != Color.Transparent) drawRoundRect(bg, r.topLeft, r.size, corner)
                             if (prev) drawRoundRect(pal.accent, r.topLeft, r.size, corner, style = Stroke(1.5f * density.density, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
-                            if (corrections.isNotEmpty()) {
-                                val openGroups = corrections
+                            if (wholeWordCorrections.isNotEmpty()) {
+                                val openGroups = wholeWordCorrections
                                     .filterNot { it.corrected }
                                     .map { TilawahMarks.groupOf(it.category) }
                                     .distinct()
                                     .sortedByDescending { it.weight }
                                 val colors = openGroups.map { tilawahGroupColor(group = it, dark = pal.dark) }.toMutableList()
-                                if (corrections.any { it.corrected }) colors.add(if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37))
+                                if (wholeWordCorrections.any { it.corrected }) colors.add(if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37))
                                 val step = r.width / colors.size.coerceAtLeast(1)
                                 colors.forEachIndexed { index, color ->
                                     val t = max(2f, r.height * .06f)
@@ -437,6 +438,23 @@ internal fun DkReadyPage(
                             mark.id to path
                         }
                     }
+                    val tilawahFocused = remember(p, tilawahById, rects) {
+                        tilawahById.values.flatten().filter { it.page == page && it.focus != null }.associate { tm ->
+                            val focus = requireNotNull(tm.focus)
+                            val r = rects[tm.wordId]
+                            val part = wordInk(p.dk, p.ids, tm.wordId).getOrNull(focus.index)
+                            val g = part?.glyph
+                            val path = if (r != null && part != null && g != null && focus.matchesGlyph(g.cp))
+                                p.data.path(g.cp, g.lt, g.rt)?.let { src ->
+                                    val matrix = android.graphics.Matrix().apply {
+                                        setScale(scale * part.scale, -scale)
+                                        postTranslate(r.right + part.x * scale * part.scale, r.top + pitch * .72f - g.yo * scale)
+                                    }
+                                    android.graphics.Path().also { src.transform(matrix, it) }.asComposePath()
+                                } else null
+                            tm.markId to path
+                        }
+                    }
                     Canvas(Modifier.fillMaxSize()) {
                         val badge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = pitch * .29f }
                         for ((id,r) in rects) {
@@ -444,9 +462,49 @@ internal fun DkReadyPage(
                             val mark = marksById[id]
                             if (mark == null) {
                                 val tMarks = tilawahById[id].orEmpty()
-                                val dom = TilawahMarks.dominantGroup(tMarks)
+                                val tStroke = max(2f, r.height * .05f)
+                                val tY = r.bottom - r.height * .08f
+                                val focusedMarks = tMarks.filter { it.focus != null }
+                                focusedMarks.forEach { tm ->
+                                    val grp = TilawahMarks.groupOf(tm.category)
+                                    val tc = if (tm.corrected) {
+                                        if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37)
+                                    } else {
+                                        tilawahGroupColor(group = grp, dark = pal.dark)
+                                    }
+                                    val path = tilawahFocused[tm.markId]
+                                    if (path != null) {
+                                        drawPath(path, tc)
+                                        val bounds = path.getBounds()
+                                        val isHarakah = tm.category == com.mohammedsamir.halaqati.quran.TilawahCategory.HARAKAH || tm.subtype == "حركة"
+                                        if (isHarakah) {
+                                            drawCircle(
+                                                color = tc,
+                                                radius = max(bounds.width, bounds.height) * .55f + tStroke,
+                                                center = bounds.center,
+                                                style = Stroke(tStroke * .65f),
+                                            )
+                                        } else {
+                                            drawLine(tc, Offset(bounds.left, tY), Offset(bounds.right, tY), tStroke)
+                                        }
+                                        badge.color = tc.toArgb()
+                                        val glyph = if (tm.corrected) "✓" else grp.shortBadge
+                                        drawContext.canvas.nativeCanvas.drawText(glyph, bounds.left, r.top + badge.textSize, badge)
+                                    } else {
+                                        val wave = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(r.left, tY)
+                                            for (i in 1..16) lineTo(r.left + r.width * i / 16f, tY + if (i % 2 == 0) tStroke * .55f else -tStroke * .55f)
+                                        }
+                                        drawPath(wave, tc.copy(alpha = .75f), style = Stroke(tStroke * .6f))
+                                        badge.color = tc.toArgb()
+                                        val glyph = if (tm.corrected) "✓" else grp.shortBadge
+                                        drawContext.canvas.nativeCanvas.drawText(glyph, r.left, r.top + badge.textSize, badge)
+                                    }
+                                }
+                                val wholeWordMarks = tMarks.filter { it.focus == null }
+                                val dom = TilawahMarks.dominantGroup(wholeWordMarks)
                                 if (dom != null) {
-                                    val allCorrected = tMarks.all { it.corrected }
+                                    val allCorrected = wholeWordMarks.all { it.corrected }
                                     val tc = if (allCorrected) {
                                         if (pal.dark) Color(0xFF81C784) else Color(0xFF237A37)
                                     } else {

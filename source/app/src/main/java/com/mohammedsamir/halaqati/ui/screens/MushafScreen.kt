@@ -715,12 +715,14 @@ internal fun MushafScreenContent(
                                                                     note = trimmedNote,
                                                                     subtype = trimmedSubtype,
                                                                     previousRefs = previousTilawahRefs,
+                                                                    focus = focus,
                                                                 )
                                                                 existing.any { it.category == category } -> current.map { m ->
                                                                     if (m.wordId == target && m.category == category) {
                                                                         m.copy(
                                                                             note = trimmedNote,
                                                                             subtype = trimmedSubtype.ifBlank { m.subtype },
+                                                                            focus = focus,
                                                                         )
                                                                     } else m
                                                                 }
@@ -731,6 +733,7 @@ internal fun MushafScreenContent(
                                                                         category = category,
                                                                         note = trimmedNote,
                                                                         subtype = trimmedSubtype.ifBlank { base.subtype },
+                                                                        focus = focus,
                                                                     )
                                                                     current.map { if (it.markId == base.markId) replacement else it }
                                                                 }
@@ -742,6 +745,7 @@ internal fun MushafScreenContent(
                                                                     note = trimmedNote,
                                                                     subtype = trimmedSubtype,
                                                                     previousRefs = previousTilawahRefs,
+                                                                    focus = focus,
                                                                 )
                                                             }
                                                             tilawahGroup = group

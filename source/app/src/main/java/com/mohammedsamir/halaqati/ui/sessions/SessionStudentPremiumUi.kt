@@ -431,9 +431,14 @@ internal fun StudentSessionQuickActionBar(
                 modifier = Modifier.weight(1f),
             )
             if (usesRecitation) {
+                val compactNotRecitedLabel = when (notRecitedLabel) {
+                    "لم يسجل نشاطًا" -> "بلا نشاط"
+                    "بانتظار التقييم" -> "بانتظار"
+                    else -> notRecitedLabel
+                }
                 QuickActionTile(
                     icon = Icons.Default.VoiceOverOff,
-                    label = notRecitedLabel,
+                    label = compactNotRecitedLabel,
                     enabled = canMarkNotRecited,
                     onClick = onNotRecited,
                     modifier = Modifier.weight(1f),
@@ -513,6 +518,7 @@ private fun QuickActionTile(
                 color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }

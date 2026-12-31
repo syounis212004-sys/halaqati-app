@@ -100,13 +100,46 @@ class PlansViewModel(
                 loading = current.rows.isEmpty(),
                 refreshing = force && current.rows.isNotEmpty(),
             )
+            val isLinkedRole = profile.role == UserRole.GUARDIAN || profile.role == UserRole.STUDENT
             try {
+                val today = LocalDate.now()
                 val isOnline = withContext(Dispatchers.IO) { repository.online() }
-                val batch = withContext(Dispatchers.IO) { repository.planSnapshotsForDisplay(LocalDate.now(), forceRefresh = force) }
+
+                // Emit cached Room snapshots immediately on frame 1 even when online,
+                // then refresh from the network silently in the background.
+                if (current.rows.isEmpty()) {
+                    val cachedSnapshots = withContext(Dispatchers.IO) {
+                        runCatchingCancellable { repository.cachedPlanSnapshots(today) }.getOrNull()
+                    }
+                    if (boundOwner != profile.id || generation != loadGeneration) return@launch
+                    if (cachedSnapshots != null) {
+                        val cachedVisibleRows = if (isLinkedRole) {
+                            val allowed = withContext(Dispatchers.IO) {
+                                runCatchingCancellable {
+                                    repository.guardianChildren(forceRefresh = false, requireFresh = false)
+                                        .map { it.id }.toSet()
+                                }.getOrDefault(emptySet())
+                            }
+                            cachedSnapshots.filter { it.student.id in allowed }
+                        } else cachedSnapshots
+                        if (boundOwner != profile.id || generation != loadGeneration) return@launch
+                        _state.value = _state.value.copy(
+                            ownerId = profile.id,
+                            rows = cachedVisibleRows,
+                            online = isOnline,
+                            loading = false,
+                            refreshing = isOnline || force,
+                            lastUpdatedAt = System.currentTimeMillis(),
+                        )
+                        PerfLog.record("plans: screen-cached-ttfd", (System.nanoTime() - startedNs) / 1_000_000L)
+                    }
+                }
+
+                val batch = withContext(Dispatchers.IO) { repository.planSnapshotsForDisplay(today, forceRefresh = force) }
                 if (boundOwner != profile.id || generation != loadGeneration) return@launch
 
                 val loadedSnapshots = batch.snapshots
-                val visibleRows = if (profile.role == UserRole.GUARDIAN) {
+                val visibleRows = if (isLinkedRole) {
                     val allowed = withContext(Dispatchers.IO) {
                         repository.guardianChildren(forceRefresh = isOnline || force, requireFresh = isOnline)
                             .map { it.id }.toSet()

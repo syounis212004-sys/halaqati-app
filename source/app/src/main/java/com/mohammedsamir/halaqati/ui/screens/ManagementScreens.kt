@@ -2982,8 +2982,9 @@ fun GuardianProfileNativeScreen(
         loading = true
         rows = emptyList()
         try {
+            val isSelfScoped = profile.role == UserRole.GUARDIAN || profile.role == UserRole.STUDENT
             val allowed = withContext(Dispatchers.IO) {
-                (if (profile.role == UserRole.GUARDIAN) {
+                (if (isSelfScoped) {
                     AppGraph.repo.guardianChildren(forceRefresh = online || force, requireFresh = online)
                 } else AppGraph.repo.students(forceRefresh = force)).filter { it.status == "active" }
             }
@@ -3020,9 +3021,16 @@ fun GuardianProfileNativeScreen(
     }
     LaunchedEffect(profile.id, online, initialStudentId) { reload(initialStudentId ?: selectedId) }
 
+    val isStudent = profile.role == UserRole.STUDENT
+    val isGuardian = profile.role == UserRole.GUARDIAN
+
     Column {
         AppTopBar(
-            if (profile.role == UserRole.GUARDIAN) "متابعة أبنائي" else "ملف الطالب",
+            when {
+                isStudent -> "ملفي"
+                isGuardian -> "متابعة أبنائي"
+                else -> "ملف الطالب"
+            },
             onRefresh = { scope.launch { reload(force = true) }; onRefresh() },
             pending = pending,
         )
@@ -3044,7 +3052,11 @@ fun GuardianProfileNativeScreen(
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            if (profile.role == UserRole.GUARDIAN) "ملخص المتابعة" else "ملخص الأداء",
+                            when {
+                                isStudent -> "ملخص أدائي"
+                                isGuardian -> "ملخص المتابعة"
+                                else -> "ملخص الأداء"
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -3056,10 +3068,10 @@ fun GuardianProfileNativeScreen(
                     }
                 }
             }
-            if (profile.role == UserRole.GUARDIAN) item(key = "guardian-add-child", contentType = "add-child") {
+            if (isGuardian) item(key = "guardian-add-child", contentType = "add-child") {
                 AddChildCard()
             }
-            if (children.isNotEmpty()) item(key = "guardian-selected-child") {
+            if (!isStudent && children.isNotEmpty()) item(key = "guardian-selected-child") {
                 SingleChoiceDropdown(selectedId, children.map { it.id to it.fullName }, { id ->
                     if (id != selectedId && children.any { it.id == id }) {
                         selectedId = id

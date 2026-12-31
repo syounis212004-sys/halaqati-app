@@ -79,6 +79,7 @@ fun TodayHeroCard(
     photoName: String = "",
     heard: Int = 0,
     refreshing: Boolean = false,
+    recitationsPending: Boolean = false,
 ) {
     val reduced = LocalReducedMotion.current
     val antiqueGold = HalaqatiDesignColors.AntiqueGold
@@ -181,8 +182,8 @@ fun TodayHeroCard(
                     }
                     if (loaded && !offDay) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HeroNumber("حاضر اليوم", present, Modifier.weight(1f))
-                        HeroNumber("بانتظارك", waiting, Modifier.weight(1f))
-                        HeroRing(heard, present)
+                        HeroNumber("بانتظارك", waiting, Modifier.weight(1f), pending = recitationsPending)
+                        HeroRing(heard, present, pending = recitationsPending)
                     }
                     Button(
                         onClick = onStart,
@@ -220,11 +221,23 @@ fun TodayHeroCard(
 }
 
 @Composable
-private fun HeroNumber(label: String, value: Int, modifier: Modifier = Modifier) {
+private fun HeroNumber(label: String, value: Int, modifier: Modifier = Modifier, pending: Boolean = false) {
     val reduced = LocalReducedMotion.current
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = .16f)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (reduced) {
+            if (pending) {
+                Text(
+                    "—",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            } else if (reduced) {
                 Text(
                     animatedCountText(value.toString()),
                     style = MaterialTheme.typography.headlineSmall.copy(
@@ -277,9 +290,9 @@ private fun HeroNumber(label: String, value: Int, modifier: Modifier = Modifier)
 
 /** RC90: how much of today's present students already recited (a thin white ring with the percentage). */
 @Composable
-private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
+private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier, pending: Boolean = false) {
     val reduced = LocalReducedMotion.current
-    val target = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val target = if (!pending && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     val p by animateFloatAsState(
         targetValue = target,
         animationSpec = if (reduced) snap() else HalaqatiSpatialSpring,
@@ -292,10 +305,10 @@ private fun HeroRing(done: Int, total: Int, modifier: Modifier = Modifier) {
             val topLeft = Offset(inset, inset)
             val area = Size(size.width - inset * 2, size.height - inset * 2)
             drawArc(Color.White.copy(alpha = .25f), 0f, 360f, false, topLeft, area, style = stroke)
-            drawArc(Color.White, -90f, 360f * p, false, topLeft, area, style = stroke)
+            if (!pending) drawArc(Color.White, -90f, 360f * p, false, topLeft, area, style = stroke)
         }
         Text(
-            "${(target * 100).toInt()}%",
+            if (pending) "—" else "${(target * 100).toInt()}%",
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
             color = Color.White,

@@ -13,15 +13,16 @@ data class StoryboardPage(
 
 internal const val ROLE_PICKER_PAGE = 6
 internal const val MUSHAF_INTRO_PAGE = 3
-internal val roles = listOf("المحفظ", "المشرف", "ولي الأمر", "مسؤول النظام", "المانح")
-internal val roleOrder = listOf(3, 1, 0, 2, 4)
-internal val roleTypes = listOf(UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.GUARDIAN, UserRole.ADMIN, UserRole.OBSERVER)
+internal val roles = listOf("المحفظ", "المشرف", "ولي الأمر", "مسؤول النظام", "المانح", "الطالب")
+internal val roleOrder = listOf(3, 1, 0, 2, 5, 4)
+internal val roleTypes = listOf(UserRole.TEACHER, UserRole.SUPERVISOR, UserRole.GUARDIAN, UserRole.ADMIN, UserRole.OBSERVER, UserRole.STUDENT)
 internal val roleDescriptions = listOf(
     "جلسات التسميع ومتابعة الطلاب",
     "زيارات إشرافية وأداء الحلقات",
     "خطط أبنائي وتقاريرهم وإنجازاتهم",
     "الهيكل الإداري والحسابات والصلاحيات",
     "المكرّمون والدعم والأثر",
+    "ملفي ومصحف أخطائي وترتيبي",
 )
 
 private val generalPages = listOf(
@@ -59,6 +60,11 @@ private val rolePages = listOf(
         StoryboardPage("المانح • المكرّمون", "اطلع على نماذج التكريم المعتمدة.", 8, listOf("المكرّمون", "التكريم", "متابعة الأثر"), listOf(AppDestination.DonorAwards)),
         StoryboardPage("المانح • الدعم", "تعرّف على صفحة الدعم. لا تُنفّذ الجولة تحويلًا أو دفعًا.", 8, listOf("الدعم", "متابعة الدعم", "السجل"), listOf(AppDestination.DonorSupport)),
         StoryboardPage("المانح • أثري", "اطلع على الإحصاءات والأثر المسموح بعرضه.", 4, destinations = listOf(AppDestination.DonorImpact, AppDestination.DonorStats)),
+    ),
+    listOf(
+        StoryboardPage("الطالب • ملفي والتقارير", "تابع حفظك ومراجعتك وحضورك في حلقتك بسهولة.", 3, listOf("الحفظ", "المراجعة", "الحضور"), listOf(AppDestination.GuardianProfile)),
+        StoryboardPage("الطالب • مصحف أخطائي", "راجع تلاوتك ومواضع التصحيح دون تعديل السجلات.", 2, destinations = listOf(AppDestination.Mushaf)),
+        StoryboardPage("الطالب • المنافسة والتميز", "اطلع على ترتيبك في الحلقة والمسابقات.", 8, listOf("الترتيب", "المسابقات", "الإنجاز"), listOf(AppDestination.GuardianCompetition, AppDestination.Contests)),
     ),
 )
 private val closingPage = StoryboardPage("ابدأ رحلتك مع حلقاتي", "كل خطوة في رحلة القرآن تستحق المتابعة والاحتفاء.", 10)

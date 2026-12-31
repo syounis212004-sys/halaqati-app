@@ -118,7 +118,7 @@ internal fun DonorImpactContent(
         item {
             Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    com.mohammedsamir.halaqati.ui.components.NourSectionTitle("أثر دعمك", entity = com.mohammedsamir.halaqati.ui.theme.Entity.DONOR)
+                    com.mohammedsamir.halaqati.ui.components.NourSectionTitle("أثر دعمك")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ImpactTile("كفالة", total.toString(), Modifier.weight(1f))
                         ImpactTile("وصلت", delivered.toString(), Modifier.weight(1f))
@@ -143,7 +143,7 @@ internal fun DonorImpactContent(
                     (if (!r.isNull("attendance_pct")) "، حضور ${r.optInt("attendance_pct")}٪" else "") + (if (r.optInt("winners") > 0) "، و${r.optInt("winners")} مكرَّمين" else "") + ". تطبيق حلقتي."
                 Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        com.mohammedsamir.halaqati.ui.components.NourSectionTitle("تقرير $title", entity = com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA)
+                        com.mohammedsamir.halaqati.ui.components.NourSectionTitle("تقرير $title")
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             ImpactTile("طالبًا", r.optInt("students").toString(), Modifier.weight(1f))
                             ImpactTile("جلسة", r.optInt("sessions").toString(), Modifier.weight(1f))
@@ -161,7 +161,7 @@ internal fun DonorImpactContent(
                 }
             }
         }
-        item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle("سجل عطائي", entity = com.mohammedsamir.halaqati.ui.theme.Entity.DONOR) }
+        item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle("سجل عطائي") }
         if (!loading && pledges.isEmpty()) item { EmptyState("لا توجد كفالات بعد. افتح تبويب «الدعم» لتبدأ.") }
         items(pledges.size) { i ->
             val p = pledges[i]
@@ -175,7 +175,7 @@ internal fun DonorImpactContent(
                 }
             }
         }
-        if (news.isNotEmpty()) item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle("أخبار الحلقة", entity = com.mohammedsamir.halaqati.ui.theme.Entity.HALAQA) }
+        if (news.isNotEmpty()) item { com.mohammedsamir.halaqati.ui.components.NourSectionTitle("أخبار الحلقة") }
         items(news.size) { i ->
             val n = news[i]
             Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp, border = cardHairline()) {
@@ -189,7 +189,7 @@ internal fun DonorImpactContent(
         item {
             Surface(Modifier.fillMaxWidth().halaqatiEnter(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 1.5.dp, border = cardHairline()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.mohammedsamir.halaqati.ui.components.NourSectionTitle("صندوق الاقتراحات", entity = com.mohammedsamir.halaqati.ui.theme.Entity.DONOR)
+                    com.mohammedsamir.halaqati.ui.components.NourSectionTitle("صندوق الاقتراحات")
                     Text(if (training) "جرّب كتابة اقتراح محلي. لن يُرسل إلى أحد." else "فكرة أو حاجة تراها في الحلقة؟ تصل مباشرة إلى المدير.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(suggestion, { suggestion = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, label = { Text("اقتراحك") })
                     Button(enabled = suggestion.trim().length >= 3, onClick = {

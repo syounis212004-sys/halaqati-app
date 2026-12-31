@@ -3,12 +3,15 @@ package com.mohammedsamir.halaqati.data
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 /** Pure Kotlin validation/parsing rules shared by Import Center and tests. */
 object ImportRules {
+    private val emailRegex = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
     private val datePatterns = listOf(
-        "yyyy-MM-dd", "d/M/yyyy", "dd/MM/yyyy", "d-M-yyyy", "dd-MM-yyyy", "yyyy/M/d",
-    ).map(DateTimeFormatter::ofPattern)
+        "uuuu-MM-dd", "d/M/uuuu", "dd/MM/uuuu", "d-M-uuuu", "dd-MM-uuuu", "uuuu/M/d",
+    ).map { DateTimeFormatter.ofPattern(it).withResolverStyle(ResolverStyle.STRICT) }
 
     fun normalizeDigits(value: String): String = buildString(value.length) {
         value.forEach { c ->
@@ -20,6 +23,27 @@ object ImportRules {
                 },
             )
         }
+    }
+
+    /** Normalizes Arabic/Persian digits, strips spaces and dashes, preserves leading zeros, digits only. */
+    fun normalizeNationalId(raw: String): String =
+        normalizeDigits(raw).trim().filter { it.isDigit() }
+
+    /** Normalizes Arabic/Persian digits, strips spaces/dashes/parens, preserves leading '+' and leading zeros. */
+    fun normalizePhone(raw: String): String {
+        val cleaned = normalizeDigits(raw).trim()
+        if (cleaned.isBlank()) return ""
+        val hasPlus = cleaned.startsWith('+')
+        val digits = cleaned.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return if (hasPlus) "+$digits" else digits
+    }
+
+    /** Optional email check: blank is valid; non-blank must match a clean email format. */
+    fun isValidEmail(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return true
+        return emailRegex.matches(trimmed)
     }
 
     fun decimal(value: String): Double? {

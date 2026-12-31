@@ -735,6 +735,7 @@ private fun ScopedStudentProfile(
                                             halaqaId = st.halaqaId,
                                             sardRecitations = sardRows,
                                             canApprove = canApproveJuz,
+                                            refreshKey = sardRows.size,
                                         )
                                     }
                                 }

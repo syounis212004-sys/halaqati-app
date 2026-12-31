@@ -46,6 +46,7 @@ fun GuardianCompetitionNativeScreen(profile: Profile, pending: Int, onRefresh: (
         },
         loadBoard = { id, track, boardScope, from, to -> AppGraph.repo.guardianCompetition(id, track, boardScope, from, to) },
         initialStudentId = initialStudentId,
+        isStudent = profile.role == com.mohammedsamir.halaqati.model.UserRole.STUDENT,
     )
 }
 
@@ -57,6 +58,7 @@ internal fun GuardianCompetitionContent(
     fetchChildren: suspend (Boolean) -> List<Student>,
     loadBoard: suspend (String, String, String, String, String) -> JSONArray,
     initialStudentId: String? = null,
+    isStudent: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var students by remember { mutableStateOf<List<Student>>(emptyList()) }
@@ -182,7 +184,7 @@ internal fun GuardianCompetitionContent(
                                 val rankHeadline = when {
                                     myRank != null && myTotal > 0 -> "الترتيب $myRank من $myTotal"
                                     myRank != null -> "الترتيب #$myRank"
-                                    else -> "منافسة أبنائي"
+                                    else -> if (isStudent) "ترتيبي ومنافستي" else "منافسة أبنائي"
                                 }
                                 Text(
                                     text = rankHeadline,

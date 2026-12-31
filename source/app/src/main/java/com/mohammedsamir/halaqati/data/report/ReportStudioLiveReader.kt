@@ -296,8 +296,9 @@ class ReportStudioLiveReader internal constructor(
         }
         // Recheck immediately after each actual source attempt (even when disabled).
         // An inapplicable branch performs no I/O and needs no extra remote profile/scope read.
+        val isLearnerRole = role == UserRole.GUARDIAN || role == UserRole.STUDENT
         val atomic=core?.atomic ?: if (staff != null) staff.evidence else if(type in atomicSessionFamilies)
-            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,role==UserRole.GUARDIAN))).also { recheck() } else null
+            port.atomic(accountId,AtomicSessionSourceV2.Request(halaqaId,from,to,track,sessionType,studentId,atomicFamily(type,isLearnerRole))).also { recheck() } else null
         val special=if(type in atomicSpecialFamilies)
             port.atomicSpecial(accountId,AtomicSpecialRequestV2(halaqaId,from,to,track,sessionType,type)).also { recheck() } else null
         // Group atomic projections use only the returned evidence. Place the roster
@@ -307,7 +308,7 @@ class ReportStudioLiveReader internal constructor(
         val atomicRoster = if (atomicGroup) {
             core?.scope ?: port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
         } else null
-        val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,role==UserRole.GUARDIAN) else if (role == UserRole.GUARDIAN) {
+        val selected = if (special!=null) special.rows else if (atomic!=null) atomic.project(type,isLearnerRole) else if (isLearnerRole) {
             port.guardian(accountId, halaqaId, from, to, requireNotNull(studentId)).toList().also { rows ->
                 check(rows.size <= ReportStudioReadCount.MAX_REPORT_ROWS && rows.all { it.sourceKind == "guardian" })
             }
@@ -339,7 +340,7 @@ class ReportStudioLiveReader internal constructor(
             check(matched.map { it.recordId }.distinct().size == matched.size)
             Collections.unmodifiableList(matched)
         } else null
-        val scopeEvidence=if(type in emeraldScopedTypes && role!=UserRole.GUARDIAN) {
+        val scopeEvidence=if(type in emeraldScopedTypes && !isLearnerRole) {
             val roster = if (atomicGroup) atomicRoster else {
                 recheck()
                 port.emeraldScope(accountId, halaqaId, from, to, track, sessionType)
@@ -379,7 +380,7 @@ class ReportStudioLiveReader internal constructor(
             recheck()
             port.emeraldBadges(accountId,halaqaId,from,to)?.filter{it.studentId in activeIds}?.let{Collections.unmodifiableList(it)}
         }else null
-        val branding=if(type!=ReportTypeV2.GUARDIAN&&role!=UserRole.GUARDIAN&&port.readsEmeraldBranding){
+        val branding=if(type!=ReportTypeV2.GUARDIAN&&!isLearnerRole&&port.readsEmeraldBranding){
             recheck()
             core?.branding ?: port.emeraldBranding(accountId,halaqaId)
         }else core?.branding

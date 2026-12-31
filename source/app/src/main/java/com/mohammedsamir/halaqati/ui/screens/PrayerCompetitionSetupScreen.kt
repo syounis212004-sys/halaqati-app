@@ -759,7 +759,7 @@ internal fun PrayerCompetitionSetupScreen(onBack: () -> Unit, onCreated: () -> U
                 }
                 }
             }
-            Spacer(Modifier.navigationBarsPadding().height(76.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

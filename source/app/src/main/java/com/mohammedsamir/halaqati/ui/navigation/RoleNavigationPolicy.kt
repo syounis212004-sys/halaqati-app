@@ -35,7 +35,7 @@ object RoleNavigationPolicy {
     // RC32: the observer sees one read-only page (Home) plus notifications; all data comes from dedicated RPCs.
     private val observer = listOf(AppDestination.Home, AppDestination.DonorAwards, AppDestination.DonorSupport, AppDestination.DonorImpact, AppDestination.DonorStats, AppDestination.Contests, AppDestination.Notifications, AppDestination.SyncCenter, AppDestination.Settings)
     private val limited = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Settings)
-    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.Mushaf, AppDestination.Contests, AppDestination.Settings)
+    private val student = listOf(AppDestination.Home, AppDestination.GuardianProfile, AppDestination.GuardianCompetition, AppDestination.Mushaf, AppDestination.Contests, AppDestination.Settings)
 
     fun destinations(role: UserRole): List<AppDestination> = rawDestinations(role).let { all -> if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled) all else all.filterNot { it == AppDestination.Contests } }
 
@@ -54,6 +54,14 @@ object RoleNavigationPolicy {
 
     fun canQuickMemorize(role: UserRole, kind: com.mohammedsamir.halaqati.plans.WorkMode): Boolean =
         kind == com.mohammedsamir.halaqati.plans.WorkMode.REGULAR && canOpen(role, AppDestination.QuickMemorization)
+
+    fun bottomLabel(role: UserRole, destination: AppDestination): String = when {
+        destination == AppDestination.Community -> "الإعلانات"
+        role == UserRole.SUPERVISOR && destination == AppDestination.Halaqas -> "الحلقات"
+        role == UserRole.SUPERVISOR && destination == AppDestination.Supervision -> "المحفظون"
+        role == UserRole.STUDENT && destination == AppDestination.GuardianProfile -> "ملفي"
+        else -> destination.label
+    }
 
     @Suppress("UNUSED_PARAMETER")
     fun bottom(role: UserRole, mode: com.mohammedsamir.halaqati.plans.WorkMode = com.mohammedsamir.halaqati.plans.WorkMode.REGULAR) = if (!hasOperationalHome(role)) {
@@ -76,7 +84,7 @@ object RoleNavigationPolicy {
      * that did not exist in the 2.44 drawer.
      */
     fun drawerItems(role: UserRole, mode: com.mohammedsamir.halaqati.plans.WorkMode): List<DrawerNavItem> =
-        drawerItems(role).filterNot { role != UserRole.GUARDIAN && mode == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM && it.destination == AppDestination.Plans }
+        drawerItems(role).filterNot { role != UserRole.GUARDIAN && role != UserRole.STUDENT && mode == com.mohammedsamir.halaqati.plans.WorkMode.PROGRAM && it.destination == AppDestination.Plans }
 
     fun drawerItems(role: UserRole): List<DrawerNavItem> = rawDrawerItems(role).filter { com.mohammedsamir.halaqati.data.ContestsFeature.enabled || it.destination != AppDestination.Contests }
 
@@ -182,8 +190,9 @@ object RoleNavigationPolicy {
         )
         UserRole.STUDENT -> listOf(
             item(AppDestination.Home, "الرئيسية"),
-            item(AppDestination.GuardianProfile, "ملف الطالب"),
-            item(AppDestination.Mushaf, "المصحف"),
+            item(AppDestination.GuardianProfile, "ملفي"),
+            item(AppDestination.GuardianCompetition, "ترتيبي ومنافستي"),
+            item(AppDestination.Mushaf, "مصحف أخطائي"),
             item(AppDestination.Contests, "المسابقات"),
             item(AppDestination.Settings, "الإعدادات"),
         )

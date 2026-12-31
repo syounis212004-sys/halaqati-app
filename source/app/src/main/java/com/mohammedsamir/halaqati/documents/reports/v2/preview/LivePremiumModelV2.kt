@@ -661,7 +661,7 @@ internal object LivePremiumModelV2 {
             ReportTypeV2.SUMMARY_COMPACT, ReportTypeV2.SUMMARY_ANALYTIC, ReportTypeV2.WEEKLY,
             ReportTypeV2.MONTHLY, ReportTypeV2.STUDENT_TREND -> listOf("attendance", "recitation")
             ReportTypeV2.GUARDIAN -> when (draft.role) {
-                UserRole.GUARDIAN -> listOf("guardian")
+                UserRole.GUARDIAN, UserRole.STUDENT -> listOf("guardian")
                 UserRole.ADMIN, UserRole.SUPERVISOR, UserRole.TEACHER -> listOf("attendance", "recitation", "behavior")
                 else -> throw IllegalArgumentException("GUARDIAN_PREVIEW_DENIED")
             }
@@ -739,7 +739,7 @@ internal object LivePremiumModelV2 {
         if(draft.type==ReportTypeV2.AWARDS)sections.addAll(emeraldBadgeSections(draft))
         val warningCodes = if (draft.type == ReportTypeV2.GUARDIAN)
             listOf("LIVE_DIAGNOSTIC_ONLY", "SINGLE_CHILD_PREVIEW") else listOf("LIVE_DIAGNOSTIC_ONLY")
-        val branding=draft.emeraldBranding?.takeIf{draft.type!=ReportTypeV2.GUARDIAN&&draft.role!=UserRole.GUARDIAN}
+        val branding=draft.emeraldBranding?.takeIf{draft.type!=ReportTypeV2.GUARDIAN&&draft.role!=UserRole.GUARDIAN&&draft.role!=UserRole.STUDENT}
         val projectedSections=projectReportSections(sections,monthly).map { configureTable(it,monthly) }
         val model = mapOf<String,Any?>("version" to "0.1","reportType" to draft.type.wireName,"emeraldLayout" to "family-v43",
             "title" to title,"locale" to "ar","direction" to "rtl","provenance" to mapOf(

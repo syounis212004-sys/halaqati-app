@@ -39,7 +39,7 @@ internal object LivePremiumImageV2 {
         if (!paged) return "unpaged"
         if (api < 29) return "api:$api"
         if (draft.type == ReportTypeV2.GUARDIAN) return "guardian_type"
-        if (draft.role == UserRole.GUARDIAN) return "guardian_role"
+        if (draft.role == UserRole.GUARDIAN || draft.role == UserRole.STUDENT) return "guardian_role"
         if (trial) return null
         // The private release has direct rendering only for the verified layout and
         // four comprehensive report families. All other settings retain WebView.

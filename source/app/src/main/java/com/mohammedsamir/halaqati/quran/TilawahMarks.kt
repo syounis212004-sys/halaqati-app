@@ -61,6 +61,7 @@ data class TilawahMark(
     val wordId: String, val page: Int, val category: TilawahCategory,
     val occurrences: Int = 1, val corrected: Boolean = false,
     val note: String = "", val subtype: String = "", val previousMarkId: String? = null,
+    val focus: MushafEngine.InkFocus? = null,
 ) {
     val markId: String get() = "$wordId:${category.key}"
     init {
@@ -147,10 +148,19 @@ object TilawahMarks {
 
     /** Explicit repeat increments one category on each selected word, never overwrites another category. */
     fun add(current: List<TilawahMark>, ids: List<String>, page: Int, category: TilawahCategory,
-            note: String = "", subtype: String = "", previousRefs: Map<String, String> = emptyMap()): List<TilawahMark> {
+            note: String = "", subtype: String = "", previousRefs: Map<String, String> = emptyMap(),
+            focus: MushafEngine.InkFocus? = null): List<TilawahMark> {
         val next = current.associateBy { it.markId }.toMutableMap()
         ids.distinct().forEach { id ->
-            val mark = TilawahMark(id, page, category, note = note.trim(), subtype = subtype.trim(), previousMarkId = previousRefs["$id:${category.key}"])
+            val mark = TilawahMark(
+                wordId = id,
+                page = page,
+                category = category,
+                note = note.trim(),
+                subtype = subtype.trim(),
+                previousMarkId = previousRefs["$id:${category.key}"],
+                focus = focus,
+            )
             val old = next[mark.markId]
             require(old == null || old.page == page) { "موضع العلامة غير متطابق" }
             require(old == null || old.occurrences < 99) { "تم بلوغ الحد الأقصى لتكرار هذه العلامة" }
@@ -158,6 +168,7 @@ object TilawahMarks {
                 occurrences = old.occurrences + 1, corrected = false,
                 note = mark.note.ifBlank { old.note }, subtype = mark.subtype.ifBlank { old.subtype },
                 previousMarkId = old.previousMarkId ?: mark.previousMarkId,
+                focus = mark.focus ?: old.focus,
             ) ?: mark
         }
         require(next.size <= MAX_MARKS) { "تم بلوغ الحد الأقصى للعلامات في هذا التسميع" }

@@ -60,7 +60,7 @@ internal fun guideForPage(page: StoryboardPage, role: Int): GuideRoute? {
         UserRole.TEACHER -> GuideRoute.TEACHER
         UserRole.SUPERVISOR -> GuideRoute.SUPERVISOR
         UserRole.ADMIN -> GuideRoute.ADMIN
-        UserRole.GUARDIAN -> GuideRoute.GUARDIAN
+        UserRole.GUARDIAN, UserRole.STUDENT -> GuideRoute.GUARDIAN
         UserRole.OBSERVER -> GuideRoute.DONOR
         else -> null
     }

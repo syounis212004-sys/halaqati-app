@@ -1853,7 +1853,9 @@ fun SessionsScreen(
     var add by remember { mutableStateOf(false) }
     // RC32: the open session, the list position and the expanded months survive leaving the screen (student profile,
     // another tab and back) so closing a session returns to the same place instead of the top of the list.
-    var activeId by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentUserId = remember { AppGraph.store.load()?.userId }
+    var activeId by rememberSaveable(currentUserId) { mutableStateOf<String?>(null) }
+    var lastOpenedHalaqaId by rememberSaveable(currentUserId) { mutableStateOf<String?>(null) }
     val addRequested by com.mohammedsamir.halaqati.ui.navigation.AddActionBus.requested.collectAsState()
     LaunchedEffect(addRequested) {
         if (addRequested == "session") {
@@ -1934,6 +1936,7 @@ fun SessionsScreen(
                     check(AppGraph.repo.currentUserId() == owner) { "تغير الحساب أثناء فتح الجلسة" }
                     showArchived = false
                     vm.upsertSessionRows(listOf(opened))
+                    lastOpenedHalaqaId = opened.halaqaId
                     activeId = opened.id
                     message = null
                 }
@@ -1941,6 +1944,7 @@ fun SessionsScreen(
                     val session = existing.single()
                     showArchived = false
                     vm.upsertSessionRows(listOf(session))
+                    lastOpenedHalaqaId = session.halaqaId
                     activeId = session.id
                     message = null
                 }
@@ -1955,7 +1959,6 @@ fun SessionsScreen(
     }
 
     // RC25: work inside one halaqa, month by month.
-    val currentUserId = remember { AppGraph.store.load()?.userId }
     val savedScopes by AppGraph.halaqaScope.selected.collectAsState()
     // Admin session filtering is screen-local; never change the application's work mode.
     val adminScope = role == "admin"
@@ -2040,7 +2043,14 @@ fun SessionsScreen(
             programSession = halaqas.firstOrNull { it.optString("id") == session.halaqaId }
                 ?.optString("halaqa_type").let { t -> !com.mohammedsamir.halaqati.plans.SmartPlanEligibility.isHalaqaType(t?.takeIf { it != "null" }) },
             pending = pending,
-            close = { activeId = null },
+            close = {
+                val returnHalaqaId = session.halaqaId.ifBlank { lastOpenedHalaqaId.orEmpty() }
+                if (returnHalaqaId.isNotBlank()) {
+                    lastOpenedHalaqaId = returnHalaqaId
+                    selectSessionScope(returnHalaqaId)
+                }
+                activeId = null
+            },
             onEditSession = { editingSession = it; activeId = null },
             onChanged = { scope.launch { reload() } },
             onSync = onRefresh,
@@ -2206,7 +2216,14 @@ fun SessionsScreen(
                     androidx.compose.foundation.layout.Box(Modifier.animateItem()) {
 GoldenSessionCard(
                         session = session,
-                        onClick = { if (!session.archived) activeId = session.id else editingSession = session },
+                        onClick = {
+                            if (!session.archived) {
+                                lastOpenedHalaqaId = session.halaqaId
+                                activeId = session.id
+                            } else {
+                                editingSession = session
+                            }
+                        },
                         onEdit = { editingSession = session },
                         onArchive = {
                             scope.launch {
@@ -2258,6 +2275,7 @@ GoldenSessionCard(
                 Column {
                     todaySessionChoices.forEach { session ->
                         TextButton(onClick = {
+                            lastOpenedHalaqaId = session.halaqaId
                             activeId = session.id
                             todaySessionChoices = emptyList()
                         }) { Text(session.title.ifBlank { sessionTypeAr(session.type) }) }
@@ -2282,6 +2300,7 @@ GoldenSessionCard(
                         add = false
                         showArchived = false
                         reload()
+                        lastOpenedHalaqaId = halaqaId
                         activeId = sessionId
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -3535,15 +3554,96 @@ internal fun SessionRosterScreen(
                                 }
 
                                 if (!isProgramSession && session.status == "open" && (planEvidenceUnavailable || student.id in incompletePlanStudents)) StateNotice("تعذر حساب المقرر من البيانات المحلية؛ يمكنك تسجيل التسميع يدويًا.", "info")
-                                planSnapshotsByStudent[student.id]?.takeIf { it.isNotEmpty() }?.let { snapshots ->
-                                    val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
+                                val studentSnapshots = planSnapshotsByStudent[student.id].orEmpty()
+                                val tathbitStudent = com.mohammedsamir.halaqati.data.TrackActivityPolicy.isTathbit(student.track)
+                                val hasActiveTodayPlan = if (!isProgramSession) {
+                                    val expectedKeys = SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).toSet()
+                                    val sessionDay = runCatching { LocalDate.parse(session.date) }.getOrNull()
+                                    studentSnapshots.any { snap ->
+                                        snap.evidenceState != com.mohammedsamir.halaqati.data.PlanEvidenceState.Incomplete &&
+                                            snap.activities.any { act ->
+                                                act.key in expectedKeys &&
+                                                    act.scheduledToday &&
+                                                    act.pages > 0.001 &&
+                                                    (sessionDay == null || snap.date == sessionDay)
+                                            }
+                                    }
+                                } else {
+                                    false
+                                }
+                                if (studentSnapshots.isNotEmpty()) {
                                     if (!isProgramSession && editable && !transitioning && SessionWorkflowRules.planKeysForStudent(session.type, tathbitStudent, isProgramSession).isNotEmpty()) {
                                         // Ordinary plan engine result: a local continuation is actionable in an open session.
-                                        SessionSmartPlanCard(snapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
+                                        SessionSmartPlanCard(studentSnapshots, session.date, session.type, tathbitStudent) { activity, snapshot ->
                                             selected = SessionRecitationTarget(student, activity, snapshot)
                                         }
                                     } else if (isProgramSession) {
                                         StateNotice("جلسة ${sessionTypeAr(session.type)} مستقلة عن تقدم خطة الحفظ الأساسية.", "info")
+                                    }
+                                }
+                                if (isProgramSession && usesRecitation && editable && !transitioning) {
+                                    val primaryActivity = when (session.type) {
+                                        "test" -> "test"
+                                        "tajweed", "tilawah" -> "tilawah"
+                                        else -> SessionWorkflowRules.quickActivities(
+                                            sessionType = session.type,
+                                            program = true,
+                                            tathbitStudent = false,
+                                        ).firstOrNull()?.first ?: "tilawah"
+                                    }
+                                    val programActionLabel = when (session.type) {
+                                        "test" -> "تسجيل اختبار"
+                                        "tajweed" -> "تسجيل تجويد"
+                                        "tilawah" -> "تسجيل تلاوة"
+                                        else -> "تسجيل ${sessionTypeAr(session.type)}"
+                                    }
+                                    Button(
+                                        onClick = { selected = SessionRecitationTarget(student, primaryActivity, null) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = HalaqatiDesignColors.Hero,
+                                            contentColor = Color.White,
+                                        ),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MenuBook,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = programActionLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (!isProgramSession && usesRecitation && editable && !transitioning && !hasActiveTodayPlan) {
+                                    val suggestionActivity = when (session.type) {
+                                        "sard" -> if (tathbitStudent) "tathbit" else "sard"
+                                        "review" -> "review_near"
+                                        "test" -> "test"
+                                        else -> if (tathbitStudent) "tathbit" else "new_hifz"
+                                    }
+                                    if (suggestionActivity != "test") {
+                                        PostPlanSuggestionCard(
+                                            studentId = student.id,
+                                            activityType = suggestionActivity,
+                                            refreshKey = recitations[student.id].orEmpty().size,
+                                            onStart = { pageRange ->
+                                                selected = SessionRecitationTarget(
+                                                    student = student,
+                                                    activityType = suggestionActivity,
+                                                    snapshot = null,
+                                                    prefillPageRange = pageRange,
+                                                )
+                                            },
+                                        )
                                     }
                                 }
 
@@ -4287,6 +4387,183 @@ private fun smartWeekRangeText(snapshot: PlanSnapshot): String {
         }
     }
     return pageRangeLabel(week.startPage, week.endPage)
+}
+
+private data class PostPlanSuggestion(
+    val startPage: Int,
+    val basePages: Double,
+    val lastDate: String,
+    val lastRangeText: String,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PostPlanSuggestionCard(
+    studentId: String,
+    activityType: String,
+    refreshKey: Int,
+    onStart: (IntRange) -> Unit,
+) {
+    var suggestion by remember(studentId, activityType) { mutableStateOf<PostPlanSuggestion?>(null) }
+    var extraPages by remember(studentId, activityType) { mutableStateOf(0.0) }
+
+    LaunchedEffect(studentId, activityType, refreshKey) {
+        suggestion = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+            withContext(Dispatchers.IO) {
+                val rows = AppGraph.repo.table(
+                    "recitation_entries",
+                    "select=id,session_id,student_id,activity_type,start_page,end_page,pages_count,created_at&student_id=eq.$studentId&activity_type=eq.$activityType&order=created_at.desc&limit=10",
+                    forceRefresh = false,
+                    preferCache = true,
+                )
+                val parsed = buildList {
+                    for (i in 0 until rows.length()) {
+                        val obj = rows.optJSONObject(i) ?: continue
+                        val row = runCatching { RecitationRow.from(obj) }.getOrNull() ?: continue
+                        if (row.activityType == activityType && row.endPage != null && row.endPage in 1..604) {
+                            add(row)
+                        }
+                    }
+                }
+                val latest = parsed.firstOrNull() ?: return@withContext null
+                val lastEnd = latest.endPage ?: return@withContext null
+                val nextStart = if (lastEnd >= 604) 1 else (lastEnd + 1).coerceIn(1, 604)
+                val recentCounts = parsed.take(5).map { it.pages }.filter { it.isFinite() && it > 0.0 }
+                val avgPages = if (recentCounts.isNotEmpty()) recentCounts.average() else latest.pages
+                val roundedBase = (kotlin.math.round(avgPages.coerceAtLeast(1.0) * 2.0) / 2.0).coerceAtLeast(1.0)
+                PostPlanSuggestion(
+                    startPage = nextStart,
+                    basePages = roundedBase,
+                    lastDate = latest.createdAt.take(10),
+                    lastRangeText = recitationRangeText(latest),
+                )
+            }
+        }.getOrNull()
+    }
+
+    val current = suggestion ?: return
+    val suggestedPages = (current.basePages + extraPages).coerceAtLeast(1.0)
+    val pageSpan = kotlin.math.ceil(suggestedPages).toInt().coerceAtLeast(1)
+    val endPage = (current.startPage + pageSpan - 1).coerceIn(current.startPage, 604)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconVector = Icons.Default.AutoStories,
+                    sizeDp = 32.dp,
+                    iconSizeDp = 18.dp,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "اقتراح ورد إضافي",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "خارج المقرر الرسمي · بناءً على آخر ${recitationActivityAr(activityType)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = HalaqatiDesignColors.GoldSoft,
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
+                ) {
+                    Text(
+                        text = "${plainNumber(suggestedPages)} ص",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = HalaqatiDesignColors.Ink,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = "النطاق المقترح: صفحة ${current.startPage} إلى $endPage (السابق: ${current.lastRangeText})",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(0.0 to "نفس المعدل", 0.5 to "+0.5 ص", 1.0 to "+1 ص").forEach { (delta, label) ->
+                    val selectedChip = extraPages == delta
+                    FilterChip(
+                        selected = selectedChip,
+                        onClick = { extraPages = delta },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = if (selectedChip) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onStart(current.startPage..endPage) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HalaqatiDesignColors.Hero,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "بدء التسميع بالاقتراح",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 @Composable

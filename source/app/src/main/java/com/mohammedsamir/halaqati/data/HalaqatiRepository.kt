@@ -7115,8 +7115,13 @@ class HalaqatiRepository(
         val queuedBody = if (table == "students") StudentSchemaContract.sanitize(offlineDb.students().byId(owner, id)?.asJson() ?: obj) else obj
         val path = if (table == "students") "/rest/v1/students?on_conflict=id"
         else "/rest/v1/$table${onConflict?.let { "?on_conflict=$it" }.orEmpty()}"
+        val effectiveDedupe = if (table == "students") {
+            if (dedupe.startsWith("import-student:")) dedupe else "student:$id"
+        } else {
+            dedupe
+        }
         if (table == "smart_plans") queuePlanWrite(owner, "POST", path, queuedBody, dedupe, id)
-        else queued("POST", path, queuedBody, if (table == "students") "student:$id" else dedupe, base, table, id)
+        else queued("POST", path, queuedBody, effectiveDedupe, base, table, id)
         return JSONArray().put(queuedBody)
     }
 

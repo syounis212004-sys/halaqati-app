@@ -117,22 +117,22 @@ fun DashboardScreen(
     val isOffDay = state.dailyOperation.mode == DailyOperationStateEngine.Mode.OFF_DAY
     val waitingForSession = state.dailyOperation.mode == DailyOperationStateEngine.Mode.NO_SESSION_YET
 
-    // RC81: counted from what really happened today. Present = marked present/late, or recited, or scheduled and not marked absent.
-    // Waiting = present but not recited yet. (It used to count only students the plan scheduled today, so a day with many
-    // recitations still showed "1 present, 1 waiting, 0 heard".)
+    // RC81 + single source of truth: presentCount == heardInPresentCount + waitingCount ALWAYS.
     val presentSet = state.presentIds
-    val todayPresent = if (state.dailyOperation.countDailyMetrics) presentSet.size else 0
-    val waitingCount = if (state.dailyOperation.countDailyMetrics) (presentSet - state.heardIds).size else 0
+    val presentCount = if (state.dailyOperation.countDailyMetrics) presentSet.size else 0
+    val heardInPresentCount = if (state.dailyOperation.countDailyMetrics) presentSet.intersect(state.heardIds).size else 0
+    val waitingCount = (presentCount - heardInPresentCount).coerceAtLeast(0)
+    val recitationsPending = state.refreshing && state.heardIds.isEmpty() && presentCount > 0
     val firstName = com.mohammedsamir.halaqati.ui.dashboard.HomeMessages.displayName(p.fullName)
-    val homeState = com.mohammedsamir.halaqati.ui.dashboard.HomeMessages.state(state.loaded, isOffDay, waitingForSession, state.progress.heardStudents, waitingCount)
-    val homeMessage = remember(homeState, p.role, state.today, waitingCount, state.progress.heardStudents, state.absentLate.size) {
+    val homeState = com.mohammedsamir.halaqati.ui.dashboard.HomeMessages.state(state.loaded, isOffDay, waitingForSession, heardInPresentCount, waitingCount)
+    val homeMessage = remember(homeState, p.role, state.today, waitingCount, heardInPresentCount, state.absentLate.size) {
         com.mohammedsamir.halaqati.ui.dashboard.HomeMessages.pick(
             role = if (p.role == com.mohammedsamir.halaqati.model.UserRole.TEACHER) "teacher" else "admin",
             state = homeState,
             seed = java.time.LocalDate.now().toEpochDay().toInt(),
             waiting = waitingCount,
             absent = state.absentLate.size,
-            heard = state.progress.heardStudents,
+            heard = heardInPresentCount,
         )
     }
     val homeIcon = when (homeMessage.icon) {
@@ -174,15 +174,16 @@ fun DashboardScreen(
                     verseSource = if (compactHome) "" else phrase.source,
                     photo = null,
                     photoName = "",
-                    heard = state.progress.heardStudents,
+                    heard = heardInPresentCount,
                     icon = homeIcon,
                     title = homeMessage.title,
                     subtitle = homeMessage.subtitle,
                     loaded = state.loaded,
                     refreshing = state.refreshing,
+                    recitationsPending = recitationsPending,
                     offDay = isOffDay,
                     waitingForSession = waitingForSession,
-                    present = todayPresent,
+                    present = presentCount,
                     waiting = waitingCount,
                     onStart = { navigate("session_today") },
                 )
@@ -203,9 +204,9 @@ fun DashboardScreen(
                             .animateContentSize(animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f)),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", animatedCountText(todayPresent.toString()), icon = Icons.Default.HowToReg, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_attendance, onClick = { navigate("session_today") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", animatedCountText(state.progress.heardStudents.toString()), icon = Icons.Default.TaskAlt, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_check, onClick = { navigate("reports") }) }
-                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", animatedCountText(waitingCount.toString()), icon = Icons.Default.HourglassTop, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_hourglass, onClick = { navigate("follow_up") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("حاضر اليوم", animatedCountText(presentCount.toString()), icon = Icons.Default.HowToReg, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_attendance, onClick = { navigate("session_today") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("أتمّ التسميع", if (recitationsPending) "—" else animatedCountText(heardInPresentCount.toString()), icon = Icons.Default.TaskAlt, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_check, onClick = { navigate("reports") }) }
+                        Box(Modifier.weight(1f)) { MetricCard("بانتظارك", if (recitationsPending) "—" else animatedCountText(waitingCount.toString()), icon = Icons.Default.HourglassTop, tileRes = com.mohammedsamir.halaqati.R.drawable.hq_tile_hourglass, onClick = { navigate("follow_up") }) }
                     }
                 }
             }

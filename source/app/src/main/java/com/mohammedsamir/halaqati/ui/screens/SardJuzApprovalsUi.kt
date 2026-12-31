@@ -127,8 +127,7 @@ fun SardJuzApprovalsCard(
     val suggestedJuzs = remember(sardRecitations, approvedSet) {
         SardJuzRules.readyForApproval(recitations = sardRecitations, approvedJuzs = approvedSet)
     }
-
-    if (loaded && approvals.isEmpty() && suggestedJuzs.isEmpty() && !canApprove) {
+    if (!loaded && approvals.isEmpty() && !canApprove) {
         return
     }
 
@@ -368,7 +367,11 @@ fun SardJuzApprovalsCard(
 
             if (approvals.isEmpty()) {
                 Text(
-                    text = if (canApprove) "لم يُعتمد أي جزء كامل بعد." else "لا توجد أجزاء معتمدة حتى الآن.",
+                    text = if (canApprove) {
+                        "لا توجد أجزاء سرد معتمدة بعد — يمكنك فتح أي جزء بالمصحف أو اعتماده مباشرةً مستقلًا عن المقرر اليومي."
+                    } else {
+                        "لا توجد أجزاء سرد معتمدة حتى الآن."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

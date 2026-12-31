@@ -201,8 +201,9 @@ private fun MainShell(
     onDeepLinkConsumed: (Long) -> Unit,
 ) {
     val reducedMotion = com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion.current
-    // RC17 role isolation: the guardian graph never contains teacher/staff-only routes.
+    // RC17 role isolation: the guardian and student graphs never contain teacher/staff-only routes.
     val guardianMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.GUARDIAN
+    val readOnlyLearnerMode = guardianMode || profile.role == com.mohammedsamir.halaqati.model.UserRole.STUDENT
     val nav = rememberNavController()
     val draftExit = remember(profile.id) { com.mohammedsamir.halaqati.ui.navigation.DraftExitGuard() }
     val staffMode = RoleNavigationPolicy.isStaff(profile.role)
@@ -284,8 +285,11 @@ private fun MainShell(
         draftExit.request {
             if (destination == AppDestination.GuardianProfile || destination == AppDestination.GuardianAchievements) guardianFocus = null
             if (destination == AppDestination.Halaqas) supervisorFocus = null
-            // Preserve RC27.38: do not restore a different detail screen as a tab root.
-            nav.navigate(destination.route) { launchSingleTop = true; popUpTo(AppDestination.Home.route) }
+            nav.navigate(destination.route) {
+                launchSingleTop = true
+                restoreState = true
+                popUpTo(AppDestination.Home.route) { saveState = true }
+            }
         }
     }
 

@@ -163,7 +163,7 @@ fun GoldenBottomBar(
                             return@forEach
                         }
                         val isSelected = selectedRoute == destination.route
-                        val label = if (destination == AppDestination.Community) "الإعلانات" else if (role == UserRole.SUPERVISOR && destination == AppDestination.Halaqas) "الحلقات" else if (role == UserRole.SUPERVISOR && destination == AppDestination.Supervision) "المحفظون" else destination.label
+                        val label = RoleNavigationPolicy.bottomLabel(role, destination)
                         CapsuleTab(Modifier.weight(1f), isSelected, label, { if (isMore) onMore() else onNavigate(destination) }) {
                             val filled = when (destination.iconKey) {
                                 "home" -> Icons.Default.Home
@@ -333,7 +333,7 @@ fun GoldenDrawerContent(
                 val hits = drawerEntries.filter { entry ->
                     val aliases = when (entry.destination) {
                         AppDestination.Students -> listOf("الطلاب", "طلابي")
-                        AppDestination.GuardianProfile -> listOf("أبنائي", "ملف الطالب")
+                        AppDestination.GuardianProfile -> if (profile.role == UserRole.STUDENT) listOf("ملفي", "تقاريري", "ملف الطالب") else listOf("أبنائي", "ملف الطالب")
                         else -> emptyList()
                     }
                     (listOf(entry.label, entry.destination.label) + aliases).any {
@@ -542,6 +542,7 @@ fun roleTitle(role: UserRole): String = when (role) {
     UserRole.SUPERVISOR -> "مشرف الحلقات"
     UserRole.TEACHER -> "محفّظ الحلقة"
     UserRole.GUARDIAN -> "ولي الأمر"
+    UserRole.STUDENT -> "طالب"
     UserRole.OBSERVER -> "المانح"
     else -> "المستخدم"
 }

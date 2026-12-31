@@ -365,7 +365,12 @@ class DashboardViewModel(
         val todaySessionIds = startedSessionsForToday(sessions.orEmpty(), today).mapTo(linkedSetOf()) { it.id }
         val heardToday = linkedSetOf<String>()
         var pages = 0.0
-        if (dailyOperation.countDailyMetrics && recitations != null) {
+        if (recitations == null) {
+            if (dailyOperation.countDailyMetrics) {
+                heardToday.addAll(previous.heardIds)
+                pages = previous.progress.recordedPages
+            }
+        } else if (dailyOperation.countDailyMetrics) {
             for (i in 0 until recitations.length()) {
                 val row = recitations.optJSONObject(i) ?: continue
                 val sessionId = row.optString("session_id")

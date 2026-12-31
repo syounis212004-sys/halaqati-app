@@ -7,8 +7,8 @@ object RoleNavigation{
   UserRole.ADMIN->all.filter{it.route!="profile"}
   UserRole.SUPERVISOR->all.filter{it.route !in setOf("users","profile")}
   UserRole.TEACHER->all.filter{it.route !in setOf("users","supervision","profile")}
-  UserRole.GUARDIAN->all.filter{it.route in setOf("home","notifications","community","plans","reports","rankings","certificates","sync_center","profile","settings")}
+  UserRole.GUARDIAN, UserRole.STUDENT -> all.filter{it.route in setOf("home","notifications","community","plans","reports","rankings","certificates","sync_center","profile","settings")}
   else->all.filter{it.route in setOf("home","profile","settings")}
  }
- fun bottom(role:UserRole)=if(role==UserRole.GUARDIAN) listOf("home","reports","plans","profile","more") else listOf("home","sessions","students","plans","more")
+ fun bottom(role:UserRole)=if(role==UserRole.GUARDIAN || role==UserRole.STUDENT) listOf("home","reports","plans","profile","more") else listOf("home","sessions","students","plans","more")
 }
