@@ -99,21 +99,27 @@ fun SubscriptionRoute(
         errorMessage = null
         try {
             val loaded = withContext(Dispatchers.IO) {
-                AppGraph.repo.api.withExpectedAccount(expectedOwner) {
-                    coroutineScope {
-                        val statusDeferred = async { SubscriptionApi.status() }
-                        val historyDeferred = async { SubscriptionApi.history(cursor = null) }
-                        val ownerDeferred = if (onOpenAdmin != null) {
-                            async { runCatching { SubscriptionApi.isOwner() }.getOrDefault(false) }
-                        } else {
-                            null
-                        }
-                        Triple(
-                            statusDeferred.await(),
-                            historyDeferred.await(),
-                            ownerDeferred?.await() ?: false,
-                        )
+                coroutineScope {
+                    val statusDeferred = async {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.status() }
                     }
+                    val historyDeferred = async {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.history(cursor = null) }
+                    }
+                    val ownerDeferred = if (onOpenAdmin != null) {
+                        async {
+                            runCatching {
+                                AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.isOwner() }
+                            }.getOrDefault(false)
+                        }
+                    } else {
+                        null
+                    }
+                    Triple(
+                        statusDeferred.await(),
+                        historyDeferred.await(),
+                        ownerDeferred?.await() ?: false,
+                    )
                 }
             }
             if (!isStillOwner()) return
@@ -337,18 +343,20 @@ fun SubscriptionAdminRoute(
             }
 
             val loaded = withContext(Dispatchers.IO) {
-                AppGraph.repo.api.withExpectedAccount(expectedOwner) {
-                    coroutineScope {
-                        val pendingDeferred = async { SubscriptionApi.pending(cursor = null) }
-                        val exemptionsDeferred = async {
+                coroutineScope {
+                    val pendingDeferred = async {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.pending(cursor = null) }
+                    }
+                    val exemptionsDeferred = async {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
                             SubscriptionApi.listExemptions(
                                 scope = filterScope,
                                 includeRevoked = false,
                                 cursor = null,
                             )
                         }
-                        pendingDeferred.await() to exemptionsDeferred.await()
                     }
+                    pendingDeferred.await() to exemptionsDeferred.await()
                 }
             }
             if (!isStillOwner()) return

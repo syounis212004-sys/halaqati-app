@@ -3754,7 +3754,7 @@ internal fun SessionRosterScreen(
                                             ?: studentSnapshots.firstOrNull()?.plan?.settings?.routeDirection
                                             ?: SmartPlanActivityRules.routeFor(
                                                 activity = suggestionKey,
-                                                primaryPlanType = studentSnapshots.firstOrNull()?.plan?.planType
+                                                primaryPlanType = studentSnapshots.firstOrNull()?.plan?.type
                                                     ?: if (suggestionActivity == "tathbit") "tathbit" else "hifz",
                                                 hifzRoute = null,
                                                 sardRoute = null,

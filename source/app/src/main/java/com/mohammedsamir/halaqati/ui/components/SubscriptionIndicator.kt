@@ -67,9 +67,9 @@ fun SubscriptionHeaderBadge(
     val compactLabel = when {
         resolvedState == SubscriptionState.EXEMPT -> "معفى"
         resolvedState == SubscriptionState.ACTIVE && daysRemaining != null && daysRemaining in 0..7 ->
-            "$daysRemainingي"
+            "${daysRemaining}ي"
         resolvedState == SubscriptionState.GRACE && daysRemaining != null && daysRemaining >= 0 ->
-            "$daysRemainingي"
+            "${daysRemaining}ي"
         resolvedState == SubscriptionState.PENDING -> "مراجعة"
         resolvedState == SubscriptionState.EXPIRED -> "منتهٍ"
         else -> null
