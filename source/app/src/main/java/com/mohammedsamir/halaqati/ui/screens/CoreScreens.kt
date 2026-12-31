@@ -598,7 +598,7 @@ GoldenStudentCard(
             onSaveStudent = { student, updatedFields ->
                 com.mohammedsamir.halaqati.ui.runCatchingCancellable {
                     withContext(Dispatchers.IO) {
-                        val payload = JSONObject().put("updated_at", Instant.now().toString())
+                        val payload = JSONObject().put("updated_at", java.time.Instant.now().toString())
                         updatedFields.forEach { (k, v) -> payload.put(k, v) }
                         AppGraph.repo.patch("students", "id=eq.${student.id}", payload, dedupe = "student-quick-complete:${student.id}")
                     }
@@ -4891,7 +4891,7 @@ private fun SessionSmartPlanCard(
                             val startPage = QuranMetadata.pageFor(nextLoc.surah, nextLoc.ayah).coerceIn(1, 604)
                             val reachedMushafEnd = lastSard.endPage != null && lastSard.endPage >= 604
                             val pacePages = when {
-                                lastSard.pages.isFinite() && lastSard.pages > 0.0 -> lastSard.pages
+                                lastSard.pagesCount.isFinite() && lastSard.pagesCount > 0.0 -> lastSard.pagesCount
                                 state.targetPages.isFinite() && state.targetPages > 0.0 -> state.targetPages
                                 else -> 1.0
                             }.coerceAtLeast(1.0)
@@ -5047,7 +5047,11 @@ private fun SessionSmartPlanCard(
                                     onRecite(
                                         recActivity,
                                         xSnapshot,
-                                        extraA?.let { it.startPage..it.endPage },
+                                        extraA?.let { a ->
+                                            val sp = a.startPage
+                                            val ep = a.endPage
+                                            if (sp != null && ep != null && ep >= sp) sp..ep else null
+                                        },
                                         extraA?.exactRange,
                                     )
                                 },
