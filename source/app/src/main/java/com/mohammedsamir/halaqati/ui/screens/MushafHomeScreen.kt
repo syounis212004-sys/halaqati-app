@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Search
@@ -80,7 +81,6 @@ import com.mohammedsamir.halaqati.ui.components.HalaqatiHeaderStyle
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
-import com.mohammedsamir.halaqati.ui.theme.statusColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -288,13 +288,31 @@ fun MushafHomeScreen(
         }
     }
 
+    val headerTitle = when {
+        studentMode && activeTab == 0 -> "فهرس أخطائي"
+        studentMode -> "المصحف الشريف"
+        activeTab == 1 -> "حاسبة القرآن"
+        else -> "المصحف الشريف"
+    }
+    val tabs = if (studentMode) {
+        listOf(
+            Triple(0, "فهرس أخطائي", Icons.Default.ErrorOutline),
+            Triple(1, "المصحف", Icons.Default.MenuBook),
+        )
+    } else {
+        listOf(
+            Triple(0, "المصحف الشريف", Icons.Default.MenuBook),
+            Triple(1, "حاسبة القرآن", Icons.Default.Calculate),
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
         HalaqatiEmeraldHeaderSurface(style = HalaqatiHeaderStyle.Session) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .heightIn(min = if (studentMode) 56.dp else 64.dp)
+                    .padding(horizontal = 16.dp, vertical = if (studentMode) 6.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -302,24 +320,28 @@ fun MushafHomeScreen(
                     shape = CircleShape,
                     color = HalaqatiDesignColors.Hero,
                     border = BorderStroke(1.5.dp, HalaqatiDesignColors.AntiqueGold),
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(if (studentMode) 38.dp else 44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Image(
                             painter = painterResource(id = R.drawable.hq_quran_gold),
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(if (studentMode) 22.dp else 28.dp),
                         )
                     }
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (studentMode) 2.dp else 4.dp),
                 ) {
                     Text(
-                        text = if (studentMode) "مصحف أخطائي" else "المصحف الشريف",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = headerTitle,
+                        style = if (studentMode) {
+                            MaterialTheme.typography.titleMedium
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -332,7 +354,10 @@ fun MushafHomeScreen(
                         contentColor = cs.onTertiaryContainer,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(
+                                horizontal = 8.dp,
+                                vertical = if (studentMode) 2.dp else 4.dp,
+                            ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -355,62 +380,57 @@ fun MushafHomeScreen(
             }
         }
 
-        if (!studentMode) {
-            Surface(
-                color = cs.surfaceContainerLow,
-                border = cardHairline(),
-                shape = RoundedCornerShape(14.dp),
+        Surface(
+            color = cs.surfaceContainerLow,
+            border = cardHairline(),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        Triple(0, "المصحف الشريف", Icons.Default.MenuBook),
-                        Triple(1, "حاسبة القرآن", Icons.Default.Calculate),
-                    ).forEach { (idx, label, icon) ->
-                        val isSelected = activeTab == idx
-                        Surface(
-                            onClick = { activeTab = idx },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) cs.primary else Color.Transparent,
-                            contentColor = if (isSelected) Color.White else cs.onSurfaceVariant,
-                            border = if (isSelected) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                tabs.forEach { (idx, label, icon) ->
+                    val isSelected = activeTab == idx
+                    Surface(
+                        onClick = { activeTab = idx },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) cs.primary else Color.Transparent,
+                        contentColor = if (isSelected) Color.White else cs.onSurfaceVariant,
+                        border = if (isSelected) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                            },
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = isSelected
-                                },
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -426,7 +446,22 @@ fun MushafHomeScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 104.dp),
             ) {
-                QuranCalculatorScreen()
+                QuranCalculatorScreen(showTopBar = false)
+            }
+        } else if (studentMode && activeTab == 0) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                StudentErrorIndexCard(
+                    state = errorIndex,
+                    onOpenPage = { group -> openOverlayPage = group },
+                )
             }
         } else {
             Column(
@@ -435,15 +470,9 @@ fun MushafHomeScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = if (studentMode) 16.dp else 6.dp, bottom = 104.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (studentMode) {
-                    StudentErrorIndexCard(
-                        state = errorIndex,
-                        onOpenPage = { group -> openOverlayPage = group },
-                    )
-                }
             // Emerald-crowned Hero card matching the approved "جلسة الطالب" identity.
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -926,9 +955,6 @@ private fun StudentErrorIndexCard(
     onOpenPage: (StudentErrorPageGroup) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val (dangerFg, dangerBg) = statusColors("danger")
-    val (infoFg, infoBg) = statusColors("info")
-    val (goldFg, goldBg) = statusColors("warning")
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -981,22 +1007,22 @@ private fun StudentErrorIndexCard(
                 ErrorSummaryPill(
                     label = "أخطاء",
                     count = state.totalMistakes,
-                    fg = dangerFg,
-                    bg = dangerBg,
+                    fg = cs.onErrorContainer,
+                    bg = cs.errorContainer,
                     modifier = Modifier.weight(1f),
                 )
                 ErrorSummaryPill(
                     label = "تلقين",
                     count = state.totalPrompts,
-                    fg = infoFg,
-                    bg = infoBg,
+                    fg = cs.onSecondaryContainer,
+                    bg = cs.secondaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 ErrorSummaryPill(
                     label = "تلاوة",
                     count = state.totalTilawah,
-                    fg = goldFg,
-                    bg = goldBg,
+                    fg = cs.onTertiaryContainer,
+                    bg = cs.tertiaryContainer,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1016,7 +1042,7 @@ private fun StudentErrorIndexCard(
                     Text(
                         text = state.error,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = dangerFg,
+                        color = cs.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )

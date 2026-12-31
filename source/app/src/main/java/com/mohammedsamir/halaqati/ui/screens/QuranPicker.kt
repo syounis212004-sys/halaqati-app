@@ -177,7 +177,7 @@ fun QuranRangePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (QuranRangeResult) -> Unit,
 ) {
-    val hasExactInitial = initialStartSurah != null && initialStartAyah != null && initialEndSurah != null && initialEndAyah != null
+    val hasExactInitial = initialStartSurah != null && initialStartAyah != null
     var mode by remember { mutableStateOf(if (hasExactInitial) "ayahs" else if (initialStartPage != null || initialEndPage != null) "pages" else "ayahs") }
     val defaultDirection = remember(track, activityType, direction) {
         when {

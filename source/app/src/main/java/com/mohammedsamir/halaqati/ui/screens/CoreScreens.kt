@@ -3742,9 +3742,27 @@ internal fun SessionRosterScreen(
                                                 .forEach { merged[it.id] = it }
                                             merged.values.toList()
                                         }
+                                        val suggestionKey = when (suggestionActivity) {
+                                            "new_hifz", "hifz" -> "hifz"
+                                            "review_near", "review_far", "review" -> "review"
+                                            else -> suggestionActivity
+                                        }
+                                        val suggestionRouteDirection = studentSnapshots
+                                            .flatMap { it.activities }
+                                            .firstOrNull { it.key == suggestionKey }
+                                            ?.routeDirection
+                                            ?: studentSnapshots.firstOrNull()?.plan?.settings?.routeDirection
+                                            ?: SmartPlanActivityRules.routeFor(
+                                                activity = suggestionKey,
+                                                primaryPlanType = studentSnapshots.firstOrNull()?.plan?.planType
+                                                    ?: if (suggestionActivity == "tathbit") "tathbit" else "hifz",
+                                                hifzRoute = null,
+                                                sardRoute = null,
+                                            )
                                         PostPlanSuggestionCard(
                                             activityType = suggestionActivity,
                                             latestRecsForStudent = combinedRecs,
+                                            routeDirection = suggestionRouteDirection,
                                             onStart = { pageRange, exactRange ->
                                                 selected = SessionRecitationTarget(
                                                     student = student,
@@ -3758,7 +3776,35 @@ internal fun SessionRosterScreen(
                                     }
                                 }
 
+                                val isSardSessionCard = studentPage != null && session.type == "sard"
+                                var sardApprovals by remember(student.id) { mutableStateOf<List<com.mohammedsamir.halaqati.data.SardJuzApproval>>(emptyList()) }
+                                var sardApprovalsRefreshTick by remember(student.id) { mutableIntStateOf(0) }
+                                val sardApprovalScope = rememberCoroutineScope()
+                                if (isSardSessionCard) {
+                                    LaunchedEffect(student.id, session.id, sardApprovalsRefreshTick) {
+                                        sardApprovals = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                AppGraph.repo.sardJuzApprovals(studentId = student.id, allowNetwork = false)
+                                            }
+                                        }.getOrDefault(emptyList())
+                                        val remoteApprovals = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                            withContext(Dispatchers.IO) {
+                                                AppGraph.repo.sardJuzApprovals(studentId = student.id, allowNetwork = true)
+                                            }
+                                        }.getOrNull()
+                                        if (remoteApprovals != null) sardApprovals = remoteApprovals
+                                    }
+                                }
+                                val approvedSardJuzSet = remember(sardApprovals) { sardApprovals.map { it.juz }.toSet() }
+
                                 (if (usesRecitation) recitations[student.id].orEmpty() else emptyList()).filterNot { it.id in hiddenRecitationIds }.forEach { rec ->
+                                    val recFullJuz = remember(rec, isSardSessionCard) {
+                                        if (!isSardSessionCard || rec.activityType != "sard") null
+                                        else com.mohammedsamir.halaqati.data.SardJuzRules.readyForApproval(
+                                            recitations = listOf(rec),
+                                            approvedJuzs = emptySet(),
+                                        ).firstOrNull()
+                                    }
                                     Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = .88f), shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
                                         Row(
                                             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
@@ -3766,7 +3812,7 @@ internal fun SessionRosterScreen(
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         ) {
                                             Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                                            Column(Modifier.weight(1f)) {
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Text("${recitationActivityAr(rec.activityType)} · ${recitationRangeText(rec)}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                                 val tilawahMeta = rec.tilawahAssessment
                                                 Text(
@@ -3780,6 +3826,83 @@ internal fun SessionRosterScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                if (recFullJuz != null) {
+                                                    val isApproved = recFullJuz in approvedSardJuzSet
+                                                    if (isApproved) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                                            border = BorderStroke(1.dp, HalaqatiDesignColors.Hero),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Verified,
+                                                                    contentDescription = null,
+                                                                    tint = HalaqatiDesignColors.Hero,
+                                                                    modifier = Modifier.size(14.dp),
+                                                                )
+                                                                Text(
+                                                                    text = "جزء $recFullJuz معتمد",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                    } else if (editable && !transitioning) {
+                                                        Surface(
+                                                            onClick = {
+                                                                sardApprovalScope.launch {
+                                                                    com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                                                        withContext(Dispatchers.IO) {
+                                                                            AppGraph.repo.approveSardJuz(
+                                                                                studentId = student.id,
+                                                                                halaqaId = session.halaqaId,
+                                                                                juz = recFullJuz,
+                                                                                approvedOn = session.date,
+                                                                                note = null,
+                                                                            )
+                                                                        }
+                                                                    }.onSuccess {
+                                                                        sardApprovalsRefreshTick++
+                                                                    }
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = HalaqatiDesignColors.GoldSoft,
+                                                            border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Verified,
+                                                                    contentDescription = null,
+                                                                    tint = HalaqatiDesignColors.Ink,
+                                                                    modifier = Modifier.size(14.dp),
+                                                                )
+                                                                Text(
+                                                                    text = "اعتماد جزء $recFullJuz",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = HalaqatiDesignColors.Ink,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                             if (editable && !transitioning) IconButton(
                                                 onClick = {
@@ -3807,7 +3930,7 @@ internal fun SessionRosterScreen(
                                     }
                                 }
 
-                                if (studentPage != null && session.type == "sard") {
+                                if (isSardSessionCard) {
                                     var historicalSardRecs by remember(student.id) { mutableStateOf<List<RecitationRow>>(emptyList()) }
                                     LaunchedEffect(student.id, session.id) {
                                         historicalSardRecs = com.mohammedsamir.halaqati.ui.runCatchingCancellable {
@@ -3844,7 +3967,8 @@ internal fun SessionRosterScreen(
                                         sardRecitations = sardRecsForJuz,
                                         canApprove = editable && !transitioning,
                                         todayIso = session.date,
-                                        refreshKey = sardRecsForJuz.size,
+                                        refreshKey = sardRecsForJuz.size to sardApprovalsRefreshTick,
+                                        onChanged = { sardApprovalsRefreshTick++ },
                                         compactStrip = true,
                                         onStartFullJuzSard = { _, pageRange ->
                                             selected = SessionRecitationTarget(
@@ -4500,8 +4624,69 @@ private fun smartWeekRangeText(snapshot: PlanSnapshot): String {
     return pageRangeLabel(week.startPage, week.endPage)
 }
 
+internal data class ProposedContinuation(
+    val startLoc: QuranLocation,
+    val endLoc: QuranLocation,
+    val startPage: Int,
+    val endPage: Int,
+    val pageCount: Int,
+)
+
+/**
+ * Computes a direction-aware continuation range starting at [startLoc] for up to [spanPages] Mushaf pages.
+ *
+ * When [routeDirection] is `"reverse_surahs_forward_ayahs"` (descending surahs, forward ayahs within each surah),
+ * walks forward through ayahs inside each surah and steps downward across surahs (`surah - 1`, ayah `1`),
+ * never stepping onto an already-recited higher surah (`surah > startLoc.surah`).
+ *
+ * For ascending directions, walks forward up to page 604.
+ */
+internal fun proposedContinuationRange(
+    startLoc: QuranLocation,
+    spanPages: Int,
+    routeDirection: String,
+): ProposedContinuation {
+    val safeSpan = spanPages.coerceAtLeast(1)
+    val startSurah = startLoc.surah.coerceIn(1, QuranMetadata.SURAH_COUNT)
+    val startAyah = startLoc.ayah.coerceIn(1, QuranMetadata.maxAyah(startSurah))
+    val normalizedStart = QuranLocation(surah = startSurah, ayah = startAyah)
+    val startPage = QuranMetadata.pageFor(startSurah, startAyah).coerceIn(1, QuranMetadata.PAGE_COUNT)
+    if (routeDirection == "reverse_surahs_forward_ayahs") {
+        val visitedPages = linkedSetOf(startPage)
+        var current = normalizedStart
+        var endLoc = normalizedStart
+        while (true) {
+            val next = SmartPlanActivityRules.nextLocation(current, routeDirection) ?: break
+            val nextPage = QuranMetadata.pageFor(next.surah, next.ayah).coerceIn(1, QuranMetadata.PAGE_COUNT)
+            if (nextPage !in visitedPages && visitedPages.size >= safeSpan) break
+            visitedPages.add(nextPage)
+            current = next
+            endLoc = next
+        }
+        val endPage = QuranMetadata.pageFor(endLoc.surah, endLoc.ayah).coerceIn(1, QuranMetadata.PAGE_COUNT)
+        return ProposedContinuation(
+            startLoc = normalizedStart,
+            endLoc = endLoc,
+            startPage = startPage,
+            endPage = endPage,
+            pageCount = visitedPages.size.coerceAtLeast(1),
+        )
+    }
+    val endPage = (startPage + safeSpan - 1).coerceIn(startPage, QuranMetadata.PAGE_COUNT)
+    val endLoc = QuranMetadata.pageEnd(endPage)
+    val pageCount = (endPage - startPage + 1).coerceAtLeast(1)
+    return ProposedContinuation(
+        startLoc = normalizedStart,
+        endLoc = endLoc,
+        startPage = startPage,
+        endPage = endPage,
+        pageCount = pageCount,
+    )
+}
+
 private data class PostPlanSuggestion(
     val startPage: Int,
+    val startLoc: QuranLocation,
     val basePages: Double,
     val lastDate: String,
     val lastRangeText: String,
@@ -4513,9 +4698,10 @@ private data class PostPlanSuggestion(
 private fun PostPlanSuggestionCard(
     activityType: String,
     latestRecsForStudent: List<RecitationRow>,
+    routeDirection: String = "forward_surahs_forward_ayahs",
     onStart: (IntRange?, Pair<QuranLocation, QuranLocation>?) -> Unit,
 ) {
-    val suggestion = remember(latestRecsForStudent, activityType) {
+    val suggestion = remember(latestRecsForStudent, activityType, routeDirection) {
         val excludedEvaluations = setOf("repeat", "needs_repeat", "weak", "cancelled", "retest")
         val eligible = latestRecsForStudent
             .filter { row ->
@@ -4541,17 +4727,31 @@ private fun PostPlanSuggestionCard(
         val avgPages = if (recentCounts.isNotEmpty()) recentCounts.average() else latest.pages
         val roundedBase = kotlin.math.ceil(avgPages.coerceAtLeast(1.0)).coerceAtLeast(1.0)
         val dateText = latest.smartPlanDate?.takeIf { it.isNotBlank() } ?: latest.createdAt.take(10)
-        if (lastEnd >= 604) {
+        val anchorEndLoc = if (latest.endSurah != null && latest.endAyah != null && latest.endSurah in 1..QuranMetadata.SURAH_COUNT) {
+            QuranLocation(latest.endSurah, latest.endAyah.coerceIn(1, QuranMetadata.maxAyah(latest.endSurah)))
+        } else {
+            QuranMetadata.pageEnd(lastEnd)
+        }
+        val nextLoc = SmartPlanActivityRules.nextLocation(anchorEndLoc, routeDirection)
+        val reachedEnd = if (routeDirection == "reverse_surahs_forward_ayahs") {
+            nextLoc == null
+        } else {
+            nextLoc == null || lastEnd >= 604
+        }
+        if (reachedEnd || nextLoc == null) {
             PostPlanSuggestion(
-                startPage = 604,
+                startPage = lastEnd.coerceIn(1, 604),
+                startLoc = anchorEndLoc,
                 basePages = roundedBase,
                 lastDate = dateText,
                 lastRangeText = recitationRangeText(latest),
                 reachedMushafEnd = true,
             )
         } else {
+            val nextStartPage = QuranMetadata.pageFor(nextLoc.surah, nextLoc.ayah).coerceIn(1, 604)
             PostPlanSuggestion(
-                startPage = (lastEnd + 1).coerceIn(1, 604),
+                startPage = nextStartPage,
+                startLoc = nextLoc,
                 basePages = roundedBase,
                 lastDate = dateText,
                 lastRangeText = recitationRangeText(latest),
@@ -4559,12 +4759,18 @@ private fun PostPlanSuggestionCard(
             )
         }
     }
-    var extraPages by remember(activityType, suggestion?.startPage, suggestion?.reachedMushafEnd) { mutableStateOf(0) }
+    var extraPages by remember(activityType, suggestion?.startPage, suggestion?.startLoc, suggestion?.reachedMushafEnd) { mutableStateOf(0) }
 
     val current = suggestion ?: return
     val requestedSpan = (kotlin.math.ceil(current.basePages).toInt() + extraPages).coerceAtLeast(1)
-    val endPage = (current.startPage + requestedSpan - 1).coerceIn(current.startPage, 604)
-    val actualPageCount = (endPage - current.startPage + 1).coerceAtLeast(1)
+    val proposed = proposedContinuationRange(
+        startLoc = current.startLoc,
+        spanPages = requestedSpan,
+        routeDirection = routeDirection,
+    )
+    val actualPageCount = proposed.pageCount
+    val proposedPageRange = minOf(proposed.startPage, proposed.endPage)..maxOf(proposed.startPage, proposed.endPage)
+    val proposedExactRange = proposed.startLoc to proposed.endLoc
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -4662,7 +4868,11 @@ private fun PostPlanSuggestionCard(
                 }
             } else {
                 Text(
-                    text = "النطاق المقترح: صفحة ${current.startPage} إلى $endPage (السابق: ${current.lastRangeText})",
+                    text = if (routeDirection == "reverse_surahs_forward_ayahs") {
+                        "من سورة ${QuranMetadata.surahName(proposed.startLoc.surah)} آية ${proposed.startLoc.ayah} إلى سورة ${QuranMetadata.surahName(proposed.endLoc.surah)} آية ${proposed.endLoc.ayah}"
+                    } else {
+                        "النطاق المقترح: صفحة ${proposed.startPage} إلى ${proposed.endPage} (السابق: ${current.lastRangeText})"
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -4695,11 +4905,7 @@ private fun PostPlanSuggestionCard(
                 }
 
                 Button(
-                    onClick = {
-                        val pageRange = current.startPage..endPage
-                        val exactRange = QuranMetadata.pageStart(current.startPage) to QuranMetadata.pageEnd(endPage)
-                        onStart(pageRange, exactRange)
-                    },
+                    onClick = { onStart(proposedPageRange, proposedExactRange) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -4888,105 +5094,91 @@ private fun SessionSmartPlanCard(
 
                         if (suggestedContinuation != null) {
                             val (lastSard, nextLoc) = suggestedContinuation
-                            val startPage = QuranMetadata.pageFor(nextLoc.surah, nextLoc.ayah).coerceIn(1, 604)
-                            val reachedMushafEnd = lastSard.endPage != null && lastSard.endPage >= 604
+                            val reachedMushafEnd = if (state.routeDirection == "reverse_surahs_forward_ayahs") {
+                                lastSard.endSurah == 1 && lastSard.endAyah == QuranMetadata.maxAyah(1)
+                            } else {
+                                lastSard.endPage != null && lastSard.endPage >= 604
+                            }
                             val pacePages = when {
                                 lastSard.pagesCount.isFinite() && lastSard.pagesCount > 0.0 -> lastSard.pagesCount
                                 state.targetPages.isFinite() && state.targetPages > 0.0 -> state.targetPages
                                 else -> 1.0
                             }.coerceAtLeast(1.0)
                             val proposedSpan = kotlin.math.ceil(pacePages).toInt().coerceAtLeast(1)
-                            val endPage = (startPage + proposedSpan - 1).coerceIn(startPage, 604)
-                            val endLoc = QuranMetadata.pageEnd(endPage)
-                            val proposedPageRange = startPage..endPage
-                            val proposedExactRange = nextLoc to endLoc
-                            val proposedPageCount = (endPage - startPage + 1).coerceAtLeast(1)
+                            val proposed = proposedContinuationRange(
+                                startLoc = nextLoc,
+                                spanPages = proposedSpan,
+                                routeDirection = state.routeDirection,
+                            )
+                            val proposedPageRange = minOf(proposed.startPage, proposed.endPage)..maxOf(proposed.startPage, proposed.endPage)
+                            val proposedExactRange = proposed.startLoc to proposed.endLoc
+                            val proposedStructuredRange = if (!reachedMushafEnd) {
+                                SessionDisplayRules.structuredQuranRange(
+                                    startSurah = proposed.startLoc.surah,
+                                    startAyah = proposed.startLoc.ayah,
+                                    endSurah = proposed.endLoc.surah,
+                                    endAyah = proposed.endLoc.ayah,
+                                    surahName = QuranMetadata::surahName,
+                                )
+                            } else {
+                                null
+                            }
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(width = 1.dp, color = HalaqatiDesignColors.AntiqueGold),
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    Surface(
+                                        color = HalaqatiDesignColors.GoldSoft,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.RecordVoiceOver,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                            Text(
-                                                text = "مقترح استكمال السرد (الهدف الشهري مكتمل)",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            if (!reachedMushafEnd) {
-                                                Surface(
-                                                    color = HalaqatiDesignColors.GoldSoft,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
-                                                ) {
-                                                    Text(
-                                                        text = "$proposedPageCount ص",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = HalaqatiDesignColors.Ink,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (reachedMushafEnd) {
-                                            Text(
-                                                text = "أتمّ المصحف حتى صفحة 604 — اختر بداية الورد الجديد",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "من سورة ${QuranMetadata.surahName(nextLoc.surah)} آية ${nextLoc.ayah} إلى سورة ${QuranMetadata.surahName(endLoc.surah)} آية ${endLoc.ayah}",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
                                         Text(
-                                            text = "آخر سرد: ${smartRecitationRangeText(lastSard)}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
+                                            text = "ورد إضافي",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HalaqatiDesignColors.Ink,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
+                                    if (!reachedMushafEnd) {
+                                        Surface(
+                                            color = HalaqatiDesignColors.GoldSoft,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, HalaqatiDesignColors.Gold),
+                                        ) {
+                                            Text(
+                                                text = "${proposed.pageCount} ص",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = HalaqatiDesignColors.Ink,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
-                                SessionReciteActionButton(
-                                    label = if (reachedMushafEnd) "اختيار بداية الورد الجديد" else "تسميع السرد",
+                                SmartActivityDutyRow(
+                                    title = "مقترح استكمال السرد",
+                                    text = if (reachedMushafEnd) {
+                                        "أتمّ المصحف حتى صفحة 604 — اختر بداية الورد الجديد"
+                                    } else {
+                                        "من سورة ${QuranMetadata.surahName(proposed.startLoc.surah)} آية ${proposed.startLoc.ayah} إلى سورة ${QuranMetadata.surahName(proposed.endLoc.surah)} آية ${proposed.endLoc.ayah}"
+                                    },
+                                    structuredRange = proposedStructuredRange,
+                                    icon = Icons.Default.RecordVoiceOver,
+                                    actionLabel = if (reachedMushafEnd) "اختيار بداية الورد الجديد" else "تسميع السرد",
                                     primary = primaryKey == "sard",
+                                    showTitle = anyScheduled.size > 1,
                                     onClick = {
                                         if (reachedMushafEnd) {
                                             onRecite("sard", snapshot, null, null)

@@ -280,7 +280,7 @@ internal fun RecitationDialog(
         else -> "repeat"
     } else evaluation
     val exactPrefillEndpoints = remember(recordKey, effectiveQcfLineKeys, prefillExactRange, qcfLineKeys) {
-        prefillExactRange?.takeIf { existing == null && effectiveQcfLineKeys == qcfLineKeys && qcfLineKeys.isNotEmpty() }
+        prefillExactRange?.takeIf { existing == null && effectiveQcfLineKeys == qcfLineKeys }
     }
     var asyncEndpoints by remember(recordKey, effectiveQcfLineKeys) {
         mutableStateOf<Pair<QuranLocation, QuranLocation>?>(null)

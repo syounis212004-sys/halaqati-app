@@ -287,8 +287,7 @@ private fun MainShell(
             if (destination == AppDestination.Halaqas) supervisorFocus = null
             nav.navigate(destination.route) {
                 launchSingleTop = true
-                restoreState = true
-                popUpTo(AppDestination.Home.route) { saveState = true }
+                popUpTo(AppDestination.Home.route) { saveState = false }
             }
         }
     }

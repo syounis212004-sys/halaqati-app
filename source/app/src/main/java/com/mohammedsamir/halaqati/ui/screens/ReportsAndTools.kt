@@ -3357,7 +3357,7 @@ private fun MonthComparisonRow(label: String, previous: Double, current: Double,
 }
 
 @Composable
-fun QuranCalculatorScreen() {
+fun QuranCalculatorScreen(showTopBar: Boolean = true) {
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
@@ -3376,7 +3376,9 @@ fun QuranCalculatorScreen() {
     } else null
 
     Column {
-        AppTopBar("المصحف والاختيار الدقيق")
+        if (showTopBar) {
+            AppTopBar("المصحف والاختيار الدقيق")
+        }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "مصحف المدينة — حفص · 604 صفحة · 30 جزءًا · 240 ربع حزب",

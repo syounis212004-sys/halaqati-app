@@ -181,24 +181,26 @@ fun SardJuzApprovalsCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         HalaqatiGradientIconMedallion(
                             gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
                             ringColor = HalaqatiDesignColors.AntiqueGold,
                             iconVector = Icons.Default.Verified,
-                            sizeDp = 32.dp,
-                            iconSizeDp = 18.dp,
+                            sizeDp = 36.dp,
+                            iconSizeDp = 20.dp,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = "الأجزاء المسردة المعتمدة",
                                 style = MaterialTheme.typography.titleSmall,
@@ -226,8 +228,11 @@ fun SardJuzApprovalsCard(
                                     ?: 30
                                 showPicker = true
                             },
-                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = HalaqatiDesignColors.GoldSoft,
                                 contentColor = HalaqatiDesignColors.Ink,
@@ -236,7 +241,7 @@ fun SardJuzApprovalsCard(
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = "اعتماد جزء",
@@ -245,7 +250,7 @@ fun SardJuzApprovalsCard(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 4.dp),
+                                modifier = Modifier.padding(start = 6.dp),
                             )
                         }
                     }
@@ -389,15 +394,15 @@ fun SardJuzApprovalsCard(
                             Row(
                                 modifier = Modifier.padding(start = 10.dp, end = if (canApprove) 2.dp else 10.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Verified,
                                     contentDescription = null,
                                     tint = HalaqatiDesignColors.Hero,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
-                                Column {
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text(
                                         text = "الجزء ${item.juz} · معتمد",
                                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -417,6 +422,7 @@ fun SardJuzApprovalsCard(
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
@@ -424,13 +430,13 @@ fun SardJuzApprovalsCard(
                                 if (canApprove) {
                                     IconButton(
                                         onClick = { revokeTarget = item },
-                                        modifier = Modifier.size(32.dp),
+                                        modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = "إلغاء اعتماد الجزء ${item.juz}",
                                             tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(15.dp),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }

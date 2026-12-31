@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.data.AccountSnapshotStore
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
@@ -152,6 +153,45 @@ private fun parseStudentRank(board: JSONArray?, studentId: String): Pair<Int?, I
     return rank to total
 }
 
+private const val STUDENT_HOME_SNAPSHOT_KEY = "student_home_summary"
+
+private fun StudentHomeSummary.toJson(): JSONObject = JSONObject().apply {
+    studentName?.let { put("student_name", it) }
+    photoPath?.let { put("photo_path", it) }
+    halaqaName?.let { put("halaqa_name", it) }
+    halaqaType?.let { put("halaqa_type", it) }
+    programName?.let { put("program_name", it) }
+    trackCode?.let { put("track_code", it) }
+    rankNo?.let { put("rank_no", it) }
+    totalStudents?.let { put("total_students", it) }
+    hifzPages?.let { put("hifz_pages", it) }
+    reviewPages?.let { put("review_pages", it) }
+    sardPages?.let { put("sard_pages", it) }
+    tathbitPages?.let { put("tathbit_pages", it) }
+    presentSessions?.let { put("present_sessions", it) }
+    totalSessions?.let { put("total_sessions", it) }
+}
+
+private fun studentHomeSummaryFromJson(raw: String): StudentHomeSummary? = runCatching {
+    val obj = JSONObject(raw)
+    StudentHomeSummary(
+        studentName = obj.nonBlankString("student_name"),
+        photoPath = obj.nonBlankString("photo_path"),
+        halaqaName = obj.nonBlankString("halaqa_name"),
+        halaqaType = obj.nonBlankString("halaqa_type"),
+        programName = obj.nonBlankString("program_name"),
+        trackCode = obj.nonBlankString("track_code"),
+        rankNo = obj.optInt("rank_no", 0).takeIf { it > 0 },
+        totalStudents = obj.optInt("total_students", 0).takeIf { it > 0 },
+        hifzPages = obj.optNonNegativeDouble("hifz_pages"),
+        reviewPages = obj.optNonNegativeDouble("review_pages"),
+        sardPages = obj.optNonNegativeDouble("sard_pages"),
+        tathbitPages = obj.optNonNegativeDouble("tathbit_pages"),
+        presentSessions = obj.optNonNegativeInt("present_sessions"),
+        totalSessions = obj.optNonNegativeInt("total_sessions"),
+    )
+}.getOrNull()
+
 @Composable
 fun StudentHomeScreen(
     profile: Profile,
@@ -161,11 +201,18 @@ fun StudentHomeScreen(
 ) {
     val greeting = remember { RolePhrases.greeting(LocalTime.now().hour) }
     val phrase = remember { RolePhrases.forRole("student", LocalDate.now().toEpochDay()) }
+    val initialSnapshot = remember(profile.id) {
+        AccountSnapshotStore.get<StudentHomeSummary>(profile.id, STUDENT_HOME_SNAPSHOT_KEY)
+    }
     var refreshTick by remember { mutableIntStateOf(0) }
-    var loadState by remember(profile.id) { mutableStateOf<StudentHomeLoadState>(StudentHomeLoadState.Loading) }
+    var loadState by remember(profile.id) {
+        mutableStateOf<StudentHomeLoadState>(
+            if (initialSnapshot != null) StudentHomeLoadState.Loaded else StudentHomeLoadState.Loading,
+        )
+    }
     var summary by remember(profile.id) {
         mutableStateOf(
-            StudentHomeSummary(
+            initialSnapshot ?: StudentHomeSummary(
                 studentName = profile.fullName.trim().ifBlank { null },
                 photoPath = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
             ),
@@ -175,7 +222,30 @@ fun StudentHomeScreen(
     LaunchedEffect(profile.id, refreshTick) {
         val expectedOwner = profile.id
         if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
-        loadState = StudentHomeLoadState.Loading
+
+        var hasSnapshot = AccountSnapshotStore.get<StudentHomeSummary>(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY) != null
+        if (!hasSnapshot) {
+            val diskSnapshot = withContext(Dispatchers.IO) {
+                AccountSnapshotStore.getJson(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY)
+                    ?.let(::studentHomeSummaryFromJson)
+            }
+            if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+            if (diskSnapshot != null) {
+                AccountSnapshotStore.put(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY, diskSnapshot)
+                summary = diskSnapshot
+                loadState = StudentHomeLoadState.Loaded
+                hasSnapshot = true
+            }
+        }
+
+        if (hasSnapshot && refreshTick == 0 && !AccountSnapshotStore.isStale(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY)) {
+            loadState = StudentHomeLoadState.Loaded
+            return@LaunchedEffect
+        }
+
+        if (!hasSnapshot) {
+            loadState = StudentHomeLoadState.Loading
+        }
 
         val online = withContext(Dispatchers.IO) {
             runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
@@ -192,18 +262,21 @@ fun StudentHomeScreen(
 
         val children = childrenResult.getOrNull()
         if (children == null) {
-            val errorMsg = if (!online) {
-                "لا يوجد اتصال بالإنترنت حاليًا. تعذّر تحميل بيانات الطالب."
-            } else {
-                childrenResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                    ?: "تعذّر تحميل بيانات الطالب. حاول مرة أخرى."
+            if (!hasSnapshot || refreshTick > 0) {
+                val errorMsg = if (!online) {
+                    "لا يوجد اتصال بالإنترنت حاليًا. تعذّر تحميل بيانات الطالب."
+                } else {
+                    childrenResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "تعذّر تحميل بيانات الطالب. حاول مرة أخرى."
+                }
+                loadState = StudentHomeLoadState.Error(errorMsg)
             }
-            loadState = StudentHomeLoadState.Error(errorMsg)
             return@LaunchedEffect
         }
 
         val student = children.firstOrNull { it.status == "active" }
         if (student == null) {
+            AccountSnapshotStore.clearOwner(expectedOwner)
             summary = StudentHomeSummary(
                 studentName = profile.fullName.trim().ifBlank { null },
                 photoPath = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
@@ -217,13 +290,15 @@ fun StudentHomeScreen(
             ?: profile.avatarPath.takeIf { it.isNotBlank() && it != "null" }
         val initialName = student.fullName.trim().ifBlank { profile.fullName.trim().ifBlank { null } }
 
-        // Emit student identity immediately so the hero renders without waiting for slower RPCs.
-        summary = summary.copy(
-            studentName = initialName,
-            photoPath = initialPhoto,
-            programName = student.programName?.takeIf { it.isNotBlank() && it != "null" },
-            trackCode = initialTrack,
-        )
+        // Only emit partial identity before RPCs when no cached snapshot is already on screen.
+        if (!hasSnapshot) {
+            summary = summary.copy(
+                studentName = initialName,
+                photoPath = initialPhoto,
+                programName = student.programName?.takeIf { it.isNotBlank() && it != "null" },
+                trackCode = initialTrack,
+            )
+        }
 
         val compTrackKey = if (initialTrack == "tathbit") "tathbit" else "hifz"
         val now = LocalDate.now()
@@ -262,24 +337,40 @@ fun StudentHomeScreen(
         val resolvedProgramName = studentJson?.nonBlankString("program_name")
             ?: student.programName?.takeIf { it.isNotBlank() && it != "null" }
 
-        summary = StudentHomeSummary(
-            studentName = studentJson?.nonBlankString("full_name") ?: initialName,
-            photoPath = studentJson?.nonBlankString("photo_path") ?: initialPhoto,
-            halaqaName = studentJson?.nonBlankString("halaqa_name"),
-            halaqaType = resolvedHalaqaType,
-            programName = resolvedProgramName,
-            trackCode = resolvedTrack,
-            rankNo = rankNo,
-            totalStudents = totalStudents,
-            hifzPages = monthJson?.optNonNegativeDouble("hifz"),
-            reviewPages = monthJson?.optNonNegativeDouble("review"),
-            sardPages = monthJson?.optNonNegativeDouble("sard"),
-            tathbitPages = monthJson?.optNonNegativeDouble("tathbit"),
-            presentSessions = monthJson?.optNonNegativeInt("present"),
-            totalSessions = monthJson?.optNonNegativeInt("sessions"),
-        )
+        if (overview != null) {
+            val freshSummary = StudentHomeSummary(
+                studentName = studentJson?.nonBlankString("full_name") ?: initialName,
+                photoPath = studentJson?.nonBlankString("photo_path") ?: initialPhoto,
+                halaqaName = studentJson?.nonBlankString("halaqa_name") ?: summary.halaqaName,
+                halaqaType = resolvedHalaqaType ?: summary.halaqaType,
+                programName = resolvedProgramName,
+                trackCode = resolvedTrack,
+                rankNo = rankNo ?: summary.rankNo,
+                totalStudents = totalStudents ?: summary.totalStudents,
+                hifzPages = monthJson?.optNonNegativeDouble("hifz"),
+                reviewPages = monthJson?.optNonNegativeDouble("review"),
+                sardPages = monthJson?.optNonNegativeDouble("sard"),
+                tathbitPages = monthJson?.optNonNegativeDouble("tathbit"),
+                presentSessions = monthJson?.optNonNegativeInt("present"),
+                totalSessions = monthJson?.optNonNegativeInt("sessions"),
+            )
+            summary = freshSummary
+            AccountSnapshotStore.put(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY, freshSummary)
+            withContext(Dispatchers.IO) {
+                if (AppGraph.repo.currentUserId() == expectedOwner) {
+                    AccountSnapshotStore.putJson(
+                        ownerId = expectedOwner,
+                        key = STUDENT_HOME_SNAPSHOT_KEY,
+                        json = freshSummary.toJson().toString(),
+                    )
+                }
+            }
+        } else if (!hasSnapshot && rankNo != null) {
+            summary = summary.copy(rankNo = rankNo, totalStudents = totalStudents)
+        }
 
         loadState = when {
+            hasSnapshot && overview == null && refreshTick == 0 -> StudentHomeLoadState.Loaded
             overviewResult.isFailure && boardResult.isFailure -> {
                 val msg = if (!online) {
                     "لا يوجد اتصال بالإنترنت حاليًا. تعذّر تحديث إحصائياتك."

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Forum
+import com.mohammedsamir.halaqati.data.AccountSnapshotStore
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
@@ -59,54 +60,107 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private const val DONOR_HOME_SNAPSHOT_KEY = "donor_home_summary"
+
+private data class DonorHomeSnapshot(
+    val reports: Map<String, JSONObject>,
+    val photos: Map<String, String>,
+    val halaqaNames: List<String>,
+    val starWinners: List<JSONObject>,
+    val awardMonth: String?,
+    val openCards: Int,
+    val needProof: Int,
+    val pledgeCount: Int,
+    val deliveredCount: Int,
+    val beneficiaries: Int,
+    val news: List<JSONObject>,
+)
+
 /** RC50: the donor's home is a summary of everything (halaqa month figures, stars, support, impact, news); each section opens its page. */
 @Composable
 fun DonorHomeScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit = {}) {
+    val initialSnapshot = remember(profile.id) {
+        AccountSnapshotStore.get<DonorHomeSnapshot>(profile.id, DONOR_HOME_SNAPSHOT_KEY)
+    }
     var tick by remember { mutableIntStateOf(0) }
     var viewCurrent by rememberSaveable { mutableStateOf(true) }
-    var reports by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
-    var photos by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var halaqaNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    var starWinners by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var awardMonth by remember { mutableStateOf<String?>(null) }
-    var openCards by remember { mutableIntStateOf(0) }
-    var needProof by remember { mutableIntStateOf(0) }
-    var pledgeCount by remember { mutableIntStateOf(0) }
-    var deliveredCount by remember { mutableIntStateOf(0) }
-    var beneficiaries by remember { mutableIntStateOf(0) }
-    var news by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var reports by remember(profile.id) { mutableStateOf(initialSnapshot?.reports ?: emptyMap()) }
+    var photos by remember(profile.id) { mutableStateOf(initialSnapshot?.photos ?: emptyMap()) }
+    var halaqaNames by remember(profile.id) { mutableStateOf(initialSnapshot?.halaqaNames ?: emptyList()) }
+    var starWinners by remember(profile.id) { mutableStateOf(initialSnapshot?.starWinners ?: emptyList()) }
+    var awardMonth by remember(profile.id) { mutableStateOf(initialSnapshot?.awardMonth) }
+    var openCards by remember(profile.id) { mutableIntStateOf(initialSnapshot?.openCards ?: 0) }
+    var needProof by remember(profile.id) { mutableIntStateOf(initialSnapshot?.needProof ?: 0) }
+    var pledgeCount by remember(profile.id) { mutableIntStateOf(initialSnapshot?.pledgeCount ?: 0) }
+    var deliveredCount by remember(profile.id) { mutableIntStateOf(initialSnapshot?.deliveredCount ?: 0) }
+    var beneficiaries by remember(profile.id) { mutableIntStateOf(initialSnapshot?.beneficiaries ?: 0) }
+    var news by remember(profile.id) { mutableStateOf(initialSnapshot?.news ?: emptyList()) }
+    var loading by remember(profile.id) { mutableStateOf(initialSnapshot == null) }
     val thisMonth = remember { java.time.YearMonth.now() }
     val shownMonth = (if (viewCurrent) thisMonth else thisMonth.minusMonths(1)).toString()
     val report = reports[shownMonth]
 
-    LaunchedEffect(tick) {
-        loading = true
-        withContext(Dispatchers.IO) {
+    LaunchedEffect(profile.id, tick) {
+        val expectedOwner = profile.id
+        if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+        val hasSnapshot = AccountSnapshotStore.get<DonorHomeSnapshot>(expectedOwner, DONOR_HOME_SNAPSHOT_KEY) != null
+        if (hasSnapshot && tick == 0 && !AccountSnapshotStore.isStale(expectedOwner, DONOR_HOME_SNAPSHOT_KEY)) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (!hasSnapshot) {
+            loading = true
+        }
+        val snapshot = withContext(Dispatchers.IO) {
             val months = runCatching { AppGraph.repo.awardMonths() }.getOrDefault(emptyList())
             val latest = months.firstOrNull()?.optString("month")?.take(7)
-            awardMonth = latest
-            photos = latest?.let { runCatching { AppGraph.repo.donorAwardPhotos(it) }.getOrDefault(emptyMap()) }.orEmpty()
+            val loadedPhotos = latest?.let { runCatching { AppGraph.repo.donorAwardPhotos(it) }.getOrDefault(emptyMap()) }.orEmpty()
             val payload = latest?.let { runCatching { AppGraph.repo.donorAwards("$it-01", "halaqa") }.getOrNull() }
             val groups = payload?.optJSONArray("groups")?.awardObjects().orEmpty()
-            halaqaNames = groups.map { it.optString("halaqa_name") }.filter { it.isNotBlank() && it != "null" }.distinct()
-            starWinners = groups.mapNotNull { g ->
+            val loadedHalaqaNames = groups.map { it.optString("halaqa_name") }.filter { it.isNotBlank() && it != "null" }.distinct()
+            val loadedStars = groups.mapNotNull { g ->
                 g.optJSONArray("winners")?.awardObjects()?.firstOrNull { it.optInt("rank") == 1 }
                     ?.let { w -> JSONObject(w.toString()).put("category_name", g.optString("category_name")) }
             }
             // RC83: this month (so far) and the previous five, kept on the device; only this month and last are re-read once per cycle.
             val lastMonth = thisMonth.minusMonths(1).toString()
-            reports = (5 downTo 0).map { thisMonth.minusMonths(it.toLong()).toString() }.mapNotNull { m ->
+            val loadedReports = (5 downTo 0).map { thisMonth.minusMonths(it.toLong()).toString() }.mapNotNull { m ->
                 runCatching { AppGraph.repo.donorReportStored(m, volatile = m >= lastMonth) }.getOrNull()?.let { m to it }
             }.toMap()
-            openCards = runCatching { AppGraph.repo.supportCards(tick > 0).size }.getOrDefault(0)
+            val loadedOpenCards = runCatching { AppGraph.repo.supportCards(tick > 0).size }.getOrDefault(0)
             val mine = runCatching { AppGraph.repo.myPledges(tick > 0) }.getOrDefault(emptyList())
-            pledgeCount = mine.size
-            deliveredCount = mine.count { it.optString("status") == "delivered" }
-            needProof = mine.count { (it.optString("status") == "pledged" || it.optString("status") == "received") && (it.optString("transfer_submitted_at").isBlank() || it.optString("transfer_submitted_at") == "null") }
-            beneficiaries = mine.filter { it.optString("status") == "delivered" }.sumOf { it.optInt("beneficiaries", 0) }
-            news = runCatching { AppGraph.repo.donorNews(tick > 0).take(2) }.getOrDefault(emptyList())
+            val loadedPledgeCount = mine.size
+            val loadedDeliveredCount = mine.count { it.optString("status") == "delivered" }
+            val loadedNeedProof = mine.count { (it.optString("status") == "pledged" || it.optString("status") == "received") && (it.optString("transfer_submitted_at").isBlank() || it.optString("transfer_submitted_at") == "null") }
+            val loadedBeneficiaries = mine.filter { it.optString("status") == "delivered" }.sumOf { it.optInt("beneficiaries", 0) }
+            val loadedNews = runCatching { AppGraph.repo.donorNews(tick > 0).take(2) }.getOrDefault(emptyList())
+            DonorHomeSnapshot(
+                reports = loadedReports,
+                photos = loadedPhotos,
+                halaqaNames = loadedHalaqaNames,
+                starWinners = loadedStars,
+                awardMonth = latest,
+                openCards = loadedOpenCards,
+                needProof = loadedNeedProof,
+                pledgeCount = loadedPledgeCount,
+                deliveredCount = loadedDeliveredCount,
+                beneficiaries = loadedBeneficiaries,
+                news = loadedNews,
+            )
         }
+        if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+        reports = snapshot.reports
+        photos = snapshot.photos
+        halaqaNames = snapshot.halaqaNames
+        starWinners = snapshot.starWinners
+        awardMonth = snapshot.awardMonth
+        openCards = snapshot.openCards
+        needProof = snapshot.needProof
+        pledgeCount = snapshot.pledgeCount
+        deliveredCount = snapshot.deliveredCount
+        beneficiaries = snapshot.beneficiaries
+        news = snapshot.news
+        AccountSnapshotStore.put(expectedOwner, DONOR_HOME_SNAPSHOT_KEY, snapshot)
         loading = false
     }
 
