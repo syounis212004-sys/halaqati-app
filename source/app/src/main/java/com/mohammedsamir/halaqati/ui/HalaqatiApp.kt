@@ -97,6 +97,12 @@ fun HalaqatiApp(
     // RC55: no stretch/bounce at the end of a list or sheet. The Android 12 stretch effect made lists and the phases sheet
     // "shake" up and down when the finger reached the top or the bottom.
     CompositionLocalProvider(androidx.compose.foundation.LocalOverscrollFactory provides null) {
+    LaunchedEffect(auth) {
+        if (auth is AuthState.SignedOut || auth is AuthState.Error) {
+            com.mohammedsamir.halaqati.subscription.SubscriptionStore.clearAll()
+            com.mohammedsamir.halaqati.data.AccountSnapshotStore.clearAll()
+        }
+    }
     when (val state = auth) {
         AuthState.Loading -> BrandLoadingScreen()
 
@@ -230,6 +236,11 @@ private fun MainShell(
 
     androidx.compose.runtime.SideEffect { com.mohammedsamir.halaqati.documents.LogoPolicy.builtIn = profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN }
 
+    val safeLogout: () -> Unit = {
+        com.mohammedsamir.halaqati.subscription.SubscriptionStore.clearAll()
+        com.mohammedsamir.halaqati.data.AccountSnapshotStore.clearAll()
+        onLogout()
+    }
     var quickAddOpen by remember { mutableStateOf(false) }
     val sessionExpired by com.mohammedsamir.halaqati.data.SessionExpiry.expired.collectAsStateWithLifecycle()
     // A new expiry (false -> true) always shows the prompt again, even if an earlier one was dismissed with «لاحقًا».
@@ -239,7 +250,7 @@ private fun MainShell(
             onDismissRequest = { expiredDismissed = true },
             title = { androidx.compose.material3.Text("انتهت جلسة الدخول") },
             text = { androidx.compose.material3.Text("انتهت جلسة الدخول على هذا الجهاز (تظل جلسة الويب تعمل). سجّل الدخول من جديد لعرض أحدث البيانات ومتابعة الرفع. ما لم يُرفع بعد يبقى محفوظًا على جهازك.") },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = onLogout) { androidx.compose.material3.Text("تسجيل الدخول") } },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = safeLogout) { androidx.compose.material3.Text("تسجيل الدخول") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { expiredDismissed = true }) { androidx.compose.material3.Text("لاحقًا") } },
         )
     }
@@ -418,20 +429,15 @@ private fun MainShell(
 
     val subscriptionEnabled = com.mohammedsamir.halaqati.subscription.SubscriptionV2Feature.ENABLED &&
         profile.role != com.mohammedsamir.halaqati.model.UserRole.OBSERVER
-    var subscriptionStatus by remember(profile.id) {
-        mutableStateOf(
-            if (subscriptionEnabled) com.mohammedsamir.halaqati.subscription.SubscriptionStore.getStatus(profile.id) else null,
-        )
-    }
+    val subStatusMap by com.mohammedsamir.halaqati.subscription.SubscriptionStore.statusFlow.collectAsStateWithLifecycle()
+    val subscriptionStatus = if (subscriptionEnabled) subStatusMap[profile.id] else null
     var subscriptionIsOwner by remember(profile.id) { mutableStateOf(false) }
     LaunchedEffect(profile.id, sync.online, subscriptionEnabled) {
         if (!subscriptionEnabled) {
-            subscriptionStatus = null
             subscriptionIsOwner = false
             return@LaunchedEffect
         }
         val expectedOwner = profile.id
-        subscriptionStatus = com.mohammedsamir.halaqati.subscription.SubscriptionStore.getStatus(expectedOwner)
         if (!sync.online) return@LaunchedEffect
         val loadedStatus = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatchingCancellable {
@@ -440,7 +446,6 @@ private fun MainShell(
         }
         if (loadedStatus != null && com.mohammedsamir.halaqati.data.AppGraph.store.load()?.userId == expectedOwner) {
             com.mohammedsamir.halaqati.subscription.SubscriptionStore.putStatus(expectedOwner, loadedStatus)
-            subscriptionStatus = loadedStatus
         }
         if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
             val ownerFlag = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -502,7 +507,7 @@ private fun MainShell(
                     currentRoute = current,
                     onNavigate = ::drawerNavigate,
                     onClose = { scope.launch { drawerState.close() } },
-                    onLogout = onLogout,
+                    onLogout = safeLogout,
                 )
             }
         },
@@ -583,7 +588,7 @@ private fun MainShell(
                                         else -> AppDestination.fromRoute(raw)?.takeIf { it.route in destinationRoutes }?.let(::navigateTo)
                                     }
                                 },
-                                onLogout,
+                                safeLogout,
                                 if (guardianMode) guardianFocus else if (destination.route == "halaqas") supervisorFocus else deepLinkedStudentId,
                                 { deepLinkedStudentId = null },
                                 initialContestId = deepLinkedContestId,

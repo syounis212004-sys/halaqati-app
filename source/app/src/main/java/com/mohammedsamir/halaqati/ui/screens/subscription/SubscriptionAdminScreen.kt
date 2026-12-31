@@ -7,10 +7,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,10 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,12 +64,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mohammedsamir.halaqati.subscription.ExemptionPrecedence
 import com.mohammedsamir.halaqati.subscription.ExemptionScope
 import com.mohammedsamir.halaqati.subscription.ExemptionTarget
@@ -81,9 +92,16 @@ import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import com.mohammedsamir.halaqati.ui.theme.cardHairline
 import com.mohammedsamir.halaqati.ui.theme.statusColors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val MAX_PREVIEW_RECEIPT_BYTES = 5 * 1024 * 1024
 
 /**
  * Dedicated platform-owner review & fee exemptions screen.
@@ -109,16 +127,19 @@ fun SubscriptionAdminScreen(
     onSearchTargets: suspend (scope: ExemptionScope, query: String) -> List<ExemptionTarget>,
     onGrantExemption: (scope: ExemptionScope, targetId: String, reason: String, expiresAtIso: String?) -> Unit,
     onRevokeExemption: (exemptionId: String, reason: String?) -> Unit,
+    onPreviewReceipt: (suspend (receiptPath: String) -> String)? = null,
+    accountKey: String = "",
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = LocalReducedMotion.current
     var activeTab by remember { mutableIntStateOf(0) }
-    var approvingRequest by remember { mutableStateOf<SubscriptionRequest?>(null) }
-    var rejectingRequest by remember { mutableStateOf<SubscriptionRequest?>(null) }
-    var rejectionReason by remember { mutableStateOf("") }
-    var revokingExemption by remember { mutableStateOf<FeeExemption?>(null) }
-    var revokeReason by remember { mutableStateOf("") }
-    var showGrantDialog by remember { mutableStateOf(false) }
+    var approvingRequest by remember(accountKey) { mutableStateOf<SubscriptionRequest?>(null) }
+    var rejectingRequest by remember(accountKey) { mutableStateOf<SubscriptionRequest?>(null) }
+    var rejectionReason by remember(accountKey) { mutableStateOf("") }
+    var revokingExemption by remember(accountKey) { mutableStateOf<FeeExemption?>(null) }
+    var revokeReason by remember(accountKey) { mutableStateOf("") }
+    var showGrantDialog by remember(accountKey) { mutableStateOf(false) }
+    var previewReceiptPath by remember(accountKey) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -251,6 +272,11 @@ fun SubscriptionAdminScreen(
                                 onRejectClick = {
                                     rejectionReason = ""
                                     rejectingRequest = req
+                                },
+                                onPreviewReceiptClick = if (onPreviewReceipt != null && !req.receiptObjectPath.isNullOrBlank()) {
+                                    { previewReceiptPath = req.receiptObjectPath }
+                                } else {
+                                    null
                                 },
                             )
                         }
@@ -452,6 +478,16 @@ fun SubscriptionAdminScreen(
             },
         )
     }
+
+    val activePreviewPath = previewReceiptPath
+    if (activePreviewPath != null && onPreviewReceipt != null) {
+        ReceiptPreviewDialog(
+            receiptPath = activePreviewPath,
+            isOnline = isOnline,
+            onFetchSignedUrl = onPreviewReceipt,
+            onDismiss = { previewReceiptPath = null },
+        )
+    }
 }
 
 @Composable
@@ -641,6 +677,7 @@ private fun PendingReviewCard(
     enabled: Boolean,
     onApproveClick: () -> Unit,
     onRejectClick: () -> Unit,
+    onPreviewReceiptClick: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -711,21 +748,45 @@ private fun PendingReviewCard(
             }
 
             if (!request.receiptObjectPath.isNullOrBlank()) {
-                val (infoBg, infoFg) = statusColors("info")
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = infoBg,
-                ) {
-                    Text(
-                        text = "إيصال مرفق",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = infoFg,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                if (onPreviewReceiptClick != null) {
+                    OutlinedButton(
+                        onClick = onPreviewReceiptClick,
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                        Text(
+                            text = "معاينة الإيصال",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    val (infoBg, infoFg) = statusColors("info")
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = infoBg,
+                    ) {
+                        Text(
+                            text = "إيصال مرفق",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = infoFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
 
@@ -779,6 +840,225 @@ private fun PendingReviewCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReceiptPreviewDialog(
+    receiptPath: String,
+    isOnline: Boolean,
+    onFetchSignedUrl: suspend (receiptPath: String) -> String,
+    onDismiss: () -> Unit,
+) {
+    var bitmap by remember(receiptPath) { mutableStateOf<ImageBitmap?>(null) }
+    var isLoading by remember(receiptPath) { mutableStateOf(false) }
+    var errorMessage by remember(receiptPath) { mutableStateOf<String?>(null) }
+    var retryTick by remember(receiptPath) { mutableIntStateOf(0) }
+
+    DisposableEffect(receiptPath) {
+        onDispose {
+            bitmap = null
+        }
+    }
+
+    LaunchedEffect(receiptPath, isOnline, retryTick) {
+        bitmap = null
+        if (!isOnline) {
+            isLoading = false
+            errorMessage = "يلزم اتصال بالإنترنت لمعاينة الإيصال."
+            return@LaunchedEffect
+        }
+        isLoading = true
+        errorMessage = null
+        try {
+            val signedUrl = onFetchSignedUrl(receiptPath)
+            val decoded = withContext(Dispatchers.IO) {
+                val bytes = downloadReceiptImageBytes(signedUrl)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    ?: throw IllegalStateException("INVALID_IMAGE_CONTENT")
+            }
+            bitmap = decoded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            errorMessage = translateSubscriptionError(t)
+        } finally {
+            isLoading = false
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            bitmap = null
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusLarge),
+            color = MaterialTheme.colorScheme.surface,
+            border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(HalaqatiUiTokens.SpaceLg),
+                verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceMd),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "معاينة الإيصال",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            bitmap = null
+                            onDismiss()
+                        },
+                        modifier = Modifier.sizeIn(
+                            minWidth = HalaqatiUiTokens.TouchTarget,
+                            minHeight = HalaqatiUiTokens.TouchTarget,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "إغلاق",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 220.dp, max = 520.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val loadedBitmap = bitmap
+                    when {
+                        isLoading -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = HalaqatiDesignColors.AntiqueGold,
+                                )
+                                Text(
+                                    text = "جارٍ تحميل صورة الإيصال...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        !errorMessage.isNullOrBlank() -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                            ) {
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                OutlinedButton(
+                                    onClick = { retryTick += 1 },
+                                    enabled = isOnline,
+                                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                                ) {
+                                    Text("إعادة المحاولة")
+                                }
+                            }
+                        }
+
+                        loadedBitmap != null -> {
+                            Image(
+                                bitmap = loadedBitmap,
+                                contentDescription = "صورة إيصال التحويل",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 520.dp),
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        bitmap = null
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                ) {
+                    Text(
+                        text = "إغلاق",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun downloadReceiptImageBytes(signedUrl: String): ByteArray {
+    val conn = (URL(signedUrl).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        instanceFollowRedirects = false
+        useCaches = false
+        connectTimeout = 12_000
+        readTimeout = 20_000
+        setRequestProperty("Cache-Control", "no-store")
+    }
+    return try {
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw IllegalStateException("RECEIPT_NOT_FOUND")
+        }
+        conn.inputStream.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_PREVIEW_RECEIPT_BYTES) {
+                    throw IllegalStateException("INVALID_IMAGE_CONTENT")
+                }
+                out.write(buf, 0, read)
+            }
+            val result = out.toByteArray()
+            if (result.isEmpty()) {
+                throw IllegalStateException("INVALID_IMAGE_CONTENT")
+            }
+            result
+        }
+    } finally {
+        conn.disconnect()
     }
 }
 

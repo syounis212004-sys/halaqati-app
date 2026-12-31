@@ -20,7 +20,8 @@ enum class SubscriptionState(val wireValue: String) {
     ACTIVE("active"),
     GRACE("grace"),
     EXPIRED("expired"),
-    PENDING("pending");
+    PENDING("pending"),
+    ACCOUNT_RESTRICTED("account_restricted");
 
     val arabicLabel: String
         get() = when (this) {
@@ -31,6 +32,7 @@ enum class SubscriptionState(val wireValue: String) {
             GRACE -> "فترة سماح"
             EXPIRED -> "منتهٍ"
             PENDING -> "قيد المراجعة"
+            ACCOUNT_RESTRICTED -> "حساب مقيد"
         }
 
     val statusKind: String
@@ -42,15 +44,52 @@ enum class SubscriptionState(val wireValue: String) {
             GRACE -> "warning"
             EXPIRED -> "danger"
             PENDING -> "warning"
+            ACCOUNT_RESTRICTED -> "danger"
         }
 
     val isReadOnly: Boolean
-        get() = this == EXPIRED
+        get() = this == EXPIRED || this == ACCOUNT_RESTRICTED
 
     companion object {
         fun fromWire(raw: String?): SubscriptionState {
             val key = raw?.trim()?.lowercase().orEmpty()
             return entries.firstOrNull { it.wireValue == key } ?: EXPIRED
+        }
+    }
+}
+
+/**
+ * Payment request workflow state returned by the server billing authority.
+ *
+ * Distinct from [SubscriptionState] so request review lifecycle never collides
+ * with account entitlement state.
+ */
+enum class PaymentRequestState(val wireValue: String) {
+    PENDING("pending"),
+    APPROVED("approved"),
+    REJECTED("rejected"),
+    UNKNOWN("unknown");
+
+    val arabicLabel: String
+        get() = when (this) {
+            PENDING -> "قيد المراجعة"
+            APPROVED -> "معتمد"
+            REJECTED -> "مرفوض"
+            UNKNOWN -> "غير معروف"
+        }
+
+    val statusKind: String
+        get() = when (this) {
+            PENDING -> "warning"
+            APPROVED -> "success"
+            REJECTED -> "danger"
+            UNKNOWN -> "neutral"
+        }
+
+    companion object {
+        fun fromWire(raw: String?): PaymentRequestState {
+            val key = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it != UNKNOWN && it.wireValue == key } ?: UNKNOWN
         }
     }
 }
@@ -130,6 +169,15 @@ data class SubscriptionStatus(
     val priceMinor: Long = 0L,
     val currency: String = "ILS",
     val quotes: List<SubscriptionPlanQuote> = emptyList(),
+    val trialStartIso: String? = null,
+    val trialEndIso: String? = null,
+    val transitionStartIso: String? = null,
+    val transitionEndIso: String? = null,
+    val paidStartIso: String? = null,
+    val paidEndIso: String? = null,
+    val scheduled: Boolean = false,
+    val latestRequest: SubscriptionRequest? = null,
+    val pendingRequest: SubscriptionRequest? = null,
 ) {
     val isExempt: Boolean
         get() = state == SubscriptionState.EXEMPT || exemptionScope != null
@@ -165,7 +213,7 @@ data class SubscriptionRequest(
     val amountMinor: Long,
     val referenceCode: String?,
     val receiptObjectPath: String?,
-    val status: SubscriptionState,
+    val status: PaymentRequestState,
     val note: String?,
     val rejectionReason: String?,
     val createdAtIso: String,

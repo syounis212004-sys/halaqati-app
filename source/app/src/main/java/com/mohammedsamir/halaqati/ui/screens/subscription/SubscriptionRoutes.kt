@@ -32,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -39,6 +40,66 @@ import java.net.URL
 private const val RECEIPT_BUCKET = "subscription-receipts"
 private const val MAX_RECEIPT_BYTES = 5 * 1024 * 1024
 private const val OFFLINE_ERROR_AR = "العمليات المالية للاشتراك تتطلب اتصالاً بالإنترنت."
+private const val INTENT_PREFS_NAME = "halaqati_sub_intent"
+private const val INTENT_KEY_PREFIX = "intent_"
+
+private data class PendingSubIntent(
+    val ownerId: String,
+    val idemUuid: String,
+    val months: Int,
+    val reference: String,
+    val note: String,
+    val receiptPath: String?,
+)
+
+private fun loadPendingIntent(context: Context, expectedOwner: String): PendingSubIntent? {
+    if (expectedOwner.isBlank()) return null
+    val prefs = context.getSharedPreferences(INTENT_PREFS_NAME, Context.MODE_PRIVATE)
+    val raw = prefs.getString("$INTENT_KEY_PREFIX$expectedOwner", null) ?: return null
+    return try {
+        val obj = JSONObject(raw)
+        val ownerId = obj.optString("ownerId").trim()
+        val idemUuid = obj.optString("idemUuid").trim().lowercase()
+        if (ownerId != expectedOwner || idemUuid.isBlank()) return null
+        val months = obj.optInt("months", 1)
+        val reference = obj.optString("reference")
+        val note = obj.optString("note")
+        val receiptPath = if (obj.isNull("receiptPath")) null else obj.optString("receiptPath").trim().takeIf { it.isNotEmpty() }
+        PendingSubIntent(
+            ownerId = ownerId,
+            idemUuid = idemUuid,
+            months = months,
+            reference = reference,
+            note = note,
+            receiptPath = receiptPath,
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun savePendingIntent(context: Context, intent: PendingSubIntent) {
+    if (intent.ownerId.isBlank() || intent.idemUuid.isBlank()) return
+    val obj = JSONObject()
+        .put("ownerId", intent.ownerId)
+        .put("idemUuid", intent.idemUuid.lowercase())
+        .put("months", intent.months)
+        .put("reference", intent.reference)
+        .put("note", intent.note)
+        .put("receiptPath", intent.receiptPath ?: JSONObject.NULL)
+    context.getSharedPreferences(INTENT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString("$INTENT_KEY_PREFIX${intent.ownerId}", obj.toString())
+        .apply()
+}
+
+private fun clearPendingIntent(context: Context, expectedOwner: String) {
+    if (expectedOwner.isBlank()) return
+    context.getSharedPreferences(INTENT_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .remove("$INTENT_KEY_PREFIX$expectedOwner")
+        .apply()
+}
 
 /**
  * Stateful route wrapper for [SubscriptionScreen], wired directly to live Supabase RPCs.
@@ -46,7 +107,8 @@ private const val OFFLINE_ERROR_AR = "العمليات المالية للاشت
  * Enforces:
  * - Strict online-only mutations (never queued into the educational Room outbox).
  * - Owner-scoped state updates guarded by `AppGraph.repo.currentUserId() == expectedOwner`.
- * - Preserved UUID idempotency keys across retries of the same submission intent.
+ * - Persisted UUID idempotency keys and uploaded receipt paths across process deaths / retries.
+ * - Best-effort server-side receipt verification on IO after submit.
  * - Clean `CancellationException` propagation and Arabic translation of server error codes.
  */
 @Composable
@@ -60,6 +122,8 @@ fun SubscriptionRoute(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val persistedIntent = remember(expectedOwner) { loadPendingIntent(context, expectedOwner) }
+
     var status by remember(expectedOwner) { mutableStateOf(SubscriptionStore.getStatus(expectedOwner)) }
     var history by remember(expectedOwner) { mutableStateOf(SubscriptionStore.getHistory(expectedOwner)?.items.orEmpty()) }
     var nextCursor by remember(expectedOwner) { mutableStateOf<Cursor?>(SubscriptionStore.getHistory(expectedOwner)?.nextCursor) }
@@ -69,25 +133,42 @@ fun SubscriptionRoute(
     var errorMessage by remember(expectedOwner) { mutableStateOf<String?>(null) }
 
     var selectedReceiptUri by remember(expectedOwner) { mutableStateOf<Uri?>(null) }
-    var selectedReceiptLabel by remember(expectedOwner) { mutableStateOf<String?>(null) }
+    var selectedReceiptLabel by remember(expectedOwner) {
+        mutableStateOf(
+            if (!persistedIntent?.receiptPath.isNullOrBlank()) "إيصال مرفق (جاهز لإعادة الإرسال)" else null,
+        )
+    }
 
-    var submitIdemKey by remember(expectedOwner) { mutableStateOf(SubscriptionApi.newIdempotencyKey().lowercase()) }
-    var lastSubmitFingerprint by remember(expectedOwner) { mutableStateOf<String?>(null) }
-    var uploadedReceiptPath by remember(expectedOwner) { mutableStateOf<String?>(null) }
-    var uploadedReceiptKey by remember(expectedOwner) { mutableStateOf<String?>(null) }
+    var submitIdemKey by remember(expectedOwner) {
+        mutableStateOf(persistedIntent?.idemUuid ?: SubscriptionApi.newIdempotencyKey().lowercase())
+    }
+    var lastSubmitFingerprint by remember(expectedOwner) {
+        mutableStateOf(
+            persistedIntent?.let { "${it.months}|${it.reference.trim()}|${it.note.trim()}" },
+        )
+    }
+    var uploadedReceiptPath by remember(expectedOwner) { mutableStateOf(persistedIntent?.receiptPath) }
+    var uploadedReceiptKey by remember(expectedOwner) { mutableStateOf(persistedIntent?.idemUuid) }
     var uploadedReceiptUri by remember(expectedOwner) { mutableStateOf<Uri?>(null) }
 
     fun isStillOwner(): Boolean = AppGraph.repo.currentUserId() == expectedOwner
+
+    fun resetPendingIntent() {
+        clearPendingIntent(context, expectedOwner)
+        submitIdemKey = SubscriptionApi.newIdempotencyKey().lowercase()
+        lastSubmitFingerprint = null
+        uploadedReceiptPath = null
+        uploadedReceiptKey = null
+        uploadedReceiptUri = null
+    }
 
     val receiptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null && isStillOwner()) {
+            resetPendingIntent()
             selectedReceiptUri = uri
             selectedReceiptLabel = queryDisplayName(context, uri)
-            uploadedReceiptPath = null
-            uploadedReceiptKey = null
-            uploadedReceiptUri = null
             errorMessage = null
         }
     }
@@ -164,6 +245,17 @@ fun SubscriptionRoute(
             receiptPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp"))
         },
         selectedReceiptLabel = selectedReceiptLabel,
+        initialMonths = persistedIntent?.months,
+        initialReferenceCode = persistedIntent?.reference.orEmpty(),
+        initialNote = persistedIntent?.note.orEmpty(),
+        onIntentFieldsChanged = {
+            if (isStillOwner()) {
+                resetPendingIntent()
+                if (selectedReceiptUri == null) {
+                    selectedReceiptLabel = null
+                }
+            }
+        },
         onSubmitTransfer = { months, referenceCode, note ->
             if (!online || !AppGraph.repo.online()) {
                 errorMessage = OFFLINE_ERROR_AR
@@ -172,42 +264,64 @@ fun SubscriptionRoute(
             if (isSubmitting || !isStillOwner()) return@SubscriptionScreen
 
             val trimmedRef = referenceCode.trim()
+            val trimmedNote = note.trim()
             val receiptUri = selectedReceiptUri
-            val fingerprint = "$months|$trimmedRef|${receiptUri?.toString().orEmpty()}"
+            val fingerprint = "$months|$trimmedRef|$trimmedNote"
             if (lastSubmitFingerprint != null && lastSubmitFingerprint != fingerprint) {
-                submitIdemKey = SubscriptionApi.newIdempotencyKey().lowercase()
-                uploadedReceiptPath = null
-                uploadedReceiptKey = null
-                uploadedReceiptUri = null
+                resetPendingIntent()
+            } else if (receiptUri != null && uploadedReceiptUri != null && uploadedReceiptUri != receiptUri) {
+                resetPendingIntent()
             }
             lastSubmitFingerprint = fingerprint
             val idemKeyForAttempt = submitIdemKey
+
+            savePendingIntent(
+                context = context,
+                intent = PendingSubIntent(
+                    ownerId = expectedOwner,
+                    idemUuid = idemKeyForAttempt,
+                    months = months,
+                    reference = trimmedRef,
+                    note = trimmedNote,
+                    receiptPath = uploadedReceiptPath?.takeIf { uploadedReceiptKey == idemKeyForAttempt },
+                ),
+            )
 
             scope.launch {
                 isSubmitting = true
                 errorMessage = null
                 try {
-                    val receiptPath = if (receiptUri != null) {
-                        val canReuse = uploadedReceiptPath != null &&
-                            uploadedReceiptKey == idemKeyForAttempt &&
-                            uploadedReceiptUri == receiptUri
-                        if (canReuse) {
-                            uploadedReceiptPath
-                        } else {
-                            val uploaded = withContext(Dispatchers.IO) {
-                                uploadReceiptAuthenticated(
-                                    context = context,
-                                    expectedOwner = expectedOwner,
-                                    idemUuid = idemKeyForAttempt,
-                                    uri = receiptUri,
-                                )
-                            }
-                            if (!isStillOwner()) return@launch
-                            uploadedReceiptPath = uploaded
-                            uploadedReceiptKey = idemKeyForAttempt
-                            uploadedReceiptUri = receiptUri
-                            uploaded
+                    val existingPath = uploadedReceiptPath?.takeIf {
+                        uploadedReceiptKey == idemKeyForAttempt &&
+                            (receiptUri == null || uploadedReceiptUri == receiptUri)
+                    }
+                    val receiptPath = if (existingPath != null) {
+                        existingPath
+                    } else if (receiptUri != null) {
+                        val uploaded = withContext(Dispatchers.IO) {
+                            uploadReceiptAuthenticated(
+                                context = context,
+                                expectedOwner = expectedOwner,
+                                idemUuid = idemKeyForAttempt,
+                                uri = receiptUri,
+                            )
                         }
+                        if (!isStillOwner()) return@launch
+                        uploadedReceiptPath = uploaded
+                        uploadedReceiptKey = idemKeyForAttempt
+                        uploadedReceiptUri = receiptUri
+                        savePendingIntent(
+                            context = context,
+                            intent = PendingSubIntent(
+                                ownerId = expectedOwner,
+                                idemUuid = idemKeyForAttempt,
+                                months = months,
+                                reference = trimmedRef,
+                                note = trimmedNote,
+                                receiptPath = uploaded,
+                            ),
+                        )
+                        uploaded
                     } else {
                         null
                     }
@@ -218,21 +332,36 @@ fun SubscriptionRoute(
                                 months = months,
                                 referenceCode = trimmedRef.takeIf { it.isNotEmpty() },
                                 receiptObjectPath = receiptPath,
-                                note = note.trim().takeIf { it.isNotEmpty() },
+                                note = trimmedNote.takeIf { it.isNotEmpty() },
                                 idempotencyKey = idemKeyForAttempt,
                             )
                         }
                     }
                     if (!isStillOwner()) return@launch
 
-                    // Reset idempotency key and staged receipt only after server confirms success.
-                    submitIdemKey = SubscriptionApi.newIdempotencyKey().lowercase()
-                    lastSubmitFingerprint = null
+                    // Best-effort server-side receipt verification on IO without losing the submitted request.
+                    val submittedReceiptPath = created.receiptObjectPath
+                    if (!submittedReceiptPath.isNullOrBlank() && created.id.isNotBlank()) {
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                                    SubscriptionApi.verifyReceipt(
+                                        requestId = created.id,
+                                        receiptPath = submittedReceiptPath,
+                                    )
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Non-fatal: request is already durably recorded on the server.
+                            }
+                        }
+                    }
+
+                    // Reset persisted idempotency key and staged receipt only after server confirms success.
+                    resetPendingIntent()
                     selectedReceiptUri = null
                     selectedReceiptLabel = null
-                    uploadedReceiptPath = null
-                    uploadedReceiptKey = null
-                    uploadedReceiptUri = null
 
                     val updatedHistory = listOf(created) + history.filterNot { it.id == created.id }
                     history = updatedHistory
@@ -394,6 +523,7 @@ fun SubscriptionAdminRoute(
         onBack = onBack,
         onRefresh = { scope.launch { refreshAdmin(selectedScopeFilter) } },
         onSelectScopeFilter = { newFilter ->
+            if (!isStillOwner()) return@SubscriptionAdminScreen
             selectedScopeFilter = newFilter
             SubscriptionStore.getExemptions(expectedOwner, newFilter)?.let { cached ->
                 exemptions = cached.items
@@ -482,6 +612,9 @@ fun SubscriptionAdminRoute(
             if (!online || !AppGraph.repo.online()) {
                 throw IllegalStateException(OFFLINE_ERROR_AR)
             }
+            if (!isStillOwner()) {
+                throw IllegalStateException("AUTH_REQUIRED")
+            }
             withContext(Dispatchers.IO) {
                 AppGraph.repo.api.withExpectedAccount(expectedOwner) {
                     SubscriptionApi.searchExemptionTargets(scope = targetScope, query = query)
@@ -564,6 +697,24 @@ fun SubscriptionAdminRoute(
                 }
             }
         },
+        onPreviewReceipt = { receiptPath ->
+            if (!online || !AppGraph.repo.online()) {
+                throw IllegalStateException(OFFLINE_ERROR_AR)
+            }
+            if (!isStillOwner()) {
+                throw IllegalStateException("AUTH_REQUIRED")
+            }
+            val signedUrl = withContext(Dispatchers.IO) {
+                AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                    SubscriptionApi.receiptSignedUrl(receiptPath)
+                }
+            }
+            if (!isStillOwner()) {
+                throw IllegalStateException("AUTH_REQUIRED")
+            }
+            signedUrl
+        },
+        accountKey = expectedOwner,
     )
 }
 
@@ -684,6 +835,16 @@ internal fun translateSubscriptionError(error: Throwable): String {
 private fun translateSubscriptionErrorCode(raw: String): String? {
     val upper = raw.uppercase()
     return when {
+        "DECISION_CONFLICT" in upper ->
+            "تعارض في قرار المراجعة: تمت معالجة هذا الطلب مسبقاً بقرار مختلف."
+        "TARGET_NOT_FOUND_OR_ROLE_MISMATCH" in upper ->
+            "تعذر العثور على الجهة المستهدفة أو أن دور الحساب لا يطابق نطاق الإعفاء."
+        "EXEMPTION_ALREADY_REVOKED" in upper ->
+            "تم إلغاء هذا الإعفاء مسبقاً."
+        "CANNOT_ANONYMIZE_OWNER" in upper ->
+            "لا يمكن إخفاء هوية حساب مالك المنصة."
+        "INVALID_IMAGE_CONTENT" in upper ->
+            "محتوى ملف الصورة غير صالح. يرجى اختيار صورة إيصال صحيحة (JPEG أو PNG أو WEBP)."
         "ACCOUNT_EXEMPT" in upper ->
             "هذا الحساب معفى من الرسوم حالياً ولا يحتاج إلى إرسال طلب دفع."
         "PENDING_ALREADY_EXISTS" in upper ->

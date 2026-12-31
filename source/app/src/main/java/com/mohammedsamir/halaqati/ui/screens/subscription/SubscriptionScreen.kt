@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.subscription.Cursor
 import com.mohammedsamir.halaqati.subscription.ExemptionPrecedence
+import com.mohammedsamir.halaqati.subscription.PaymentRequestState
 import com.mohammedsamir.halaqati.subscription.SubscriptionDurations
 import com.mohammedsamir.halaqati.subscription.SubscriptionPlanQuote
 import com.mohammedsamir.halaqati.subscription.SubscriptionRequest
@@ -105,17 +107,25 @@ fun SubscriptionScreen(
     onSubmitTransfer: (months: Int, referenceCode: String, note: String) -> Unit,
     onLoadMoreHistory: () -> Unit,
     onOpenAdmin: (() -> Unit)? = null,
+    initialMonths: Int? = null,
+    initialReferenceCode: String = "",
+    initialNote: String = "",
+    onIntentFieldsChanged: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val pendingRequest = remember(history) {
-        history.firstOrNull { it.status == SubscriptionState.PENDING }
+    val pendingRequest = remember(history, status?.pendingRequest) {
+        status?.pendingRequest ?: history.firstOrNull { it.status == PaymentRequestState.PENDING }
     }
     var activeStep by remember { mutableIntStateOf(0) }
-    var selectedMonths by remember(quotes) {
-        mutableIntStateOf(quotes.firstOrNull()?.months ?: SubscriptionDurations.SUPPORTED_MONTHS.first())
+    var selectedMonths by remember(quotes, initialMonths) {
+        val defaultMonths = initialMonths
+            ?.takeIf { it in SubscriptionDurations.SUPPORTED_MONTHS }
+            ?: quotes.firstOrNull()?.months
+            ?: SubscriptionDurations.SUPPORTED_MONTHS.first()
+        mutableIntStateOf(defaultMonths)
     }
-    var referenceCode by remember { mutableStateOf("") }
-    var transferNote by remember { mutableStateOf("") }
+    var referenceCode by remember(initialReferenceCode) { mutableStateOf(initialReferenceCode) }
+    var transferNote by remember(initialNote) { mutableStateOf(initialNote) }
 
     // Move smoothly to tracking once the server actually records a pending request.
     LaunchedEffect(pendingRequest?.id, status?.pendingRequestId) {
@@ -216,18 +226,33 @@ fun SubscriptionScreen(
                 CalmSubscriptionStatusCard(status = status, isLoading = isLoading)
             }
 
-            if (status?.isExempt != true) {
+            if (status?.state != SubscriptionState.ACCOUNT_RESTRICTED && status?.isExempt != true) {
                 item(key = "guided-payment-card") {
                     GuidedPaymentFlowCard(
                         activeStep = activeStep,
                         onSelectStep = { activeStep = it },
                         quotes = quotes,
                         selectedMonths = selectedMonths,
-                        onSelectMonths = { selectedMonths = it },
+                        onSelectMonths = { newMonths ->
+                            if (newMonths != selectedMonths) {
+                                selectedMonths = newMonths
+                                onIntentFieldsChanged?.invoke()
+                            }
+                        },
                         referenceCode = referenceCode,
-                        onReferenceCodeChange = { referenceCode = it },
+                        onReferenceCodeChange = { newRef ->
+                            if (newRef != referenceCode) {
+                                referenceCode = newRef
+                                onIntentFieldsChanged?.invoke()
+                            }
+                        },
                         transferNote = transferNote,
-                        onTransferNoteChange = { transferNote = it },
+                        onTransferNoteChange = { newNote ->
+                            if (newNote != transferNote) {
+                                transferNote = newNote
+                                onIntentFieldsChanged?.invoke()
+                            }
+                        },
                         selectedReceiptLabel = selectedReceiptLabel,
                         onPickReceipt = onPickReceipt,
                         pendingRequest = pendingRequest,
@@ -432,7 +457,30 @@ private fun CalmSubscriptionStatusCard(
                         color = HalaqatiDesignColors.AntiqueGold,
                     )
                 } else if (status != null) {
-                    StatePill(state = status.state)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        StatePill(state = status.state)
+                        if (status.scheduled) {
+                            val (infoBg, infoFg) = statusColors("success")
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = infoBg,
+                            ) {
+                                Text(
+                                    text = "مدفوع ومجدول",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = infoFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -444,7 +492,61 @@ private fun CalmSubscriptionStatusCard(
                 )
             } else if (status != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (status.isExempt) {
+                if (status.state == SubscriptionState.ACCOUNT_RESTRICTED) {
+                    val (bg, fg) = statusColors("danger")
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                        color = bg,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "هذا الحساب مقيّد حالياً (مجمّد أو بانتظار اعتماد الإدارة). تبقى بياناتك واشتراكك محفوظة ولا يمكنك إجراء تعديلات حتى يتم تفعيل الحساب.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = fg,
+                            )
+                        }
+                    }
+                    val savedPaidStart = status.paidStartIso
+                    val savedPaidEnd = status.paidEndIso
+                    if (!savedPaidStart.isNullOrBlank() || !savedPaidEnd.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (!savedPaidStart.isNullOrBlank()) {
+                                StatusMetricColumn(
+                                    label = "بداية الفترة المدفوعة المحفوظة",
+                                    value = formatShortIsoDate(savedPaidStart),
+                                )
+                            }
+                            if (!savedPaidEnd.isNullOrBlank()) {
+                                StatusMetricColumn(
+                                    label = "نهاية الفترة المدفوعة المحفوظة",
+                                    value = formatShortIsoDate(savedPaidEnd),
+                                )
+                            }
+                        }
+                    } else {
+                        val savedActiveUntil = status.activeUntilIso
+                        if (!savedActiveUntil.isNullOrBlank()) {
+                            StatusMetricColumn(
+                                label = "آخر صلاحية محفوظة",
+                                value = formatShortIsoDate(savedActiveUntil),
+                            )
+                        }
+                    }
+                } else if (status.isExempt) {
                     val scopeLabel = status.exemptionScope?.arabicLabel ?: "الحساب"
                     Text(
                         text = "معفى من الرسوم ضمن نطاق: $scopeLabel",
@@ -495,7 +597,42 @@ private fun CalmSubscriptionStatusCard(
                             },
                         )
                     }
-                    if (!status.pendingRequestId.isNullOrBlank()) {
+                    val scheduledPaidStart = status.paidStartIso
+                    if (status.scheduled && !scheduledPaidStart.isNullOrBlank()) {
+                        val (bg, fg) = statusColors("success")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = bg,
+                        ) {
+                            val endSuffix = status.paidEndIso?.let { " حتى ${formatShortIsoDate(it)}" }.orEmpty()
+                            Text(
+                                text = "اشتراكك المدفوع مجدول ليبدأ في ${formatShortIsoDate(scheduledPaidStart)}$endSuffix.",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = fg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    val latestRejected = status.latestRequest?.takeIf {
+                        it.status == PaymentRequestState.REJECTED && !it.rejectionReason.isNullOrBlank()
+                    }
+                    if (latestRejected != null) {
+                        val (bg, fg) = statusColors("danger")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = bg,
+                        ) {
+                            Text(
+                                text = "سبب رفض آخر طلب: ${latestRejected.rejectionReason}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = fg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    if (!status.pendingRequestId.isNullOrBlank() || status.pendingRequest != null) {
                         val (bg, fg) = statusColors("warning")
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -1055,13 +1192,23 @@ private fun SubscriptionHistoryRow(request: SubscriptionRequest) {
 
 @Composable
 internal fun StatePill(state: SubscriptionState) {
-    val (bg, fg) = statusColors(state.statusKind)
+    StatusPill(label = state.arabicLabel, statusKind = state.statusKind)
+}
+
+@Composable
+internal fun StatePill(state: PaymentRequestState) {
+    StatusPill(label = state.arabicLabel, statusKind = state.statusKind)
+}
+
+@Composable
+private fun StatusPill(label: String, statusKind: String) {
+    val (bg, fg) = statusColors(statusKind)
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = bg,
     ) {
         Text(
-            text = state.arabicLabel,
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = fg,

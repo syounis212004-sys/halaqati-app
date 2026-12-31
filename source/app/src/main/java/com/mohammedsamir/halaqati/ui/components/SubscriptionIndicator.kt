@@ -61,6 +61,7 @@ fun SubscriptionHeaderBadge(
         -> Icons.Outlined.HourglassTop
         SubscriptionState.GRACE,
         SubscriptionState.EXPIRED,
+        SubscriptionState.ACCOUNT_RESTRICTED,
         -> Icons.Outlined.WarningAmber
     }
 
@@ -72,11 +73,14 @@ fun SubscriptionHeaderBadge(
             "${daysRemaining}ي"
         resolvedState == SubscriptionState.PENDING -> "مراجعة"
         resolvedState == SubscriptionState.EXPIRED -> "منتهٍ"
+        resolvedState == SubscriptionState.ACCOUNT_RESTRICTED -> "مقيّد"
         else -> null
     }
 
     val borderTint = when (resolvedState) {
-        SubscriptionState.EXPIRED -> MaterialTheme.colorScheme.error
+        SubscriptionState.EXPIRED,
+        SubscriptionState.ACCOUNT_RESTRICTED,
+        -> MaterialTheme.colorScheme.error
         SubscriptionState.GRACE,
         SubscriptionState.TRANSITION,
         SubscriptionState.PENDING,
@@ -88,12 +92,16 @@ fun SubscriptionHeaderBadge(
     }
 
     val containerColor = when (resolvedState) {
-        SubscriptionState.EXPIRED -> MaterialTheme.colorScheme.errorContainer
+        SubscriptionState.EXPIRED,
+        SubscriptionState.ACCOUNT_RESTRICTED,
+        -> MaterialTheme.colorScheme.errorContainer
         else -> HalaqatiDesignColors.Hero
     }
 
     val contentColor = when (resolvedState) {
-        SubscriptionState.EXPIRED -> MaterialTheme.colorScheme.onErrorContainer
+        SubscriptionState.EXPIRED,
+        SubscriptionState.ACCOUNT_RESTRICTED,
+        -> MaterialTheme.colorScheme.onErrorContainer
         else -> HalaqatiDesignColors.AntiqueGold
     }
 
@@ -125,10 +133,12 @@ fun SubscriptionHeaderBadge(
                     modifier = Modifier.size(16.dp),
                 )
                 if (compactLabel != null) {
+                    val isErrorBadge = resolvedState == SubscriptionState.EXPIRED ||
+                        resolvedState == SubscriptionState.ACCOUNT_RESTRICTED
                     Text(
                         text = compactLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (resolvedState == SubscriptionState.EXPIRED) contentColor else Color.White,
+                        color = if (isErrorBadge) contentColor else Color.White,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,

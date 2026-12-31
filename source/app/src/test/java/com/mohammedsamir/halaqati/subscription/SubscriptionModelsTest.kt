@@ -23,6 +23,7 @@ class SubscriptionModelsTest {
         assertEquals("فترة سماح", SubscriptionState.GRACE.arabicLabel)
         assertEquals("منتهٍ", SubscriptionState.EXPIRED.arabicLabel)
         assertEquals("قيد المراجعة", SubscriptionState.PENDING.arabicLabel)
+        assertEquals("حساب مقيد", SubscriptionState.ACCOUNT_RESTRICTED.arabicLabel)
         SubscriptionState.entries.forEach { state ->
             assertTrue(state.arabicLabel.isNotBlank())
         }
@@ -33,8 +34,41 @@ class SubscriptionModelsTest {
         assertEquals(SubscriptionState.EXEMPT, SubscriptionState.fromWire(" EXEMPT "))
         assertEquals(SubscriptionState.ACTIVE, SubscriptionState.fromWire("active"))
         assertEquals(SubscriptionState.PENDING, SubscriptionState.fromWire("Pending"))
+        assertEquals(SubscriptionState.ACCOUNT_RESTRICTED, SubscriptionState.fromWire("account_restricted"))
+        assertEquals(SubscriptionState.ACCOUNT_RESTRICTED, SubscriptionState.fromWire(" ACCOUNT_RESTRICTED "))
         assertEquals(SubscriptionState.EXPIRED, SubscriptionState.fromWire("unknown_value"))
         assertEquals(SubscriptionState.EXPIRED, SubscriptionState.fromWire(null))
+    }
+
+    @Test
+    fun accountRestrictedIsReadOnlyWithDangerKind() {
+        assertTrue(SubscriptionState.ACCOUNT_RESTRICTED.isReadOnly)
+        assertEquals("danger", SubscriptionState.ACCOUNT_RESTRICTED.statusKind)
+        assertTrue(SubscriptionState.EXPIRED.isReadOnly)
+        assertFalse(SubscriptionState.ACTIVE.isReadOnly)
+        assertFalse(SubscriptionState.TRIAL.isReadOnly)
+        assertFalse(SubscriptionState.EXEMPT.isReadOnly)
+    }
+
+    @Test
+    fun paymentRequestStateParsingLabelsAndStatusKinds() {
+        assertEquals(PaymentRequestState.PENDING, PaymentRequestState.fromWire("pending"))
+        assertEquals(PaymentRequestState.PENDING, PaymentRequestState.fromWire(" PENDING "))
+        assertEquals(PaymentRequestState.APPROVED, PaymentRequestState.fromWire("approved"))
+        assertEquals(PaymentRequestState.REJECTED, PaymentRequestState.fromWire("Rejected"))
+        assertEquals(PaymentRequestState.UNKNOWN, PaymentRequestState.fromWire("something_else"))
+        assertEquals(PaymentRequestState.UNKNOWN, PaymentRequestState.fromWire(""))
+        assertEquals(PaymentRequestState.UNKNOWN, PaymentRequestState.fromWire(null))
+
+        assertEquals("قيد المراجعة", PaymentRequestState.PENDING.arabicLabel)
+        assertEquals("معتمد", PaymentRequestState.APPROVED.arabicLabel)
+        assertEquals("مرفوض", PaymentRequestState.REJECTED.arabicLabel)
+        assertEquals("غير معروف", PaymentRequestState.UNKNOWN.arabicLabel)
+
+        assertEquals("warning", PaymentRequestState.PENDING.statusKind)
+        assertEquals("success", PaymentRequestState.APPROVED.statusKind)
+        assertEquals("danger", PaymentRequestState.REJECTED.statusKind)
+        assertEquals("neutral", PaymentRequestState.UNKNOWN.statusKind)
     }
 
     @Test
@@ -77,6 +111,78 @@ class SubscriptionModelsTest {
         assertEquals("ILS", status.currency)
         assertTrue(status.quotes.isEmpty())
         assertFalse(status.isExempt)
+        assertFalse(status.scheduled)
+        assertNull(status.trialStartIso)
+        assertNull(status.trialEndIso)
+        assertNull(status.transitionStartIso)
+        assertNull(status.transitionEndIso)
+        assertNull(status.paidStartIso)
+        assertNull(status.paidEndIso)
+        assertNull(status.latestRequest)
+        assertNull(status.pendingRequest)
+    }
+
+    @Test
+    fun subscriptionStatusScheduledAndWindowFields() {
+        val rejected = SubscriptionRequest(
+            id = "req-1",
+            accountId = "acct-1",
+            requesterName = "أحمد",
+            requesterRoleLabel = "محفظ",
+            months = 1,
+            currency = "ILS",
+            amountMinor = 2000L,
+            referenceCode = "REF123",
+            receiptObjectPath = null,
+            status = PaymentRequestState.REJECTED,
+            note = null,
+            rejectionReason = "رقم المرجع غير مطابق",
+            createdAtIso = "2026-12-30T10:00:00Z",
+        )
+        val status = SubscriptionStatus(
+            accountId = "acct-1",
+            state = SubscriptionState.TRIAL,
+            trialStartIso = "2026-12-01T00:00:00Z",
+            trialEndIso = "2027-01-01T00:00:00Z",
+            transitionStartIso = "2027-01-01T00:00:00Z",
+            transitionEndIso = "2027-01-08T00:00:00Z",
+            paidStartIso = "2027-01-08T00:00:00Z",
+            paidEndIso = "2027-04-08T00:00:00Z",
+            scheduled = true,
+            latestRequest = rejected,
+        )
+        assertTrue(status.scheduled)
+        assertEquals(SubscriptionState.TRIAL, status.state)
+        assertEquals("2027-01-08T00:00:00Z", status.paidStartIso)
+        assertEquals(PaymentRequestState.REJECTED, status.latestRequest?.status)
+        assertEquals("رقم المرجع غير مطابق", status.latestRequest?.rejectionReason)
+    }
+
+    @Test
+    fun subscriptionStoreStatusFlowUpdatesAndClearsAtomically() {
+        SubscriptionStore.clearAll()
+        assertTrue(SubscriptionStore.statusFlow.value.isEmpty())
+
+        val statusA = SubscriptionStatus(accountId = "owner-a", state = SubscriptionState.ACTIVE)
+        val statusB = SubscriptionStatus(accountId = "owner-b", state = SubscriptionState.ACCOUNT_RESTRICTED)
+
+        SubscriptionStore.putStatus("", statusA)
+        assertTrue(SubscriptionStore.statusFlow.value.isEmpty())
+
+        SubscriptionStore.putStatus("owner-a", statusA)
+        SubscriptionStore.putStatus("owner-b", statusB)
+        assertEquals(2, SubscriptionStore.statusFlow.value.size)
+        assertEquals(statusA, SubscriptionStore.getStatus("owner-a"))
+        assertEquals(statusB, SubscriptionStore.statusFlow.value["owner-b"])
+
+        SubscriptionStore.invalidateOwner("owner-a")
+        assertNull(SubscriptionStore.getStatus("owner-a"))
+        assertNull(SubscriptionStore.statusFlow.value["owner-a"])
+        assertEquals(statusB, SubscriptionStore.statusFlow.value["owner-b"])
+
+        SubscriptionStore.clearAll()
+        assertTrue(SubscriptionStore.statusFlow.value.isEmpty())
+        assertNull(SubscriptionStore.getStatus("owner-b"))
     }
 
     @Test

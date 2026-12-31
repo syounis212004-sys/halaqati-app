@@ -1,5 +1,9 @@
 package com.mohammedsamir.halaqati.subscription
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -7,12 +11,15 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Design guarantees:
  * - Strictly keyed by authenticated `ownerId` so accounts never leak status to one another.
- * - Cleared immediately on logout (`clearOwner` / `clearAll`).
+ * - Cleared immediately on logout (`invalidateOwner` / `clearAll`).
  * - Read-only snapshot storage: NEVER mutates entitlements optimistically. Only server-returned
  *   payloads from [SubscriptionApi] should be stored here.
+ * - Observable [statusFlow] updates atomically on every write/invalidation/clear.
  */
 object SubscriptionStore {
-    private val statusByOwner = ConcurrentHashMap<String, SubscriptionStatus>()
+    private val _statusFlow = MutableStateFlow<Map<String, SubscriptionStatus>>(emptyMap())
+    val statusFlow: StateFlow<Map<String, SubscriptionStatus>> = _statusFlow.asStateFlow()
+
     private val historyByOwner = ConcurrentHashMap<String, CursorPage<SubscriptionRequest>>()
     private val pendingByOwner = ConcurrentHashMap<String, CursorPage<SubscriptionRequest>>()
     private val exemptionsByOwnerAndScope = ConcurrentHashMap<String, CursorPage<FeeExemption>>()
@@ -22,12 +29,12 @@ object SubscriptionStore {
 
     fun getStatus(ownerId: String): SubscriptionStatus? {
         if (ownerId.isBlank()) return null
-        return statusByOwner[ownerId]
+        return _statusFlow.value[ownerId]
     }
 
     fun putStatus(ownerId: String, status: SubscriptionStatus) {
         if (ownerId.isBlank()) return
-        statusByOwner[ownerId] = status
+        _statusFlow.update { current -> current + (ownerId to status) }
     }
 
     fun getHistory(ownerId: String): CursorPage<SubscriptionRequest>? {
@@ -62,7 +69,7 @@ object SubscriptionStore {
 
     fun invalidateOwner(ownerId: String) {
         if (ownerId.isBlank()) return
-        statusByOwner.remove(ownerId)
+        _statusFlow.update { current -> current - ownerId }
         historyByOwner.remove(ownerId)
         pendingByOwner.remove(ownerId)
         val prefix = "$ownerId:"
@@ -70,7 +77,7 @@ object SubscriptionStore {
     }
 
     fun clearAll() {
-        statusByOwner.clear()
+        _statusFlow.value = emptyMap()
         historyByOwner.clear()
         pendingByOwner.clear()
         exemptionsByOwnerAndScope.clear()

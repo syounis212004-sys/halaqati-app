@@ -29,6 +29,7 @@ object SubscriptionApi {
     private const val RPC_SEARCH_TARGETS = "sub_v2_search_exemption_targets"
     private const val RPC_GRANT_EXEMPTION = "grant_exemption"
     private const val RPC_REVOKE_EXEMPTION = "revoke_exemption"
+    private const val FN_RECEIPT_VERIFY = "halaqati-receipt-verify"
 
     /** Generates a fresh UUID idempotency key to be retained by the caller across retries of the same intent. */
     fun newIdempotencyKey(): String = UUID.randomUUID().toString()
@@ -194,6 +195,29 @@ object SubscriptionApi {
         return parseExemption(JSONObject(raw))
     }
 
+    fun verifyReceipt(requestId: String, receiptPath: String): JSONObject {
+        requireOnline()
+        require(requestId.isNotBlank()) { "معرّف الطلب مطلوب" }
+        require(receiptPath.isNotBlank()) { "مسار ملف الإيصال مطلوب" }
+        val args = JSONObject()
+            .put("action", "verify")
+            .put("request_id", requestId.trim())
+            .put("receipt_path", receiptPath.trim())
+        return JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
+    }
+
+    fun receiptSignedUrl(receiptPath: String): String {
+        requireOnline()
+        require(receiptPath.isNotBlank()) { "مسار ملف الإيصال مطلوب" }
+        val args = JSONObject()
+            .put("action", "signed_url")
+            .put("receipt_path", receiptPath.trim())
+        val response = JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
+        return response.optStringOrNull("signed_url")
+            ?: response.optStringOrNull("signedUrl")
+            ?: throw IllegalStateException("RECEIPT_NOT_FOUND")
+    }
+
     private fun isValidUuid(value: String): Boolean = try {
         UUID.fromString(value.trim())
         true
@@ -256,6 +280,15 @@ object SubscriptionApi {
         priceMinor = obj.optLong("price_minor", 0L),
         currency = obj.optStringOrNull("currency") ?: "ILS",
         quotes = parseQuotes(obj.optJSONArray("quotes")),
+        trialStartIso = obj.optStringOrNull("trial_start"),
+        trialEndIso = obj.optStringOrNull("trial_end"),
+        transitionStartIso = obj.optStringOrNull("transition_start"),
+        transitionEndIso = obj.optStringOrNull("transition_end"),
+        paidStartIso = obj.optStringOrNull("paid_start"),
+        paidEndIso = obj.optStringOrNull("paid_end"),
+        scheduled = obj.optBoolean("scheduled", false),
+        latestRequest = obj.optJSONObject("latest_request")?.let(::parseRequest),
+        pendingRequest = obj.optJSONObject("pending_request")?.let(::parseRequest),
     )
 
     private fun parseRequest(obj: JSONObject): SubscriptionRequest = SubscriptionRequest(
@@ -268,7 +301,7 @@ object SubscriptionApi {
         amountMinor = obj.optLong("amount_minor", 0L),
         referenceCode = obj.optStringOrNull("reference_code"),
         receiptObjectPath = obj.optStringOrNull("receipt_object_path"),
-        status = SubscriptionState.fromWire(obj.optStringOrNull("status")),
+        status = PaymentRequestState.fromWire(obj.optStringOrNull("status")),
         note = obj.optStringOrNull("note"),
         rejectionReason = obj.optStringOrNull("rejection_reason"),
         createdAtIso = obj.optString("created_at"),
