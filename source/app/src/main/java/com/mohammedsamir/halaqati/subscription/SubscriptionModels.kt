@@ -218,7 +218,44 @@ data class SubscriptionRequest(
     val rejectionReason: String?,
     val createdAtIso: String,
     val reviewedAtIso: String? = null,
+    val receiptVerified: Boolean = false,
+    val receiptDuplicateCount: Int = 0,
+    val receiptSizeBytes: Int? = null,
+    val receiptPurgedAtIso: String? = null,
 )
+
+/**
+ * Storage utilization summary for subscription receipt images (owner-only).
+ */
+data class ReceiptStorageStats(
+    val activeCount: Int = 0,
+    val decidedActiveCount: Int = 0,
+    val purgeable30dCount: Int = 0,
+    val purgedCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val purgeableBytes: Long = 0L,
+)
+
+/**
+ * Shared client/server receipt image budget constants.
+ */
+object ReceiptImageLimits {
+    /** Target upper bound for compressed receipt JPEG uploads (20 KB). */
+    const val TARGET_MAX_BYTES: Int = 20 * 1024
+
+    /** Hard cap matching Storage bucket & Edge Function policy (256 KB). */
+    const val HARD_MAX_BYTES: Int = 256 * 1024
+
+    /** Default retention period before decided receipt images become eligible for cleanup. */
+    const val AUTO_PURGE_DAYS: Int = 30
+
+    /** Formats a byte count concisely in Arabic KB (minimum 1 KB for non-empty files). */
+    fun formatKbAr(bytes: Long): String {
+        if (bytes <= 0L) return "0 ك.ب"
+        val kb = ((bytes + 1023L) / 1024L).coerceAtLeast(1L)
+        return "$kb ك.ب"
+    }
+}
 
 /**
  * Fee exemption row managed exclusively by the platform owner.

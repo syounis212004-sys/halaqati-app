@@ -29,6 +29,8 @@ object SubscriptionApi {
     private const val RPC_SEARCH_TARGETS = "sub_v2_search_exemption_targets"
     private const val RPC_GRANT_EXEMPTION = "grant_exemption"
     private const val RPC_REVOKE_EXEMPTION = "revoke_exemption"
+    private const val RPC_RECEIPT_STATS = "sub_v2_receipt_storage_stats"
+    private const val RPC_DECIDED_RECEIPTS = "sub_v2_decided_requests_with_receipts"
     private const val FN_RECEIPT_VERIFY = "halaqati-receipt-verify"
 
     /** Generates a fresh UUID idempotency key to be retained by the caller across retries of the same intent. */
@@ -195,27 +197,70 @@ object SubscriptionApi {
         return parseExemption(JSONObject(raw))
     }
 
-    fun verifyReceipt(requestId: String, receiptPath: String): JSONObject {
+    fun verifyReceipt(requestId: String): JSONObject {
         requireOnline()
-        require(requestId.isNotBlank()) { "معرّف الطلب مطلوب" }
-        require(receiptPath.isNotBlank()) { "مسار ملف الإيصال مطلوب" }
+        require(isValidUuid(requestId)) { "معرّف الطلب غير صالح" }
         val args = JSONObject()
             .put("action", "verify")
             .put("request_id", requestId.trim())
-            .put("receipt_path", receiptPath.trim())
         return JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
     }
 
-    fun receiptSignedUrl(receiptPath: String): String {
+    fun receiptSignedUrl(requestId: String): String {
         requireOnline()
-        require(receiptPath.isNotBlank()) { "مسار ملف الإيصال مطلوب" }
+        require(isValidUuid(requestId)) { "معرّف الطلب غير صالح" }
         val args = JSONObject()
             .put("action", "signed_url")
-            .put("receipt_path", receiptPath.trim())
+            .put("request_id", requestId.trim())
         val response = JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
         return response.optStringOrNull("signed_url")
             ?: response.optStringOrNull("signedUrl")
             ?: throw IllegalStateException("RECEIPT_NOT_FOUND")
+    }
+
+    fun receiptStorageStats(): ReceiptStorageStats {
+        val obj = JSONObject(invokeRpc(RPC_RECEIPT_STATS))
+        return ReceiptStorageStats(
+            activeCount = obj.optInt("active_count", 0),
+            decidedActiveCount = obj.optInt("decided_active_count", 0),
+            purgeable30dCount = obj.optInt("purgeable_30d_count", 0),
+            purgedCount = obj.optInt("purged_count", 0),
+            totalBytes = obj.optLong("total_bytes", 0L),
+            purgeableBytes = obj.optLong("purgeable_bytes", 0L),
+        )
+    }
+
+    fun decidedRequestsWithReceipts(limit: Int = 30): List<SubscriptionRequest> {
+        val args = JSONObject().put("p_limit", clampLimit(limit))
+        val obj = JSONObject(invokeRpc(RPC_DECIDED_RECEIPTS, args))
+        val arr = obj.optJSONArray("items") ?: JSONArray()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                add(parseRequest(item))
+            }
+        }
+    }
+
+    fun purgeReceipt(requestId: String): JSONObject {
+        requireOnline()
+        require(isValidUuid(requestId)) { "معرّف الطلب غير صالح" }
+        val args = JSONObject()
+            .put("action", "purge_receipt")
+            .put("request_id", requestId.trim())
+        return JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
+    }
+
+    fun purgeExpiredReceipts(
+        olderThanDays: Int = ReceiptImageLimits.AUTO_PURGE_DAYS,
+        limit: Int = 50,
+    ): JSONObject {
+        requireOnline()
+        val args = JSONObject()
+            .put("action", "purge_expired_receipts")
+            .put("older_than_days", olderThanDays.coerceIn(1, 3650))
+            .put("limit", limit.coerceIn(1, 200))
+        return JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
     }
 
     private fun isValidUuid(value: String): Boolean = try {
@@ -306,6 +351,10 @@ object SubscriptionApi {
         rejectionReason = obj.optStringOrNull("rejection_reason"),
         createdAtIso = obj.optString("created_at"),
         reviewedAtIso = obj.optStringOrNull("reviewed_at"),
+        receiptVerified = obj.optBoolean("receipt_verified", false),
+        receiptDuplicateCount = obj.optInt("receipt_duplicate_count", 0),
+        receiptSizeBytes = obj.optIntOrNull("receipt_size_bytes"),
+        receiptPurgedAtIso = obj.optStringOrNull("receipt_purged_at"),
     )
 
     private fun parseRequestPage(obj: JSONObject): CursorPage<SubscriptionRequest> {

@@ -1,6 +1,10 @@
 package com.mohammedsamir.halaqati.ui.screens.subscription
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +27,8 @@ import com.mohammedsamir.halaqati.subscription.CursorPage
 import com.mohammedsamir.halaqati.subscription.ExemptionScope
 import com.mohammedsamir.halaqati.subscription.ExemptionTarget
 import com.mohammedsamir.halaqati.subscription.FeeExemption
+import com.mohammedsamir.halaqati.subscription.ReceiptImageLimits
+import com.mohammedsamir.halaqati.subscription.ReceiptStorageStats
 import com.mohammedsamir.halaqati.subscription.SubscriptionApi
 import com.mohammedsamir.halaqati.subscription.SubscriptionRequest
 import com.mohammedsamir.halaqati.subscription.SubscriptionStore
@@ -38,7 +44,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val RECEIPT_BUCKET = "subscription-receipts"
-private const val MAX_RECEIPT_BYTES = 5 * 1024 * 1024
+private const val MAX_SOURCE_RECEIPT_BYTES = 12 * 1024 * 1024
 private const val OFFLINE_ERROR_AR = "العمليات المالية للاشتراك تتطلب اتصالاً بالإنترنت."
 private const val INTENT_PREFS_NAME = "halaqati_sub_intent"
 private const val INTENT_KEY_PREFIX = "intent_"
@@ -168,7 +174,7 @@ fun SubscriptionRoute(
         if (uri != null && isStillOwner()) {
             resetPendingIntent()
             selectedReceiptUri = uri
-            selectedReceiptLabel = queryDisplayName(context, uri)
+            selectedReceiptLabel = "${queryDisplayName(context, uri)} (سيُضغط إلى 10–20 ك.ب)"
             errorMessage = null
         }
     }
@@ -298,7 +304,7 @@ fun SubscriptionRoute(
                     val receiptPath = if (existingPath != null) {
                         existingPath
                     } else if (receiptUri != null) {
-                        val uploaded = withContext(Dispatchers.IO) {
+                        val (uploaded, compressedBytes) = withContext(Dispatchers.IO) {
                             uploadReceiptAuthenticated(
                                 context = context,
                                 expectedOwner = expectedOwner,
@@ -307,6 +313,7 @@ fun SubscriptionRoute(
                             )
                         }
                         if (!isStillOwner()) return@launch
+                        selectedReceiptLabel = "إيصال مضغوط (${ReceiptImageLimits.formatKbAr(compressedBytes.toLong())})"
                         uploadedReceiptPath = uploaded
                         uploadedReceiptKey = idemKeyForAttempt
                         uploadedReceiptUri = receiptUri
@@ -339,24 +346,22 @@ fun SubscriptionRoute(
                     }
                     if (!isStillOwner()) return@launch
 
-                    // Best-effort server-side receipt verification on IO without losing the submitted request.
-                    val submittedReceiptPath = created.receiptObjectPath
-                    if (!submittedReceiptPath.isNullOrBlank() && created.id.isNotBlank()) {
-                        scope.launch(Dispatchers.IO) {
-                            try {
+                    // F-02: Await canonical server-side receipt verification and surface any failure clearly.
+                    var verifyWarning: String? = null
+                    if (!created.receiptObjectPath.isNullOrBlank() && created.id.isNotBlank()) {
+                        try {
+                            withContext(Dispatchers.IO) {
                                 AppGraph.repo.api.withExpectedAccount(expectedOwner) {
-                                    SubscriptionApi.verifyReceipt(
-                                        requestId = created.id,
-                                        receiptPath = submittedReceiptPath,
-                                    )
+                                    SubscriptionApi.verifyReceipt(requestId = created.id)
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Non-fatal: request is already durably recorded on the server.
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            verifyWarning = "تم حفظ الطلب، لكن تعذر فحص صورة الإيصال تلقائياً: ${translateSubscriptionError(t)}"
                         }
                     }
+                    if (!isStillOwner()) return@launch
 
                     // Reset persisted idempotency key and staged receipt only after server confirms success.
                     resetPendingIntent()
@@ -370,6 +375,9 @@ fun SubscriptionRoute(
                         CursorPage(items = updatedHistory, nextCursor = nextCursor),
                     )
                     refreshAll()
+                    if (verifyWarning != null && isStillOwner()) {
+                        errorMessage = verifyWarning
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -443,8 +451,11 @@ fun SubscriptionAdminRoute(
     var exemptions by remember(expectedOwner) {
         mutableStateOf<List<FeeExemption>>(SubscriptionStore.getExemptions(expectedOwner, null)?.items.orEmpty())
     }
+    var decidedReceipts by remember(expectedOwner) { mutableStateOf<List<SubscriptionRequest>>(emptyList()) }
+    var storageStats by remember(expectedOwner) { mutableStateOf<ReceiptStorageStats?>(null) }
     var isBusy by remember(expectedOwner) { mutableStateOf(false) }
     var errorMessage by remember(expectedOwner) { mutableStateOf<String?>(null) }
+    var infoMessage by remember(expectedOwner) { mutableStateOf<String?>(null) }
     val actionIdemKeys = remember(expectedOwner) { mutableStateMapOf<String, String>() }
 
     fun isStillOwner(): Boolean = AppGraph.repo.currentUserId() == expectedOwner
@@ -467,6 +478,8 @@ fun SubscriptionAdminRoute(
             if (!ownerAllowed) {
                 pendingRequests = emptyList()
                 exemptions = emptyList()
+                decidedReceipts = emptyList()
+                storageStats = null
                 errorMessage = translateSubscriptionErrorCode("OWNER_REQUIRED")
                 return
             }
@@ -485,15 +498,35 @@ fun SubscriptionAdminRoute(
                             )
                         }
                     }
-                    pendingDeferred.await() to exemptionsDeferred.await()
+                    val decidedDeferred = async {
+                        runCatching {
+                            AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                                SubscriptionApi.decidedRequestsWithReceipts(limit = 30)
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                    val statsDeferred = async {
+                        runCatching {
+                            AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                                SubscriptionApi.receiptStorageStats()
+                            }
+                        }.getOrNull()
+                    }
+                    AdminLoadResult(
+                        pending = pendingDeferred.await(),
+                        exemptions = exemptionsDeferred.await(),
+                        decidedReceipts = decidedDeferred.await(),
+                        storageStats = statsDeferred.await(),
+                    )
                 }
             }
             if (!isStillOwner()) return
-            val (pendingPage, exemptionsPage) = loaded
-            SubscriptionStore.putPending(expectedOwner, pendingPage)
-            SubscriptionStore.putExemptions(expectedOwner, filterScope, exemptionsPage)
-            pendingRequests = pendingPage.items
-            exemptions = exemptionsPage.items
+            SubscriptionStore.putPending(expectedOwner, loaded.pending)
+            SubscriptionStore.putExemptions(expectedOwner, filterScope, loaded.exemptions)
+            pendingRequests = loaded.pending.items
+            exemptions = loaded.exemptions.items
+            decidedReceipts = loaded.decidedReceipts
+            storageStats = loaded.storageStats
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -516,12 +549,18 @@ fun SubscriptionAdminRoute(
     SubscriptionAdminScreen(
         pendingRequests = pendingRequests,
         exemptions = exemptions,
+        decidedReceipts = decidedReceipts,
+        storageStats = storageStats,
         selectedScopeFilter = selectedScopeFilter,
         isOnline = online,
         isBusy = isBusy,
         errorMessage = errorMessage,
+        infoMessage = infoMessage,
         onBack = onBack,
-        onRefresh = { scope.launch { refreshAdmin(selectedScopeFilter) } },
+        onRefresh = {
+            infoMessage = null
+            scope.launch { refreshAdmin(selectedScopeFilter) }
+        },
         onSelectScopeFilter = { newFilter ->
             if (!isStillOwner()) return@SubscriptionAdminScreen
             selectedScopeFilter = newFilter
@@ -697,7 +736,7 @@ fun SubscriptionAdminRoute(
                 }
             }
         },
-        onPreviewReceipt = { receiptPath ->
+        onPreviewReceipt = { requestId ->
             if (!online || !AppGraph.repo.online()) {
                 throw IllegalStateException(OFFLINE_ERROR_AR)
             }
@@ -706,7 +745,7 @@ fun SubscriptionAdminRoute(
             }
             val signedUrl = withContext(Dispatchers.IO) {
                 AppGraph.repo.api.withExpectedAccount(expectedOwner) {
-                    SubscriptionApi.receiptSignedUrl(receiptPath)
+                    SubscriptionApi.receiptSignedUrl(requestId)
                 }
             }
             if (!isStillOwner()) {
@@ -714,9 +753,126 @@ fun SubscriptionAdminRoute(
             }
             signedUrl
         },
+        onVerifyReceipt = { requestId ->
+            if (!online || !AppGraph.repo.online()) {
+                errorMessage = OFFLINE_ERROR_AR
+                return@SubscriptionAdminScreen
+            }
+            if (isBusy || !isStillOwner()) return@SubscriptionAdminScreen
+            scope.launch {
+                isBusy = true
+                errorMessage = null
+                infoMessage = null
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                            SubscriptionApi.verifyReceipt(requestId)
+                        }
+                    }
+                    if (!isStillOwner()) return@launch
+                    val sizeBytes = res.optLong("size_bytes", 0L)
+                    val dups = res.optInt("duplicate_count", 0)
+                    infoMessage = if (dups > 0) {
+                        "تم فحص الإيصال (${ReceiptImageLimits.formatKbAr(sizeBytes)}) — تحذير: مكرر في $dups طلب."
+                    } else {
+                        "تم فحص الإيصال بنجاح (${ReceiptImageLimits.formatKbAr(sizeBytes)})."
+                    }
+                    refreshAdmin(selectedScopeFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (isStillOwner()) {
+                        errorMessage = translateSubscriptionError(t)
+                    }
+                } finally {
+                    if (isStillOwner()) {
+                        isBusy = false
+                    }
+                }
+            }
+        },
+        onPurgeReceipt = { requestId ->
+            if (!online || !AppGraph.repo.online()) {
+                errorMessage = OFFLINE_ERROR_AR
+                return@SubscriptionAdminScreen
+            }
+            if (isBusy || !isStillOwner()) return@SubscriptionAdminScreen
+            scope.launch {
+                isBusy = true
+                errorMessage = null
+                infoMessage = null
+                try {
+                    withContext(Dispatchers.IO) {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                            SubscriptionApi.purgeReceipt(requestId)
+                        }
+                    }
+                    if (!isStillOwner()) return@launch
+                    infoMessage = "تم حذف صورة الإيصال مع حفظ البصمة والسجل المالي."
+                    refreshAdmin(selectedScopeFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (isStillOwner()) {
+                        errorMessage = translateSubscriptionError(t)
+                    }
+                } finally {
+                    if (isStillOwner()) {
+                        isBusy = false
+                    }
+                }
+            }
+        },
+        onPurgeExpiredReceipts = { olderThanDays ->
+            if (!online || !AppGraph.repo.online()) {
+                errorMessage = OFFLINE_ERROR_AR
+                return@SubscriptionAdminScreen
+            }
+            if (isBusy || !isStillOwner()) return@SubscriptionAdminScreen
+            scope.launch {
+                isBusy = true
+                errorMessage = null
+                infoMessage = null
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                            SubscriptionApi.purgeExpiredReceipts(olderThanDays = olderThanDays)
+                        }
+                    }
+                    if (!isStillOwner()) return@launch
+                    val purged = res.optInt("purged_count", 0)
+                    val failed = res.optInt("failed_count", 0)
+                    infoMessage = if (failed > 0) {
+                        "تم تنظيف $purged إيصال، وتعذر حذف $failed."
+                    } else if (purged == 0) {
+                        "لا توجد إيصالات محسومة أقدم من $olderThanDays يوماً بحاجة إلى تنظيف."
+                    } else {
+                        "تم تنظيف $purged إيصال قديم مع حفظ البصمات والسجل المالي."
+                    }
+                    refreshAdmin(selectedScopeFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (isStillOwner()) {
+                        errorMessage = translateSubscriptionError(t)
+                    }
+                } finally {
+                    if (isStillOwner()) {
+                        isBusy = false
+                    }
+                }
+            }
+        },
         accountKey = expectedOwner,
     )
 }
+
+private data class AdminLoadResult(
+    val pending: CursorPage<SubscriptionRequest>,
+    val exemptions: CursorPage<FeeExemption>,
+    val decidedReceipts: List<SubscriptionRequest>,
+    val storageStats: ReceiptStorageStats?,
+)
 
 private fun queryDisplayName(context: Context, uri: Uri): String = try {
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -736,20 +892,17 @@ private fun uploadReceiptAuthenticated(
     expectedOwner: String,
     idemUuid: String,
     uri: Uri,
-): String {
+): Pair<String, Int> {
     val mimeType = context.contentResolver.getType(uri)?.trim()?.lowercase().orEmpty()
-    val ext = when (mimeType) {
-        "image/jpeg", "image/jpg" -> "jpg"
-        "image/png" -> "png"
-        "image/webp" -> "webp"
-        else -> throw IllegalArgumentException("نوع ملف الإيصال غير مدعوم. اختر JPEG أو PNG أو WEBP.")
+    if (mimeType !in setOf("image/jpeg", "image/jpg", "image/png", "image/webp")) {
+        throw IllegalArgumentException("نوع ملف الإيصال غير مدعوم. اختر JPEG أو PNG أو WEBP.")
     }
-    val contentType = if (mimeType == "image/jpg") "image/jpeg" else mimeType
 
-    val bytes = readBoundedBytes(context, uri, MAX_RECEIPT_BYTES)
-    val objectPath = "$expectedOwner/${idemUuid.lowercase()}/receipt.$ext"
+    // Compress client-side to a readable tiny JPEG (~10-20 KB target, 256 KB hard cap).
+    val bytes = compressReceiptToTinyJpeg(context, uri)
+    val objectPath = "$expectedOwner/${idemUuid.lowercase()}/receipt.jpg"
 
-    return AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+    val uploadedPath = AppGraph.repo.api.withExpectedAccount(expectedOwner) {
         val accessToken = AppGraph.repo.api.currentAccessToken()
             ?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("انتهت الجلسة. يرجى تسجيل الدخول مجدداً.")
@@ -764,7 +917,7 @@ private fun uploadReceiptAuthenticated(
             doOutput = true
             setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
             setRequestProperty("Authorization", "Bearer $accessToken")
-            setRequestProperty("Content-Type", contentType)
+            setRequestProperty("Content-Type", "image/jpeg")
             setRequestProperty("x-upsert", "false")
         }
         try {
@@ -781,6 +934,88 @@ private fun uploadReceiptAuthenticated(
             conn.disconnect()
         }
     }
+    return uploadedPath to bytes.size
+}
+
+private fun compressReceiptToTinyJpeg(context: Context, uri: Uri): ByteArray {
+    val rawBytes = readBoundedBytes(context, uri, MAX_SOURCE_RECEIPT_BYTES)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw IllegalArgumentException("INVALID_IMAGE_CONTENT")
+    }
+
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 1280) {
+        sampleSize *= 2
+    }
+
+    val decoded = BitmapFactory.decodeByteArray(
+        rawBytes,
+        0,
+        rawBytes.size,
+        BitmapFactory.Options().apply { inSampleSize = sampleSize },
+    ) ?: throw IllegalArgumentException("INVALID_IMAGE_CONTENT")
+
+    // Flatten transparency onto white so PNG screenshots stay crisp after JPEG encoding.
+    val flattened = try {
+        val white = Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
+        Canvas(white).apply {
+            drawColor(AndroidColor.WHITE)
+            drawBitmap(decoded, 0f, 0f, null)
+        }
+        white
+    } finally {
+        decoded.recycle()
+    }
+
+    return try {
+        // Progressive downscale/quality ladder aiming for <= 20 KB readable receipts.
+        val ladder = listOf(
+            960 to 58,
+            800 to 50,
+            720 to 44,
+            640 to 38,
+            560 to 32,
+            480 to 26,
+            420 to 20,
+            360 to 16,
+            320 to 12,
+        )
+        var best = ByteArray(0)
+        val out = ByteArrayOutputStream()
+        for ((maxSide, quality) in ladder) {
+            val scale = minOf(1f, maxSide.toFloat() / maxOf(flattened.width, flattened.height).toFloat())
+            val targetW = maxOf(1, (flattened.width * scale).toInt())
+            val targetH = maxOf(1, (flattened.height * scale).toInt())
+            val working = if (targetW == flattened.width && targetH == flattened.height) {
+                flattened
+            } else {
+                Bitmap.createScaledBitmap(flattened, targetW, targetH, true)
+            }
+            try {
+                out.reset()
+                working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                val candidate = out.toByteArray()
+                if (best.isEmpty() || candidate.size < best.size) {
+                    best = candidate
+                }
+                if (candidate.size <= ReceiptImageLimits.TARGET_MAX_BYTES) {
+                    return candidate
+                }
+            } finally {
+                if (working !== flattened) {
+                    working.recycle()
+                }
+            }
+        }
+        if (best.isEmpty() || best.size > ReceiptImageLimits.HARD_MAX_BYTES) {
+            throw IllegalArgumentException("INVALID_SIZE")
+        }
+        best
+    } finally {
+        flattened.recycle()
+    }
 }
 
 private fun readBoundedBytes(context: Context, uri: Uri, maxBytes: Int): ByteArray {
@@ -795,7 +1030,7 @@ private fun readBoundedBytes(context: Context, uri: Uri, maxBytes: Int): ByteArr
             if (read <= 0) break
             total += read
             if (total > maxBytes) {
-                throw IllegalArgumentException("حجم صورة الإيصال يتجاوز الحد الأقصى (5 ميجابايت).")
+                throw IllegalArgumentException("حجم الصورة الأصلية كبير جداً. اختر صورة أصغر من 12 ميجابايت.")
             }
             out.write(buf, 0, read)
         }
@@ -843,6 +1078,16 @@ private fun translateSubscriptionErrorCode(raw: String): String? {
             "تم إلغاء هذا الإعفاء مسبقاً."
         "CANNOT_ANONYMIZE_OWNER" in upper ->
             "لا يمكن إخفاء هوية حساب مالك المنصة."
+        "RECEIPT_NOT_VERIFIED" in upper ->
+            "لا يمكن اعتماد هذا الطلب قبل فحص صورة الإيصال والتحقق منها. اضغط «فحص الإيصال» أولاً."
+        "CANNOT_PURGE_PENDING" in upper ->
+            "لا يمكن حذف صورة إيصال لطلب ما زال قيد المراجعة."
+        "RECEIPT_PURGED" in upper ->
+            "تم حذف صورة هذا الإيصال مسبقاً بعد حسم الطلب مع حفظ البصمة والسجل المالي."
+        "INVALID_SIZE" in upper ->
+            "حجم صورة الإيصال بعد الضغط خارج الحد المسموح (حتى 256 ك.ب)."
+        "RECEIPT_DELETE_FAILED" in upper ->
+            "تعذر حذف ملف صورة الإيصال من التخزين. حاول مجدداً."
         "INVALID_IMAGE_CONTENT" in upper ->
             "محتوى ملف الصورة غير صالح. يرجى اختيار صورة إيصال صحيحة (JPEG أو PNG أو WEBP)."
         "ACCOUNT_EXEMPT" in upper ->

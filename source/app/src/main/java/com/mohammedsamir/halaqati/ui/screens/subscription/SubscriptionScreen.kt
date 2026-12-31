@@ -872,7 +872,7 @@ private fun GuidedPaymentFlowCard(
                             }
 
                             Text(
-                                text = "أدخل رقم المرجع أو أرفق صورة الإيصال (JPEG/PNG/WEBP حتى 5 ميجابايت).",
+                                text = "أدخل رقم المرجع أو أرفق صورة الإيصال (تُضغط تلقائياً إلى نحو 10–20 ك.ب للحفاظ على المساحة).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

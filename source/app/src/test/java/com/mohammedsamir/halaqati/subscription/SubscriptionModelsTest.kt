@@ -246,4 +246,50 @@ class SubscriptionModelsTest {
         )
         assertEquals("5.05 ILS", paddedFraction.formattedAmount())
     }
+
+    @Test
+    fun receiptVerificationFieldsAndStorageLimits() {
+        val pending = SubscriptionRequest(
+            id = "req-verify-1",
+            accountId = "acct-1",
+            requesterName = "سعيد",
+            requesterRoleLabel = "ولي أمر",
+            months = 1,
+            currency = "ILS",
+            amountMinor = 500L,
+            referenceCode = null,
+            receiptObjectPath = "acct-1/key-1/receipt.jpg",
+            status = PaymentRequestState.PENDING,
+            note = null,
+            rejectionReason = null,
+            createdAtIso = "2026-12-31T10:00:00Z",
+            receiptVerified = true,
+            receiptDuplicateCount = 2,
+            receiptSizeBytes = 15_360,
+            receiptPurgedAtIso = null,
+        )
+        assertTrue(pending.receiptVerified)
+        assertEquals(2, pending.receiptDuplicateCount)
+        assertEquals(15_360, pending.receiptSizeBytes)
+        assertNull(pending.receiptPurgedAtIso)
+
+        val stats = ReceiptStorageStats(
+            activeCount = 4,
+            decidedActiveCount = 3,
+            purgeable30dCount = 2,
+            purgedCount = 7,
+            totalBytes = 61_440L,
+            purgeableBytes = 30_720L,
+        )
+        assertEquals(4, stats.activeCount)
+        assertEquals(2, stats.purgeable30dCount)
+
+        assertEquals(20 * 1024, ReceiptImageLimits.TARGET_MAX_BYTES)
+        assertEquals(256 * 1024, ReceiptImageLimits.HARD_MAX_BYTES)
+        assertEquals(30, ReceiptImageLimits.AUTO_PURGE_DAYS)
+        assertEquals("0 ك.ب", ReceiptImageLimits.formatKbAr(0L))
+        assertEquals("1 ك.ب", ReceiptImageLimits.formatKbAr(1L))
+        assertEquals("15 ك.ب", ReceiptImageLimits.formatKbAr(15_360L))
+        assertEquals("16 ك.ب", ReceiptImageLimits.formatKbAr(15_361L))
+    }
 }

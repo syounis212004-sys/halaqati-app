@@ -2,9 +2,19 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const BUCKET = "subscription-receipts";
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_BYTES = 262_144; // 256 KB hard cap (client targets 10-20 KB JPEG)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PATH_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/receipt\.(jpg|png|webp)$/;
+
+type CanonicalReceiptRequest = {
+  id: string;
+  account_id: string;
+  receipt_path: string | null;
+  state: string;
+  receipt_purged_at: string | null;
+  receipt_sha256: string | null;
+  decided_at: string | null;
+};
 
 function json(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -30,6 +40,11 @@ function detectImageMime(bytes: Uint8Array): string | null {
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function isStorageMissingError(error: unknown): boolean {
+  const msg = String((error as { message?: string } | null)?.message ?? error ?? "").toLowerCase();
+  return msg.includes("not found") || msg.includes("no such") || msg.includes("404");
 }
 
 Deno.serve(async (req: Request) => {
@@ -58,19 +73,110 @@ Deno.serve(async (req: Request) => {
   }
 
   const action = String(payload.action ?? "signed_url").trim();
-  const receiptPath = String(payload.receipt_path ?? "").trim();
-  const requestId = payload.request_id ? String(payload.request_id).trim() : "";
-
-  if (!PATH_RE.test(receiptPath)) return json({ error: "INVALID_RECEIPT_PATH" }, 400);
-  const pathOwner = receiptPath.split("/")[0]?.toLowerCase() ?? "";
-
   const { data: isOwnerRes } = await userClient.rpc("sub_v2_is_owner");
   const isOwner = isOwnerRes === true;
-  if (!isOwner && pathOwner !== uid.toLowerCase()) {
-    return json({ error: "FORBIDDEN" }, 403);
+  const adminClient = createClient(supabaseUrl, serviceKey);
+
+  // Batch cleanup of expired decided receipt images (owner-only; never touches PENDING).
+  if (action === "purge_expired_receipts") {
+    if (!isOwner) return json({ error: "OWNER_REQUIRED" }, 403);
+    const rawDays = Number(payload.older_than_days ?? 30);
+    const olderThanDays = Number.isFinite(rawDays)
+      ? Math.max(1, Math.min(Math.trunc(rawDays), 3650))
+      : 30;
+    const rawLimit = Number(payload.limit ?? 50);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(Math.trunc(rawLimit), 200))
+      : 50;
+
+    const { data: rowsRes, error: listErr } = await adminClient.rpc("sub_v2_list_purgeable_receipts", {
+      p_older_than_days: olderThanDays,
+      p_limit: limit,
+    });
+    if (listErr) return json({ error: listErr.message ?? "PURGE_LIST_FAILED" }, 400);
+
+    const rows = Array.isArray(rowsRes) ? rowsRes as Array<{ id: string; receipt_path: string }> : [];
+    let purgedCount = 0;
+    let failedCount = 0;
+
+    for (const item of rows) {
+      if (!item?.id || !item?.receipt_path || !PATH_RE.test(item.receipt_path)) {
+        failedCount += 1;
+        continue;
+      }
+      const { error: rmErr } = await adminClient.storage.from(BUCKET).remove([item.receipt_path]);
+      if (rmErr && !isStorageMissingError(rmErr)) {
+        failedCount += 1;
+        continue;
+      }
+      const { error: markErr } = await adminClient.rpc("sub_v2_mark_receipt_purged", {
+        p_request_id: item.id,
+        p_purged_by: uid,
+      });
+      if (markErr) {
+        failedCount += 1;
+      } else {
+        purgedCount += 1;
+      }
+    }
+
+    return json({
+      older_than_days: olderThanDays,
+      scanned_count: rows.length,
+      purged_count: purgedCount,
+      failed_count: failedCount,
+    });
   }
 
-  const adminClient = createClient(supabaseUrl, serviceKey);
+  // F-01: All single-request actions resolve canonical receipt_path strictly from DB by request_id.
+  const requestId = payload.request_id ? String(payload.request_id).trim() : "";
+  if (!UUID_RE.test(requestId)) return json({ error: "INVALID_REQUEST_ID" }, 400);
+
+  const { data: canonicalData, error: canonicalErr } = await adminClient.rpc(
+    "sub_v2_get_request_for_receipt",
+    { p_request_id: requestId },
+  );
+  if (canonicalErr) return json({ error: canonicalErr.message ?? "REQUEST_LOOKUP_FAILED" }, 400);
+  const row = canonicalData as CanonicalReceiptRequest | null;
+  if (!row || !row.id) return json({ error: "REQUEST_NOT_FOUND" }, 404);
+
+  const isRequester = row.account_id.toLowerCase() === uid.toLowerCase();
+  if (action === "purge_receipt") {
+    if (!isOwner) return json({ error: "OWNER_REQUIRED" }, 403);
+    if (row.state !== "APPROVED" && row.state !== "REJECTED") {
+      return json({ error: "CANNOT_PURGE_PENDING" }, 409);
+    }
+    if (row.receipt_purged_at) {
+      return json({ request_id: row.id, already_purged: true, purged_at: row.receipt_purged_at });
+    }
+    if (!row.receipt_path) {
+      return json({ error: "RECEIPT_NOT_FOUND" }, 404);
+    }
+    if (!PATH_RE.test(row.receipt_path)) {
+      return json({ error: "INVALID_RECEIPT_PATH" }, 400);
+    }
+    const { error: rmErr } = await adminClient.storage.from(BUCKET).remove([row.receipt_path]);
+    if (rmErr && !isStorageMissingError(rmErr)) {
+      return json({ error: "RECEIPT_DELETE_FAILED" }, 500);
+    }
+    const { data: markData, error: markErr } = await adminClient.rpc("sub_v2_mark_receipt_purged", {
+      p_request_id: row.id,
+      p_purged_by: uid,
+    });
+    if (markErr) return json({ error: markErr.message ?? "PURGE_MARK_FAILED" }, 400);
+    return json({
+      request_id: row.id,
+      already_purged: markData?.already_purged ?? false,
+      purged_at: markData?.purged_at ?? null,
+    });
+  }
+
+  if (!isOwner && !isRequester) return json({ error: "FORBIDDEN" }, 403);
+  if (row.receipt_purged_at) return json({ error: "RECEIPT_PURGED" }, 410);
+  if (!row.receipt_path || !PATH_RE.test(row.receipt_path)) {
+    return json({ error: "RECEIPT_NOT_FOUND" }, 404);
+  }
+  const receiptPath = row.receipt_path;
 
   if (action === "signed_url") {
     const { data, error } = await adminClient.storage.from(BUCKET).createSignedUrl(receiptPath, 300);
@@ -79,7 +185,8 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "verify") {
-    if (!UUID_RE.test(requestId)) return json({ error: "INVALID_REQUEST_ID" }, 400);
+    if (row.state !== "PENDING") return json({ error: "REQUEST_NOT_PENDING" }, 409);
+
     const { data: blob, error: dlErr } = await adminClient.storage.from(BUCKET).download(receiptPath);
     if (dlErr || !blob) return json({ error: "RECEIPT_NOT_FOUND" }, 404);
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -87,8 +194,10 @@ Deno.serve(async (req: Request) => {
     const detectedMime = detectImageMime(bytes);
     if (!detectedMime) return json({ error: "INVALID_IMAGE_CONTENT" }, 400);
     const digest = await sha256Hex(bytes);
+
     const { data: recRes, error: recErr } = await adminClient.rpc("sub_v2_record_receipt_verification", {
-      p_request_id: requestId,
+      p_request_id: row.id,
+      p_receipt_path: receiptPath,
       p_sha256: digest,
       p_mime: detectedMime,
       p_size_bytes: bytes.length,
@@ -96,6 +205,7 @@ Deno.serve(async (req: Request) => {
     if (recErr) return json({ error: recErr.message ?? "VERIFY_RECORD_FAILED" }, 400);
     return json({
       valid: true,
+      request_id: row.id,
       sha256: digest,
       mime: detectedMime,
       size_bytes: bytes.length,

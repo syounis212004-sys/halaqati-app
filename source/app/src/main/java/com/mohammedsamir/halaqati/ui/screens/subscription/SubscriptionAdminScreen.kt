@@ -34,12 +34,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +83,8 @@ import com.mohammedsamir.halaqati.subscription.ExemptionPrecedence
 import com.mohammedsamir.halaqati.subscription.ExemptionScope
 import com.mohammedsamir.halaqati.subscription.ExemptionTarget
 import com.mohammedsamir.halaqati.subscription.FeeExemption
+import com.mohammedsamir.halaqati.subscription.ReceiptImageLimits
+import com.mohammedsamir.halaqati.subscription.ReceiptStorageStats
 import com.mohammedsamir.halaqati.subscription.SubscriptionDurations
 import com.mohammedsamir.halaqati.subscription.SubscriptionRequest
 import com.mohammedsamir.halaqati.ui.components.HalaqatiEmeraldHeaderSurface
@@ -101,7 +107,7 @@ import java.math.RoundingMode
 import java.net.HttpURLConnection
 import java.net.URL
 
-private const val MAX_PREVIEW_RECEIPT_BYTES = 5 * 1024 * 1024
+private const val MAX_PREVIEW_RECEIPT_BYTES = ReceiptImageLimits.HARD_MAX_BYTES
 
 /**
  * Dedicated platform-owner review & fee exemptions screen.
@@ -127,7 +133,13 @@ fun SubscriptionAdminScreen(
     onSearchTargets: suspend (scope: ExemptionScope, query: String) -> List<ExemptionTarget>,
     onGrantExemption: (scope: ExemptionScope, targetId: String, reason: String, expiresAtIso: String?) -> Unit,
     onRevokeExemption: (exemptionId: String, reason: String?) -> Unit,
-    onPreviewReceipt: (suspend (receiptPath: String) -> String)? = null,
+    onPreviewReceipt: (suspend (requestId: String) -> String)? = null,
+    decidedReceipts: List<SubscriptionRequest> = emptyList(),
+    storageStats: ReceiptStorageStats? = null,
+    infoMessage: String? = null,
+    onVerifyReceipt: ((requestId: String) -> Unit)? = null,
+    onPurgeReceipt: ((requestId: String) -> Unit)? = null,
+    onPurgeExpiredReceipts: ((olderThanDays: Int) -> Unit)? = null,
     accountKey: String = "",
     modifier: Modifier = Modifier,
 ) {
@@ -139,7 +151,9 @@ fun SubscriptionAdminScreen(
     var revokingExemption by remember(accountKey) { mutableStateOf<FeeExemption?>(null) }
     var revokeReason by remember(accountKey) { mutableStateOf("") }
     var showGrantDialog by remember(accountKey) { mutableStateOf(false) }
-    var previewReceiptPath by remember(accountKey) { mutableStateOf<String?>(null) }
+    var previewRequestId by remember(accountKey) { mutableStateOf<String?>(null) }
+    var purgingRequest by remember(accountKey) { mutableStateOf<SubscriptionRequest?>(null) }
+    var showPurgeExpiredDialog by remember(accountKey) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -197,10 +211,10 @@ fun SubscriptionAdminScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AdminTabButton(
-                    label = "طابور المراجعة",
+                    label = "المراجعة",
                     count = pendingRequests.size,
                     selected = activeTab == 0,
                     onClick = { activeTab = 0 },
@@ -211,6 +225,13 @@ fun SubscriptionAdminScreen(
                     count = exemptions.size,
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
+                    modifier = Modifier.weight(1f),
+                )
+                AdminTabButton(
+                    label = "الإيصالات",
+                    count = decidedReceipts.size,
+                    selected = activeTab == 2,
+                    onClick = { activeTab = 2 },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -237,6 +258,24 @@ fun SubscriptionAdminScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceMd),
             ) {
+                if (!infoMessage.isNullOrBlank()) {
+                    item(key = "admin-info") {
+                        val (bg, fg) = statusColors("success")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            color = bg,
+                        ) {
+                            Text(
+                                text = infoMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = fg,
+                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                            )
+                        }
+                    }
+                }
+
                 if (!errorMessage.isNullOrBlank()) {
                     item(key = "admin-error") {
                         val (bg, fg) = statusColors("danger")
@@ -255,100 +294,145 @@ fun SubscriptionAdminScreen(
                     }
                 }
 
-                if (tab == 0) {
-                    if (pendingRequests.isEmpty()) {
-                        item(key = "queue-empty") {
-                            EmptyAdminState(
-                                message = "لا توجد طلبات اشتراك بانتظار المراجعة",
-                                icon = Icons.Outlined.ReceiptLong,
+                when (tab) {
+                    0 -> {
+                        if (pendingRequests.isEmpty()) {
+                            item(key = "queue-empty") {
+                                EmptyAdminState(
+                                    message = "لا توجد طلبات اشتراك بانتظار المراجعة",
+                                    icon = Icons.Outlined.ReceiptLong,
+                                )
+                            }
+                        } else {
+                            items(items = pendingRequests, key = { it.id }) { req ->
+                                PendingReviewCard(
+                                    request = req,
+                                    enabled = isOnline && !isBusy,
+                                    onApproveClick = { approvingRequest = req },
+                                    onRejectClick = {
+                                        rejectionReason = ""
+                                        rejectingRequest = req
+                                    },
+                                    onPreviewReceiptClick = if (onPreviewReceipt != null && !req.receiptObjectPath.isNullOrBlank() && req.receiptPurgedAtIso.isNullOrBlank()) {
+                                        { previewRequestId = req.id }
+                                    } else {
+                                        null
+                                    },
+                                    onVerifyReceiptClick = if (onVerifyReceipt != null && !req.receiptObjectPath.isNullOrBlank() && !req.receiptVerified) {
+                                        { onVerifyReceipt(req.id) }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        item(key = "exemption-precedence-note") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+                            ) {
+                                Text(
+                                    text = ExemptionPrecedence.SUMMARY_AR,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
+                                )
+                            }
+                        }
+
+                        item(key = "exemption-filters") {
+                            ExemptionFilterRow(
+                                selectedScope = selectedScopeFilter,
+                                onSelectScope = onSelectScopeFilter,
                             )
                         }
-                    } else {
-                        items(items = pendingRequests, key = { it.id }) { req ->
-                            PendingReviewCard(
-                                request = req,
+
+                        item(key = "grant-exemption-cta") {
+                            Button(
+                                onClick = { showGrantDialog = true },
                                 enabled = isOnline && !isBusy,
-                                onApproveClick = { approvingRequest = req },
-                                onRejectClick = {
-                                    rejectionReason = ""
-                                    rejectingRequest = req
-                                },
-                                onPreviewReceiptClick = if (onPreviewReceipt != null && !req.receiptObjectPath.isNullOrBlank()) {
-                                    { previewReceiptPath = req.receiptObjectPath }
-                                } else {
-                                    null
-                                },
-                            )
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.GoldCtaBg,
+                                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                )
+                                Text(
+                                    text = "منح إعفاء جديد",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
                         }
-                    }
-                } else {
-                    item(key = "exemption-precedence-note") {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
-                        ) {
-                            Text(
-                                text = ExemptionPrecedence.SUMMARY_AR,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(HalaqatiUiTokens.SpaceMd),
-                            )
+
+                        if (exemptions.isEmpty()) {
+                            item(key = "exemptions-empty") {
+                                EmptyAdminState(
+                                    message = "لا توجد إعفاءات مطابقة للتصفية الحالية",
+                                    icon = Icons.Outlined.Verified,
+                                )
+                            }
+                        } else {
+                            items(items = exemptions, key = { it.id }) { exemption ->
+                                ExemptionCard(
+                                    exemption = exemption,
+                                    enabled = isOnline && !isBusy && exemption.isActive,
+                                    onRevokeClick = {
+                                        revokeReason = ""
+                                        revokingExemption = exemption
+                                    },
+                                )
+                            }
                         }
                     }
 
-                    item(key = "exemption-filters") {
-                        ExemptionFilterRow(
-                            selectedScope = selectedScopeFilter,
-                            onSelectScope = onSelectScopeFilter,
-                        )
-                    }
-
-                    item(key = "grant-exemption-cta") {
-                        Button(
-                            onClick = { showGrantDialog = true },
-                            enabled = isOnline && !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = HalaqatiUiTokens.TouchTarget),
-                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = HalaqatiDesignColors.GoldCtaBg,
-                                contentColor = HalaqatiDesignColors.GoldCtaInk,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = null,
-                            )
-                            Text(
-                                text = "منح إعفاء جديد",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 6.dp),
+                    else -> {
+                        item(key = "receipt-storage-summary") {
+                            ReceiptStorageSummaryCard(
+                                stats = storageStats,
+                                enabled = isOnline && !isBusy && onPurgeExpiredReceipts != null,
+                                onPurgeExpiredClick = { showPurgeExpiredDialog = true },
                             )
                         }
-                    }
 
-                    if (exemptions.isEmpty()) {
-                        item(key = "exemptions-empty") {
-                            EmptyAdminState(
-                                message = "لا توجد إعفاءات مطابقة للتصفية الحالية",
-                                icon = Icons.Outlined.Verified,
-                            )
-                        }
-                    } else {
-                        items(items = exemptions, key = { it.id }) { exemption ->
-                            ExemptionCard(
-                                exemption = exemption,
-                                enabled = isOnline && !isBusy && exemption.isActive,
-                                onRevokeClick = {
-                                    revokeReason = ""
-                                    revokingExemption = exemption
-                                },
-                            )
+                        if (decidedReceipts.isEmpty()) {
+                            item(key = "decided-receipts-empty") {
+                                EmptyAdminState(
+                                    message = "لا توجد صور إيصالات محسومة قابلة للحذف حالياً",
+                                    icon = Icons.Outlined.CleaningServices,
+                                )
+                            }
+                        } else {
+                            items(items = decidedReceipts, key = { "decided-${it.id}" }) { req ->
+                                DecidedReceiptCard(
+                                    request = req,
+                                    enabled = isOnline && !isBusy,
+                                    onPreviewClick = if (onPreviewReceipt != null) {
+                                        { previewRequestId = req.id }
+                                    } else {
+                                        null
+                                    },
+                                    onDeleteClick = if (onPurgeReceipt != null) {
+                                        { purgingRequest = req }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -479,13 +563,77 @@ fun SubscriptionAdminScreen(
         )
     }
 
-    val activePreviewPath = previewReceiptPath
-    if (activePreviewPath != null && onPreviewReceipt != null) {
+    val activePreviewId = previewRequestId
+    if (activePreviewId != null && onPreviewReceipt != null) {
         ReceiptPreviewDialog(
-            receiptPath = activePreviewPath,
+            requestId = activePreviewId,
             isOnline = isOnline,
             onFetchSignedUrl = onPreviewReceipt,
-            onDismiss = { previewReceiptPath = null },
+            onDismiss = { previewRequestId = null },
+        )
+    }
+
+    purgingRequest?.let { req ->
+        AlertDialog(
+            onDismissRequest = { purgingRequest = null },
+            title = { Text("حذف صورة الإيصال", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Text(
+                    text = "سيتم حذف ملف الصورة فقط للطلب المحسوم (${req.requesterName.ifBlank { req.accountId }}) لتوفير المساحة. تبقى البصمة الرقمية والسجل المالي محفوظَين بالكامل.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onPurgeReceipt?.invoke(req.id)
+                        purgingRequest = null
+                    },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("حذف الصورة", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { purgingRequest = null },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("إلغاء")
+                }
+            },
+        )
+    }
+
+    if (showPurgeExpiredDialog) {
+        AlertDialog(
+            onDismissRequest = { showPurgeExpiredDialog = false },
+            title = { Text("تنظيف الإيصالات القديمة", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Text(
+                    text = "سيتم حذف صور الإيصالات الخاصة بالطلبات المحسومة الأقدم من ${ReceiptImageLimits.AUTO_PURGE_DAYS} يوماً فقط. الطلبات قيد المراجعة والبصمات الرقمية والسجل المالي لن تتأثر.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onPurgeExpiredReceipts?.invoke(ReceiptImageLimits.AUTO_PURGE_DAYS)
+                        showPurgeExpiredDialog = false
+                    },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("بدء التنظيف", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPurgeExpiredDialog = false },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("إلغاء")
+                }
+            },
         )
     }
 }
@@ -678,6 +826,7 @@ private fun PendingReviewCard(
     onApproveClick: () -> Unit,
     onRejectClick: () -> Unit,
     onPreviewReceiptClick: (() -> Unit)? = null,
+    onVerifyReceiptClick: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -748,44 +897,126 @@ private fun PendingReviewCard(
             }
 
             if (!request.receiptObjectPath.isNullOrBlank()) {
-                if (onPreviewReceiptClick != null) {
-                    OutlinedButton(
-                        onClick = onPreviewReceiptClick,
-                        enabled = enabled,
-                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
-                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Visibility,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
-                        Text(
-                            text = "معاينة الإيصال",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                } else {
-                    val (infoBg, infoFg) = statusColors("info")
+                val (vBg, vFg) = if (request.receiptVerified) statusColors("success") else statusColors("warning")
+                val sizeLabel = request.receiptSizeBytes?.let { " · ${ReceiptImageLimits.formatKbAr(it.toLong())}" }.orEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = infoBg,
+                        color = vBg,
                     ) {
-                        Text(
-                            text = "إيصال مرفق",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = infoFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (request.receiptVerified) Icons.Outlined.Verified else Icons.Outlined.HourglassTop,
+                                contentDescription = null,
+                                tint = vFg,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (request.receiptVerified) "إيصال متحقق$sizeLabel" else "بانتظار فحص الإيصال",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = vFg,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (request.receiptDuplicateCount > 0) {
+                        val (dBg, dFg) = statusColors("danger")
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = dBg,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = null,
+                                    tint = dFg,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "مكرر (${request.receiptDuplicateCount})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = dFg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onPreviewReceiptClick != null || onVerifyReceiptClick != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                    ) {
+                        if (onPreviewReceiptClick != null) {
+                            OutlinedButton(
+                                onClick = onPreviewReceiptClick,
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                                Text(
+                                    text = "معاينة الإيصال",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (onVerifyReceiptClick != null) {
+                            OutlinedButton(
+                                onClick = onVerifyReceiptClick,
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Verified,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                                Text(
+                                    text = "فحص الإيصال",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -844,24 +1075,256 @@ private fun PendingReviewCard(
 }
 
 @Composable
+private fun ReceiptStorageSummaryCard(
+    stats: ReceiptStorageStats?,
+    enabled: Boolean,
+    onPurgeExpiredClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(HalaqatiUiTokens.SpaceMd),
+            verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+        ) {
+            Text(
+                text = "مساحة صور الإيصالات",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "تُضغط كل صورة إلى نحو 10–20 ك.ب عند الرفع. حذف صور الطلبات المحسومة يبقي البصمة الرقمية والسجل المالي دائماً.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+            ) {
+                StorageStatBox(
+                    label = "محفوظة",
+                    value = "${stats?.activeCount ?: 0}",
+                    modifier = Modifier.weight(1f),
+                )
+                StorageStatBox(
+                    label = "أقدم من ${ReceiptImageLimits.AUTO_PURGE_DAYS} يوم",
+                    value = "${stats?.purgeable30dCount ?: 0}",
+                    modifier = Modifier.weight(1f),
+                )
+                StorageStatBox(
+                    label = "المساحة",
+                    value = ReceiptImageLimits.formatKbAr(stats?.totalBytes ?: 0L),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if ((stats?.purgedCount ?: 0) > 0) {
+                Text(
+                    text = "تم تنظيف ${stats?.purgedCount ?: 0} صورة سابقاً مع حفظ البصمات.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Button(
+                onClick = onPurgeExpiredClick,
+                enabled = enabled && (stats?.purgeable30dCount ?: 0) > 0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HalaqatiDesignColors.GoldCtaBg,
+                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CleaningServices,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                Text(
+                    text = "تنظيف الإيصالات الأقدم من ${ReceiptImageLimits.AUTO_PURGE_DAYS} يوماً",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageStatBox(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DecidedReceiptCard(
+    request: SubscriptionRequest,
+    enabled: Boolean,
+    onPreviewClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(HalaqatiUiTokens.SpaceMd),
+            verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = request.requesterName.ifBlank { request.accountId },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val dateText = formatShortIsoDate(request.reviewedAtIso ?: request.createdAtIso)
+                    val sizeText = request.receiptSizeBytes?.let { " • ${ReceiptImageLimits.formatKbAr(it.toLong())}" }.orEmpty()
+                    Text(
+                        text = "${request.requesterRoleLabel} • $dateText$sizeText",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceSm))
+                StatePill(state = request.status)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+            ) {
+                if (onPreviewClick != null) {
+                    OutlinedButton(
+                        onClick = onPreviewClick,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                        Text(
+                            text = "معاينة",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (onDeleteClick != null) {
+                    OutlinedButton(
+                        onClick = onDeleteClick,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(HalaqatiUiTokens.SpaceXs))
+                        Text(
+                            text = "حذف الصورة",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReceiptPreviewDialog(
-    receiptPath: String,
+    requestId: String,
     isOnline: Boolean,
-    onFetchSignedUrl: suspend (receiptPath: String) -> String,
+    onFetchSignedUrl: suspend (requestId: String) -> String,
     onDismiss: () -> Unit,
 ) {
-    var bitmap by remember(receiptPath) { mutableStateOf<ImageBitmap?>(null) }
-    var isLoading by remember(receiptPath) { mutableStateOf(false) }
-    var errorMessage by remember(receiptPath) { mutableStateOf<String?>(null) }
-    var retryTick by remember(receiptPath) { mutableIntStateOf(0) }
+    var bitmap by remember(requestId) { mutableStateOf<ImageBitmap?>(null) }
+    var isLoading by remember(requestId) { mutableStateOf(false) }
+    var errorMessage by remember(requestId) { mutableStateOf<String?>(null) }
+    var retryTick by remember(requestId) { mutableIntStateOf(0) }
 
-    DisposableEffect(receiptPath) {
+    DisposableEffect(requestId) {
         onDispose {
             bitmap = null
         }
     }
 
-    LaunchedEffect(receiptPath, isOnline, retryTick) {
+    LaunchedEffect(requestId, isOnline, retryTick) {
         bitmap = null
         if (!isOnline) {
             isLoading = false
@@ -871,7 +1334,7 @@ private fun ReceiptPreviewDialog(
         isLoading = true
         errorMessage = null
         try {
-            val signedUrl = onFetchSignedUrl(receiptPath)
+            val signedUrl = onFetchSignedUrl(requestId)
             val decoded = withContext(Dispatchers.IO) {
                 val bytes = downloadReceiptImageBytes(signedUrl)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
