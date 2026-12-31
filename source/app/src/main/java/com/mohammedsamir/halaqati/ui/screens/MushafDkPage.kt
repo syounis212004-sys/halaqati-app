@@ -427,7 +427,7 @@ internal fun DkReadyPage(
                             val r = rects[mark.id]
                             val part = wordInk(p.dk,p.ids,mark.id).getOrNull(focus.index)
                             val g = part?.glyph
-                            val path = if (r != null && part != null && g != null && focus.matchesGlyph(g.cp))
+                            val path = if (r != null && part != null && g != null && focus.version == MushafEngine.DK_VERSION && focus.matchesGlyph(g.cp))
                                 p.data.path(g.cp,g.lt,g.rt)?.let { src ->
                                     val matrix = android.graphics.Matrix().apply {
                                         setScale(scale * part.scale, -scale)
@@ -444,7 +444,7 @@ internal fun DkReadyPage(
                             val r = rects[tm.wordId]
                             val part = wordInk(p.dk, p.ids, tm.wordId).getOrNull(focus.index)
                             val g = part?.glyph
-                            val path = if (r != null && part != null && g != null && focus.matchesGlyph(g.cp))
+                            val path = if (r != null && part != null && g != null && focus.version == MushafEngine.DK_VERSION && focus.matchesGlyph(g.cp))
                                 p.data.path(g.cp, g.lt, g.rt)?.let { src ->
                                     val matrix = android.graphics.Matrix().apply {
                                         setScale(scale * part.scale, -scale)
@@ -491,14 +491,21 @@ internal fun DkReadyPage(
                                         val glyph = if (tm.corrected) "✓" else grp.shortBadge
                                         drawContext.canvas.nativeCanvas.drawText(glyph, bounds.left, r.top + badge.textSize, badge)
                                     } else {
-                                        val wave = androidx.compose.ui.graphics.Path().apply {
-                                            moveTo(r.left, tY)
-                                            for (i in 1..16) lineTo(r.left + r.width * i / 16f, tY + if (i % 2 == 0) tStroke * .55f else -tStroke * .55f)
-                                        }
-                                        drawPath(wave, tc.copy(alpha = .75f), style = Stroke(tStroke * .6f))
+                                        val halfDash = min(r.width * 0.22f, tStroke * 2.5f).coerceAtLeast(tStroke)
+                                        drawLine(
+                                            color = tc,
+                                            start = Offset(r.center.x - halfDash, tY),
+                                            end = Offset(r.center.x + halfDash, tY),
+                                            strokeWidth = tStroke,
+                                        )
+                                        drawCircle(
+                                            color = tc,
+                                            radius = tStroke * 0.7f,
+                                            center = Offset(r.center.x, tY),
+                                        )
                                         badge.color = tc.toArgb()
                                         val glyph = if (tm.corrected) "✓" else grp.shortBadge
-                                        drawContext.canvas.nativeCanvas.drawText(glyph, r.left, r.top + badge.textSize, badge)
+                                        drawContext.canvas.nativeCanvas.drawText(glyph, r.center.x - badge.textSize * 0.3f, r.top + badge.textSize, badge)
                                     }
                                 }
                                 val wholeWordMarks = tMarks.filter { it.focus == null }

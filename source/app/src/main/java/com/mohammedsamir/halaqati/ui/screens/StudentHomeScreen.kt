@@ -18,9 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
+import com.mohammedsamir.halaqati.plans.ProgramKindRules
+import com.mohammedsamir.halaqati.plans.SmartPlanEligibility
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAmbient
 import com.mohammedsamir.halaqati.ui.components.HalaqatiGradientIconMedallion
@@ -59,6 +67,8 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,11 +81,20 @@ private data class StudentQuickAction(
     val gradient: List<Color>,
 )
 
+private sealed interface StudentHomeLoadState {
+    data object Loading : StudentHomeLoadState
+    data object Loaded : StudentHomeLoadState
+    data object Unlinked : StudentHomeLoadState
+    data class Error(val message: String) : StudentHomeLoadState
+}
+
 private data class StudentHomeSummary(
     val studentName: String? = null,
     val photoPath: String? = null,
     val halaqaName: String? = null,
-    val isTathbit: Boolean = false,
+    val halaqaType: String? = null,
+    val programName: String? = null,
+    val trackCode: String? = null,
     val rankNo: Int? = null,
     val totalStudents: Int? = null,
     val hifzPages: Double? = null,
@@ -85,6 +104,25 @@ private data class StudentHomeSummary(
     val presentSessions: Int? = null,
     val totalSessions: Int? = null,
 )
+
+private fun studentTrackLabel(
+    trackCode: String?,
+    halaqaType: String?,
+    programName: String?,
+): String? {
+    if (!halaqaType.isNullOrBlank() && !SmartPlanEligibility.isHalaqaType(halaqaType)) {
+        return when {
+            !programName.isNullOrBlank() -> programName
+            ProgramKindRules.isTilawahTajweed(halaqaType) -> ProgramKindRules.TILAWAH_TAJWEED_LABEL
+            else -> "برنامج قرآني"
+        }
+    }
+    return when (trackCode) {
+        "tathbit" -> "مسار التثبيت"
+        "general_hifz" -> "مسار الحفظ العام"
+        else -> null
+    }
+}
 
 private fun formatPages(value: Double?): String {
     if (value == null || value.isNaN()) return "—"
@@ -124,6 +162,7 @@ fun StudentHomeScreen(
     val greeting = remember { RolePhrases.greeting(LocalTime.now().hour) }
     val phrase = remember { RolePhrases.forRole("student", LocalDate.now().toEpochDay()) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var loadState by remember(profile.id) { mutableStateOf<StudentHomeLoadState>(StudentHomeLoadState.Loading) }
     var summary by remember(profile.id) {
         mutableStateOf(
             StudentHomeSummary(
@@ -134,64 +173,148 @@ fun StudentHomeScreen(
     }
 
     LaunchedEffect(profile.id, refreshTick) {
-        val loaded = withContext(Dispatchers.IO) {
-            val online = runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
-            val student = runCatchingCancellable {
+        val expectedOwner = profile.id
+        if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+        loadState = StudentHomeLoadState.Loading
+
+        val online = withContext(Dispatchers.IO) {
+            runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
+        }
+        val childrenResult = withContext(Dispatchers.IO) {
+            runCatchingCancellable {
                 AppGraph.repo.guardianChildren(
                     forceRefresh = online && refreshTick > 0,
                     requireFresh = false,
-                ).firstOrNull { it.status == "active" }
-            }.getOrNull()
-
-            if (student == null) {
-                return@withContext StudentHomeSummary(
-                    studentName = profile.fullName.trim().ifBlank { null },
-                    photoPath = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
                 )
             }
-
-            val overview = runCatchingCancellable {
-                AppGraph.repo.guardianChildOverview(student.id)
-            }.getOrNull()
-
-            val studentJson = overview?.optJSONObject("student")
-            val monthJson = overview?.optJSONObject("month")
-            val isTathbit = student.track == "tathbit"
-            val trackKey = if (isTathbit) "tathbit" else "hifz"
-            val now = LocalDate.now()
-            val board = runCatchingCancellable {
-                AppGraph.repo.guardianCompetition(
-                    studentId = student.id,
-                    track = trackKey,
-                    scope = "halaqa",
-                    from = YearMonth.now().atDay(1).toString(),
-                    to = now.toString(),
-                )
-            }.getOrNull()
-            val (rankNo, totalStudents) = parseStudentRank(board, student.id)
-
-            StudentHomeSummary(
-                studentName = student.fullName.trim().ifBlank { profile.fullName.trim().ifBlank { null } },
-                photoPath = studentJson?.nonBlankString("photo_path")
-                    ?: student.photoPath?.takeIf { it.isNotBlank() && it != "null" }
-                    ?: profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
-                halaqaName = studentJson?.nonBlankString("halaqa_name"),
-                isTathbit = isTathbit,
-                rankNo = rankNo,
-                totalStudents = totalStudents,
-                hifzPages = monthJson?.optNonNegativeDouble("hifz"),
-                reviewPages = monthJson?.optNonNegativeDouble("review"),
-                sardPages = monthJson?.optNonNegativeDouble("sard"),
-                tathbitPages = monthJson?.optNonNegativeDouble("tathbit"),
-                presentSessions = monthJson?.optNonNegativeInt("present"),
-                totalSessions = monthJson?.optNonNegativeInt("sessions"),
-            )
         }
-        summary = loaded
+        if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+
+        val children = childrenResult.getOrNull()
+        if (children == null) {
+            val errorMsg = if (!online) {
+                "لا يوجد اتصال بالإنترنت حاليًا. تعذّر تحميل بيانات الطالب."
+            } else {
+                childrenResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "تعذّر تحميل بيانات الطالب. حاول مرة أخرى."
+            }
+            loadState = StudentHomeLoadState.Error(errorMsg)
+            return@LaunchedEffect
+        }
+
+        val student = children.firstOrNull { it.status == "active" }
+        if (student == null) {
+            summary = StudentHomeSummary(
+                studentName = profile.fullName.trim().ifBlank { null },
+                photoPath = profile.avatarPath.takeIf { it.isNotBlank() && it != "null" },
+            )
+            loadState = StudentHomeLoadState.Unlinked
+            return@LaunchedEffect
+        }
+
+        val initialTrack = student.track.takeIf { it.isNotBlank() }
+        val initialPhoto = student.photoPath?.takeIf { it.isNotBlank() && it != "null" }
+            ?: profile.avatarPath.takeIf { it.isNotBlank() && it != "null" }
+        val initialName = student.fullName.trim().ifBlank { profile.fullName.trim().ifBlank { null } }
+
+        // Emit student identity immediately so the hero renders without waiting for slower RPCs.
+        summary = summary.copy(
+            studentName = initialName,
+            photoPath = initialPhoto,
+            programName = student.programName?.takeIf { it.isNotBlank() && it != "null" },
+            trackCode = initialTrack,
+        )
+
+        val compTrackKey = if (initialTrack == "tathbit") "tathbit" else "hifz"
+        val now = LocalDate.now()
+        val monthStart = YearMonth.now().atDay(1).toString()
+        val today = now.toString()
+
+        val (overviewResult, boardResult) = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val overviewDeferred = async {
+                    runCatchingCancellable { AppGraph.repo.guardianChildOverview(student.id) }
+                }
+                val competitionDeferred = async {
+                    runCatchingCancellable {
+                        AppGraph.repo.guardianCompetition(
+                            studentId = student.id,
+                            track = compTrackKey,
+                            scope = "halaqa",
+                            from = monthStart,
+                            to = today,
+                        )
+                    }
+                }
+                overviewDeferred.await() to competitionDeferred.await()
+            }
+        }
+        if (AppGraph.repo.currentUserId() != expectedOwner) return@LaunchedEffect
+
+        val overview = overviewResult.getOrNull()
+        val studentJson = overview?.optJSONObject("student")
+        val monthJson = overview?.optJSONObject("month")
+        val board = boardResult.getOrNull()
+        val (rankNo, totalStudents) = parseStudentRank(board, student.id)
+
+        val resolvedTrack = studentJson?.nonBlankString("track_code") ?: initialTrack
+        val resolvedHalaqaType = studentJson?.nonBlankString("halaqa_type")
+        val resolvedProgramName = studentJson?.nonBlankString("program_name")
+            ?: student.programName?.takeIf { it.isNotBlank() && it != "null" }
+
+        summary = StudentHomeSummary(
+            studentName = studentJson?.nonBlankString("full_name") ?: initialName,
+            photoPath = studentJson?.nonBlankString("photo_path") ?: initialPhoto,
+            halaqaName = studentJson?.nonBlankString("halaqa_name"),
+            halaqaType = resolvedHalaqaType,
+            programName = resolvedProgramName,
+            trackCode = resolvedTrack,
+            rankNo = rankNo,
+            totalStudents = totalStudents,
+            hifzPages = monthJson?.optNonNegativeDouble("hifz"),
+            reviewPages = monthJson?.optNonNegativeDouble("review"),
+            sardPages = monthJson?.optNonNegativeDouble("sard"),
+            tathbitPages = monthJson?.optNonNegativeDouble("tathbit"),
+            presentSessions = monthJson?.optNonNegativeInt("present"),
+            totalSessions = monthJson?.optNonNegativeInt("sessions"),
+        )
+
+        loadState = when {
+            overviewResult.isFailure && boardResult.isFailure -> {
+                val msg = if (!online) {
+                    "لا يوجد اتصال بالإنترنت حاليًا. تعذّر تحديث إحصائياتك."
+                } else {
+                    overviewResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "تعذّر تحميل الإحصائيات حاليًا."
+                }
+                StudentHomeLoadState.Error(msg)
+            }
+            overviewResult.isFailure -> {
+                val msg = if (!online) {
+                    "تعذّر تحديث ملخص الحفظ والحضور بدون اتصال."
+                } else {
+                    overviewResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "تعذّر تحميل ملخص الحفظ والحضور حاليًا."
+                }
+                StudentHomeLoadState.Error(msg)
+            }
+            overview == null -> {
+                StudentHomeLoadState.Error(
+                    if (!online) "لا توجد بيانات محفوظة لهذا الحساب بدون اتصال."
+                    else "تعذّر قراءة ملخص الطالب حاليًا.",
+                )
+            }
+            else -> StudentHomeLoadState.Loaded
+        }
     }
 
     val displayName = summary.studentName ?: profile.fullName.trim().ifBlank { "طالب القرآن" }
-    val trackLabel = if (summary.isTathbit) "مسار التثبيت" else "مسار الحفظ العام"
+    val trackLabel = studentTrackLabel(
+        trackCode = summary.trackCode,
+        halaqaType = summary.halaqaType,
+        programName = summary.programName,
+    )
+    val isTathbit = summary.trackCode == "tathbit"
     val rankValue = when {
         summary.rankNo != null && summary.totalStudents != null -> "#${summary.rankNo}/${summary.totalStudents}"
         summary.rankNo != null -> "#${summary.rankNo}"
@@ -201,7 +324,7 @@ fun StudentHomeScreen(
     val presentSess = summary.presentSessions
     val attendanceValue = when {
         presentSess != null && totalSess != null && totalSess > 0 -> "$presentSess/$totalSess"
-        presentSess != null -> "$presentSess"
+        presentSess != null && presentSess > 0 -> "$presentSess"
         else -> "—"
     }
 
@@ -314,21 +437,19 @@ fun StudentHomeScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val metaLine = buildString {
-                                summary.halaqaName?.let {
-                                    append(it)
-                                    append(" · ")
-                                }
-                                append(trackLabel)
+                            val metaLine = listOfNotNull(summary.halaqaName, trackLabel)
+                                .joinToString(" · ")
+                                .takeIf { it.isNotBlank() }
+                            if (metaLine != null) {
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HalaqatiDesignColors.GoldSoft,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            Text(
-                                text = metaLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HalaqatiDesignColors.GoldSoft,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -387,7 +508,7 @@ fun StudentHomeScreen(
                     )
                 }
 
-                if (summary.isTathbit) {
+                if (isTathbit) {
                     StudentStatTile(
                         label = "التثبيت",
                         value = formatPages(summary.tathbitPages),
@@ -449,17 +570,135 @@ fun StudentHomeScreen(
                 }
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            when (val state = loadState) {
+                is StudentHomeLoadState.Error -> {
+                    StudentStatusCard(
+                        icon = Icons.Default.ErrorOutline,
+                        title = "تعذّر تحديث البيانات",
+                        message = state.message,
+                        accent = MaterialTheme.colorScheme.error,
+                        onRetry = {
+                            refreshTick++
+                            onRefresh()
+                        },
+                    )
+                }
+                StudentHomeLoadState.Unlinked -> {
+                    StudentStatusCard(
+                        icon = Icons.Default.LinkOff,
+                        title = "الحساب غير مرتبط بملف طالب",
+                        message = "لا يوجد ملف طالب نشط مرتبط بهذا الحساب بعد. تواصل مع إدارة الحلقة لإتمام الربط ثم أعد المحاولة.",
+                        accent = HalaqatiDesignColors.AntiqueGold,
+                        onRetry = {
+                            refreshTick++
+                            onRefresh()
+                        },
+                    )
+                }
+                StudentHomeLoadState.Loading -> {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = "جارٍ تحميل بيانات حلقتك وإحصائياتك…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+                StudentHomeLoadState.Loaded -> {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Text(
+                            text = "تتحدّث بيانات الحفظ والحضور تلقائيًا عند تسجيلها في حلقتك.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudentStatusCard(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    accent: Color,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
                 Text(
-                    text = "تتحدّث بيانات الحفظ والحضور تلقائيًا عند تسجيلها في حلقتك.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(
+                onClick = onRetry,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = "إعادة المحاولة",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

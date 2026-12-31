@@ -194,4 +194,191 @@ class StudentImportEngineTest {
             summary.formatArabic(),
         )
     }
+
+    @Test
+    fun strictNationalIdAndPhoneRejectLettersWhilePreservingLeadingZerosAndPlus() {
+        assertNull(ImportRules.parseNationalIdStrict("ABC123"))
+        assertNull(ImportRules.parseNationalIdStrict("401A0001"))
+        assertNull(ImportRules.parseNationalIdStrict("   "))
+        assertEquals("00123456789", ImportRules.parseNationalIdStrict(" ٠٠-١٢٣ ٤٥٦ ٧٨٩ "))
+        assertEquals("", ImportRules.normalizeNationalId("ABC123"))
+
+        assertNull(ImportRules.parsePhoneStrict("059ABC123"))
+        assertNull(ImportRules.parsePhoneStrict("+97059X123"))
+        assertNull(ImportRules.parsePhoneStrict("+12+34"))
+        assertNull(ImportRules.parsePhoneStrict("()"))
+        assertEquals("+970599123456", ImportRules.parsePhoneStrict("+٩٧٠ (٥٩٩)-١٢٣-٤٥٦"))
+        assertEquals("0599123456", ImportRules.parsePhoneStrict("٠٥٩٩ ١٢٣ ٤٥٦"))
+        assertEquals("", ImportRules.normalizePhone("059ABC123"))
+    }
+
+    @Test
+    fun simpleFiveColumnSheetWithoutTrackUsesDefaultTrackAndFlagsIncompleteWhenMissingCategory() {
+        val headers = listOf("اسم الطالب", "رقم الهوية", "تاريخ الميلاد", "جوال ولي الأمر", "الجنس")
+        val mapping = StudentImportEngine.detectMapping(headers)
+        assertNull(mapping.track)
+        assertNull(mapping.category)
+
+        val rows = (1..10).map { i ->
+            listOf(
+                "طالب تجريبي $i",
+                "40000000$i",
+                "2014-05-0${(i % 9) + 1}",
+                "059900000$i",
+                "ذكر",
+            )
+        }
+        val analysis = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = emptyList(),
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = StudentImportDefaults(trackCode = "general_hifz"),
+        )
+        assertEquals(10, analysis.readyNew)
+        assertEquals(0, analysis.invalid)
+        assertEquals(10, analysis.incompleteCount)
+        assertTrue(analysis.rows.all { it.status == StudentImportRowStatus.READY_NEW })
+        assertTrue(analysis.rows.all { it.parsed?.trackCode == "general_hifz" })
+        assertTrue(analysis.rows.all { it.isIncomplete && it.missingFields.contains("الفئة") })
+    }
+
+    @Test
+    fun defaultTrackDoesNotMaskExplicitUnrecognizedTrackValue() {
+        val mapping = StudentImportMapping(fullName = 0, track = 1)
+        val rows = listOf(
+            listOf("طالب أول", ""),
+            listOf("طالب ثانٍ", "مسار غير صالح"),
+        )
+        val analysis = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = emptyList(),
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_NEW,
+            defaults = StudentImportDefaults(trackCode = "tathbit"),
+        )
+        assertEquals(StudentImportRowStatus.READY_NEW, analysis.rows[0].status)
+        assertEquals("tathbit", analysis.rows[0].parsed?.trackCode)
+        assertEquals(StudentImportRowStatus.INVALID, analysis.rows[1].status)
+        assertNotNull(analysis.rows[1].errors.find { it.field == "المسار" })
+    }
+
+    @Test
+    fun fillBlankIncludesCategoryWhenExistingCategoryIsBlank() {
+        val existing = listOf(
+            ExistingStudentSnapshot(
+                id = "s-cat",
+                fullName = "خالد يوسف",
+                halaqaId = "h1",
+                trackCode = "general_hifz",
+                nationalId = "405000001",
+                categoryId = null,
+            ),
+        )
+        val mapping = StudentImportMapping(fullName = 0, nationalId = 1, category = 2)
+        val rows = listOf(listOf("خالد يوسف", "405000001", "التميز"))
+        val analysis = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = existing,
+            halaqaId = "h1",
+            mode = StudentImportMode.FILL_BLANK,
+        )
+        assertEquals(1, analysis.readyFill)
+        assertEquals(0, analysis.skippedDuplicate)
+        assertEquals("التميز", analysis.rows[0].fieldsToWrite["category"])
+    }
+
+    @Test
+    fun duplicateNameWithoutNationalIdRequiresReviewAndHonorsResolutions() {
+        val existing = listOf(
+            ExistingStudentSnapshot(
+                id = "s-dup",
+                fullName = "يوسف أحمد",
+                halaqaId = "h1",
+                trackCode = "general_hifz",
+                guardianPhone = null,
+            ),
+        )
+        val mapping = StudentImportMapping(fullName = 0, guardianPhone = 1)
+        val rows = listOf(listOf("يوسف أحمد", "0597777777"))
+        val defaults = StudentImportDefaults(trackCode = "general_hifz")
+
+        val pending = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = existing,
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = defaults,
+        )
+        assertEquals(1, pending.needsReview)
+        assertEquals(StudentImportRowStatus.NEEDS_REVIEW, pending.rows[0].status)
+        assertTrue(pending.rows[0].needsDuplicateReview)
+
+        val asNew = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = existing,
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = defaults,
+            rowResolutions = mapOf(2 to DuplicateResolution.AS_NEW),
+        )
+        assertEquals(1, asNew.readyNew)
+        assertEquals(0, asNew.needsReview)
+        assertEquals("import-student:h1:name:يوسف احمد:row:2", asNew.rows[0].dedupeKey)
+
+        val merged = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = existing,
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = defaults,
+            rowResolutions = mapOf(2 to DuplicateResolution.MERGE_EXISTING),
+        )
+        assertEquals(1, merged.readyFill)
+        assertEquals("s-dup", merged.rows[0].matchedStudentId)
+        assertEquals("0597777777", merged.rows[0].fieldsToWrite["guardian_phone"])
+    }
+
+    @Test
+    fun rowOverridesFixInvalidNationalIdAndDateOfBirth() {
+        val mapping = StudentImportMapping(fullName = 0, nationalId = 1, dateOfBirth = 2)
+        val rows = listOf(listOf("رامي سعيد", "ABC123", "2026-02-31"))
+        val defaults = StudentImportDefaults(trackCode = "general_hifz")
+
+        val broken = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = emptyList(),
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = defaults,
+        )
+        assertEquals(StudentImportRowStatus.INVALID, broken.rows[0].status)
+        assertNotNull(broken.rows[0].errors.find { it.field == "رقم الهوية" })
+        assertNotNull(broken.rows[0].errors.find { it.field == "تاريخ الميلاد" })
+
+        val fixed = StudentImportEngine.analyze(
+            rows = rows,
+            mapping = mapping,
+            existingStudents = emptyList(),
+            halaqaId = "h1",
+            mode = StudentImportMode.ADD_AND_FILL,
+            defaults = defaults,
+            rowOverrides = mapOf(
+                2 to StudentImportRowOverride(
+                    nationalId = "409123456",
+                    dateOfBirth = "2015-03-14",
+                ),
+            ),
+        )
+        assertEquals(StudentImportRowStatus.READY_NEW, fixed.rows[0].status)
+        assertEquals("409123456", fixed.rows[0].parsed?.nationalId)
+        assertEquals("2015-03-14", fixed.rows[0].parsed?.dateOfBirth)
+    }
 }

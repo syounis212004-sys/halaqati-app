@@ -249,10 +249,36 @@ object MushafBookmarks {
 
 /** The mushaf for reading only (no marking tools, no score), opened from the main menu; remembers the last page. */
 @Composable
-fun MushafReaderDialog(startPage: Int, onDismiss: () -> Unit) {
-    val session = remember { MushafEngine.Session(startPage) }
+fun MushafReaderDialog(
+    startPage: Int,
+    onDismiss: () -> Unit,
+    overlayMarks: List<MushafEngine.Mark> = emptyList(),
+    overlayTilawahMarks: List<TilawahMark>? = null,
+    overlayDetails: Map<String, String> = emptyMap(),
+    overlayCounts: Map<String, Int> = emptyMap(),
+    overlayHeader: (@Composable () -> Unit)? = null,
+) {
+    val session = remember(startPage, overlayMarks) {
+        MushafEngine.Session(startPage).apply {
+            if (overlayMarks.isNotEmpty()) restore(overlayMarks)
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        MushafScreenContent(session, null, { 0 to 0 }, { null }, { _, _, _ -> false }, { _, _ -> }, onDismiss, readOnly = true, persistReaderPage = true)
+        MushafScreenContent(
+            session = session,
+            rangeStartPage = null,
+            counters = { 0 to 0 },
+            score = { null },
+            inRange = { _, _, _ -> false },
+            onMark = { _, _ -> },
+            onDismiss = onDismiss,
+            readOnly = true,
+            tilawahMarks = overlayTilawahMarks,
+            persistReaderPage = overlayMarks.isEmpty() && overlayTilawahMarks == null,
+            followupDetails = overlayDetails,
+            followupCounts = overlayCounts,
+            followupHeader = overlayHeader,
+        )
     }
 }
 
@@ -706,6 +732,7 @@ internal fun MushafScreenContent(
                                                             val existing = current.filter { it.wordId == target }
                                                             val trimmedNote = note.trim().take(500)
                                                             val trimmedSubtype = subtype.trim().take(80)
+                                                            val targetMarkId = if (focus != null) "$target:${category.key}:${focus.index}" else "$target:${category.key}"
                                                             val next = when {
                                                                 existing.isEmpty() -> TilawahMarks.add(
                                                                     current = current,
@@ -717,8 +744,8 @@ internal fun MushafScreenContent(
                                                                     previousRefs = previousTilawahRefs,
                                                                     focus = focus,
                                                                 )
-                                                                existing.any { it.category == category } -> current.map { m ->
-                                                                    if (m.wordId == target && m.category == category) {
+                                                                existing.any { it.markId == targetMarkId } -> current.map { m ->
+                                                                    if (m.markId == targetMarkId) {
                                                                         m.copy(
                                                                             note = trimmedNote,
                                                                             subtype = trimmedSubtype.ifBlank { m.subtype },
@@ -726,14 +753,14 @@ internal fun MushafScreenContent(
                                                                         )
                                                                     } else m
                                                                 }
-                                                                existing.size == 1 -> {
+                                                                focus == null && existing.size == 1 && existing.single().focus == null -> {
                                                                     val base = existing.single()
                                                                     val replacement = base.copy(
                                                                         page = pg,
                                                                         category = category,
                                                                         note = trimmedNote,
                                                                         subtype = trimmedSubtype.ifBlank { base.subtype },
-                                                                        focus = focus,
+                                                                        focus = null,
                                                                     )
                                                                     current.map { if (it.markId == base.markId) replacement else it }
                                                                 }

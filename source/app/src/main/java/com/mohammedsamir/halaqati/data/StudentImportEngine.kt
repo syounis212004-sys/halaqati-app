@@ -16,9 +16,33 @@ enum class StudentImportRowStatus(val labelAr: String, val badgeKind: String) {
     READY_NEW("جديد", "success"),
     READY_FILL("استكمال", "info"),
     READY_UPDATE("تحديث", "info"),
+    NEEDS_REVIEW("يحتاج مراجعة", "warning"),
     SKIPPED_DUPLICATE("متطابق/تخطي", "info"),
     INVALID("مرفوض/مراجعة", "warning"),
 }
+
+enum class DuplicateResolution(val labelAr: String) {
+    AS_NEW("طالب جديد"),
+    MERGE_EXISTING("دمج/استكمال السجل الموجود"),
+}
+
+data class StudentImportDefaults(
+    val trackCode: String? = null,
+    val categoryName: String? = null,
+    val gender: String? = null,
+)
+
+data class StudentImportRowOverride(
+    val fullName: String? = null,
+    val nationalId: String? = null,
+    val dateOfBirth: String? = null,
+    val guardianPhone: String? = null,
+    val phone: String? = null,
+    val track: String? = null,
+    val category: String? = null,
+    val gender: String? = null,
+    val guardianEmail: String? = null,
+)
 
 enum class StudentImportCommitStatus {
     QUEUED_LOCAL_PENDING_SYNC,
@@ -93,16 +117,21 @@ data class StudentImportRowResult(
     val errors: List<StudentImportIssue> = emptyList(),
     val warnings: List<StudentImportIssue> = emptyList(),
     val dedupeKey: String? = null,
+    val isIncomplete: Boolean = false,
+    val missingFields: List<String> = emptyList(),
+    val needsDuplicateReview: Boolean = false,
 ) {
     val summaryReasonAr: String
         get() = when {
             errors.isNotEmpty() -> errors.joinToString(" · ") { "${it.field}: ${it.messageAr}" }
             warnings.isNotEmpty() -> warnings.joinToString(" · ") { "${it.field}: ${it.messageAr}" }
-            status == StudentImportRowStatus.READY_NEW -> "جاهز للإضافة"
+            status == StudentImportRowStatus.READY_NEW ->
+                if (isIncomplete) "جاهز للإضافة (بيانات ناقصة: ${missingFields.joinToString("، ")})" else "جاهز للإضافة"
             status == StudentImportRowStatus.READY_FILL ->
                 if (fieldsToWrite.isEmpty()) "لا توجد حقول فارغة للاستكمال" else "استكمال ${fieldsToWrite.size} حقل"
             status == StudentImportRowStatus.READY_UPDATE ->
                 if (fieldsToWrite.isEmpty()) "لا توجد تغييرات للحفظ" else "تحديث ${fieldsToWrite.size} حقل"
+            status == StudentImportRowStatus.NEEDS_REVIEW -> "يحتاج مراجعة يدوية"
             status == StudentImportRowStatus.SKIPPED_DUPLICATE -> "سجل مطابق/مكرر"
             else -> ""
         }
@@ -115,11 +144,21 @@ data class StudentImportAnalysis(
     val readyNew: Int = rows.count { it.status == StudentImportRowStatus.READY_NEW }
     val readyFill: Int = rows.count { it.status == StudentImportRowStatus.READY_FILL }
     val readyUpdate: Int = rows.count { it.status == StudentImportRowStatus.READY_UPDATE }
+    val needsReview: Int = rows.count { it.status == StudentImportRowStatus.NEEDS_REVIEW }
     val skippedDuplicate: Int = rows.count { it.status == StudentImportRowStatus.SKIPPED_DUPLICATE }
     val invalid: Int = rows.count { it.status == StudentImportRowStatus.INVALID }
+    val incompleteCount: Int = rows.count {
+        it.isIncomplete && (
+            it.status == StudentImportRowStatus.READY_NEW ||
+                it.status == StudentImportRowStatus.READY_FILL ||
+                it.status == StudentImportRowStatus.READY_UPDATE
+            )
+    }
     val actionableCount: Int get() = readyNew + readyFill + readyUpdate
     val errorRows: List<StudentImportRowResult> get() = rows.filter { it.status == StudentImportRowStatus.INVALID }
     val warningRows: List<StudentImportRowResult> get() = rows.filter { it.warnings.isNotEmpty() }
+    val duplicateReviewRows: List<StudentImportRowResult> get() =
+        rows.filter { it.status == StudentImportRowStatus.NEEDS_REVIEW && it.needsDuplicateReview }
 }
 
 data class StudentImportCommitSummary(
@@ -276,6 +315,9 @@ object StudentImportEngine {
         existingStudents: List<ExistingStudentSnapshot>,
         halaqaId: String,
         mode: StudentImportMode = StudentImportMode.ADD_AND_FILL,
+        defaults: StudentImportDefaults = StudentImportDefaults(),
+        rowOverrides: Map<Int, StudentImportRowOverride> = emptyMap(),
+        rowResolutions: Map<Int, DuplicateResolution> = emptyMap(),
     ): StudentImportAnalysis {
         val nameIndex = mapping.fullName
         if (nameIndex == null) {
@@ -299,27 +341,33 @@ object StudentImportEngine {
         val existingByName = existingStudents
             .groupBy { normalizeName(it.fullName) }
 
+        val defaultTrackParsed = defaults.trackCode?.takeIf { it.isNotBlank() }?.let { ImportRules.studentTrack(it) }
+        val defaultCategory = defaults.categoryName?.trim().orEmpty()
+        val defaultGenderParsed = defaults.gender?.takeIf { it.isNotBlank() }?.let { parseGender(it) }
+
         val seenNationalIdsInFile = mutableMapOf<String, Int>()
         val seenNamesWithoutIdInFile = mutableMapOf<String, Int>()
 
         val results = rows.mapIndexed { idx, row ->
             val rowNumber = idx + 2
+            val override = rowOverrides[rowNumber]
             val errors = mutableListOf<StudentImportIssue>()
             val warnings = mutableListOf<StudentImportIssue>()
 
             fun cell(index: Int?): String = index?.let { row.getOrNull(it) }.orEmpty().trim()
 
-            val fullName = cell(nameIndex)
+            val fullName = (override?.fullName ?: cell(nameIndex)).trim()
             val normalizedName = normalizeName(fullName)
-            val rawTrack = cell(mapping.track)
-            val rawCategory = cell(mapping.category)
-            val rawGender = cell(mapping.gender)
-            val rawNationalId = cell(mapping.nationalId)
-            val rawDob = cell(mapping.dateOfBirth)
+            val rawTrack = (override?.track ?: cell(mapping.track)).trim()
+            val rawCategoryCell = (override?.category ?: cell(mapping.category)).trim()
+            val rawCategory = rawCategoryCell.ifBlank { defaultCategory }
+            val rawGender = (override?.gender ?: cell(mapping.gender)).trim()
+            val rawNationalId = (override?.nationalId ?: cell(mapping.nationalId)).trim()
+            val rawDob = (override?.dateOfBirth ?: cell(mapping.dateOfBirth)).trim()
             val schoolGrade = cell(mapping.schoolGrade)
-            val rawPhone = cell(mapping.phone)
-            val guardianEmail = cell(mapping.guardianEmail)
-            val rawGuardianPhone = cell(mapping.guardianPhone)
+            val rawPhone = (override?.phone ?: cell(mapping.phone)).trim()
+            val guardianEmail = (override?.guardianEmail ?: cell(mapping.guardianEmail)).trim()
+            val rawGuardianPhone = (override?.guardianPhone ?: cell(mapping.guardianPhone)).trim()
             val address = cell(mapping.address)
             val notes = cell(mapping.notes)
 
@@ -332,19 +380,31 @@ object StudentImportEngine {
                 )
             }
 
-            val nationalId = ImportRules.normalizeNationalId(rawNationalId)
-            if (rawNationalId.isNotBlank() && nationalId.isBlank()) {
-                errors.add(StudentImportIssue("رقم الهوية", "رقم الهوية لا يحتوي أرقامًا صالحة"))
+            val nationalId = if (rawNationalId.isBlank()) {
+                ""
+            } else {
+                ImportRules.parseNationalIdStrict(rawNationalId) ?: run {
+                    errors.add(StudentImportIssue("رقم الهوية", "رقم الهوية يحتوي حروفًا أو رموزًا غير صالحة"))
+                    ""
+                }
             }
 
-            val phone = ImportRules.normalizePhone(rawPhone)
-            if (rawPhone.isNotBlank() && phone.isBlank()) {
-                errors.add(StudentImportIssue("جوال الطالب", "رقم جوال الطالب غير صالح"))
+            val phone = if (rawPhone.isBlank()) {
+                ""
+            } else {
+                ImportRules.parsePhoneStrict(rawPhone) ?: run {
+                    errors.add(StudentImportIssue("جوال الطالب", "رقم جوال الطالب يحتوي حروفًا أو رموزًا غير صالحة"))
+                    ""
+                }
             }
 
-            val guardianPhone = ImportRules.normalizePhone(rawGuardianPhone)
-            if (rawGuardianPhone.isNotBlank() && guardianPhone.isBlank()) {
-                errors.add(StudentImportIssue("جوال ولي الأمر", "رقم جوال ولي الأمر غير صالح"))
+            val guardianPhone = if (rawGuardianPhone.isBlank()) {
+                ""
+            } else {
+                ImportRules.parsePhoneStrict(rawGuardianPhone) ?: run {
+                    errors.add(StudentImportIssue("جوال ولي الأمر", "رقم جوال ولي الأمر يحتوي حروفًا أو رموزًا غير صالحة"))
+                    ""
+                }
             }
 
             if (!ImportRules.isValidEmail(guardianEmail)) {
@@ -361,7 +421,7 @@ object StudentImportEngine {
             }
 
             val parsedGender = if (rawGender.isBlank()) {
-                null
+                defaultGenderParsed
             } else {
                 parseGender(rawGender) ?: run {
                     warnings.add(StudentImportIssue("الجنس", "قيمة غير معروفة ($rawGender) ولن تُحفظ تلقائيًا"))
@@ -369,9 +429,14 @@ object StudentImportEngine {
                 }
             }
 
-            val parsedTrack = if (rawTrack.isBlank()) null else ImportRules.studentTrack(rawTrack)
-            if (rawTrack.isNotBlank() && parsedTrack == null) {
-                errors.add(StudentImportIssue("المسار", "مسار غير معروف: $rawTrack"))
+            // Apply default track ONLY when the cell/column is blank; still reject explicit unrecognized values.
+            val parsedTrack = if (rawTrack.isBlank()) {
+                defaultTrackParsed
+            } else {
+                ImportRules.studentTrack(rawTrack) ?: run {
+                    errors.add(StudentImportIssue("المسار", "مسار غير معروف: $rawTrack"))
+                    null
+                }
             }
 
             // Duplicate national ID inside file.
@@ -386,6 +451,11 @@ object StudentImportEngine {
 
             // Match existing student: national_id takes priority so two different students
             // with the same full name and different national_id are never conflated.
+            val resolution = rowResolutions[rowNumber]
+            var needsDuplicateReview = false
+            var duplicateCandidateSingle: ExistingStudentSnapshot? = null
+            var duplicateMatchCount = 0
+
             val matchedExisting: ExistingStudentSnapshot? = if (nationalId.isNotBlank()) {
                 val matches = existingByNationalId[nationalId].orEmpty()
                 if (matches.size > 1) {
@@ -396,11 +466,24 @@ object StudentImportEngine {
                 }
             } else if (normalizedName.isNotBlank()) {
                 val matches = existingByName[normalizedName].orEmpty()
-                if (matches.size > 1) {
-                    errors.add(StudentImportIssue("اسم الطالب", "يوجد أكثر من طالب بنفس الاسم؛ أضف رقم الهوية لتحديده"))
+                duplicateMatchCount = matches.size
+                if (matches.isEmpty()) {
                     null
-                } else {
-                    matches.firstOrNull()
+                } else when (resolution) {
+                    DuplicateResolution.AS_NEW -> null
+                    DuplicateResolution.MERGE_EXISTING -> {
+                        if (matches.size > 1) {
+                            errors.add(StudentImportIssue("اسم الطالب", "يوجد أكثر من طالب بنفس الاسم؛ أضف رقم الهوية لتحديده"))
+                            null
+                        } else {
+                            matches.first()
+                        }
+                    }
+                    null -> {
+                        needsDuplicateReview = true
+                        duplicateCandidateSingle = matches.singleOrNull()
+                        null
+                    }
                 }
             } else {
                 null
@@ -423,12 +506,15 @@ object StudentImportEngine {
             )
 
             // Validate required track when row will create a new student.
-            val isNewCandidate = matchedExisting == null
+            val isNewCandidate = matchedExisting == null && !needsDuplicateReview
             if (isNewCandidate && (mode == StudentImportMode.ADD_NEW || mode == StudentImportMode.ADD_AND_FILL)) {
-                if (rawTrack.isBlank()) {
+                if (rawTrack.isBlank() && parsedTrack == null) {
                     errors.add(StudentImportIssue("المسار", "المسار مطلوب لإضافة طالب جديد"))
                 }
             }
+
+            val missingFields = computeMissingFields(parsed, matchedExisting)
+            val isIncomplete = missingFields.isNotEmpty()
 
             if (errors.isNotEmpty()) {
                 return@mapIndexed StudentImportRowResult(
@@ -439,11 +525,32 @@ object StudentImportEngine {
                     matchedStudentName = matchedExisting?.fullName,
                     errors = errors,
                     warnings = warnings,
+                    isIncomplete = isIncomplete,
+                    missingFields = missingFields,
+                )
+            }
+
+            if (needsDuplicateReview) {
+                val msg = if (duplicateMatchCount == 1) {
+                    "يوجد طالب بنفس الاسم بدون رقم هوية؛ اختر (طالب جديد) أو (دمج بالموجود)"
+                } else {
+                    "يوجد $duplicateMatchCount طلاب بنفس الاسم؛ أضف رقم الهوية أو اختر (طالب جديد)"
+                }
+                return@mapIndexed StudentImportRowResult(
+                    rowNumber = rowNumber,
+                    status = StudentImportRowStatus.NEEDS_REVIEW,
+                    parsed = parsed,
+                    matchedStudentId = duplicateCandidateSingle?.id,
+                    matchedStudentName = duplicateCandidateSingle?.fullName,
+                    warnings = warnings + StudentImportIssue("تشابه اسم", msg),
+                    isIncomplete = isIncomplete,
+                    missingFields = missingFields,
+                    needsDuplicateReview = true,
                 )
             }
 
             // Duplicate check inside file for rows without national_id.
-            if (nationalId.isBlank() && isNewCandidate) {
+            if (nationalId.isBlank() && isNewCandidate && resolution != DuplicateResolution.AS_NEW) {
                 val prevRow = seenNamesWithoutIdInFile[normalizedName]
                 if (prevRow != null) {
                     return@mapIndexed StudentImportRowResult(
@@ -454,15 +561,26 @@ object StudentImportEngine {
                             "اسم الطالب",
                             "مكرر داخل الملف بدون رقم هوية (ظهر في صف $prevRow)",
                         ),
+                        isIncomplete = isIncomplete,
+                        missingFields = missingFields,
                     )
                 }
                 seenNamesWithoutIdInFile[normalizedName] = rowNumber
             }
 
-            val idKeySegment = if (nationalId.isNotBlank()) "nid:$nationalId" else "name:$normalizedName"
+            val idKeySegment = when {
+                nationalId.isNotBlank() -> "nid:$nationalId"
+                resolution == DuplicateResolution.AS_NEW -> "name:$normalizedName:row:$rowNumber"
+                else -> "name:$normalizedName"
+            }
 
             if (matchedExisting != null) {
-                when (mode) {
+                val effectiveMode = if (resolution == DuplicateResolution.MERGE_EXISTING && mode == StudentImportMode.ADD_NEW) {
+                    StudentImportMode.FILL_BLANK
+                } else {
+                    mode
+                }
+                when (effectiveMode) {
                     StudentImportMode.ADD_NEW -> StudentImportRowResult(
                         rowNumber = rowNumber,
                         status = StudentImportRowStatus.SKIPPED_DUPLICATE,
@@ -473,6 +591,8 @@ object StudentImportEngine {
                             "مطابقة",
                             if (nationalId.isNotBlank()) "رقم الهوية مسجل مسبقاً" else "الطالب موجود مسبقاً",
                         ),
+                        isIncomplete = isIncomplete,
+                        missingFields = missingFields,
                     )
 
                     StudentImportMode.FILL_BLANK, StudentImportMode.ADD_AND_FILL -> {
@@ -485,6 +605,8 @@ object StudentImportEngine {
                                 matchedStudentId = matchedExisting.id,
                                 matchedStudentName = matchedExisting.fullName,
                                 warnings = warnings + StudentImportIssue("استكمال", "لا توجد حقول فارغة للاستكمال"),
+                                isIncomplete = isIncomplete,
+                                missingFields = missingFields,
                             )
                         } else {
                             StudentImportRowResult(
@@ -496,6 +618,8 @@ object StudentImportEngine {
                                 fieldsToWrite = toWrite,
                                 warnings = warnings,
                                 dedupeKey = "import-student:$halaqaId:fill:${matchedExisting.id}",
+                                isIncomplete = isIncomplete,
+                                missingFields = missingFields,
                             )
                         }
                     }
@@ -510,6 +634,8 @@ object StudentImportEngine {
                                 matchedStudentId = matchedExisting.id,
                                 matchedStudentName = matchedExisting.fullName,
                                 warnings = warnings + StudentImportIssue("تحديث", "البيانات مطابقة ولا توجد تغييرات"),
+                                isIncomplete = isIncomplete,
+                                missingFields = missingFields,
                             )
                         } else {
                             StudentImportRowResult(
@@ -521,6 +647,8 @@ object StudentImportEngine {
                                 fieldsToWrite = toWrite,
                                 warnings = warnings,
                                 dedupeKey = "import-student:$halaqaId:update:${matchedExisting.id}",
+                                isIncomplete = isIncomplete,
+                                missingFields = missingFields,
                             )
                         }
                     }
@@ -533,6 +661,8 @@ object StudentImportEngine {
                         status = StudentImportRowStatus.SKIPPED_DUPLICATE,
                         parsed = parsed,
                         warnings = warnings + StudentImportIssue("الوضع", "طالب غير موجود؛ لن يُضاف في هذا الوضع"),
+                        isIncomplete = isIncomplete,
+                        missingFields = missingFields,
                     )
 
                     StudentImportMode.ADD_NEW, StudentImportMode.ADD_AND_FILL -> {
@@ -544,6 +674,8 @@ object StudentImportEngine {
                             fieldsToWrite = toWrite,
                             warnings = warnings,
                             dedupeKey = "import-student:$halaqaId:$idKeySegment",
+                            isIncomplete = isIncomplete,
+                            missingFields = missingFields,
                         )
                     }
                 }
@@ -551,6 +683,17 @@ object StudentImportEngine {
         }
 
         return StudentImportAnalysis(mode = mode, rows = results)
+    }
+
+    /** Returns Arabic labels for core profile fields missing from both incoming row and existing record. */
+    private fun computeMissingFields(
+        parsed: ParsedStudentRow,
+        existing: ExistingStudentSnapshot? = null,
+    ): List<String> = buildList {
+        if (parsed.nationalId.isBlank() && existing?.nationalId.isNullOrBlank()) add("رقم الهوية")
+        if (parsed.dateOfBirth.isNullOrBlank() && existing?.dateOfBirth.isNullOrBlank()) add("تاريخ الميلاد")
+        if (parsed.guardianPhone.isBlank() && existing?.guardianPhone.isNullOrBlank()) add("جوال ولي الأمر")
+        if (parsed.categoryName.isBlank() && existing?.categoryId.isNullOrBlank()) add("الفئة")
     }
 
     private fun computeNewStudentFields(parsed: ParsedStudentRow): Map<String, String> = buildMap {
@@ -576,6 +719,7 @@ object StudentImportEngine {
             if (current.isNullOrBlank() && !incoming.isNullOrBlank()) put(key, incoming)
         }
         fill("track_code", existing.trackCode, parsed.trackCode)
+        fill("category", existing.categoryId, parsed.categoryName)
         fill("gender", existing.gender, parsed.gender)
         fill("national_id", existing.nationalId, parsed.nationalId)
         fill("date_of_birth", existing.dateOfBirth, parsed.dateOfBirth)
@@ -597,6 +741,9 @@ object StudentImportEngine {
         }
         update("full_name", existing.fullName, parsed.fullName)
         update("track_code", existing.trackCode, parsed.trackCode)
+        if (parsed.categoryName.isNotBlank() && existing.categoryId.isNullOrBlank()) {
+            put("category", parsed.categoryName)
+        }
         update("gender", existing.gender, parsed.gender)
         update("national_id", ImportRules.normalizeNationalId(existing.nationalId.orEmpty()), parsed.nationalId)
         update("date_of_birth", existing.dateOfBirth, parsed.dateOfBirth)

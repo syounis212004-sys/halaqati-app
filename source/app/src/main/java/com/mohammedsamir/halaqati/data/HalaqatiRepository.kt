@@ -7095,7 +7095,13 @@ class HalaqatiRepository(
     ): JSONArray {
         val owner = queueOwnerId()
         if (table in SESSION_DERIVED_TABLES) RefreshGate.invalidate()
-        val id = obj.optString("id").ifBlank { UUID.randomUUID().toString().also { obj.put("id", it) } }
+        val existingImportEntityId = if (table == "students" && dedupe.startsWith("import-student:")) {
+            offlineDb.outbox().byDedupe(owner, dedupe)?.entityId?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val id = existingImportEntityId?.also { obj.put("id", it) }
+            ?: obj.optString("id").ifBlank { UUID.randomUUID().toString().also { obj.put("id", it) } }
         val base = if (table == "students") offlineDb.students().byId(owner, id)?.remoteUpdatedAt else null
         if (table == "students") {
             check(offlineDb.outbox().byDedupe(owner, StudentLifecycleRules.PREFIX + id) == null) {

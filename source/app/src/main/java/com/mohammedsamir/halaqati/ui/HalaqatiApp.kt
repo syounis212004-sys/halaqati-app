@@ -614,8 +614,15 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
         "visits"->SupervisorVisitsScreen(profile,sync.pending,onSync)
         "users"->AccountsAndApprovalsScreen(profile,sync.pending,onSync)
         "approvals"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) AccountsAndApprovalsScreen(profile,sync.pending,onSync) else ApprovalsScreen(profile)
-        "mushaf"->com.mohammedsamir.halaqati.ui.screens.MushafHomeScreen()
-        "quran"->QuranCalculatorScreen()
+        "mushaf"->com.mohammedsamir.halaqati.ui.screens.MushafHomeScreen(
+            studentMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.STUDENT,
+            studentId = deepLinkedStudentId,
+        )
+        "quran"->com.mohammedsamir.halaqati.ui.screens.MushafHomeScreen(
+            initialTab = 1,
+            studentMode = profile.role == com.mohammedsamir.halaqati.model.UserRole.STUDENT,
+            studentId = deepLinkedStudentId,
+        )
         "awards"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
             AwardPortal(profile,sync.pending,onSync) { AwardsScreen(profile,sync.pending,onSync,navigate) }
         } else AwardsV2Screen(profile,sync.pending,onSync)

@@ -438,7 +438,7 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
             }
         }
     }
-    if (profile.role == UserRole.ADMIN) {
+    if (profile.role == UserRole.ADMIN || profile.role == UserRole.TEACHER) {
         CollapsingFab(halaqaListState, "إضافة حلقة", Icons.Default.Add) { halaqaDialogError = null; addHalaqa = true }
     }
     }
@@ -477,8 +477,15 @@ fun HalaqasManagementScreen(profile: Profile, pending: Int, onRefresh: () -> Uni
                             val oldLogo = editHalaqa?.mgmtStr("logo_path")?.ifBlank { null }
                             if (logo != oldLogo) obj.put("logo_path", logo ?: JSONObject.NULL)
                             val id = editHalaqa?.optString("id")
-                            if (id.isNullOrBlank()) AppGraph.repo.writeConfirmed("halaqas", obj) 
-                            else AppGraph.repo.patchConfirmed("halaqas", "id=eq.$id", obj.put("updated_at", Instant.now().toString()))
+                            if (id.isNullOrBlank()) {
+                                val associationId = halaqas.firstNotNullOfOrNull { h ->
+                                    h.optString("association_id").takeIf { it.isNotBlank() && it != "null" }
+                                }
+                                if (associationId != null) obj.put("association_id", associationId)
+                                AppGraph.repo.writeConfirmed("halaqas", obj)
+                            } else {
+                                AppGraph.repo.patchConfirmed("halaqas", "id=eq.$id", obj.put("updated_at", Instant.now().toString()))
+                            }
                         }
                         addHalaqa = false; editHalaqa = null
                         reload(); onRefresh()

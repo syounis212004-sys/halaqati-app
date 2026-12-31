@@ -25,19 +25,43 @@ object ImportRules {
         }
     }
 
-    /** Normalizes Arabic/Persian digits, strips spaces and dashes, preserves leading zeros, digits only. */
-    fun normalizeNationalId(raw: String): String =
-        normalizeDigits(raw).trim().filter { it.isDigit() }
-
-    /** Normalizes Arabic/Persian digits, strips spaces/dashes/parens, preserves leading '+' and leading zeros. */
-    fun normalizePhone(raw: String): String {
+    /**
+     * Strict national ID parser: converts Arabic/Persian digits and strips spaces/dashes ONLY.
+     * Preserves leading zeros. Returns null if blank or if ANY letter/invalid character remains.
+     */
+    fun parseNationalIdStrict(raw: String): String? {
         val cleaned = normalizeDigits(raw).trim()
-        if (cleaned.isBlank()) return ""
-        val hasPlus = cleaned.startsWith('+')
-        val digits = cleaned.filter { it.isDigit() }
-        if (digits.isEmpty()) return ""
-        return if (hasPlus) "+$digits" else digits
+            .filterNot { it == ' ' || it == '\t' || it == '-' || it == '\u2010' || it == '\u2011' || it == '\u2012' || it == '\u2013' || it == '\u2014' }
+        if (cleaned.isEmpty()) return null
+        if (cleaned.any { it !in '0'..'9' }) return null
+        return cleaned
     }
+
+    /**
+     * Strict phone parser: converts Arabic/Persian digits, strips spaces/dashes/parens ONLY.
+     * Preserves leading '+' and leading zeros. Returns null if blank or if ANY letter/invalid character remains.
+     */
+    fun parsePhoneStrict(raw: String): String? {
+        val trimmed = normalizeDigits(raw).trim()
+        if (trimmed.isEmpty()) return null
+        val hasPlus = trimmed.startsWith('+')
+        val body = if (hasPlus) trimmed.drop(1) else trimmed
+        val cleaned = body.filterNot {
+            it == ' ' || it == '\t' || it == '-' || it == '\u2010' || it == '\u2011' ||
+                it == '\u2012' || it == '\u2013' || it == '\u2014' || it == '(' || it == ')'
+        }
+        if (cleaned.isEmpty()) return null
+        if (cleaned.any { it !in '0'..'9' }) return null
+        return if (hasPlus) "+$cleaned" else cleaned
+    }
+
+    /** Normalizes Arabic/Persian digits, strips spaces and dashes, preserves leading zeros, rejects letters. */
+    fun normalizeNationalId(raw: String): String =
+        parseNationalIdStrict(raw).orEmpty()
+
+    /** Normalizes Arabic/Persian digits, strips spaces/dashes/parens, preserves leading '+' and leading zeros, rejects letters. */
+    fun normalizePhone(raw: String): String =
+        parsePhoneStrict(raw).orEmpty()
 
     /** Optional email check: blank is valid; non-blank must match a clean email format. */
     fun isValidEmail(raw: String): Boolean {

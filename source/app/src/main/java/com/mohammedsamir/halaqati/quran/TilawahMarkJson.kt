@@ -30,7 +30,13 @@ object TilawahMarkJson {
         if (original != null) for (i in 0 until original.length()) {
             val row = original.optJSONObject(i)
             val mark = parse(row)
-            if (mark == null) rows.put(original.opt(i)) else if (row != null) originals[mark.markId] = row
+            if (mark == null) rows.put(original.opt(i)) else if (row != null) {
+                originals[mark.markId] = row
+                val rawId = row.optString("mark_id")
+                if (rawId.isNotBlank() && rawId != "null" && rawId !in originals) {
+                    originals[rawId] = row
+                }
+            }
         }
         marks.forEach { mark ->
             val obj = JSONObject(originals[mark.markId]?.toString() ?: "{}")

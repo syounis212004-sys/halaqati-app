@@ -63,7 +63,8 @@ data class TilawahMark(
     val note: String = "", val subtype: String = "", val previousMarkId: String? = null,
     val focus: MushafEngine.InkFocus? = null,
 ) {
-    val markId: String get() = "$wordId:${category.key}"
+    val markId: String
+        get() = if (focus != null) "$wordId:${category.key}:${focus.index}" else "$wordId:${category.key}"
     init {
         require(MushafEngine.parseWordId(wordId) != null && page in 1..604)
         require(occurrences in 1..99 && note.length <= 500 && subtype.length <= 80)
@@ -152,13 +153,14 @@ object TilawahMarks {
             focus: MushafEngine.InkFocus? = null): List<TilawahMark> {
         val next = current.associateBy { it.markId }.toMutableMap()
         ids.distinct().forEach { id ->
+            val markKey = if (focus != null) "$id:${category.key}:${focus.index}" else "$id:${category.key}"
             val mark = TilawahMark(
                 wordId = id,
                 page = page,
                 category = category,
                 note = note.trim(),
                 subtype = subtype.trim(),
-                previousMarkId = previousRefs["$id:${category.key}"],
+                previousMarkId = previousRefs[markKey] ?: previousRefs["$id:${category.key}"],
                 focus = focus,
             )
             val old = next[mark.markId]
