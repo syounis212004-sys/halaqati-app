@@ -580,6 +580,17 @@ fun SubscriptionAdminScreen(
         )
     }
 
+    editingMethod?.let { method ->
+        EditPaymentMethodDialog(
+            method = method,
+            onDismiss = { editingMethod = null },
+            onSave = { updated ->
+                onSavePaymentMethod?.invoke(updated)
+                editingMethod = null
+            },
+        )
+    }
+
     val activePreviewId = previewRequestId
     if (activePreviewId != null && onPreviewReceipt != null) {
         ReceiptPreviewDialog(
