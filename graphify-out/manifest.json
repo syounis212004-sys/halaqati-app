@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/HalaqatiRepository.kt": {
-    "mtime": 1798786221.9750936,
-    "seen": 1798786619.761198,
-    "ast_hash": "9b9fa61316c1c600a3dae03e592701c3",
+    "mtime": 1798789430.6033485,
+    "seen": 1798789773.7444553,
+    "ast_hash": "c9e2d362537fc79066369b57c5134e73",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/ImportRules.kt": {
@@ -210,9 +210,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/SafetyScoring.kt": {
-    "mtime": 1798354956.8909678,
-    "seen": 1798624222.3895679,
-    "ast_hash": "49830a5d7c7cd0d21228a88765056ef0",
+    "mtime": 1798789410.0775902,
+    "seen": 1798789773.7445524,
+    "ast_hash": "cde0ab8c4984d3412eba018b028c3c04",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/data/SecureSessionStore.kt": {
@@ -348,9 +348,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/exams/ExamRules.kt": {
-    "mtime": 1798354956.9030697,
-    "seen": 1798624222.3897579,
-    "ast_hash": "ce6b2ef3ecd19133727de60cd2010add",
+    "mtime": 1798789410.2136018,
+    "seen": 1798789773.7447696,
+    "ast_hash": "1c38fae52d809f8108683ceee9ff3f15",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/model/CertificateCore.kt": {
@@ -672,9 +672,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqaScopeUi.kt": {
-    "mtime": 1798354956.9109678,
-    "seen": 1798624222.389971,
-    "ast_hash": "eca866d67a08d41cd35ab988f3629329",
+    "mtime": 1798789433.2315736,
+    "seen": 1798789773.7449512,
+    "ast_hash": "29f2f67547b7e487e1fdd3b78cfed7af",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/HalaqatiDialog.kt": {
@@ -828,9 +828,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/StudentAvatar.kt": {
-    "mtime": 1798734643.2052433,
-    "seen": 1798734837.3782892,
-    "ast_hash": "25f953278a581bad65518720299822f1",
+    "mtime": 1798789704.5259125,
+    "seen": 1798789773.745033,
+    "ast_hash": "6047e51feaae19594ebc67132c13987f",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/TodayHero.kt": {
@@ -900,9 +900,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianHomeScreen.kt": {
-    "mtime": 1798786224.5513144,
-    "seen": 1798786619.761789,
-    "ast_hash": "5d4be07005fa1ff6fa0eaac61ccf8f84",
+    "mtime": 1798789468.5425992,
+    "seen": 1798789773.7451077,
+    "ast_hash": "e7f40cc934547cfdad39ae7acfb28c7d",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/guardian/GuardianHomeViewModel.kt": {
@@ -1026,9 +1026,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt": {
-    "mtime": 1798786987.1698284,
-    "seen": 1798787059.5563962,
-    "ast_hash": "e2c6614ea130a00ce351b8d6a088b9c1",
+    "mtime": 1798789520.8710854,
+    "seen": 1798789773.7452126,
+    "ast_hash": "0efcd048a95e1df93d76ebaa254f5f29",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DashboardScreen.kt": {
@@ -1092,9 +1092,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDkPage.kt": {
-    "mtime": 1798722024.232471,
-    "seen": 1798722279.2528157,
-    "ast_hash": "752860b32d1559d9bbc1794cecd23e50",
+    "mtime": 1798789393.0281303,
+    "seen": 1798789773.74526,
+    "ast_hash": "a27ca0df634de9b9d1e35f3d8a9f0aab",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDock.kt": {
@@ -1182,9 +1182,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ReportsAndTools.kt": {
-    "mtime": 1798734615.166509,
-    "seen": 1798734837.3785813,
-    "ast_hash": "5fad8faa98e200601d6278ab23e12f7e",
+    "mtime": 1798789489.3403819,
+    "seen": 1798789773.7453606,
+    "ast_hash": "1d70547dfc38d208aeb13ed3feb22279",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/RewardFlow.kt": {
@@ -1200,15 +1200,15 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanBulkCycleUi.kt": {
-    "mtime": 1798354956.9469678,
-    "seen": 1798624222.3903189,
-    "ast_hash": "15720a6669fc899be00b8a95317aa144",
+    "mtime": 1798789446.108677,
+    "seen": 1798789773.7453763,
+    "ast_hash": "85ca22ba1efd3895f19389219fe31470",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanPhasesUi.kt": {
-    "mtime": 1798354956.9469678,
-    "seen": 1798624222.3903217,
-    "ast_hash": "65a288c1e3e713191d7ffacb0531f068",
+    "mtime": 1798789457.781677,
+    "seen": 1798789773.7453787,
+    "ast_hash": "204c171afd9f62aeb0cf0754b6fadb8f",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StaffMonitorScreen.kt": {
@@ -1230,9 +1230,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentProfileScreen.kt": {
-    "mtime": 1798786991.818238,
-    "seen": 1798787059.5565913,
-    "ast_hash": "5926023767941200cf6bad52d644f983",
+    "mtime": 1798789501.1413937,
+    "seen": 1798789773.7454104,
+    "ast_hash": "3ee189c0b74380a3b638745e31fbcf8c",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SupervisorData.kt": {
@@ -4398,9 +4398,9 @@
     "semantic_hash": ""
   },
   "docs/PROJECT_MEMORY.md": {
-    "mtime": 1798786580.898179,
-    "seen": 1798786619.7645342,
-    "ast_hash": "86ba5d71b367fd0e0c8f4a8870f9bdca",
+    "mtime": 1798789736.2283733,
+    "seen": 1798789773.7480521,
+    "ast_hash": "a6877fd8fb8c0eeba911dc9be67c28da",
     "semantic_hash": ""
   },
   "tools/knowledge/README.md": {
@@ -8742,9 +8742,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafWordLens.kt": {
-    "mtime": 1798619047.901697,
-    "seen": 1798624222.3902304,
-    "ast_hash": "9e105569d4b0d5b5632cf293c4c92ccf",
+    "mtime": 1798789403.9410648,
+    "seen": 1798789773.7452793,
+    "ast_hash": "04caba85dcfe3be2609462d9023fa6e9",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/ui/MushafWordLensTest.kt": {
@@ -9318,9 +9318,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/StudentHomeScreen.kt": {
-    "mtime": 1798786201.5453427,
-    "seen": 1798786619.7620976,
-    "ast_hash": "6b3d78677ab85ef4d497161d0df71d36",
+    "mtime": 1798789439.4321048,
+    "seen": 1798789773.7453945,
+    "ast_hash": "fcc8feab18a7ecfdd93478193a1a67d2",
     "semantic_hash": ""
   },
   "source/app/src/test/java/com/mohammedsamir/halaqati/data/SyncHardeningRegressionTest.kt": {
@@ -9519,6 +9519,36 @@
     "mtime": 1798786143.2283597,
     "seen": 1798786619.7633727,
     "ast_hash": "b180f05cabaaf318b8c559519da90e52",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/data/TeacherGradingRules.kt": {
+    "mtime": 1798789407.1493394,
+    "seen": 1798789773.7446027,
+    "ast_hash": "a10dca0d8a62286902223a501414488a",
+    "semantic_hash": ""
+  },
+  "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/TeacherGradingRulesDialog.kt": {
+    "mtime": 1798789466.4664214,
+    "seen": 1798789773.7454414,
+    "ast_hash": "7a0147e10100e99ca890042c679905ce",
+    "semantic_hash": ""
+  },
+  "source/app/src/test/java/com/mohammedsamir/halaqati/data/TeacherGradingRulesTest.kt": {
+    "mtime": 1798789466.7504456,
+    "seen": 1798789773.745677,
+    "ast_hash": "126338c5eda408ccbf9d1e73e148f5c6",
+    "semantic_hash": ""
+  },
+  "source/migration/20270101_teacher_grading_self_delete_fk_photos.rollback.sql": {
+    "mtime": 1798789207.936303,
+    "seen": 1798789773.7462206,
+    "ast_hash": "acba0bcc431de170c18ddb4ae73cc3cf",
+    "semantic_hash": ""
+  },
+  "source/migration/20270101_teacher_grading_self_delete_fk_photos.sql": {
+    "mtime": 1798789203.5159256,
+    "seen": 1798789773.7462234,
+    "ast_hash": "bf85868cd867175be7a835bc67262996",
     "semantic_hash": ""
   }
 }

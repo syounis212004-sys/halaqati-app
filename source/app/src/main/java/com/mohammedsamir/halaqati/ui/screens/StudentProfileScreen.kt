@@ -3,17 +3,23 @@
 package com.mohammedsamir.halaqati.ui.screens
 
 import com.mohammedsamir.halaqati.ui.components.OneLineName
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import com.mohammedsamir.halaqati.ui.components.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.*
 import com.mohammedsamir.halaqati.ui.components.AnimatedLinearProgress
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -21,12 +27,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.documents.DocumentImageEncoder
 import com.mohammedsamir.halaqati.data.IncompletePlanEvidenceException
 import com.mohammedsamir.halaqati.data.RefreshGate
 import com.mohammedsamir.halaqati.data.TrackActivityPolicy
@@ -287,6 +299,89 @@ private fun ScopedStudentProfile(
     var earlyStudent by remember(studentId) { mutableStateOf<Student?>(null) }
     var refreshing by remember(studentId) { mutableStateOf(false) }
     var error by remember(studentId) { mutableStateOf<String?>(null) }
+    val observedProfile by AppGraph.repo.observedProfile.collectAsState()
+    val canEditPhoto = observedProfile?.role in setOf(
+        com.mohammedsamir.halaqati.model.UserRole.ADMIN,
+        com.mohammedsamir.halaqati.model.UserRole.SUPERVISOR,
+        com.mohammedsamir.halaqati.model.UserRole.TEACHER,
+        com.mohammedsamir.halaqati.model.UserRole.GUARDIAN,
+        com.mohammedsamir.halaqati.model.UserRole.STUDENT,
+    )
+    val photoContext = LocalContext.current
+    var photoBusy by remember(studentId) { mutableStateOf(false) }
+    var photoFeedback by remember(studentId) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showPhotoDialog by remember(studentId) { mutableStateOf(false) }
+    val currentPhotoPath = student?.photoPath ?: earlyStudent?.photoPath
+
+    suspend fun applyStudentPhoto(encoded: String?) {
+        val ownerId = AppGraph.repo.currentUserId()
+        try {
+            val online = withContext(Dispatchers.IO) {
+                runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
+            }
+            if (!online) {
+                photoFeedback = "لا يوجد اتصال بالإنترنت. اتصل بالشبكة لتحديث صورة الطالب." to true
+                return
+            }
+            val updated = withContext(Dispatchers.IO) {
+                AppGraph.repo.updateStudentPhotoSelf(studentId, encoded)
+            }
+            if (AppGraph.repo.currentUserId() != ownerId) return
+            if (encoded != null && updated.isNullOrBlank()) {
+                photoFeedback = "تعذّر حفظ الصورة. حاول مرة أخرى." to true
+                return
+            }
+            val displayPath = when {
+                encoded == null -> null
+                updated != null && (updated.startsWith("data:image/") || updated.startsWith("https://") || updated.startsWith("http://")) -> updated
+                else -> encoded
+            }
+            student = student?.copy(photoPath = displayPath)
+            earlyStudent = earlyStudent?.copy(photoPath = displayPath)
+            photoFeedback = (if (encoded == null) "تمت إزالة الصورة." else "تم تحديث الصورة بنجاح.") to false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            photoFeedback = (e.message?.takeIf { it.isNotBlank() } ?: "تعذّر تحديث الصورة. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.") to true
+        } finally {
+            photoBusy = false
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        photoBusy = true
+        photoFeedback = null
+        scope.launch {
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    DocumentImageEncoder.uriJpeg(photoContext, uri, squareCrop = true)
+                }
+                if (encoded == null) {
+                    photoBusy = false
+                    photoFeedback = "تعذّر قراءة الصورة. اختر صورة أخرى." to true
+                } else {
+                    applyStudentPhoto(encoded)
+                }
+            } catch (e: CancellationException) {
+                photoBusy = false
+                throw e
+            } catch (_: Exception) {
+                photoBusy = false
+                photoFeedback = "تعذّر معالجة الصورة. اختر صورة أخرى." to true
+            }
+        }
+    }
+
+    val onChangePhoto: () -> Unit = {
+        if (canEditPhoto && !photoBusy) {
+            if (!currentPhotoPath.isNullOrBlank()) {
+                showPhotoDialog = true
+            } else {
+                photoPicker.launch("image/*")
+            }
+        }
+    }
 
     fun applyPayload(result: ProfilePayload) {
         student = result.student
@@ -659,9 +754,18 @@ private fun ScopedStudentProfile(
                 Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     earlyStudent?.let { es ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            com.mohammedsamir.halaqati.ui.components.StudentAvatar(es.photoPath, es.fullName, 72.dp)
+                            EditableStudentAvatar(
+                                photoPath = es.photoPath,
+                                name = es.fullName,
+                                canEdit = canEditPhoto,
+                                busy = photoBusy,
+                                onClick = onChangePhoto,
+                            )
                             Text(es.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         }
+                    }
+                    photoFeedback?.let { (message, isError) ->
+                        StateNotice(message, if (isError) "warning" else "success")
                     }
                     LoadingSkeleton(rows = if (earlyStudent != null) 3 else 6)
                 }
@@ -673,8 +777,26 @@ private fun ScopedStudentProfile(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     error?.let { item { StateNotice(it, "warning") } }
+                    photoFeedback?.let { (message, isError) ->
+                        item(key = "student-photo-feedback") {
+                            StateNotice(message, if (isError) "warning" else "success")
+                        }
+                    }
                     student?.let { st ->
-                        item { StudentHero(st, insight, primarySnapshot, activity.program, activity.name, upcomingPlan.takeIf { primarySnapshot == null }, planUnavailable) }
+                        item {
+                            StudentHero(
+                                student = st,
+                                insight = insight,
+                                snapshot = primarySnapshot,
+                                program = activity.program,
+                                activityName = activity.name,
+                                upcomingPlan = upcomingPlan.takeIf { primarySnapshot == null },
+                                planUnavailable = planUnavailable,
+                                canEditPhoto = canEditPhoto,
+                                photoBusy = photoBusy,
+                                onChangePhoto = onChangePhoto,
+                            )
+                        }
                         item {
                             OutlinedButton(onClick = { showStudentMushaf = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                                 Text("مصحف الطالب · مواضع الأخطاء والتلقين")
@@ -724,7 +846,6 @@ private fun ScopedStudentProfile(
                                                 runCatching { com.mohammedsamir.halaqati.model.RecitationRow.from(row) }.getOrNull()
                                             }.filter { it.activityType == "sard" }
                                         }
-                                        val observedProfile by AppGraph.repo.observedProfile.collectAsState()
                                         val canApproveJuz = observedProfile?.role !in setOf(
                                             com.mohammedsamir.halaqati.model.UserRole.GUARDIAN,
                                             com.mohammedsamir.halaqati.model.UserRole.STUDENT,
@@ -823,14 +944,181 @@ private fun ScopedStudentProfile(
             },
         )
     }
+
+    if (showPhotoDialog && canEditPhoto) {
+        AlertDialog(
+            onDismissRequest = { showPhotoDialog = false },
+            title = { Text("صورة الطالب", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "يمكنك اختيار صورة جديدة أو إزالة الصورة الحالية.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!currentPhotoPath.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                showPhotoDialog = false
+                                if (!photoBusy) {
+                                    photoBusy = true
+                                    photoFeedback = null
+                                    scope.launch { applyStudentPhoto(null) }
+                                }
+                            },
+                            enabled = !photoBusy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("إزالة الصورة")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        showPhotoDialog = false
+                        photoPicker.launch("image/*")
+                    },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = HalaqatiDesignColors.Hero,
+                        contentColor = HalaqatiDesignColors.GoldSoft,
+                    ),
+                ) {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("تغيير الصورة")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPhotoDialog = false },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("إلغاء")
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun StudentHero(student: Student, insight: StudentInsightEngine.State, snapshot: PlanSnapshot?, program: Boolean, activityName: String, upcomingPlan: PlanRow?, planUnavailable: Boolean) {
+private fun EditableStudentAvatar(
+    photoPath: String?,
+    name: String,
+    canEdit: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .sizeIn(minWidth = HalaqatiUiTokens.TouchTarget, minHeight = HalaqatiUiTokens.TouchTarget)
+            .clip(RoundedCornerShape(18.dp))
+            .let { mod ->
+                if (canEdit) {
+                    mod.clickable(
+                        enabled = !busy,
+                        role = Role.Button,
+                        onClickLabel = "تغيير الصورة",
+                        onClick = onClick,
+                    ).semantics {
+                        contentDescription = "تغيير صورة الطالب ${name}"
+                    }
+                } else {
+                    mod
+                }
+            }
+            .padding(2.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(72.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            com.mohammedsamir.halaqati.ui.components.StudentAvatar(photoPath, name, 72.dp)
+            if (busy) {
+                Surface(
+                    shape = CircleShape,
+                    color = HalaqatiDesignColors.Hero,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = HalaqatiDesignColors.GoldSoft,
+                        )
+                    }
+                }
+            } else if (canEdit) {
+                Surface(
+                    shape = CircleShape,
+                    color = HalaqatiDesignColors.GoldCtaBg,
+                    border = BorderStroke(1.5.dp, HalaqatiDesignColors.Hero),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(24.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = null,
+                            tint = HalaqatiDesignColors.GoldCtaInk,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (canEdit) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = HalaqatiDesignColors.Hero,
+                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+            ) {
+                Text(
+                    text = if (busy) "جارٍ الحفظ…" else "تغيير الصورة",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = HalaqatiDesignColors.GoldSoft,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudentHero(
+    student: Student,
+    insight: StudentInsightEngine.State,
+    snapshot: PlanSnapshot?,
+    program: Boolean,
+    activityName: String,
+    upcomingPlan: PlanRow?,
+    planUnavailable: Boolean,
+    canEditPhoto: Boolean = false,
+    photoBusy: Boolean = false,
+    onChangePhoto: () -> Unit = {},
+) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                com.mohammedsamir.halaqati.ui.components.StudentAvatar(student.photoPath, student.fullName, 72.dp)
+                EditableStudentAvatar(
+                    photoPath = student.photoPath,
+                    name = student.fullName,
+                    canEdit = canEditPhoto,
+                    busy = photoBusy,
+                    onClick = onChangePhoto,
+                )
                 Column(Modifier.weight(1f)) {
                     Text(student.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(

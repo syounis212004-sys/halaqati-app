@@ -1,5 +1,6 @@
 package com.mohammedsamir.halaqati.exams
 
+import com.mohammedsamir.halaqati.data.TeacherGradingRules
 import org.json.JSONObject
 
 /**
@@ -26,6 +27,20 @@ object ExamRules {
         return Settings(
             passMark = num("pass_mark", d.passMark), excellent = num("excellent", d.excellent), veryGood = num("very_good", d.veryGood), good = num("good", d.good),
             mistakeWeight = num("mistake_weight", d.mistakeWeight), hesitationWeight = num("hesitation_weight", d.hesitationWeight), promptWeight = num("prompt_weight", d.promptWeight),
+        )
+    }
+
+    /** Override exam settings with the teacher's isolated grading rules. */
+    fun settingsWithTeacherRules(base: Settings, rules: TeacherGradingRules.ExamsSection): Settings {
+        val r = rules.normalized()
+        return base.copy(
+            passMark = r.passMark,
+            excellent = r.excellentMark,
+            veryGood = r.veryGoodMark,
+            good = r.goodMark,
+            mistakeWeight = r.mistakeWeight,
+            hesitationWeight = r.hesitationWeight,
+            promptWeight = r.promptWeight,
         )
     }
 

@@ -13,27 +13,67 @@ import kotlin.math.max
  * (mushaf marking: more than one mistake or more than two prompts on that page) is also "repeat" (overLimitPage).
  */
 object SafetyScoring {
-    private fun isOver(pages: Double, mistakes: Int, prompts: Int, lines: Double): Boolean {
+    private fun isOver(
+        mistakes: Int,
+        prompts: Int,
+        lines: Double,
+        rules: TeacherGradingRules.RecitationSection,
+    ): Boolean {
         val allowance = max(1.0, ceil(lines / 15.0 - 1e-9))
-        return mistakes.coerceAtLeast(0) > allowance || prompts.coerceAtLeast(0) > 2.0 * allowance
+        return mistakes.coerceAtLeast(0) > rules.maxMistakesPerPage * allowance ||
+            prompts.coerceAtLeast(0) > rules.maxPromptsPerPage * allowance
     }
 
     /** 15 lines are assumed per full Mushaf page when no QCF line selection is present. */
-    fun calculate(pages: Double, mistakes: Int, prompts: Int, heardLines: Double? = null, overLimitPage: Boolean = false): Double {
+    fun calculate(pages: Double, mistakes: Int, prompts: Int, heardLines: Double? = null, overLimitPage: Boolean = false): Double =
+        calculateWithRules(
+            pages = pages,
+            mistakes = mistakes,
+            prompts = prompts,
+            heardLines = heardLines,
+            overLimitPage = overLimitPage,
+            rules = TeacherGradingRules.RecitationSection.DEFAULT,
+        )
+
+    /** Rule-aware scoring for NEW recitations using the teacher's isolated grading rules. */
+    fun calculateWithRules(
+        pages: Double,
+        mistakes: Int,
+        prompts: Int,
+        heardLines: Double? = null,
+        overLimitPage: Boolean = false,
+        rules: TeacherGradingRules.RecitationSection = TeacherGradingRules.RecitationSection.DEFAULT,
+    ): Double {
+        val r = rules.normalized()
         val p = pages.coerceAtLeast(0.0)
         val lines = heardLines?.coerceAtLeast(0.0) ?: (p * 15.0)
         if (p <= 0.0 || lines <= 0.0) return 0.0
-        val raw = 100.0 - 15.0 * (20.0 * mistakes.coerceAtLeast(0) + 5.0 * prompts.coerceAtLeast(0)) / lines
-        val capped = if (overLimitPage || isOver(p, mistakes, prompts, lines)) minOf(raw, 69.9) else raw
+        val raw = 100.0 - 15.0 * (r.mistakePenalty * mistakes.coerceAtLeast(0) + r.promptPenalty * prompts.coerceAtLeast(0)) / lines
+        val failCap = (r.passMark - 0.1).coerceAtLeast(0.0)
+        val capped = if (overLimitPage || isOver(mistakes, prompts, lines, r)) minOf(raw, failCap) else raw
         return floor(capped.coerceIn(0.0, 100.0) * 10.0 + 0.5 + 1e-9) / 10.0
     }
 
-    fun inferredEvaluation(safety: Double, hasContent: Boolean = true): String = when {
-        !hasContent -> "not_rated"
-        safety >= 90.0 -> "excellent"
-        safety >= 80.0 -> "very_good"
-        safety >= 70.0 -> "good"
-        else -> "repeat"
+    fun inferredEvaluation(safety: Double, hasContent: Boolean = true): String =
+        inferredEvaluationWithRules(
+            safety = safety,
+            hasContent = hasContent,
+            rules = TeacherGradingRules.RecitationSection.DEFAULT,
+        )
+
+    fun inferredEvaluationWithRules(
+        safety: Double,
+        hasContent: Boolean = true,
+        rules: TeacherGradingRules.RecitationSection = TeacherGradingRules.RecitationSection.DEFAULT,
+    ): String {
+        if (!hasContent) return "not_rated"
+        val r = rules.normalized()
+        return when {
+            safety + 1e-9 >= r.excellentMark -> "excellent"
+            safety + 1e-9 >= r.veryGoodMark -> "very_good"
+            safety + 1e-9 >= r.passMark -> "good"
+            else -> "repeat"
+        }
     }
 
     /** A penalty unit is one mistake or four prompts. */

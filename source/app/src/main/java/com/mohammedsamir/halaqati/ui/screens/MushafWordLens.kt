@@ -227,24 +227,27 @@ internal fun MushafWordLens(
 
     BackHandler(onBack = { if (!tilawahBusy) close() })
     Surface(
-        modifier = Modifier.graphicsLayer {
-            scaleX = entranceScale
-            scaleY = entranceScale
-            alpha = entranceAlpha
-        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 420.dp)
+            .graphicsLayer {
+                scaleX = entranceScale
+                scaleY = entranceScale
+                alpha = entranceAlpha
+            },
         shape = RoundedCornerShape(22.dp),
         color = shellBg,
         border = BorderStroke(width = 1.2.dp, color = HalaqatiDesignColors.AntiqueGold),
         shadowElevation = 8.dp,
         tonalElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.widthIn(max = 360.dp)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(color = headerBg)
                     .nourPattern(level = PatternLevel.Subtle, color = headerPatternColor)
-                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    .padding(start = 14.dp, end = 4.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -298,8 +301,8 @@ internal fun MushafWordLens(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (saved != null && original < 0) {
                     Text(
@@ -350,8 +353,8 @@ internal fun MushafWordLens(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(92.dp)
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .height(100.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .onSizeChanged { size = it }
                                 .semantics {
                                     contentDescription = "الكلمة المكبّرة"
@@ -553,7 +556,7 @@ internal fun MushafWordLens(
                     if (editable && onTilawahApply != null) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             TilawahMarkGroup.entries.forEach { group ->
                                 val accent = tilawahGroupColor(group = group, dark = dark)
@@ -583,7 +586,7 @@ internal fun MushafWordLens(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
@@ -626,7 +629,13 @@ internal fun MushafWordLens(
                         OutlinedTextField(
                             value = note,
                             onValueChange = { note = it.take(500) },
-                            label = { Text("ملاحظة مختصرة (اختياري)") },
+                            label = {
+                                Text(
+                                    text = "ملاحظة مختصرة (اختياري)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             singleLine = true,
                             enabled = !tilawahBusy,
                             modifier = Modifier.fillMaxWidth(),
@@ -636,7 +645,7 @@ internal fun MushafWordLens(
                     if (tilawahWordMarks.isNotEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             tilawahWordMarks.forEach { mark ->
                                 val group = TilawahMarks.groupOf(mark.category)
@@ -650,8 +659,8 @@ internal fun MushafWordLens(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -770,7 +779,7 @@ internal fun MushafWordLens(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

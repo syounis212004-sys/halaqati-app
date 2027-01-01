@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -52,13 +51,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.asComposePath
@@ -66,6 +63,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mohammedsamir.halaqati.quran.MushafEngine
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkKind
 import com.mohammedsamir.halaqati.quran.MushafEngine.MarkType
@@ -592,62 +591,62 @@ internal fun DkReadyPage(
                     }
                 }
             }
-            if (isCurrent && bitmap != null) activeId?.let { selectedId -> rects[selectedId]?.let { r ->
-                var measured by remember(activeId) { mutableStateOf(IntSize.Zero) }
-                val h = this@BoxWithConstraints.constraints.maxHeight
-                val w = this@BoxWithConstraints.constraints.maxWidth
-                val middle = h / 2f + pan.y + (r.center.y - pageHpx / 2) * zoom
-                val half = pitch * zoom / 2 + 4 * density.density
-                val vertical = computeLensVerticalLayout(
-                    containerHeightPx = h,
-                    dockBottomInsetPx = dockBottomInsetPx,
-                    wordCenterYPx = middle,
-                    wordHalfHeightPx = half,
-                    lensMeasuredHeightPx = measured.height,
-                )
-                Box(Modifier.align(Alignment.TopCenter).absoluteOffset {
-                    val x = w / 2f + pan.x + (r.center.x - wPx / 2) * zoom - measured.width / 2
-                    IntOffset(
-                        x.toInt().coerceIn(0, max(0, w - measured.width)) - (w - measured.width) / 2,
-                        vertical.yPx,
-                    )
-                }.heightIn(max = with(density) { vertical.availableHeightPx.toDp() }).onSizeChanged { measured = it }) {
-                    val wordTilawahMarks = tilawahById[selectedId].orEmpty()
-                    val lensTilawahMode = if (onLongWord == null) wordTilawahMarks.isNotEmpty() else tilawahMode
-                    MushafWordLens(
-                        p = p,
-                        id = selectedId,
-                        saved = marksById[selectedId]?.focus,
-                        onApply = if (onLongWord == null || lensTilawahMode) {
-                            null
-                        } else {
-                            { kind, focus ->
-                                val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
-                                if (target in rects && !multi.blocked) onKind(target, kind, focus)
-                            }
-                        },
-                        allowAyahStart = selectedId.substringBeforeLast(':') + ":1" in rects,
-                        markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
-                        palette = pal,
-                        tilawahMode = lensTilawahMode,
-                        initialTilawahGroup = tilawahGroup,
-                        tilawahWordMarks = wordTilawahMarks,
-                        tilawahBusy = tilawahBusy,
-                        tilawahError = tilawahError,
-                        onTilawahApply = if (onLongWord == null || !lensTilawahMode || onTilawahApply == null) {
-                            null
-                        } else {
-                            { kind, focus, group, note ->
-                                val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
-                                if (target in rects && !multi.blocked) onTilawahApply(target, kind, focus, group, note)
-                            }
-                        },
-                        onTilawahCorrect = if (onLongWord == null || !lensTilawahMode) null else onTilawahCorrect,
-                        onTilawahRemove = if (onLongWord == null || !lensTilawahMode) null else onTilawahRemove,
-                        close = { cancelLens() },
-                    )
+            if (isCurrent && bitmap != null) activeId?.let { selectedId ->
+                if (selectedId in rects) {
+                    val configuration = LocalConfiguration.current
+                    val maxLensHeight = (configuration.screenHeightDp * 0.88f).dp
+                    Dialog(
+                        onDismissRequest = { if (!tilawahBusy) cancelLens() },
+                        properties = DialogProperties(
+                            usePlatformDefaultWidth = false,
+                            dismissOnBackPress = true,
+                            dismissOnClickOutside = true,
+                        ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.94f)
+                                .widthIn(max = 420.dp)
+                                .heightIn(max = maxLensHeight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val wordTilawahMarks = tilawahById[selectedId].orEmpty()
+                            val lensTilawahMode = if (onLongWord == null) wordTilawahMarks.isNotEmpty() else tilawahMode
+                            MushafWordLens(
+                                p = p,
+                                id = selectedId,
+                                saved = marksById[selectedId]?.focus,
+                                onApply = if (onLongWord == null || lensTilawahMode) {
+                                    null
+                                } else {
+                                    { kind, focus ->
+                                        val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                                        if (target in rects && !multi.blocked) onKind(target, kind, focus)
+                                    }
+                                },
+                                allowAyahStart = selectedId.substringBeforeLast(':') + ":1" in rects,
+                                markType = if (onLongWord == null) marksById[selectedId]?.type else lensType,
+                                palette = pal,
+                                tilawahMode = lensTilawahMode,
+                                initialTilawahGroup = tilawahGroup,
+                                tilawahWordMarks = wordTilawahMarks,
+                                tilawahBusy = tilawahBusy,
+                                tilawahError = tilawahError,
+                                onTilawahApply = if (onLongWord == null || !lensTilawahMode || onTilawahApply == null) {
+                                    null
+                                } else {
+                                    { kind, focus, group, note ->
+                                        val target = if (kind == MarkKind.AyahStart) selectedId.substringBeforeLast(':') + ":1" else selectedId
+                                        if (target in rects && !multi.blocked) onTilawahApply(target, kind, focus, group, note)
+                                    }
+                                },
+                                onTilawahCorrect = if (onLongWord == null || !lensTilawahMode) null else onTilawahCorrect,
+                                onTilawahRemove = if (onLongWord == null || !lensTilawahMode) null else onTilawahRemove,
+                                close = { cancelLens() },
+                            )
+                        }
+                    }
                 }
-            }
             }
             if (zoomedNow && activeId == null) androidx.compose.material3.FilledTonalButton(
                 onClick = { zoom = 1f; pan = Offset.Zero }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),

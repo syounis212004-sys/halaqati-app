@@ -1,5 +1,7 @@
 package com.mohammedsamir.halaqati.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.ui.scope.HalaqaOverviewRow
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 
 /**
@@ -170,28 +173,108 @@ fun HalaqaOverviewCard(
     }
 }
 
+private val planHistoryTokenRules = listOf(
+    Regex("(?<![A-Za-z])HIFZ(?![A-Za-z])", RegexOption.IGNORE_CASE) to "حفظ",
+    Regex("(?<![A-Za-z])SARD(?![A-Za-z])", RegexOption.IGNORE_CASE) to "سرد",
+    Regex("(?<![A-Za-z])TATHBIT(?![A-Za-z])", RegexOption.IGNORE_CASE) to "تثبيت",
+    Regex("(?<![A-Za-z])REVIEW(?![A-Za-z])", RegexOption.IGNORE_CASE) to "مراجعة",
+)
+
+private fun localizePlanHistoryTitle(raw: String): String {
+    var result = raw.trim()
+    if (result.isBlank()) return "خطة"
+    planHistoryTokenRules.forEach { (pattern, arabic) ->
+        result = pattern.replace(result, arabic)
+    }
+    return result.replace("_", " ").replace(Regex("\\s{2,}"), " ").trim()
+}
+
+private fun localizePlanHistoryStatus(raw: String): Pair<String, String> = when (raw.trim().lowercase()) {
+    "active", "فعالة", "نشطة" -> "فعالة" to "success"
+    "completed", "done", "مكتملة" -> "مكتملة" to "primary"
+    "paused", "موقفة", "متوقفة" -> "موقفة" to "warning"
+    "archived", "مؤرشفة" -> "مؤرشفة" to "neutral"
+    "draft", "مسودة" -> "مسودة" to "neutral"
+    else -> raw.trim().ifBlank { "مؤرشفة" } to "neutral"
+}
+
 /** One line of an earlier month's plan: what the plan was and how it ended. */
 @Composable
 fun PlanHistoryLine(title: String, subtitle: String, status: String, modifier: Modifier = Modifier) {
+    val localizedTitle = remember(title) { localizePlanHistoryTitle(title) }
+    val (localizedStatus, statusTone) = remember(status) { localizePlanHistoryStatus(status) }
+    val pillBg = when (statusTone) {
+        "success" -> MaterialTheme.colorScheme.primaryContainer
+        "primary" -> HalaqatiDesignColors.GoldSoft
+        "warning" -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val pillFg = when (statusTone) {
+        "success" -> MaterialTheme.colorScheme.onPrimaryContainer
+        "primary" -> HalaqatiDesignColors.Gold
+        "warning" -> MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val accentBar = when (statusTone) {
+        "success" -> MaterialTheme.colorScheme.primary
+        "primary" -> HalaqatiDesignColors.AntiqueGold
+        "warning" -> HalaqatiDesignColors.Gold
+        else -> MaterialTheme.colorScheme.outline
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.45f)),
+        tonalElevation = 0.dp,
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(34.dp)
+                    .background(accentBar, RoundedCornerShape(999.dp)),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    localizedTitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Text(status, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = pillBg,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (statusTone == "primary") HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Text(
+                    localizedStatus,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = pillFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
     }

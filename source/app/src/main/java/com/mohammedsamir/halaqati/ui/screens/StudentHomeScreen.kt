@@ -1,7 +1,10 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,44 +16,59 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mohammedsamir.halaqati.data.AccountSnapshotStore
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.documents.DocumentImageEncoder
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.UserRole
 import com.mohammedsamir.halaqati.plans.ProgramKindRules
@@ -71,9 +89,11 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,6 +114,7 @@ private sealed interface StudentHomeLoadState {
 }
 
 private data class StudentHomeSummary(
+    val studentId: String? = null,
     val studentName: String? = null,
     val photoPath: String? = null,
     val halaqaName: String? = null,
@@ -167,6 +188,7 @@ private fun parseStudentRank(board: JSONArray?, studentId: String): Pair<Int?, I
 private const val STUDENT_HOME_SNAPSHOT_KEY = "student_home_summary"
 
 private fun StudentHomeSummary.toJson(): JSONObject = JSONObject().apply {
+    studentId?.let { put("student_id", it) }
     studentName?.let { put("student_name", it) }
     photoPath?.let { put("photo_path", it) }
     halaqaName?.let { put("halaqa_name", it) }
@@ -186,6 +208,7 @@ private fun StudentHomeSummary.toJson(): JSONObject = JSONObject().apply {
 private fun studentHomeSummaryFromJson(raw: String): StudentHomeSummary? = runCatching {
     val obj = JSONObject(raw)
     StudentHomeSummary(
+        studentId = obj.nonBlankString("student_id"),
         studentName = obj.nonBlankString("student_name"),
         photoPath = obj.nonBlankString("photo_path"),
         halaqaName = obj.nonBlankString("halaqa_name"),
@@ -250,6 +273,17 @@ fun StudentHomeScreen(
         }
 
         if (hasSnapshot && refreshTick == 0 && !AccountSnapshotStore.isStale(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY)) {
+            if (summary.studentId.isNullOrBlank()) {
+                val cachedStudentId = withContext(Dispatchers.IO) {
+                    runCatchingCancellable {
+                        AppGraph.repo.guardianChildren(forceRefresh = false, requireFresh = false)
+                            .firstOrNull { it.status == "active" }?.id
+                    }.getOrNull()
+                }
+                if (AppGraph.repo.currentUserId() == expectedOwner && !cachedStudentId.isNullOrBlank()) {
+                    summary = summary.copy(studentId = cachedStudentId)
+                }
+            }
             loadState = StudentHomeLoadState.Loaded
             return@LaunchedEffect
         }
@@ -304,11 +338,14 @@ fun StudentHomeScreen(
         // Only emit partial identity before RPCs when no cached snapshot is already on screen.
         if (!hasSnapshot) {
             summary = summary.copy(
+                studentId = student.id,
                 studentName = initialName,
                 photoPath = initialPhoto,
                 programName = student.programName?.takeIf { it.isNotBlank() && it != "null" },
                 trackCode = initialTrack,
             )
+        } else if (summary.studentId.isNullOrBlank()) {
+            summary = summary.copy(studentId = student.id)
         }
 
         val compTrackKey = if (initialTrack == "tathbit") "tathbit" else "hifz"
@@ -350,6 +387,7 @@ fun StudentHomeScreen(
 
         if (overview != null) {
             val freshSummary = StudentHomeSummary(
+                studentId = student.id,
                 studentName = studentJson?.nonBlankString("full_name") ?: initialName,
                 photoPath = studentJson?.nonBlankString("photo_path") ?: initialPhoto,
                 halaqaName = studentJson?.nonBlankString("halaqa_name") ?: summary.halaqaName,
@@ -470,6 +508,98 @@ fun StudentHomeScreen(
         ).filter { RoleNavigationPolicy.canOpen(UserRole.STUDENT, it.destination) }
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var photoBusy by remember(profile.id) { mutableStateOf(false) }
+    var photoFeedback by remember(profile.id) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showPhotoDialog by remember(profile.id) { mutableStateOf(false) }
+
+    suspend fun applyStudentPhoto(targetStudentId: String, encoded: String?) {
+        val ownerId = profile.id
+        try {
+            val online = withContext(Dispatchers.IO) {
+                runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
+            }
+            if (!online) {
+                photoFeedback = "لا يوجد اتصال بالإنترنت. اتصل بالشبكة لتحديث الصورة." to true
+                return
+            }
+            val updated = withContext(Dispatchers.IO) {
+                AppGraph.repo.updateStudentPhotoSelf(targetStudentId, encoded)
+            }
+            if (AppGraph.repo.currentUserId() != ownerId) return
+            if (encoded != null && updated.isNullOrBlank()) {
+                photoFeedback = "تعذّر حفظ الصورة. حاول مرة أخرى." to true
+                return
+            }
+            val displayPath = when {
+                encoded == null -> null
+                updated != null && (updated.startsWith("data:image/") || updated.startsWith("https://") || updated.startsWith("http://")) -> updated
+                else -> encoded
+            }
+            val updatedSummary = summary.copy(photoPath = displayPath)
+            summary = updatedSummary
+            AccountSnapshotStore.put(ownerId, STUDENT_HOME_SNAPSHOT_KEY, updatedSummary)
+            withContext(Dispatchers.IO) {
+                if (AppGraph.repo.currentUserId() == ownerId) {
+                    AccountSnapshotStore.putJson(
+                        ownerId = ownerId,
+                        key = STUDENT_HOME_SNAPSHOT_KEY,
+                        json = updatedSummary.toJson().toString(),
+                    )
+                }
+            }
+            photoFeedback = (if (encoded == null) "تمت إزالة الصورة." else "تم تحديث الصورة بنجاح.") to false
+            onRefresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            photoFeedback = (e.message?.takeIf { it.isNotBlank() } ?: "تعذّر تحديث الصورة. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.") to true
+        } finally {
+            photoBusy = false
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val targetStudentId = summary.studentId?.takeIf { it.isNotBlank() } ?: run {
+            photoFeedback = "تعذّر تحديد ملف الطالب حاليًا، حدّث الصفحة." to true
+            return@rememberLauncherForActivityResult
+        }
+        photoBusy = true
+        photoFeedback = null
+        scope.launch {
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    DocumentImageEncoder.uriJpeg(context, uri, squareCrop = true)
+                }
+                if (encoded == null) {
+                    photoBusy = false
+                    photoFeedback = "تعذّر قراءة الصورة. اختر صورة أخرى." to true
+                } else {
+                    applyStudentPhoto(targetStudentId, encoded)
+                }
+            } catch (e: CancellationException) {
+                photoBusy = false
+                throw e
+            } catch (_: Exception) {
+                photoBusy = false
+                photoFeedback = "تعذّر معالجة الصورة. اختر صورة أخرى." to true
+            }
+        }
+    }
+
+    val canEditPhoto = !summary.studentId.isNullOrBlank()
+    val onAvatarTap: () -> Unit = {
+        if (!photoBusy && canEditPhoto) {
+            if (!summary.photoPath.isNullOrBlank()) {
+                showPhotoDialog = true
+            } else {
+                photoPicker.launch("image/*")
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -520,11 +650,63 @@ fun StudentHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        StudentAvatar(
-                            photoPath = summary.photoPath,
-                            name = displayName,
-                            size = 56.dp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(
+                                    minWidth = HalaqatiUiTokens.TouchTarget,
+                                    minHeight = HalaqatiUiTokens.TouchTarget,
+                                )
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable(
+                                    enabled = !photoBusy && canEditPhoto,
+                                    role = Role.Button,
+                                    onClickLabel = "تغيير الصورة",
+                                    onClick = onAvatarTap,
+                                )
+                                .semantics {
+                                    contentDescription = "تغيير صورة ${displayName}"
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            StudentAvatar(
+                                photoPath = summary.photoPath,
+                                name = displayName,
+                                size = 56.dp,
+                            )
+                            if (photoBusy) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = HalaqatiDesignColors.Hero,
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = HalaqatiDesignColors.GoldSoft,
+                                        )
+                                    }
+                                }
+                            } else if (canEditPhoto) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = HalaqatiDesignColors.GoldCtaBg,
+                                    border = BorderStroke(1.5.dp, HalaqatiDesignColors.Hero),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoCamera,
+                                            contentDescription = null,
+                                            tint = HalaqatiDesignColors.GoldCtaInk,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -593,6 +775,43 @@ fun StudentHomeScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+
+            photoFeedback?.let { (message, isError) ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+                    color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { photoFeedback = null },
+                            modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "إغلاق",
+                                tint = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                     }
                 }
             }
@@ -751,6 +970,65 @@ fun StudentHomeScreen(
                 }
             }
         }
+    }
+
+    if (showPhotoDialog) {
+        AlertDialog(
+            onDismissRequest = { showPhotoDialog = false },
+            title = { Text("صورة الطالب", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "يمكنك اختيار صورة جديدة أو إزالة الصورة الحالية.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            val targetStudentId = summary.studentId?.takeIf { it.isNotBlank() }
+                            showPhotoDialog = false
+                            if (targetStudentId != null && !photoBusy) {
+                                photoBusy = true
+                                photoFeedback = null
+                                scope.launch { applyStudentPhoto(targetStudentId, null) }
+                            }
+                        },
+                        enabled = !photoBusy && !summary.studentId.isNullOrBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("إزالة الصورة")
+                    }
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        showPhotoDialog = false
+                        photoPicker.launch("image/*")
+                    },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = HalaqatiDesignColors.Hero,
+                        contentColor = HalaqatiDesignColors.GoldSoft,
+                    ),
+                ) {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("تغيير الصورة")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPhotoDialog = false },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("إلغاء")
+                }
+            },
+        )
     }
 }
 

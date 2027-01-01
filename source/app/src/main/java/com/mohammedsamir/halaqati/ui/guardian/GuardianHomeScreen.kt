@@ -2,10 +2,16 @@ package com.mohammedsamir.halaqati.ui.guardian
 
 import com.mohammedsamir.halaqati.ui.components.nourHeroFill
 import com.mohammedsamir.halaqati.ui.theme.calmContentSize
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import com.mohammedsamir.halaqati.ui.components.halaqatiPressable
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.shadow
@@ -23,8 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.TrendingUp
@@ -43,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mohammedsamir.halaqati.data.AppGraph
+import com.mohammedsamir.halaqati.documents.DocumentImageEncoder
 import com.mohammedsamir.halaqati.exams.ExamRules
 import com.mohammedsamir.halaqati.ui.components.AppTopBar
 import com.mohammedsamir.halaqati.ui.components.EmptyState
@@ -55,7 +65,9 @@ import com.mohammedsamir.halaqati.ui.runCatchingCancellable
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.ui.theme.statusColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
@@ -70,7 +82,93 @@ fun GuardianHomeScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.start() }
     val overview = state.overview
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showStudentMushaf by remember(state.selectedId, state.selectedActivity) { mutableStateOf(false) }
+    var photoOverrides by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var photoBusy by remember { mutableStateOf(false) }
+    var photoFeedback by remember(state.selectedId) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var showPhotoDialog by remember(state.selectedId) { mutableStateOf(false) }
+
+    val selectedChildId = state.selectedId
+    val displayedChildPhoto = if (selectedChildId != null && selectedChildId in photoOverrides) {
+        photoOverrides[selectedChildId]
+    } else {
+        overview?.childPhoto
+    }
+
+    suspend fun applyChildPhoto(targetStudentId: String, encoded: String?) {
+        val ownerId = AppGraph.repo.currentUserId()
+        try {
+            val online = withContext(Dispatchers.IO) {
+                runCatchingCancellable { AppGraph.repo.online() }.getOrDefault(false)
+            }
+            if (!online) {
+                photoFeedback = "لا يوجد اتصال بالإنترنت. اتصل بالشبكة لتحديث صورة الطالب." to true
+                return
+            }
+            val updated = withContext(Dispatchers.IO) {
+                AppGraph.repo.updateStudentPhotoSelf(targetStudentId, encoded)
+            }
+            if (AppGraph.repo.currentUserId() != ownerId) return
+            if (encoded != null && updated.isNullOrBlank()) {
+                photoFeedback = "تعذّر حفظ الصورة. حاول مرة أخرى." to true
+                return
+            }
+            val displayPath = when {
+                encoded == null -> null
+                updated != null && (updated.startsWith("data:image/") || updated.startsWith("https://") || updated.startsWith("http://")) -> updated
+                else -> encoded
+            }
+            photoOverrides = photoOverrides + (targetStudentId to displayPath)
+            photoFeedback = (if (encoded == null) "تمت إزالة صورة الطالب." else "تم تحديث صورة الطالب بنجاح.") to false
+            vm.refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            photoFeedback = (e.message?.takeIf { it.isNotBlank() } ?: "تعذّر تحديث صورة الطالب. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.") to true
+        } finally {
+            photoBusy = false
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val targetStudentId = state.selectedId?.takeIf { it.isNotBlank() } ?: return@rememberLauncherForActivityResult
+        photoBusy = true
+        photoFeedback = null
+        scope.launch {
+            try {
+                val encoded = withContext(Dispatchers.IO) {
+                    DocumentImageEncoder.uriJpeg(context, uri, squareCrop = true)
+                }
+                if (encoded == null) {
+                    photoBusy = false
+                    photoFeedback = "تعذّر قراءة الصورة. اختر صورة أخرى." to true
+                } else {
+                    applyChildPhoto(targetStudentId, encoded)
+                }
+            } catch (e: CancellationException) {
+                photoBusy = false
+                throw e
+            } catch (_: Exception) {
+                photoBusy = false
+                photoFeedback = "تعذّر معالجة الصورة. اختر صورة أخرى." to true
+            }
+        }
+    }
+
+    val onChangeChildPhoto: (() -> Unit)? = selectedChildId?.takeIf { it.isNotBlank() }?.let {
+        {
+            if (!photoBusy) {
+                if (!displayedChildPhoto.isNullOrBlank()) {
+                    showPhotoDialog = true
+                } else {
+                    photoPicker.launch("image/*")
+                }
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar(title = "اطمئن على رحلته", kicker = "ولي الأمر · متابعة الأبناء", onRefresh = vm::refresh)
@@ -89,6 +187,44 @@ fun GuardianHomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                photoFeedback?.let { (message, isError) ->
+                    item(key = "photo-feedback", contentType = "notice") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+                            color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { photoFeedback = null },
+                                    modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "إغلاق",
+                                        tint = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (overview == null) {
                     if (state.children.isEmpty()) item(key = "role-welcome", contentType = "welcome") {
                         com.mohammedsamir.halaqati.ui.components.RoleWelcomeCard(com.mohammedsamir.halaqati.model.UserRole.GUARDIAN)
@@ -112,7 +248,13 @@ fun GuardianHomeScreen(
                         item(key = "empty", contentType = "empty") { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
                     overview != null -> {
                         item(key = "today", contentType = "today") {
-                            TodayCard(overview, activityListed = state.activities.isNotEmpty()) {
+                            TodayCard(
+                                o = overview,
+                                activityListed = state.activities.isNotEmpty(),
+                                photoPathOverride = displayedChildPhoto,
+                                photoBusy = photoBusy,
+                                onChangePhoto = onChangeChildPhoto,
+                            ) {
                                 GuardianHomeSelectors(state, vm::select, vm::selectActivity, androidx.compose.ui.graphics.Color.White)
                             }
                         }
@@ -226,6 +368,63 @@ fun GuardianHomeScreen(
                 onDismiss = { showStudentMushaf = false },
             )
     }
+    if (showPhotoDialog && selectedChildId != null) {
+        AlertDialog(
+            onDismissRequest = { showPhotoDialog = false },
+            title = { Text("صورة الطالب", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "يمكنك اختيار صورة جديدة أو إزالة الصورة الحالية.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            showPhotoDialog = false
+                            if (!photoBusy) {
+                                photoBusy = true
+                                photoFeedback = null
+                                scope.launch { applyChildPhoto(selectedChildId, null) }
+                            }
+                        },
+                        enabled = !photoBusy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("إزالة الصورة")
+                    }
+                }
+            },
+            confirmButton = {
+                FilledTonalButton(
+                    onClick = {
+                        showPhotoDialog = false
+                        photoPicker.launch("image/*")
+                    },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = HalaqatiDesignColors.Hero,
+                        contentColor = HalaqatiDesignColors.GoldSoft,
+                    ),
+                ) {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("تغيير الصورة")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showPhotoDialog = false },
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Text("إلغاء")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -297,7 +496,14 @@ internal fun GuardianHomeSelector(
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun TodayCard(o: GuardianOverview, activityListed: Boolean = false, selectors: @Composable () -> Unit) {
+internal fun TodayCard(
+    o: GuardianOverview,
+    activityListed: Boolean = false,
+    photoPathOverride: String? = o.childPhoto,
+    photoBusy: Boolean = false,
+    onChangePhoto: (() -> Unit)? = null,
+    selectors: @Composable () -> Unit,
+) {
     val attendance = when (o.todayAttendance) {
         "present" -> "حضر اليوم"
         "late" -> "حضر اليوم (متأخر)"
@@ -321,8 +527,62 @@ internal fun TodayCard(o: GuardianOverview, activityListed: Boolean = false, sel
         Box(Modifier.nourHeroFill(androidx.compose.material3.MaterialTheme.colorScheme.primary)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.studentMedallion().padding(4.dp)) {
-                        com.mohammedsamir.halaqati.ui.components.StudentAvatar(o.childPhoto, o.childName, 54.dp)
+                    Box(
+                        modifier = Modifier
+                            .sizeIn(minWidth = HalaqatiUiTokens.TouchTarget, minHeight = HalaqatiUiTokens.TouchTarget)
+                            .clip(CircleShape)
+                            .let { mod ->
+                                if (onChangePhoto != null) {
+                                    mod.clickable(
+                                        enabled = !photoBusy,
+                                        role = Role.Button,
+                                        onClickLabel = "تغيير الصورة",
+                                        onClick = onChangePhoto,
+                                    ).semantics {
+                                        contentDescription = "تغيير صورة ${o.childName}"
+                                    }
+                                } else {
+                                    mod
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.studentMedallion().padding(4.dp)) {
+                            com.mohammedsamir.halaqati.ui.components.StudentAvatar(photoPathOverride, o.childName, 54.dp)
+                        }
+                        if (photoBusy) {
+                            Surface(
+                                shape = CircleShape,
+                                color = HalaqatiDesignColors.Hero,
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = HalaqatiDesignColors.GoldSoft,
+                                    )
+                                }
+                            }
+                        } else if (onChangePhoto != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = HalaqatiDesignColors.GoldCtaBg,
+                                border = BorderStroke(1.5.dp, HalaqatiDesignColors.Hero),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.PhotoCamera,
+                                        contentDescription = null,
+                                        tint = HalaqatiDesignColors.GoldCtaInk,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                     Column(Modifier.weight(1f)) {
                         Text("$greeting · ${o.trackLabel}".trimEnd(' ', '·'), style = MaterialTheme.typography.labelLarge)

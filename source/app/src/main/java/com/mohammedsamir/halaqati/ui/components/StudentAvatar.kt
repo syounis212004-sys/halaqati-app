@@ -107,6 +107,41 @@ private object AvatarCache {
             conn.disconnect()
         }
     }.getOrNull()
+    private val STUDENT_STORAGE_PATH_REGEX =
+        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[^/]+$")
+
+    fun isStoragePath(path: String): Boolean =
+        !path.contains("..") && !path.contains("://") && STUDENT_STORAGE_PATH_REGEX.matches(path)
+
+    fun readStorageObjectBytes(objectPath: String): ByteArray? = runCatching {
+        val token = AppGraph.repo.api.currentAccessToken()?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        val endpoint = "${com.mohammedsamir.halaqati.BuildConfig.SUPABASE_URL}/storage/v1/object/authenticated/student-photos/$objectPath"
+        val conn = (URL(endpoint).openConnection() as? HttpURLConnection) ?: return@runCatching null
+        try {
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 10_000
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("apikey", com.mohammedsamir.halaqati.BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            if (conn.responseCode !in 200..299) return@runCatching null
+            conn.inputStream.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_AVATAR_BYTES) return@runCatching null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 }
 
 private fun isSupportedAvatarSource(path: String?): Boolean {
@@ -114,7 +149,8 @@ private fun isSupportedAvatarSource(path: String?): Boolean {
     if (trimmed.isEmpty() || trimmed == "null") return false
     return trimmed.startsWith("data:image/") ||
         trimmed.startsWith("https://") ||
-        trimmed.startsWith("http://")
+        trimmed.startsWith("http://") ||
+        AvatarCache.isStoragePath(trimmed)
 }
 
 /**
@@ -159,13 +195,13 @@ fun StudentAvatar(photoPath: String?, name: String, size: Dp = 40.dp, modifier: 
                 return@withContext diskBitmap
             }
 
-            // 2. Decode data:image/ base64 or fetch http(s):// bytes once and persist to disk.
-            val rawBytes = if (trimmedPath.startsWith("data:image/")) {
-                runCatching {
+            // 2. Decode data:image/ base64, fetch authenticated storage object, or fetch http(s):// bytes once and persist to disk.
+            val rawBytes = when {
+                trimmedPath.startsWith("data:image/") -> runCatching {
                     Base64.decode(trimmedPath.substringAfter(','), Base64.DEFAULT)
                 }.getOrNull()
-            } else {
-                AvatarCache.readHttpBytes(trimmedPath)
+                AvatarCache.isStoragePath(trimmedPath) -> AvatarCache.readStorageObjectBytes(trimmedPath)
+                else -> AvatarCache.readHttpBytes(trimmedPath)
             }
             if (rawBytes == null || rawBytes.isEmpty()) return@withContext null
 

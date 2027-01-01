@@ -186,6 +186,10 @@ private const val CACHE_CERTIFICATES = "certificates:core"
 private const val CACHE_CERTIFICATE_TEMPLATES = "certificates:templates"
 private const val CACHE_CERTIFICATE_SERIES = "certificates:series"
 private const val CACHE_CERTIFICATE_REVISIONS_PREFIX = "certificates:revisions:"
+private const val CACHE_TEACHER_GRADING_RULES = "teacher:grading-rules:v1"
+private const val STUDENT_PHOTOS_BUCKET = "student-photos"
+private const val MAX_STUDENT_PHOTO_BYTES = 2 * 1024 * 1024
+private val STUDENT_UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 class HalaqatiRepository(
     private val context: Context,
@@ -4347,6 +4351,167 @@ class HalaqatiRepository(
 
     private fun requireDirectAccountConnection() {
         require(online()) { "تعديل الحسابات يحتاج اتصالاً مباشراً بالخادم" }
+    }
+
+    /** Isolated per-teacher grading rules; returns cached rules immediately unless forceRefresh is true. */
+    fun myGradingRules(forceRefresh: Boolean = false): TeacherGradingRules {
+        val owner = currentUserId() ?: return TeacherGradingRules.DEFAULT
+        val cached = cache.get(owner, CACHE_TEACHER_GRADING_RULES, maxAge = null)?.let { raw ->
+            runCatching { TeacherGradingRules.fromJson(JSONObject(raw)) }.getOrNull()
+        }
+        if (!forceRefresh || !online()) return cached ?: TeacherGradingRules.DEFAULT
+        return runCatching {
+            val raw = withAuthRetry { api.rpc("get_my_grading_rules", JSONObject()) }.trim()
+            val parsed = if (raw.startsWith("{")) TeacherGradingRules.fromJson(JSONObject(raw)) else TeacherGradingRules.DEFAULT
+            cache.put(owner, CACHE_TEACHER_GRADING_RULES, parsed.toJson().toString())
+            parsed
+        }.getOrElse { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            cached ?: TeacherGradingRules.DEFAULT
+        }
+    }
+
+    /** Validates and persists the current teacher's isolated grading rules to Supabase and local cache. */
+    fun saveMyGradingRules(rules: TeacherGradingRules): TeacherGradingRules {
+        val clean = rules.normalized()
+        val owner = currentUserId() ?: error("الجلسة غير صالحة")
+        require(online()) { "يتطلب حفظ معايير التقييم اتصالاً بالإنترنت للمزامنة مع حسابك." }
+        val payload = JSONObject().put("p_settings", clean.toJson())
+        val raw = withAuthRetry { api.rpc("save_my_grading_rules", payload) }.trim()
+        val saved = if (raw.startsWith("{")) {
+            runCatching { TeacherGradingRules.fromJson(JSONObject(raw)) }.getOrDefault(clean)
+        } else {
+            clean
+        }
+        cache.put(owner, CACHE_TEACHER_GRADING_RULES, saved.toJson().toString())
+        return saved
+    }
+
+    /** Permanently deletes the current non-admin user's login while preserving historical educational records. */
+    fun selfDeleteAccount() {
+        requireDirectAccountConnection()
+        val raw = withAuthRetry { api.rpc("self_delete_account", JSONObject()) }.trim()
+        if (raw.isEmpty() || raw.equals("null", ignoreCase = true) || raw.equals("false", ignoreCase = true)) {
+            error("تعذر حذف الحساب حالياً. يرجى المحاولة لاحقاً.")
+        }
+    }
+
+    /**
+     * Uploads (or removes when null/blank) a student photo in the `student-photos` bucket under `$studentId/`
+     * and persists the path via `public.update_student_photo_self(p_student_id, p_photo_path)`.
+     * Returns the saved storage path, or null if the photo was removed.
+     */
+    fun updateStudentPhotoSelf(studentId: String, photoDataUrlOrEmpty: String?): String? {
+        val cleanStudentId = studentId.trim()
+        require(STUDENT_UUID_REGEX.matches(cleanStudentId)) { "معرّف الطالب غير صالح" }
+        require(online()) { "تعديل صورة الطالب يحتاج اتصالاً بالإنترنت" }
+        val owner = currentUserId() ?: error("الجلسة غير صالحة")
+        val trimmed = photoDataUrlOrEmpty?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+
+        val targetPath: String? = when {
+            trimmed == null -> null
+            trimmed.startsWith("data:image/", ignoreCase = true) -> {
+                val commaIdx = trimmed.indexOf(',')
+                require(commaIdx > 0) { "صيغة صورة الطالب غير صالحة" }
+                val header = trimmed.substring(5, commaIdx).lowercase()
+                val mimeType = header.substringBefore(';').trim()
+                val ext = when (mimeType) {
+                    "image/jpeg", "image/jpg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    else -> throw IllegalArgumentException("نوع الصورة غير مدعوم. اختر JPEG أو PNG أو WEBP.")
+                }
+                val bytes = runCatching {
+                    android.util.Base64.decode(trimmed.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+                }.getOrElse { throw IllegalArgumentException("تعذر قراءة بيانات الصورة") }
+                require(bytes.isNotEmpty() && bytes.size <= MAX_STUDENT_PHOTO_BYTES) {
+                    "حجم الصورة يجب أن يكون أقل من 2 ميجابايت"
+                }
+                val normalizedMime = if (mimeType == "image/jpg") "image/jpeg" else mimeType
+                val objectPath = "$cleanStudentId/${UUID.randomUUID()}.$ext"
+                uploadStudentPhotoObject(owner, objectPath, bytes, normalizedMime)
+                objectPath
+            }
+            trimmed.startsWith("$cleanStudentId/") && !trimmed.contains("..") && !trimmed.contains("://") -> trimmed
+            else -> throw IllegalArgumentException("صيغة صورة الطالب غير صالحة")
+        }
+
+        val rpcArgs = JSONObject()
+            .put("p_student_id", cleanStudentId)
+            .put("p_photo_path", targetPath ?: JSONObject.NULL)
+        val raw = withAuthRetry { api.rpc("update_student_photo_self", rpcArgs) }.trim()
+        if (raw.equals("false", ignoreCase = true)) {
+            error("تعذر تحديث صورة الطالب")
+        }
+        updateLocalStudentPhotoCache(owner, cleanStudentId, targetPath)
+        return targetPath
+    }
+
+    private fun uploadStudentPhotoObject(
+        expectedOwner: String,
+        objectPath: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ) {
+        api.withExpectedAccount(expectedOwner) {
+            val accessToken = api.currentAccessToken()
+                ?.takeIf { it.isNotBlank() }
+                ?: error("انتهت الجلسة. يرجى تسجيل الدخول مجدداً.")
+            val endpoint = "${BuildConfig.SUPABASE_URL}/storage/v1/object/$STUDENT_PHOTOS_BUCKET/$objectPath"
+            val conn = (java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "PUT"
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = 12_000
+                readTimeout = 25_000
+                doOutput = true
+                setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", mimeType)
+                setRequestProperty("x-upsert", "true")
+            }
+            try {
+                conn.outputStream.use { it.write(bytes) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw SupabaseException("تعذر رفع صورة الطالب", status = code)
+                }
+                if (currentUserId() != expectedOwner) {
+                    error("AUTH_REQUIRED")
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private fun updateLocalStudentPhotoCache(owner: String, studentId: String, photoPath: String?) {
+        runCatching {
+            offlineDb.runInTransaction(Runnable {
+                val current = offlineDb.students().byId(owner, studentId)
+                if (current != null) {
+                    val json = current.asJson().put("photo_path", photoPath ?: JSONObject.NULL)
+                    offlineDb.students().upsert(StudentLocalEntity.fromJson(owner, json, dirty = current.dirty))
+                    val states = photoStates(owner)
+                    val prev = states.optJSONObject(studentId)
+                    val hashMode = prev?.optBoolean("hash", false) ?: false
+                    val nextState = JSONObject()
+                        .put("kind", if (photoPath == null) "CONFIRMED_ABSENT" else "PRESENT")
+                        .put("hash", hashMode)
+                        .put("expected", if (hashMode) photoPath?.let(::photoDigest).orEmpty() else prev?.optString("expected").orEmpty())
+                    states.put(studentId, nextState)
+                    cache.putIfChanged(owner, PHOTO_STATE_KEY, states.toString())
+                    cache.putIfChanged(owner, CACHE_STUDENTS, localStudentsJson(owner).toString())
+                }
+            })
+        }
+        if (studentsMemo?.owner == owner) studentsMemo = null
+        cache.invalidate(owner, CACHE_GUARDIAN_CHILDREN)
+        cache.invalidate(owner, CACHE_GUARDIAN_OVERVIEW_PREFIX)
+        cache.invalidate(owner, CACHE_GUARDIAN_DASHBOARD_PREFIX)
+        invalidatePlanSnapshotMemory()
+        signalLocalMutation()
+        _remoteCoreEpoch.value += 1L
     }
 
     fun approveAccount(userId: String, role: String) {
@@ -9488,20 +9653,32 @@ class HalaqatiRepository(
         require(actualPages in 0.0..80.0) { "عدد الصفحات خارج النطاق المعتمد" }
 
         val id = draft.clientId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val isExistingRecitation = draft.clientId?.takeIf { it.isNotBlank() }?.let { cid ->
+            recitationsForSession(draft.sessionId, allowNetwork = false)[draft.studentId].orEmpty().any { it.id == cid }
+        } == true
+        val teacherRules = if (isExistingRecitation) TeacherGradingRules.DEFAULT else myGradingRules(forceRefresh = false)
         val tilawahScore = draft.tilawahAssessment
             ?.takeIf { draft.activityType == "tilawah" }
             ?.optDouble("overall_score", Double.NaN)
             ?.takeIf { !it.isNaN() }
             ?.coerceIn(0.0, 100.0)
-        val safety = tilawahScore ?: SafetyScoring.calculate(actualPages, draft.mistakes, draft.prompts, overLimitPage = draft.overLimitPages.isNotEmpty())
+        val safety = tilawahScore ?: SafetyScoring.calculateWithRules(
+            pages = actualPages,
+            mistakes = draft.mistakes,
+            prompts = draft.prompts,
+            overLimitPage = draft.overLimitPages.isNotEmpty(),
+            rules = teacherRules.recitation,
+        )
         val evaluation = if (draft.activityType == "tilawah" && tilawahScore != null) {
+            val recRules = teacherRules.recitation.normalized()
+            val tilawahPass = teacherRules.tilawah.normalized().passMark
             when {
-                tilawahScore >= 90.0 -> "excellent"
-                tilawahScore >= 80.0 -> "very_good"
-                tilawahScore >= 70.0 -> "good"
+                tilawahScore + 1e-9 >= recRules.excellentMark -> "excellent"
+                tilawahScore + 1e-9 >= recRules.veryGoodMark -> "very_good"
+                tilawahScore + 1e-9 >= tilawahPass -> "good"
                 else -> "repeat"
             }
-        } else SafetyScoring.inferredEvaluation(safety, actualPages > 0.0)
+        } else SafetyScoring.inferredEvaluationWithRules(safety, actualPages > 0.0, teacherRules.recitation)
         val points = if (draft.activityType == "tilawah" && tilawahScore != null) {
             kotlin.math.round((actualPages * (tilawahScore / 100.0)) * 100.0) / 100.0
         } else SafetyScoring.points(actualPages, draft.mistakes, draft.prompts)

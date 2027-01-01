@@ -5,6 +5,8 @@ package com.mohammedsamir.halaqati.ui.screens
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
 import com.mohammedsamir.halaqati.ui.components.OneLineName
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +41,8 @@ import com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
 import com.mohammedsamir.halaqati.ui.components.HalaqatiLazySelectField
 import com.mohammedsamir.halaqati.ui.components.ResponsiveChipGrid
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import com.mohammedsamir.halaqati.quran.QuranCore
 import com.mohammedsamir.halaqati.quran.QuranLocation
 import com.mohammedsamir.halaqati.quran.QuranMetadata
@@ -374,23 +378,52 @@ fun SmartPlanPhasesManagerSheet(
                     }
                 }
                 if (templates.isNotEmpty()) {
-                    item { Text("قوالب الحلقة", fontWeight = FontWeight.Bold) }
-                    items(templates.take(6), key = { it.id }) { template ->
-                        OutlinedButton(
-                            enabled = canMutate,
-                            onClick = {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { AppGraph.repo.applyPlanPhaseTemplate(plan, template) }
-                                        reload(false); onChanged(); message = "تم تطبيق قالب ${template.name}"
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) { message = com.mohammedsamir.halaqati.plans.PlanErrorRules.friendly(e.message).takeIf { e.message != null } ?: "تعذر تطبيق القالب" }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (showAdvanced) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (showAdvanced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                .clickable { showAdvanced = !showAdvanced },
                         ) {
-                            Icon(Icons.Default.ContentPasteGo, null); Spacer(Modifier.width(6.dp)); Text("${template.name} · ${templateModeAr(template.templateMode)}")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    if (showAdvanced) "إخفاء قوالب الحلقة" else "خيارات متقدمة: قوالب الحلقة (${templates.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                            }
+                        }
+                    }
+                    if (showAdvanced) {
+                        items(templates.take(6), key = { it.id }) { template ->
+                            OutlinedButton(
+                                enabled = canMutate,
+                                onClick = {
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) { AppGraph.repo.applyPlanPhaseTemplate(plan, template) }
+                                            reload(false); onChanged(); message = "تم تطبيق قالب ${template.name}"
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            message = com.mohammedsamir.halaqati.plans.PlanErrorRules.friendly(e.message).takeIf { e.message != null } ?: "تعذر تطبيق القالب"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.ContentPasteGo, null); Spacer(Modifier.width(6.dp)); Text("${template.name} · ${templateModeAr(template.templateMode)}")
+                            }
                         }
                     }
                 }
@@ -408,21 +441,53 @@ fun SmartPlanPhasesManagerSheet(
                 }
                 items(ordered, key = { it.id }) { phase ->
                     val activeCount = states.count { it.phaseId == phase.id && it.status == "active" }
-                    ElevatedCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                    val isCurrent = snapshots.firstOrNull { it.plan.id == plan.id }?.phase?.id == phase.id
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (isCurrent) 1.5.dp else 1.dp,
+                            color = if (isCurrent) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        shadowElevation = 1.dp,
+                    ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalIconButton(onClick = { editing = phase }, enabled = canMutate) {
-                                    Icon(Icons.Default.Edit, "تعديل المرحلة")
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(
+                                    if (phase.phaseType == "sard") Icons.Default.RecordVoiceOver else Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
                                 Column(Modifier.weight(1f)) {
                                     Text(phaseTitle(phase), fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("المرحلة #${phase.phaseOrder} · ${when (phase.phaseType) { "sard" -> "سرد"; "tathbit" -> "تثبيت"; else -> "حفظ" }}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "المرحلة #${phase.phaseOrder} · ${when (phase.phaseType) { "sard" -> "سرد"; "tathbit" -> "تثبيت"; else -> "حفظ" }}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                                Icon(if (phase.phaseType == "sard") Icons.Default.RecordVoiceOver else Icons.Default.MenuBook, null, tint = MaterialTheme.colorScheme.primary)
+                                if (isCurrent) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = HalaqatiDesignColors.GoldSoft,
+                                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                    ) {
+                                        Text(
+                                            "الحالية",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HalaqatiDesignColors.Gold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 "${phase.startDate} ← ${phase.endDate} · ${phaseGoalText(phase)}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -441,8 +506,16 @@ fun SmartPlanPhasesManagerSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (activeCount > 0) Text("$activeCount طالب بحالة نشطة", style = MaterialTheme.typography.labelMedium, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                            OutlinedButton(enabled = canMutate, onClick = { editing = phase }, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)) {
-                                Icon(Icons.Default.Edit, null); Spacer(Modifier.width(6.dp)); Text("تعديل إعدادات المرحلة")
+                            OutlinedButton(
+                                enabled = canMutate,
+                                onClick = { editing = phase },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (isCurrent) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تعديل المرحلة", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -450,25 +523,54 @@ fun SmartPlanPhasesManagerSheet(
 
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = canMutate, onClick = { addingType = if (tathbitPlan) "tathbit" else null; adding = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        OutlinedButton(enabled = canMutate, onClick = { addingType = if (tathbitPlan) "tathbit" else null; adding = true }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget)) {
                             Icon(Icons.Default.Add, null); Spacer(Modifier.width(5.dp)); Text(if (tathbitPlan) "إضافة مرحلة تثبيت" else "إضافة مرحلة")
                         }
                         if (tathbitPlan) {
                             // RC15.1: no hifz/sard shortcuts for tathbit students.
                         } else if (sard == null) {
-                            Button(enabled = canMutate, onClick = { addingType = "sard"; adding = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Button(enabled = canMutate, onClick = { addingType = "sard"; adding = true }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget)) {
                                 Icon(Icons.Default.RecordVoiceOver, null); Spacer(Modifier.width(5.dp)); Text("إضافة السرد")
                             }
                         } else if (hifz == null) {
-                            Button(enabled = canMutate, onClick = { addingType = "hifz"; adding = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Button(enabled = canMutate, onClick = { addingType = "hifz"; adding = true }, modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget)) {
                                 Icon(Icons.Default.MenuBook, null); Spacer(Modifier.width(5.dp)); Text("إضافة الحفظ")
                             }
                         }
                     }
                 }
                 item {
-                    TextButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(if (showAdvanced) "إخفاء الأدوات المتقدمة" else "أدوات متقدمة: إنهاء جماعي، نقل الطلاب، القوالب")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (showAdvanced) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (showAdvanced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                            .clickable { showAdvanced = !showAdvanced },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (showAdvanced) "إخفاء الأدوات المتقدمة" else "أدوات متقدمة",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "الانتقال الجماعي، إنهاء السرد الجماعي، حالة الطلاب، وقالب الحلقة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                        }
                     }
                 }
                 if (showAdvanced) {
@@ -480,23 +582,24 @@ fun SmartPlanPhasesManagerSheet(
                             bulkEndSelected = snapshots.distinctBy { it.student.id }.filter { it.phase?.phaseType == "sard" && it.phaseProgress != null }.map { it.student.id }.toSet()
                             showBulkEndSard = true
                         },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Icon(Icons.Default.DoneAll, null); Spacer(Modifier.width(6.dp)); Text("إنهاء السرد لعدة طلاب ($inSard في مرحلة السرد)") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    ) { Icon(Icons.Default.DoneAll, null); Spacer(Modifier.width(6.dp)); Text("إنهاء السرد الجماعي ($inSard في مرحلة السرد)") }
                 }
 
                 if (!tathbitPlan && hifz != null && sard != null && transitionCandidates.isNotEmpty()) {
                     item {
-                        ElevatedCard(
+                        Surface(
                             Modifier.fillMaxWidth(),
-                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .55f)),
-                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(18.dp),
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
                                     Column(Modifier.weight(1f)) {
                                         Text("الانتقال الجماعي إلى السرد", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
-                                        Text("هدف الحفظ لا يتغير؛ يبقى لكل طالب حسب خطته الحالية.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("خاص بهذه الخطة ويكمّل شاشة «إدارة السرد والحفظ الجماعي» للحلقة. هدف الحفظ يبقى لكل طالب حسب خطته الحالية.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 Text("${transitionCandidates.size} طالب في الحفظ · $completedCount أكملوا الهدف · ${transitionCandidates.size - completedCount} لم يكملوا · متوسط ${phaseNumber(avgPercent)}%", style = MaterialTheme.typography.bodyMedium)
@@ -703,7 +806,7 @@ fun SmartPlanPhasesManagerSheet(
         } catch (e: Exception) { message = com.mohammedsamir.halaqati.plans.PlanErrorRules.friendly(e.message).takeIf { e.message != null } ?: "تعذر حفظ القالب" }
                                             }
                                         },
-                                        modifier = Modifier.heightIn(min = 44.dp),
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                                     ) { Icon(Icons.Default.BookmarkAdd, null); Spacer(Modifier.width(5.dp)); Text(label) }
                                 }
                             }

@@ -5,6 +5,7 @@ package com.mohammedsamir.halaqati.ui.screens
 import com.mohammedsamir.halaqati.ui.components.HalaqatiAlertDialog
 
 import com.mohammedsamir.halaqati.ui.components.OneLineName
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,9 +35,12 @@ import com.mohammedsamir.halaqati.model.SmartPlanPhaseRow
 import com.mohammedsamir.halaqati.model.SmartPlanPhaseStateRow
 import com.mohammedsamir.halaqati.model.Student
 import com.mohammedsamir.halaqati.plans.SmartPlanPhaseEngine
+import com.mohammedsamir.halaqati.ui.components.HalaqatiDecoratedSheetHeader
 import com.mohammedsamir.halaqati.ui.components.ProFilterChip
 import com.mohammedsamir.halaqati.ui.components.ResponsiveChipGrid
 import com.mohammedsamir.halaqati.ui.components.StateNotice
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -210,38 +215,63 @@ fun SmartPlanBulkCycleManagerSheet(
     }.getOrDefault(false)
     val daysOnlyTargets = selectedRows.filter { it.sardPhase?.status == "active" }
 
+    val bulkConfirmEnabled = canMutate && selectedRows.isNotEmpty() && commonTarget.toDoubleOrNull()?.let { it > 0.0 } == true && commonDatesValid && sardWeekdays.isNotEmpty()
+    val daysOnlyEnabled = canMutate && daysOnlyTargets.isNotEmpty() && sardWeekdays.isNotEmpty() && !applying
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
       Column(Modifier.fillMaxWidth()) {
+        HalaqatiDecoratedSheetHeader(
+            title = "إدارة السرد والحفظ الجماعي",
+            subtitle = "أغلق مرحلة الحفظ وجدول السرد لجميع الطلاب مع تخصيص فردي عند الحاجة",
+            iconVector = Icons.Default.Groups,
+            badgeText = "${selectedRows.size}/${rows.size}",
+            onClose = onDismiss,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(10.dp))
         // the approve buttons stay at the top, always in reach, so a long student list never hides them
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { showConfirm = true },
-                enabled = canMutate && selectedRows.isNotEmpty() && commonTarget.toDoubleOrNull()?.let { it > 0.0 } == true && commonDatesValid && sardWeekdays.isNotEmpty(),
+                enabled = bulkConfirmEnabled,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HalaqatiDesignColors.Hero,
+                    contentColor = Color.White,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                border = if (bulkConfirmEnabled) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
-                Icon(Icons.Default.RecordVoiceOver, null); Spacer(Modifier.width(7.dp)); Text("معاينة وإعتماد الانتقال الجماعي (${selectedRows.size})")
+                Icon(
+                    Icons.Default.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = if (bulkConfirmEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(7.dp))
+                Text("معاينة واعتماد الانتقال الجماعي (${selectedRows.size})", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = { showDaysOnly = true },
-                enabled = canMutate && daysOnlyTargets.isNotEmpty() && sardWeekdays.isNotEmpty() && !applying,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) { Text("تعديل أيام السرد فقط (${daysOnlyTargets.size}) بدون مرحلة جديدة") }
+                enabled = daysOnlyEnabled,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (daysOnlyEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) {
+                Text("تعديل أيام السرد فقط (${daysOnlyTargets.size}) بدون مرحلة جديدة", fontWeight = FontWeight.SemiBold)
+            }
         }
         LazyColumn(
         state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 38.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 38.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f)) {
-                        Text("إدارة جماعية للحفظ والسرد", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                        Text("أغلق مرحلة الحفظ وابدأ/جدول السرد لجميع الطلاب مرة واحدة، مع تخصيص أي طالب عند الحاجة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
 
             schemaIssue?.let { issue ->
                 item { StateNotice(issue, kind = "error", modifier = Modifier.fillMaxWidth()) }

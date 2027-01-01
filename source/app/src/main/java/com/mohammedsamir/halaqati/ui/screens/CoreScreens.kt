@@ -2253,7 +2253,12 @@ fun SessionsScreen(
             LazyColumn(
                 state = sessionsListState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = HalaqatiUiTokens.ScreenHorizontal, vertical = 10.dp),
+                contentPadding = PaddingValues(
+                    start = HalaqatiUiTokens.ScreenHorizontal,
+                    end = HalaqatiUiTokens.ScreenHorizontal,
+                    top = 10.dp,
+                    bottom = FabClearance,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               if (halaqaScope.showOverview && !showArchived) {
@@ -2319,7 +2324,45 @@ GoldenSessionCard(
               }
             }
         }
-        SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        val sessionsFabExpanded by remember(sessionsListState) {
+            derivedStateOf { !sessionsListState.canScrollBackward }
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.2.dp, HalaqatiDesignColors.AntiqueGold),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = FabMargin, bottom = FabMargin),
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = { add = true },
+                expanded = sessionsFabExpanded,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "جلسة جديدة",
+                        tint = HalaqatiDesignColors.AntiqueGold,
+                    )
+                },
+                text = {
+                    Text(
+                        text = "جلسة جديدة",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                },
+                containerColor = HalaqatiDesignColors.Hero,
+                contentColor = Color.White,
+                shape = RoundedCornerShape(16.dp),
+                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+            )
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = FabClearance),
+        )
     }
 
     if (todayHalaqaPicker) {
@@ -2743,44 +2786,171 @@ private fun NewSessionDialog(
     val types = SessionWorkflowRules.manualTypesForScope(selectedHalaqaType)
     val type = preferredType?.takeIf { it in types } ?: types.first()
 
-    HalaqatiAlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = close,
-        title = { Text("جلسة جديدة") },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).imePadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HalaqatiLazySelectField(
-                    label = "الحلقة / البرنامج",
-                    selectedKey = halaqaId,
-                    options = halaqaOptions,
-                    onSelected = { halaqaId = it; preferredType = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    searchable = halaqaOptions.size > 8,
-                )
-                HalaqatiDateField("تاريخ الجلسة", date, { showDatePicker = true }, Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("العنوان (اختياري)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Text("نوع الجلسة", style = MaterialTheme.typography.labelLarge)
-                Text(if (com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(selectedHalaqaType))
-                    "أنشطة البرنامج مستقلة عن خطة التحفيظ." else "اختر نشاطًا من أنشطة الحلقة.", style = MaterialTheme.typography.bodySmall)
-                ResponsiveChipGrid(items = types, minItemWidth = 125.dp, maxColumns = 2) { value, itemModifier ->
-                    ProFilterChip(type == value, { preferredType = value }, sessionTypeAr(value), itemModifier.fillMaxWidth(), showCheckIcon = false)
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 520.dp)
+                .heightIn(max = 720.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HalaqatiEmeraldHeaderSurface(style = HalaqatiHeaderStyle.Session) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HalaqatiGradientIconMedallion(
+                            gradientColors = listOf(HalaqatiDesignColors.Hero, MaterialTheme.colorScheme.primary),
+                            ringColor = HalaqatiDesignColors.AntiqueGold,
+                            iconTint = Color.White,
+                            iconVector = Icons.Default.EventAvailable,
+                            sizeDp = 40.dp,
+                            iconSizeDp = 21.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "جلسة جديدة",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "اختر الحلقة والتاريخ ونوع النشاط",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HalaqatiDesignColors.GoldSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = close,
+                            modifier = Modifier.size(HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "إغلاق",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(id = com.mohammedsamir.halaqati.R.drawable.hq_divider_gold),
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(8.dp),
+                        )
+                    }
                 }
-                if (date != LocalDate.now()) StateNotice(if (date.isAfter(LocalDate.now())) "تاريخ مستقبلي؛ تُحفظ الجلسة في السجل وفق حالة الخادم." else "جلسة بتاريخ سابق؛ راجع التاريخ قبل الحفظ.", "info")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HalaqatiLazySelectField(
+                        label = "الحلقة / البرنامج",
+                        selectedKey = halaqaId,
+                        options = halaqaOptions,
+                        onSelected = { halaqaId = it; preferredType = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        searchable = halaqaOptions.size > 8,
+                    )
+                    HalaqatiDateField("تاريخ الجلسة", date, { showDatePicker = true }, Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("العنوان (اختياري)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("نوع الجلسة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (com.mohammedsamir.halaqati.plans.WorkModeRules.isProgramType(selectedHalaqaType))
+                                "أنشطة البرنامج مستقلة عن خطة التحفيظ."
+                            else "اختر نشاطًا من أنشطة الحلقة.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    ResponsiveChipGrid(items = types, minItemWidth = 125.dp, maxColumns = 2) { value, itemModifier ->
+                        ProFilterChip(
+                            selected = type == value,
+                            onClick = { preferredType = value },
+                            label = sessionTypeAr(value),
+                            modifier = itemModifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            showCheckIcon = false,
+                        )
+                    }
+                    if (date != LocalDate.now()) {
+                        StateNotice(
+                            if (date.isAfter(LocalDate.now())) "تاريخ مستقبلي؛ تُحفظ الجلسة في السجل وفق حالة الخادم."
+                            else "جلسة بتاريخ سابق؛ راجع التاريخ قبل الحفظ.",
+                            kind = "info",
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { save(halaqaId, date.toString(), type, title.trim()) },
+                        enabled = halaqaId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HalaqatiDesignColors.Hero,
+                            contentColor = Color.White,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        border = if (halaqaId.isNotBlank()) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("حفظ وفتح", fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = close,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    ) {
+                        Text("إلغاء", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(onClick = { save(halaqaId, date.toString(), type, title.trim()) }, enabled = halaqaId.isNotBlank()) { Text("حفظ وفتح") }
-        },
-        dismissButton = { TextButton(onClick = close) { Text("إلغاء") } },
-    )
+        }
+    }
     if (showDatePicker) {
         HalaqatiDatePickerDialog(date, "اختر تاريخ الجلسة", { showDatePicker = false }) { date = it; showDatePicker = false }
     }
@@ -5889,7 +6059,6 @@ fun PlansScreen(
     var overrideParent by remember { mutableStateOf<PlanRow?>(null) }
     var phasePlan by remember { mutableStateOf<PlanRow?>(null) }
     var phaseDirect by remember { mutableStateOf(false) }
-    var showPhasePlanChooser by remember { mutableStateOf(false) }
     var showBulkCycleManager by remember { mutableStateOf(false) }
     var historyStudent by remember { mutableStateOf<Student?>(null) }
     var rollingMonth by remember { mutableStateOf(false) }
@@ -5897,7 +6066,6 @@ fun PlansScreen(
     var rollNext by remember { mutableStateOf(false) }
     var rollError by remember { mutableStateOf<String?>(null) }
     var autoRebaseAfterRoll by remember { mutableStateOf(true) }
-    var showRangeRebase by remember { mutableStateOf(false) }
     var showPlanActions by remember { mutableStateOf(false) }
     var expandedPlanKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val plansListState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -6283,16 +6451,6 @@ fun PlansScreen(
         )
     }
 
-    if (showRangeRebase) {
-        PlanRangeRebaseDialog(
-            halaqaId = planScope.selectedId,
-            onDismiss = { showRangeRebase = false },
-            onApplied = { count ->
-                message = "تم ضبط نطاق $count خطة"
-                scope.launch { reload(force = true) }
-            },
-        )
-    }
     if (confirmRollMonth) {
         HalaqatiAlertDialog(
             onDismissRequest = { if (!rollingMonth) confirmRollMonth = false },
@@ -6402,35 +6560,55 @@ fun PlansScreen(
 
     if (showPlanActions) {
         ModalBottomSheet(onDismissRequest = { showPlanActions = false }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("إدارة الخطط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Button(onClick = { showPlanActions = false; editPlan = null; showEditor = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("خطة جديدة")
-                }
-                FilledTonalButton(onClick = { showPlanActions = false; showManager = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Inventory2, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("إدارة وتعديل الخطط")
-                }
-                FilledTonalButton(onClick = { showPlanActions = false; showBulkCycleManager = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Groups, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("إدارة جماعية للحفظ والسرد")
-                }
-                FilledTonalButton(onClick = { showPlanActions = false; showRangeRebase = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Tune, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("ضبط النطاق")
-                }
-                FilledTonalButton(onClick = { showPlanActions = false; rollError = null; rollNext = LocalDate.now().dayOfMonth >= 26; confirmRollMonth = true }, enabled = !rollingMonth, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Autorenew, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("إدارة الشهر (بدء شهر جديد)")
-                }
-                OutlinedButton(onClick = {
-                    showPlanActions = false
-                    val choices = allPlans.filter { it.status != "archived" }.sortedByDescending { it.status == "active" }
-                    when (choices.size) {
-                        0 -> { message = "لا توجد خطة يمكن إدارة مراحلها"; messageKind = "info" }
-                        1 -> phasePlan = choices.first()
-                        else -> showPhasePlanChooser = true
-                    }
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Timeline, contentDescription = null); Spacer(Modifier.width(7.dp)); Text("تخصيص مراحل طالب/خطة")
-                }
-                Spacer(Modifier.height(18.dp))
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val secondaryColor = MaterialTheme.colorScheme.secondary
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HalaqatiDecoratedSheetHeader(
+                    title = "إدارة الخطط",
+                    subtitle = "تجديد الشهر، الإدارة الجماعية، والأرشيف",
+                    iconVector = Icons.Default.Tune,
+                    onClose = { showPlanActions = false },
+                )
+                HalaqatiDecoratedActionRow(
+                    title = "تجديد الشهر",
+                    subtitle = "اعتماد دورة شهر جديدة مع مواصلة النطاق تلقائياً",
+                    iconVector = Icons.Default.Autorenew,
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, HalaqatiDesignColors.Gold),
+                    enabled = !rollingMonth,
+                    onClick = {
+                        showPlanActions = false
+                        rollError = null
+                        rollNext = LocalDate.now().dayOfMonth >= 26
+                        confirmRollMonth = true
+                    },
+                )
+                HalaqatiDecoratedActionRow(
+                    title = "إدارة السرد والحفظ الجماعي",
+                    subtitle = "إغلاق مرحلة الحفظ وجدولة السرد لجميع الطلاب",
+                    iconVector = Icons.Default.Groups,
+                    gradientColors = listOf(primaryColor, HalaqatiDesignColors.Hero),
+                    onClick = {
+                        showPlanActions = false
+                        showBulkCycleManager = true
+                    },
+                )
+                HalaqatiDecoratedActionRow(
+                    title = "أرشيف وحالات الخطط",
+                    subtitle = "تفعيل، إيقاف، أرشفة وتعديل الخطط الفردية",
+                    iconVector = Icons.Default.Inventory2,
+                    gradientColors = listOf(HalaqatiDesignColors.Hero, secondaryColor),
+                    onClick = {
+                        showPlanActions = false
+                        showManager = true
+                    },
+                )
+                Spacer(Modifier.height(14.dp))
             }
         }
     }
@@ -6522,32 +6700,6 @@ fun PlansScreen(
         )
     }
 
-
-    if (showPhasePlanChooser) {
-        ModalBottomSheet(onDismissRequest = { showPhasePlanChooser = false }) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("اختر الخطة لإدارة المراحل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("من هنا تعدّل مرحلة الحفظ، تضيف السرد، وتنهي الحفظ أو تنقل الطلاب للسرد.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                allPlans.filter { it.status != "archived" }.sortedByDescending { it.status == "active" }.forEach { plan ->
-                    OutlinedButton(
-                        onClick = { showPhasePlanChooser = false; phasePlan = plan },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Default.Timeline, contentDescription = null)
-                        Spacer(Modifier.width(7.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(plan.title.ifBlank { planTypeAr(plan.type) }, fontWeight = FontWeight.SemiBold)
-                            Text("${planStatusAr(plan.status)} · ${plan.startDate} ← ${plan.endDate}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
-    }
 
     phasePlan?.let { plan ->
         SmartPlanPhasesManagerSheet(
@@ -7041,16 +7193,28 @@ private fun SmartPlanEditorDialog(
         val parsedNear = nearPages.toDoubleOrNull() ?: 0.0
         val parsedFar = farPages.toDoubleOrNull() ?: 0.0
         val settings = editorPlanSettings(source)
+        val effectiveScope = if (isStudentOverride) "student" else scopeType
+        val resolvedTitle = title.trim().ifBlank {
+            val typeLabel = planTypeAr(type)
+            val scopeLabel = when (effectiveScope) {
+                "student" -> selectedStudent?.fullName?.takeIf { it.isNotBlank() }
+                "category" -> scopedCategories.firstOrNull { it.optString("id") == categoryId }?.optString("name")?.takeIf { it.isNotBlank() }
+                else -> halaqas.firstOrNull { it.optString("id") == halaqaId }?.optString("name")?.takeIf { it.isNotBlank() }
+            }
+            val monthLabel = runCatching { LocalDate.parse(startDate) }.getOrDefault(today)
+                .let { "${it.year}-${it.monthValue.toString().padStart(2, '0')}" }
+            listOfNotNull("خطة ${typeLabel}", scopeLabel, monthLabel).joinToString(" · ")
+        }
         return SmartPlanDraft(
             id = current?.id,
-            scopeType = if (isStudentOverride) "student" else scopeType,
+            scopeType = effectiveScope,
             halaqaId = halaqaId,
             studentId = studentId,
             categoryId = categoryId,
             parentPlanId = if (isStudentOverride) template?.id else current?.parentPlanId,
             type = type,
             reviewTier = if (type == "review") reviewTier else "none",
-            title = title,
+            title = resolvedTitle,
             targetPages = parsedTarget,
             startDate = startDate,
             endDate = endDate,
@@ -7178,19 +7342,6 @@ private fun SmartPlanEditorDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (type == "hifz" && "sard" in enabledActivities) item {
-                    OutlinedTextField(
-                        value = sardTarget,
-                        onValueChange = { sardTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("هدف السرد خلال الخطة بالصفحات") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        enabled = !phaseManaged,
-                    )
-                }
-                item {
-                    OutlinedTextField(title, { title = it }, label = { Text("عنوان الخطة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                }
                 item {
                     OutlinedTextField(target, { target = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("المطلوب خلال الخطة بالصفحات") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !phaseManaged)
                 }
@@ -7215,6 +7366,7 @@ private fun SmartPlanEditorDialog(
                                             catch (e: Exception) { error = e.message ?: "تعذر استخدام آخر تسميع" }
                                         },
                                         enabled = !phaseManaged,
+                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
                                     ) { Text("استخدم النقطة التالية") }
                                 }
                                 else -> Text("لا يوجد تسميع سابق معتمد لهذا النشاط؛ يمكنك تحديد البداية يدويًا من نطاق القرآن.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -7223,45 +7375,24 @@ private fun SmartPlanEditorDialog(
                     }
                 }
                 item {
-                    OutlinedButton(onClick = { showRangePicker = true }, enabled = !phaseManaged, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    OutlinedButton(onClick = { showRangePicker = true }, enabled = !phaseManaged, modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget)) {
                         Icon(Icons.Default.MenuBook, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("نطاق القرآن: ${RecitationParityRules.quranRangeLabel(rangeStartSurah, rangeStartAyah, rangeEndSurah, rangeEndAyah, rangeStartPage, rangeEndPage)}")
                     }
                 }
-                if (type in setOf("hifz", "tathbit", "sard")) item {
-                    Text("اتجاه الحفظ / التقدم", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(
-                        items = listOf("reverse_surahs_forward_ayahs" to "من الناس إلى البقرة", "forward_surahs_forward_ayahs" to "من البقرة إلى الناس"),
-                        minItemWidth = 160.dp,
-                        maxColumns = 2,
-                    ) { pair, itemModifier ->
-                        ProFilterChip(
-                            selected = routeDirection == pair.first,
-                            onClick = { if (!phaseManaged) routeDirection = pair.first },
-                            label = pair.second,
-                            modifier = itemModifier.fillMaxWidth(),
-                            showCheckIcon = false,
-                        )
-                    }
-                    Text(
-                        if (routeDirection == "reverse_surahs_forward_ayahs") "داخل كل سورة تبقى الآيات من الأصغر إلى الأكبر، ثم ننتقل إلى السورة السابقة رقمًا."
-                        else "داخل كل سورة تبقى الآيات من الأصغر إلى الأكبر، ثم ننتقل إلى السورة التالية في ترتيب المصحف.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HalaqatiDateField(
                             label = "تاريخ البدء",
-                            value = runCatching { LocalDate.parse(startDate) }.getOrDefault(today),
+                            value = runCatching { LocalDate.parse(startDate) }.getOrDefault(today.withDayOfMonth(1)),
                             onClick = { showStartDatePicker = true },
                             modifier = Modifier.weight(1f),
                             enabled = !phaseManaged,
                         )
                         HalaqatiDateField(
                             label = "تاريخ الانتهاء",
-                            value = runCatching { LocalDate.parse(endDate) }.getOrDefault(today.plusMonths(1)),
+                            value = runCatching { LocalDate.parse(endDate) }.getOrDefault(YearMonth.from(today).atEndOfMonth()),
                             onClick = { showEndDatePicker = true },
                             modifier = Modifier.weight(1f),
                             enabled = !phaseManaged,
@@ -7269,47 +7400,89 @@ private fun SmartPlanEditorDialog(
                     }
                 }
                 item {
-                    Text("أيام الدوام", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(items = weekdayLabels.mapIndexed { index, label -> index to label }, minItemWidth = 104.dp, maxColumns = 3) { pair, itemModifier ->
-                        ProFilterChip(
-                            selected = pair.first in weekdays,
-                            onClick = { if (!phaseManaged) weekdays = if (pair.first in weekdays) weekdays - pair.first else weekdays + pair.first },
-                            label = pair.second,
-                            modifier = itemModifier.fillMaxWidth(),
-                            showCheckIcon = false,
-                        )
-                    }
-                }
-                item {
-                    Text("يوم الاستدراك", style = MaterialTheme.typography.labelLarge)
-                    val catchupOptions = listOf(-1 to "بدون") + weekdayLabels.mapIndexed { index, label -> index to label }
-                    ResponsiveChipGrid(items = catchupOptions, minItemWidth = 104.dp, maxColumns = 3) { pair, itemModifier ->
-                        ProFilterChip(
-                            selected = if (pair.first == -1) catchUp == null else catchUp == pair.first,
-                            onClick = { if (!phaseManaged) catchUp = pair.first.takeIf { it >= 0 } },
-                            label = pair.second,
-                            modifier = itemModifier.fillMaxWidth(),
-                            showCheckIcon = false,
-                        )
-                    }
-                }
-                if (type == "review") item {
-                    Text("مسار المراجعة", style = MaterialTheme.typography.labelLarge)
-                    ResponsiveChipGrid(items = listOf("near" to "قريبة", "far" to "بعيدة", "both" to "قريبة + بعيدة"), minItemWidth = 110.dp, maxColumns = 3) { pair, itemModifier ->
-                        ProFilterChip(reviewTier == pair.first, { reviewTier = pair.first }, pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(nearPages, { nearPages = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("قريبة يومياً") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(farPages, { farPages = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("دورة بعيدة") }, modifier = Modifier.weight(1f), singleLine = true)
-                    }
-                }
-                item {
                     SmartPlanAdvancedToggleRow(
                         expanded = showAdvanced,
                         onToggle = { showAdvanced = !showAdvanced },
+                        subtitle = "العنوان، الأيام، الاستدراك، الاتجاه، التقييم، والملاحظات",
                     )
                 }
                 if (showAdvanced) {
+                    item {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("عنوان الخطة") },
+                            supportingText = { Text("يُنشأ تلقائياً إذا تُرك فارغاً") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                    }
+                    if (type == "hifz" && "sard" in enabledActivities) item {
+                        OutlinedTextField(
+                            value = sardTarget,
+                            onValueChange = { sardTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("هدف السرد خلال الخطة بالصفحات") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            enabled = !phaseManaged,
+                        )
+                    }
+                    item {
+                        Text("أيام الدوام", style = MaterialTheme.typography.labelLarge)
+                        ResponsiveChipGrid(items = weekdayLabels.mapIndexed { index, label -> index to label }, minItemWidth = 104.dp, maxColumns = 3) { pair, itemModifier ->
+                            ProFilterChip(
+                                selected = pair.first in weekdays,
+                                onClick = { if (!phaseManaged) weekdays = if (pair.first in weekdays) weekdays - pair.first else weekdays + pair.first },
+                                label = pair.second,
+                                modifier = itemModifier.fillMaxWidth(),
+                                showCheckIcon = false,
+                            )
+                        }
+                    }
+                    item {
+                        Text("يوم الاستدراك", style = MaterialTheme.typography.labelLarge)
+                        val catchupOptions = listOf(-1 to "بدون") + weekdayLabels.mapIndexed { index, label -> index to label }
+                        ResponsiveChipGrid(items = catchupOptions, minItemWidth = 104.dp, maxColumns = 3) { pair, itemModifier ->
+                            ProFilterChip(
+                                selected = if (pair.first == -1) catchUp == null else catchUp == pair.first,
+                                onClick = { if (!phaseManaged) catchUp = pair.first.takeIf { it >= 0 } },
+                                label = pair.second,
+                                modifier = itemModifier.fillMaxWidth(),
+                                showCheckIcon = false,
+                            )
+                        }
+                    }
+                    if (type in setOf("hifz", "tathbit", "sard")) item {
+                        Text("اتجاه الحفظ / التقدم", style = MaterialTheme.typography.labelLarge)
+                        ResponsiveChipGrid(
+                            items = listOf("reverse_surahs_forward_ayahs" to "من الناس إلى البقرة", "forward_surahs_forward_ayahs" to "من البقرة إلى الناس"),
+                            minItemWidth = 160.dp,
+                            maxColumns = 2,
+                        ) { pair, itemModifier ->
+                            ProFilterChip(
+                                selected = routeDirection == pair.first,
+                                onClick = { if (!phaseManaged) routeDirection = pair.first },
+                                label = pair.second,
+                                modifier = itemModifier.fillMaxWidth(),
+                                showCheckIcon = false,
+                            )
+                        }
+                        Text(
+                            if (routeDirection == "reverse_surahs_forward_ayahs") "داخل كل سورة تبقى الآيات من الأصغر إلى الأكبر، ثم ننتقل إلى السورة السابقة رقمًا."
+                            else "داخل كل سورة تبقى الآيات من الأصغر إلى الأكبر، ثم ننتقل إلى السورة التالية في ترتيب المصحف.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (type == "review") item {
+                        Text("مسار المراجعة", style = MaterialTheme.typography.labelLarge)
+                        ResponsiveChipGrid(items = listOf("near" to "قريبة", "far" to "بعيدة", "both" to "قريبة + بعيدة"), minItemWidth = 110.dp, maxColumns = 3) { pair, itemModifier ->
+                            ProFilterChip(reviewTier == pair.first, { reviewTier = pair.first }, pair.second, modifier = itemModifier.fillMaxWidth(), showCheckIcon = false)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(nearPages, { nearPages = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("قريبة يومياً") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(farPages, { farPages = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("دورة بعيدة") }, modifier = Modifier.weight(1f), singleLine = true)
+                        }
+                    }
                     if (type == "hifz" && "sard" in enabledActivities) {
                         item {
                             Text("اتجاه السرد", style = MaterialTheme.typography.labelLarge)
@@ -7346,8 +7519,8 @@ private fun SmartPlanEditorDialog(
                     item { OutlinedTextField(delayDays, { delayDays = it.filter(Char::isDigit) }, label = { Text("تنبيه التأخر بعد أيام دوام") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
                     item { SwitchRow("لا يتقدم قبل اجتياز التقييم", qualityGate) { qualityGate = it } }
                     item { SwitchRow("تنبيه التحضير المنزلي لولي الأمر", homePrepPush) { homePrepPush = it } }
+                    item { OutlinedTextField(note, { note = it }, label = { Text("ملاحظة للمحفّظ وولي الأمر") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
                 }
-                item { OutlinedTextField(note, { note = it }, label = { Text("ملاحظة للمحفّظ وولي الأمر") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             }
         },
@@ -7363,9 +7536,10 @@ private fun SmartPlanEditorDialog(
                         error = e.message ?: "تحقق من بيانات الخطة"
                     }
                 },
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
             ) { Text("حفظ الخطة") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget)) { Text("إلغاء") } },
         modifier = Modifier.fillMaxWidth(.94f),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     )
@@ -7878,21 +8052,40 @@ private fun SmartPlanAccordionCard(
                         }
                     }
                     if (canManage) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("تعديل المقرر", maxLines = 1)
+                        val hasActivePhase = snapshot.displayPhases.any { it.status != "archived" }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { if (hasActivePhase) onEditPhase() else onEdit() },
+                                modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تعديل الخطة", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                            OutlinedButton(onClick = onEditPhase, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Timeline, contentDescription = null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(4.dp)); Text("تعديل المرحلة", maxLines = 1)
+                            TextButton(
+                                onClick = onPhases,
+                                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("أدوات متقدمة", maxLines = 1)
                             }
                         }
-                        TextButton(onClick = onPhases, modifier = Modifier.fillMaxWidth()) { Text("كل المراحل والأدوات") }
                         Button(
                             onClick = onRecite,
                             enabled = !busy && assignment.pages > 0.0,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
                         ) {
-                            Icon(Icons.Default.RecordVoiceOver, contentDescription = null); Spacer(Modifier.width(7.dp)); Text(if (busy) "جاري التجهيز…" else "تسميع المقرر")
+                            Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+                            Spacer(Modifier.width(7.dp))
+                            Text(if (busy) "جاري التجهيز…" else "تسميع المقرر")
                         }
                     }
                 }
@@ -8106,11 +8299,29 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
     var status by remember { mutableStateOf("approved") }
     var query by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    var messageKind by remember { mutableStateOf("success") }
     var rejectUser by remember { mutableStateOf<JSONObject?>(null) }
     var roleUser by remember { mutableStateOf<JSONObject?>(null) }
     var deleteUser by remember { mutableStateOf<JSONObject?>(null) }
     var linkGuardian by remember { mutableStateOf(false) }
     var busyId by remember { mutableStateOf<String?>(null) }
+
+    fun friendlyAccountError(raw: String?, fallback: String): String {
+        val msg = raw.orEmpty()
+        return when {
+            msg.contains("entitlements_account_id_fkey", ignoreCase = true) ||
+                (msg.contains("entitlements", ignoreCase = true) && msg.contains("fkey", ignoreCase = true)) ->
+                "لا يمكن حذف الحساب لارتباطه بسجلات اشتراك أو استحقاقات. يمكنك تجميده أو إيقافه بدلاً من الحذف."
+            msg.contains("foreign key", ignoreCase = true) || msg.contains("23503") || msg.contains("_fkey", ignoreCase = true) ->
+                "لا يمكن حذف هذا الحساب لأنه مرتبط بسجلات أخرى في النظام. يمكنك تجميده أو إيقافه بدلاً من الحذف."
+            msg.contains("duplicate key", ignoreCase = true) || msg.contains("23505") ->
+                "توجد بيانات مكررة لهذا الحساب."
+            msg.contains("permission denied", ignoreCase = true) || msg.contains("42501") ->
+                "لا تملك الصلاحية لتنفيذ هذا الإجراء."
+            msg.isBlank() -> fallback
+            else -> msg
+        }
+    }
 
     suspend fun reload(force: Boolean = false) {
         loading = rows.isEmpty()
@@ -8121,7 +8332,8 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            message = e.message ?: "تعذر تحميل الحسابات"
+            messageKind = "error"
+            message = friendlyAccountError(e.message, "تعذر تحميل الحسابات")
         } finally {
             loading = false
         }
@@ -8132,6 +8344,7 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { action() }
+                messageKind = "success"
                 message = success
                 if (success.contains("اعتماد")) com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.celebrate()
                 reload(force = true)
@@ -8139,7 +8352,8 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
             } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-                message = e.message ?: "تعذر تنفيذ العملية"
+                messageKind = "error"
+                message = friendlyAccountError(e.message, "تعذر تنفيذ العملية")
             } finally {
                 busyId = null
             }
@@ -8163,7 +8377,10 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         if (uri != null && target != null) {
             val data = com.mohammedsamir.halaqati.documents.DocumentImageEncoder.uriJpeg(photoContext, uri, maxDimension = 256, quality = 80, squareCrop = true)
             if (data != null) runAccountAction(target, { AppGraph.repo.setAvatar(target, data) }, "تم تحديث الصورة")
-            else message = "تعذر قراءة الصورة"
+            else {
+                messageKind = "error"
+                message = "تعذر قراءة الصورة"
+            }
         }
     }
     var expandedUser by remember { mutableStateOf<String?>(null) }
@@ -8194,7 +8411,7 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         message?.let {
             StateNotice(
                 it,
-                kind = if (it.startsWith("تعذر") || it.contains("غير صالح")) "error" else "success",
+                kind = messageKind,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -8377,6 +8594,7 @@ fun UsersScreen(pending: Int, onRefresh: () -> Unit, openApprovals: () -> Unit, 
         GuardianLinkDialog(
             close = { linkGuardian = false },
             onSaved = {
+                messageKind = "success"
                 message = "تم تحديث ربط ولي الأمر"
                 onRefresh()
             },
@@ -8818,10 +9036,10 @@ private fun initialPlanTarget(current: PlanRow?): MutableState<String> =
     mutableStateOf((current?.target ?: 20.0).toString())
 
 private fun initialPlanStartDate(current: PlanRow?, today: LocalDate): MutableState<String> =
-    mutableStateOf(current?.startDate ?: today.toString())
+    mutableStateOf(current?.startDate ?: today.withDayOfMonth(1).toString())
 
 private fun initialPlanEndDate(current: PlanRow?, today: LocalDate): MutableState<String> =
-    mutableStateOf(current?.endDate ?: today.plusMonths(1).toString())
+    mutableStateOf(current?.endDate ?: YearMonth.from(today).atEndOfMonth().toString())
 
 private fun initialPlanWeekdays(current: PlanRow?): MutableState<Set<Int>> =
     mutableStateOf((current?.scheduleWeekdays?.toSet()?.takeIf { it.isNotEmpty() } ?: setOf(0, 1, 2, 3, 4)))

@@ -5563,6 +5563,11 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
     var notificationPreferences by remember { mutableStateOf<JSONObject?>(null) }
     var preferencesMessage by remember { mutableStateOf<String?>(null) }
     var savingPassword by remember { mutableStateOf(false) }
+    var showGradingRulesDialog by remember { mutableStateOf(false) }
+    var gradingRulesMessage by remember { mutableStateOf<String?>(null) }
+    var showDeleteAccountConfirm by remember { mutableStateOf(false) }
+    var deletingAccount by remember { mutableStateOf(false) }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
 
     val emeraldMedallion = listOf(HalaqatiDesignColors.Hero, cs.primary)
     val goldMedallion = listOf(HalaqatiDesignColors.Gold, HalaqatiDesignColors.AntiqueGold)
@@ -5647,6 +5652,80 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutConfirm = false; AppGraph.repo.scheduleSync() }) { Text("البقاء ومحاولة المزامنة") }
+            },
+        )
+    }
+
+    if (showGradingRulesDialog) {
+        TeacherGradingRulesDialog(
+            onDismiss = { showGradingRulesDialog = false },
+            onSaved = {
+                gradingRulesMessage = "تم حفظ معايير التقييم الخاصة بك وتُطبَّق على التسميعات الجديدة فقط."
+                showGradingRulesDialog = false
+            },
+        )
+    }
+
+    if (showDeleteAccountConfirm) {
+        HalaqatiAlertDialog(
+            onDismissRequest = { if (!deletingAccount) showDeleteAccountConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = cs.error,
+                    modifier = Modifier.size(28.dp),
+                )
+            },
+            title = { Text("تأكيد حذف حسابي نهائياً") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "سيتم حذف حساب الدخول الخاص بك نهائياً ولن يمكنك استرجاعه لاحقاً. تبقى السجلات التعليمية والتاريخية محفوظة بأمان لدى الحلقة.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurface,
+                    )
+                    deleteAccountError?.let { errText ->
+                        StateNotice(text = errText, kind = "error")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deletingAccount = true
+                        deleteAccountError = null
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                com.mohammedsamir.halaqati.ui.runCatchingCancellable {
+                                    AppGraph.repo.selfDeleteAccount()
+                                }
+                            }
+                            deletingAccount = false
+                            result.onSuccess {
+                                showDeleteAccountConfirm = false
+                                onLogout()
+                            }.onFailure { err ->
+                                deleteAccountError = err.message ?: "تعذر حذف الحساب. تأكد من الاتصال بالإنترنت."
+                            }
+                        }
+                    },
+                    enabled = !deletingAccount,
+                    colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(if (deletingAccount) "جارٍ الحذف…" else "تأكيد الحذف النهائي", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        deleteAccountError = null
+                        showDeleteAccountConfirm = false
+                    },
+                    enabled = !deletingAccount,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("إلغاء") }
             },
         )
     }
@@ -5965,6 +6044,19 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                     passwordMessage?.let {
                         StateNotice(it, kind = if (it.startsWith("تم")) "success" else "warning", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                     }
+                    if (profile.role !in setOf(UserRole.GUARDIAN, UserRole.STUDENT, UserRole.OBSERVER)) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = cs.outlineVariant)
+                        SettingsMedallionRow(
+                            icon = Icons.Default.Rule,
+                            gradientColors = goldMedallion,
+                            title = "معايير التقييم والأخطاء",
+                            subtitle = "قواعد خاصة بك للتسميع والاختبارات والتلاوة",
+                            onClick = { showGradingRulesDialog = true },
+                        )
+                        gradingRulesMessage?.let {
+                            StateNotice(it, kind = "success", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
                 }
             }
 
@@ -6157,6 +6249,34 @@ fun SettingsScreen(profile: Profile, onLogout: () -> Unit) {
                     Icon(imageVector = Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("تسجيل الخروج", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (!isAdminRole) {
+                item(key = "settings-delete-account") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                deleteAccountError = null
+                                showDeleteAccountConfirm = true
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, cs.error),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = null,
+                                tint = cs.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("حذف حسابي نهائياً", fontWeight = FontWeight.Bold, color = cs.error)
+                        }
+                        deleteAccountError?.let { errText ->
+                            StateNotice(text = errText, kind = "error")
+                        }
+                    }
                 }
             }
         }
