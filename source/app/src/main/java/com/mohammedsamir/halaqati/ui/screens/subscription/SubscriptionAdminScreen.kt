@@ -159,6 +159,7 @@ fun SubscriptionAdminScreen(
     var purgingRequest by remember(accountKey) { mutableStateOf<SubscriptionRequest?>(null) }
     var showPurgeExpiredDialog by remember(accountKey) { mutableStateOf(false) }
     var editingMethod by remember(accountKey) { mutableStateOf<com.mohammedsamir.halaqati.subscription.PaymentMethod?>(null) }
+    var exemptionQuery by remember(accountKey) { mutableStateOf("") }
 
     Column(
         modifier = modifier
@@ -357,6 +358,33 @@ fun SubscriptionAdminScreen(
                             )
                         }
 
+                        item(key = "exemption-search") {
+                            OutlinedTextField(
+                                value = exemptionQuery,
+                                onValueChange = { exemptionQuery = it },
+                                singleLine = true,
+                                label = { Text("بحث في المعفيين (الاسم أو السبب)") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (exemptionQuery.isNotBlank()) {
+                                        IconButton(onClick = { exemptionQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "مسح البحث",
+                                            )
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
                         item(key = "grant-exemption-cta") {
                             Button(
                                 onClick = { showGrantDialog = true },
@@ -384,15 +412,30 @@ fun SubscriptionAdminScreen(
                             }
                         }
 
-                        if (exemptions.isEmpty()) {
+                        val q = exemptionQuery.trim()
+                        val shownExemptions = if (q.isBlank()) {
+                            exemptions
+                        } else {
+                            exemptions.filter { ex ->
+                                ex.targetLabel.contains(q, ignoreCase = true) ||
+                                    ex.reason.contains(q, ignoreCase = true) ||
+                                    ex.scope.arabicLabel.contains(q, ignoreCase = true)
+                            }
+                        }
+
+                        if (shownExemptions.isEmpty()) {
                             item(key = "exemptions-empty") {
                                 EmptyAdminState(
-                                    message = "لا توجد إعفاءات مطابقة للتصفية الحالية",
+                                    message = if (q.isBlank()) {
+                                        "لا توجد إعفاءات مطابقة للتصفية الحالية"
+                                    } else {
+                                        "لا توجد نتائج مطابقة للبحث «$q»"
+                                    },
                                     icon = Icons.Outlined.Verified,
                                 )
                             }
                         } else {
-                            items(items = exemptions, key = { it.id }) { exemption ->
+                            items(items = shownExemptions, key = { it.id }) { exemption ->
                                 ExemptionCard(
                                     exemption = exemption,
                                     enabled = isOnline && !isBusy && exemption.isActive,

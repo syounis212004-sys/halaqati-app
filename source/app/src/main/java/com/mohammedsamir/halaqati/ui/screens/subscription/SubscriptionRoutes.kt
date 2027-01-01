@@ -508,11 +508,23 @@ fun SubscriptionAdminRoute(
                     }
                     val exemptionsDeferred = async {
                         AppGraph.repo.api.withExpectedAccount(expectedOwner) {
-                            SubscriptionApi.listExemptions(
-                                scope = filterScope,
-                                includeRevoked = false,
-                                cursor = null,
-                            )
+                            val collected = LinkedHashMap<String, com.mohammedsamir.halaqati.subscription.FeeExemption>()
+                            var cursor: Cursor? = null
+                            var pages = 0
+                            while (pages < 20) {
+                                val page = SubscriptionApi.listExemptions(
+                                    scope = filterScope,
+                                    includeRevoked = false,
+                                    cursor = cursor,
+                                    limit = SubscriptionApi.MAX_PAGE_LIMIT,
+                                )
+                                page.items.forEach { collected[it.id] = it }
+                                pages++
+                                val next = page.nextCursor
+                                if (next == null || !next.isValid() || page.items.isEmpty()) break
+                                cursor = next
+                            }
+                            CursorPage(items = collected.values.toList(), nextCursor = null)
                         }
                     }
                     val decidedDeferred = async {

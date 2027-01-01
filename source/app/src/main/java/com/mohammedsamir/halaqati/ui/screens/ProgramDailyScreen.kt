@@ -23,7 +23,6 @@ import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.SyncState
 import com.mohammedsamir.halaqati.ui.components.*
 import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
-import com.mohammedsamir.halaqati.ui.theme.nourHeroFill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
