@@ -105,8 +105,8 @@ fun SmartPlanBulkCycleManagerSheet(
 
     val today = remember { LocalDate.now() }
     var commonHifzStart by remember { mutableStateOf(today.withDayOfMonth(1).toString()) }
-    var commonHifzEnd by remember { mutableStateOf(today.toString()) }
-    var commonStartWasSeeded by remember { mutableStateOf(false) }
+    var commonHifzEnd by remember { mutableStateOf(YearMonth.from(today).atEndOfMonth().toString()) }
+    var commonDatesSeeded by remember { mutableStateOf(false) }
     var commonSardStart by remember { mutableStateOf(today.plusDays(1).toString()) }
     var commonSardEnd by remember {
         val start = today.plusDays(1)
@@ -114,17 +114,22 @@ fun SmartPlanBulkCycleManagerSheet(
     }
     var commonTarget by remember { mutableStateOf("25") }
     var commonDirection by remember { mutableStateOf(SmartPlanPhaseEngine.ROUTE_FROM_NAS_TO_BAQARAH) }
+    var hifzWeekdays by remember { mutableStateOf(setOf(0, 1, 2, 3, 4)) }
+    var initialHifzWeekdays by remember { mutableStateOf(setOf(0, 1, 2, 3, 4)) }
+    var commonHifzDaysTouched by remember { mutableStateOf(false) }
     var sardWeekdays by remember { mutableStateOf(setOf(0, 1, 2, 3, 4, 5)) }
     // the days the students really have when the sheet opened: untouched common days never overwrite an individual choice
     var initialSardWeekdays by remember { mutableStateOf(setOf(0, 1, 2, 3, 4, 5)) }
     var weekdaysWereSeeded by remember { mutableStateOf(false) }
     // once the manager picks the common days they apply to every student at once (an explicit pick for one student is replaced too)
     var commonDaysTouched by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableIntStateOf(0) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var expandedStudent by remember { mutableStateOf<String?>(null) }
     var customizations by remember { mutableStateOf<Map<String, BulkCycleCustomization>>(emptyMap()) }
     var showConfirm by remember { mutableStateOf(false) }
     var showDaysOnly by remember { mutableStateOf(false) }
+    var showHifzDaysOnly by remember { mutableStateOf(false) }
     var datePickerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var studentQuery by remember { mutableStateOf("") }
 
@@ -169,22 +174,32 @@ fun SmartPlanBulkCycleManagerSheet(
                     sardState = sard?.let { statesByKey[it.id to student.id] },
                 )
             }
-            .sortedBy { it.student.fullName }
+            .sortedWith(compareBy({ it.student.fullName }, { it.plan.startDate }))
+            .distinctBy { it.student.id }
             .toList()
     }
 
-    LaunchedEffect(rows.map { it.student.id }) {
+    LaunchedEffect(rows.map { it.plan.id }, phases.size) {
         if (selectedIds.isEmpty() && rows.isNotEmpty()) selectedIds = rows.mapTo(linkedSetOf()) { it.student.id }
-        if (!commonStartWasSeeded && rows.isNotEmpty()) {
-            commonHifzStart = rows.groupingBy { it.hifzPhase?.startDate ?: it.plan.startDate }
-                .eachCount().maxByOrNull { it.value }?.key ?: commonHifzStart
-            commonStartWasSeeded = true
+        if (!commonDatesSeeded && rows.isNotEmpty()) {
+            rows.groupingBy { it.hifzPhase?.startDate ?: it.plan.startDate }
+                .eachCount().maxByOrNull { it.value }?.key?.let { commonHifzStart = it }
+            rows.groupingBy { it.hifzPhase?.endDate ?: it.plan.endDate }
+                .eachCount().maxByOrNull { it.value }?.key?.let { commonHifzEnd = it }
+            rows.mapNotNull { it.sardPhase?.startDate }
+                .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.let { commonSardStart = it }
+            rows.mapNotNull { it.sardPhase?.endDate }
+                .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key?.let { commonSardEnd = it }
+            if (phases.isNotEmpty() || !loading) commonDatesSeeded = true
         }
         if (!weekdaysWereSeeded && rows.isNotEmpty()) {
+            com.mohammedsamir.halaqati.plans.PhaseDaysRules.commonDays(rows.map { it.hifzPhase?.scheduleWeekdays ?: it.plan.scheduleWeekdays })?.let {
+                hifzWeekdays = it.toSet(); initialHifzWeekdays = it.toSet()
+            }
             com.mohammedsamir.halaqati.plans.PhaseDaysRules.commonDays(rows.map { it.sardPhase?.scheduleWeekdays })?.let {
                 sardWeekdays = it.toSet(); initialSardWeekdays = it.toSet()
             }
-            weekdaysWereSeeded = true
+            if (phases.isNotEmpty() || !loading) weekdaysWereSeeded = true
         }
     }
 
@@ -214,65 +229,55 @@ fun SmartPlanBulkCycleManagerSheet(
             LocalDate.parse(commonSardEnd) >= LocalDate.parse(commonSardStart)
     }.getOrDefault(false)
     val daysOnlyTargets = selectedRows.filter { it.sardPhase?.status == "active" }
+    val hifzDaysTargets = selectedRows.filter { it.hifzPhase?.status == "active" || it.hifzPhase == null }
 
     val bulkConfirmEnabled = canMutate && selectedRows.isNotEmpty() && commonTarget.toDoubleOrNull()?.let { it > 0.0 } == true && commonDatesValid && sardWeekdays.isNotEmpty()
     val daysOnlyEnabled = canMutate && daysOnlyTargets.isNotEmpty() && sardWeekdays.isNotEmpty() && !applying
+    val hifzDaysEnabled = canMutate && hifzDaysTargets.isNotEmpty() && hifzWeekdays.isNotEmpty() && !applying
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
       Column(Modifier.fillMaxWidth()) {
         HalaqatiDecoratedSheetHeader(
-            title = "إدارة السرد والحفظ الجماعي",
-            subtitle = "أغلق مرحلة الحفظ وجدول السرد لجميع الطلاب مع تخصيص فردي عند الحاجة",
+            title = "الإدارة الجماعية للخطط",
+            subtitle = "المحدد ${selectedRows.size} من ${rows.size} طالب",
             iconVector = Icons.Default.Groups,
-            badgeText = "${selectedRows.size}/${rows.size}",
+            badgeText = null,
             onClose = onDismiss,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
-        Spacer(Modifier.height(10.dp))
-        // the approve buttons stay at the top, always in reach, so a long student list never hides them
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { showConfirm = true },
-                enabled = bulkConfirmEnabled,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HalaqatiDesignColors.Hero,
-                    contentColor = Color.White,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                border = if (bulkConfirmEnabled) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) {
-                Icon(
-                    Icons.Default.RecordVoiceOver,
-                    contentDescription = null,
-                    tint = if (bulkConfirmEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(7.dp))
-                Text("معاينة واعتماد الانتقال الجماعي (${selectedRows.size})", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = { showDaysOnly = true },
-                enabled = daysOnlyEnabled,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, if (daysOnlyEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-            ) {
-                Text("تعديل أيام السرد فقط (${daysOnlyTargets.size}) بدون مرحلة جديدة", fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(0 to "مرحلة الحفظ", 1 to "السرد والانتقال").forEach { (idx, label) ->
+                val selected = activeTab == idx
+                Surface(
+                    onClick = { activeTab = idx },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, if (selected) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.weight(1f).heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
+        Spacer(Modifier.height(8.dp))
         LazyColumn(
-        state = androidx.compose.foundation.lazy.rememberLazyListState(),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 38.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 38.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-
             schemaIssue?.let { issue ->
                 item { StateNotice(issue, kind = "error", modifier = Modifier.fillMaxWidth()) }
             }
@@ -280,46 +285,108 @@ fun SmartPlanBulkCycleManagerSheet(
                 item { StateNotice(text, kind = if (text.startsWith("تم")) "success" else "warning", modifier = Modifier.fillMaxWidth()) }
             }
 
-            item {
-                ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("الإعداد الموحد", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BulkDateButton("بداية الحفظ", commonHifzStart, Modifier.weight(1f)) { datePickerTarget = "common_hifz_start" to commonHifzStart }
-                            BulkDateButton("نهاية الحفظ", commonHifzEnd, Modifier.weight(1f)) { datePickerTarget = "common_hifz_end" to commonHifzEnd }
+            if (activeTab == 0) {
+                item(key = "bulk-hifz-card") {
+                    ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("إعدادات مرحلة الحفظ للجميع", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BulkDateButton("بداية الحفظ", commonHifzStart, Modifier.weight(1f)) { datePickerTarget = "common_hifz_start" to commonHifzStart }
+                                BulkDateButton("نهاية الحفظ", commonHifzEnd, Modifier.weight(1f)) { datePickerTarget = "common_hifz_end" to commonHifzEnd }
+                            }
+                            PhaseDaysPicker(
+                                days = hifzWeekdays,
+                                onDays = { d -> hifzWeekdays = d; commonHifzDaysTouched = true },
+                                start = commonHifzStart, end = commonHifzEnd,
+                                targetPages = null,
+                                title = "أيام الحفظ للطلاب المحددين",
+                            )
+                            Button(
+                                onClick = { showHifzDaysOnly = true },
+                                enabled = hifzDaysEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.Hero,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                border = if (hifzDaysEnabled) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                            ) {
+                                Text("حفظ أيام الحفظ للمحددين (${hifzDaysTargets.size})", fontWeight = FontWeight.Bold)
+                            }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BulkDateButton("بداية السرد", commonSardStart, Modifier.weight(1f)) { datePickerTarget = "common_sard_start" to commonSardStart }
-                            BulkDateButton("نهاية السرد", commonSardEnd, Modifier.weight(1f)) { datePickerTarget = "common_sard_end" to commonSardEnd }
+                    }
+                }
+            } else {
+                item(key = "bulk-sard-card") {
+                    ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("إعدادات مرحلة السرد والانتقال", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BulkDateButton("بداية السرد", commonSardStart, Modifier.weight(1f)) { datePickerTarget = "common_sard_start" to commonSardStart }
+                                BulkDateButton("نهاية السرد", commonSardEnd, Modifier.weight(1f)) { datePickerTarget = "common_sard_end" to commonSardEnd }
+                            }
+                            OutlinedTextField(
+                                value = commonTarget,
+                                onValueChange = { commonTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                label = { Text("هدف السرد الموحد بالصفحات") },
+                                supportingText = { Text("الافتراضي 25 صفحة. هدف الحفظ يبقى مختلفًا لكل طالب.") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text("اتجاه السرد", style = MaterialTheme.typography.labelLarge)
+                            ResponsiveChipGrid(
+                                items = listOf(
+                                    SmartPlanPhaseEngine.ROUTE_FROM_NAS_TO_BAQARAH to "من الناس إلى البقرة",
+                                    SmartPlanPhaseEngine.ROUTE_FROM_BAQARAH_TO_NAS to "من البقرة إلى الناس",
+                                ), minItemWidth = 140.dp, maxColumns = 2,
+                            ) { (route, label), itemModifier ->
+                                ProFilterChip(commonDirection == route, { commonDirection = route }, label, itemModifier.fillMaxWidth(), showCheckIcon = false)
+                            }
+                            PhaseDaysPicker(
+                                days = sardWeekdays,
+                                onDays = { d -> sardWeekdays = d; commonDaysTouched = true; customizations = customizations.mapValues { (_, c) -> c.copy(sardWeekdays = d) } },
+                                start = commonSardStart, end = commonSardEnd,
+                                targetPages = commonTarget.toDoubleOrNull(),
+                            )
+                            Button(
+                                onClick = { showConfirm = true },
+                                enabled = bulkConfirmEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.Hero,
+                                    contentColor = Color.White,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                border = if (bulkConfirmEnabled) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = if (bulkConfirmEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text("معاينة واعتماد الانتقال (${selectedRows.size})", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { showDaysOnly = true },
+                                enabled = daysOnlyEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, if (daysOnlyEnabled) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
+                            ) {
+                                Text("تعديل أيام السرد فقط (${daysOnlyTargets.size})", fontWeight = FontWeight.SemiBold)
+                            }
                         }
-                        OutlinedTextField(
-                            value = commonTarget,
-                            onValueChange = { commonTarget = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("هدف السرد الموحد بالصفحات") },
-                            supportingText = { Text("الافتراضي 25 صفحة. هدف الحفظ يبقى مختلفًا لكل طالب.") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text("اتجاه السرد", style = MaterialTheme.typography.labelLarge)
-                        ResponsiveChipGrid(
-                            items = listOf(
-                                SmartPlanPhaseEngine.ROUTE_FROM_NAS_TO_BAQARAH to "من الناس إلى البقرة",
-                                SmartPlanPhaseEngine.ROUTE_FROM_BAQARAH_TO_NAS to "من البقرة إلى الناس",
-                            ), minItemWidth = 140.dp, maxColumns = 2,
-                        ) { (route, label), itemModifier ->
-                            ProFilterChip(commonDirection == route, { commonDirection = route }, label, itemModifier.fillMaxWidth(), showCheckIcon = false)
-                        }
-                        PhaseDaysPicker(
-                            days = sardWeekdays,
-                            onDays = { d -> sardWeekdays = d; commonDaysTouched = true; customizations = customizations.mapValues { (_, c) -> c.copy(sardWeekdays = d) } },
-                            start = commonSardStart, end = commonSardEnd,
-                            targetPages = commonTarget.toDoubleOrNull(),
-                        )
                     }
                 }
             }
 
-            item {
+            item(key = "bulk-search") {
                 OutlinedTextField(
                     value = studentQuery,
                     onValueChange = { studentQuery = it },
@@ -329,23 +396,24 @@ fun SmartPlanBulkCycleManagerSheet(
                 )
             }
 
-            item {
+            item(key = "bulk-summary") {
                 ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text("المعاينة العامة", fontWeight = FontWeight.Bold)
-                        Text("المحدد: ${selectedRows.size} من ${rows.size} طالب")
-                        Text("الحفظ الحالي: ${bulkN(totalCompleted)} / ${bulkN(totalTarget)} صفحة")
-                        if (noPhases > 0) Text("$noPhases خطة بدون مراحل: سيتم إنشاء مرحلتي الحفظ والسرد تلقائيًا.", color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
-                        if (alreadyInSard > 0) Text("$alreadyInSard طالب لديهم سرد نشط/مكتمل؛ لن تُفقد حالتهم، وأي إعادة تشغيل ستكون idempotent.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { selectedIds = rows.mapTo(linkedSetOf()) { it.student.id } }) { Text("تحديد الكل") }
-                            TextButton(onClick = { selectedIds = emptySet() }) { Text("إلغاء الكل") }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("الطلاب (${selectedRows.size}/${rows.size})", fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { selectedIds = rows.mapTo(linkedSetOf()) { it.student.id } }) { Text("الكل") }
+                                TextButton(onClick = { selectedIds = emptySet() }) { Text("إلغاء") }
+                            }
                         }
+                        Text("الحفظ الحالي: ${bulkN(totalCompleted)} / ${bulkN(totalTarget)} صفحة", style = MaterialTheme.typography.bodySmall)
+                        if (noPhases > 0) Text("${noPhases} خطة بدون مراحل: سيتم إنشاؤها تلقائياً عند الاعتماد.", style = MaterialTheme.typography.labelSmall, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
+                        if (alreadyInSard > 0) Text("${alreadyInSard} طالب لديهم سرد نشط/مكتمل؛ لن تُفقد حالتهم.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
-            items(visibleRows, key = { it.student.id }) { row ->
+            items(visibleRows, key = { it.plan.id }) { row ->
                 val checked = row.student.id in selectedIds
                 val custom = customizations[row.student.id]
                 val effective = effectiveCustomization(row)
@@ -443,6 +511,49 @@ fun SmartPlanBulkCycleManagerSheet(
                 }
                 datePickerTarget = null
             },
+        )
+    }
+
+    if (showHifzDaysOnly) {
+        val targets = selectedRows.filter { it.hifzPhase?.status == "active" }
+        HalaqatiAlertDialog(
+            onDismissRequest = { if (!applying) showHifzDaysOnly = false },
+            title = { Text("تعديل أيام الحفظ فقط") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("سيتم تحديث أيام الحفظ لـ${targets.size} طالب لديهم مرحلة حفظ نشطة.", fontWeight = FontWeight.Bold)
+                    Text("لا تتغير التواريخ أو الهدف أو الإنجاز، وتبقى نفس المراحل الحالية.")
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !applying && targets.isNotEmpty() && hifzWeekdays.isNotEmpty(),
+                    onClick = {
+                        applying = true
+                        scope.launch {
+                            var ok = 0; var failed = 0
+                            try {
+                                val days = hifzWeekdays.sorted()
+                                for (row in targets) {
+                                    val ph = row.hifzPhase ?: continue
+                                    try {
+                                        withContext(Dispatchers.IO) { AppGraph.repo.savePlanPhase(ph.withDays(days)) }
+                                        ok++
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { failed++ }
+                                }
+                                message = if (failed == 0) "تم تعديل أيام الحفظ لـ${ok} طالب." else "تم تعديل ${ok} وتعذر تعديل ${failed}."
+                                if (ok > 0) com.mohammedsamir.halaqati.ui.components.HalaqatiMotionEvents.saved()
+                                showHifzDaysOnly = false
+                                load(force = true)
+                                onChanged()
+                            } finally {
+                                applying = false
+                            }
+                        }
+                    },
+                ) { Text("اعتماد أيام الحفظ") }
+            },
+            dismissButton = { TextButton(enabled = !applying, onClick = { showHifzDaysOnly = false }) { Text("رجوع") } },
         )
     }
 

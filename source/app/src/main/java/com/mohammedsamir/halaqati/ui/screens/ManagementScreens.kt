@@ -3088,7 +3088,7 @@ fun GuardianProfileNativeScreen(
                 }, "الطالب", "اختر طالبًا")
             }
             if (!loading && rows.isEmpty() && message == null) item { EmptyState("لا توجد ملفات طلاب مرتبطة بهذا الحساب") }
-            items(rows, key = { it.student.id }) { row ->
+            items(rows.distinctBy { it.student.id }, key = { it.student.id }) { row ->
                 GuardianAnalyticsCard(row, trendDays, onTrendDays = { trendDays = it })
             }
             if (selectedId.isNotBlank()) {

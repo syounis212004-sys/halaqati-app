@@ -127,38 +127,23 @@ fun AppTopBar(
             subState != null &&
             onOpenSub != null &&
             (isHome || title in HOME_SUBSCRIPTION_TITLES)
-        if (showSubscriptionBadge && subState != null && onOpenSub != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isHome) 8.dp else 10.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SubscriptionHeaderBadge(
-                    state = subState,
-                    daysRemaining = shell.subscriptionDaysRemaining,
-                    onClick = onOpenSub,
-                )
-            }
-        }
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (isHome) (if (showSubscriptionBadge) 56.dp else 64.dp) else (if (showSubscriptionBadge) 52.dp else 56.dp))
+                .heightIn(min = if (isHome) 64.dp else 56.dp)
                 .padding(
                     start = if (isHome) 8.dp else 10.dp,
                     end = if (isHome) 8.dp else 10.dp,
-                    top = if (showSubscriptionBadge) 0.dp else 6.dp,
+                    top = 6.dp,
                     bottom = 6.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isHome) 0.dp else 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isHome) 2.dp else 4.dp),
         ) {
             if (avatarName.isNotBlank()) {
                 Box(
                     Modifier
-                        .padding(end = if (isHome) 6.dp else 4.dp)
+                        .padding(end = if (isHome) 4.dp else 4.dp)
                         .border(1.5.dp, HalaqatiDesignColors.AntiqueGold, CircleShape)
                         .padding(2.dp),
                 ) {
@@ -192,6 +177,13 @@ fun AppTopBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (showSubscriptionBadge && subState != null && onOpenSub != null) {
+                SubscriptionHeaderBadge(
+                    state = subState,
+                    daysRemaining = shell.subscriptionDaysRemaining,
+                    onClick = onOpenSub,
+                )
             }
             val online = shell?.online ?: true
             val pendingCount = maxOf(pending, shell?.pending ?: 0)

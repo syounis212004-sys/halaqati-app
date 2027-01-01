@@ -6122,10 +6122,9 @@ fun PlansScreen(
         val startKey = snap.plan.startDate.take(7)
         startKey.length == 7 && startKey < currentMonthKey
     }
-    val showRolloverBanner = canManage && (
-        LocalDate.now().dayOfMonth <= 10 ||
-            (!loading && (scopedActivePlans.isEmpty() || hasStalePlans))
-    )
+    val showRolloverBanner = canManage &&
+        !loading &&
+        (scopedActivePlans.isEmpty() || hasStalePlans)
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {

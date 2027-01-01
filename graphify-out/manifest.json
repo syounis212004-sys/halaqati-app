@@ -630,9 +630,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/Components.kt": {
-    "mtime": 1798786219.8429108,
-    "seen": 1798786619.7616587,
-    "ast_hash": "4f5d276376472947818185704ec52f02",
+    "mtime": 1798794056.357491,
+    "seen": 1798794149.0620544,
+    "ast_hash": "8a5e64b3cf754e9060b76b17de0aba07",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/components/EntityKit.kt": {
@@ -1026,9 +1026,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/CoreScreens.kt": {
-    "mtime": 1798789520.8710854,
-    "seen": 1798789773.7452126,
-    "ast_hash": "0efcd048a95e1df93d76ebaa254f5f29",
+    "mtime": 1798794016.2579854,
+    "seen": 1798794149.0623028,
+    "ast_hash": "d52670d4d3721d3aab04989d40b790f1",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/DashboardScreen.kt": {
@@ -1086,9 +1086,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/ManagementScreens.kt": {
-    "mtime": 1798734720.6208134,
-    "seen": 1798734837.3784752,
-    "ast_hash": "6f1e144f5d91ff1c4a3dac7d789b3563",
+    "mtime": 1798794016.8620381,
+    "seen": 1798794149.0625017,
+    "ast_hash": "f142d156ec1435d6f2fefb73594b3104",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/MushafDkPage.kt": {
@@ -1200,9 +1200,9 @@
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanBulkCycleUi.kt": {
-    "mtime": 1798789446.108677,
-    "seen": 1798789773.7453763,
-    "ast_hash": "85ca22ba1efd3895f19389219fe31470",
+    "mtime": 1798794094.58083,
+    "seen": 1798794149.0626256,
+    "ast_hash": "b8eb3ab7d3b6b09f5181aa32631f6e2a",
     "semantic_hash": ""
   },
   "source/app/src/main/java/com/mohammedsamir/halaqati/ui/screens/SmartPlanPhasesUi.kt": {
@@ -9549,6 +9549,12 @@
     "mtime": 1798789203.5159256,
     "seen": 1798789773.7462234,
     "ast_hash": "bf85868cd867175be7a835bc67262996",
+    "semantic_hash": ""
+  },
+  "source/migration/20270101_fix_delete_account_and_unique_active_plan.sql": {
+    "mtime": 1798793992.1398757,
+    "seen": 1798794149.0635872,
+    "ast_hash": "6d1ca1df4a4b1e9d95e46f0fa5bc9db8",
     "semantic_hash": ""
   }
 }
