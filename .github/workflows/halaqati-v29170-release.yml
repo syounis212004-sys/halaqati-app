@@ -1,4 +1,4 @@
-name: Halaqati 2.91.70 — Parallel verify and sign release APK
+name: Halaqati 2.91.71 — Parallel verify and sign release APK
 on:
   push:
     branches: [feat/guardian-multi-link-and-prayer-pro-29170]
@@ -11,14 +11,14 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: release-halaqati-29172-${{ github.ref }}
+  group: release-halaqati-29173-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   full-regression:
     name: Full regression validation (parallel)
     uses: ./.github/workflows/execution-v12-validation.yml
   signed:
-    name: Build, verify, and sign Halaqati 2.91.70 (29172)
+    name: Build, verify, and sign Halaqati 2.91.71 (29173)
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -118,19 +118,19 @@ jobs:
           assert fingerprints(current)==['40d054f7e3e0029359ab583c86f9a14d824fae419e671e739d14e7fabd1fc6e7'],'unexpected release signer'
           b=Path('verified/badging.txt').read_text()
           assert "name='com.mohammedsamir.halaqati'" in b
-          assert "versionName='2.91.70'" in b and "versionCode='29172'" in b
+          assert "versionName='2.91.71'" in b and "versionCode='29173'" in b
           assert "application-debuggable" not in b
           with zipfile.ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
               names=set(z.namelist())
               assert all(f'assets/dk/p{i:03d}.bin' in names for i in range(1,605)) or len([n for n in names if re.fullmatch(r'assets/dk/p\d+\.bin',n)])==604
               assert {'assets/dk/ids.bin','assets/dk/glyphs.bin'}<=names
           PY
-          cp "$APK" verified/Halaqati-v2.91.70-release.apk
+          cp "$APK" verified/Halaqati-v2.91.71-release.apk
           HALAQATI_MANDATORY=false python3 scripts/make-update-publish.py
           cp update-publish/version.json verified/version.json
-          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.70-publish-update.zip Halaqati-latest.apk version.json)
-          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.70 29172
-          (cd verified && sha256sum Halaqati-v2.91.70-release.apk Halaqati-v2.91.70-publish-update.zip version.json > SHA256SUMS.txt)
+          (cd update-publish && zip -q -X ../verified/Halaqati-v2.91.71-publish-update.zip Halaqati-latest.apk version.json)
+          python3 ../.github/scripts/release_gate.py app verified update-publish 2.91.71 29173
+          (cd verified && sha256sum Halaqati-v2.91.71-release.apk Halaqati-v2.91.71-publish-update.zip version.json > SHA256SUMS.txt)
       - name: Verify final files and preserve current public update
         working-directory: source
         run: |
@@ -140,22 +140,22 @@ jobs:
           import hashlib, json, zipfile
           from pathlib import Path
           root=Path('verified')
-          apk=(root/'Halaqati-v2.91.70-release.apk').read_bytes()
+          apk=(root/'Halaqati-v2.91.71-release.apk').read_bytes()
           meta=json.loads((root/'version.json').read_text())
-          assert meta['versionName']=='2.91.70' and int(meta['versionCode'])==29172 and meta['mandatory'] is False
+          assert meta['versionName']=='2.91.71' and int(meta['versionCode'])==29173 and meta['mandatory'] is False
           assert meta['sha256']==hashlib.sha256(apk).hexdigest()
-          with zipfile.ZipFile(root/'Halaqati-v2.91.70-publish-update.zip') as z:
+          with zipfile.ZipFile(root/'Halaqati-v2.91.71-publish-update.zip') as z:
               assert set(z.namelist())=={'Halaqati-latest.apk','version.json'}
               assert z.read('Halaqati-latest.apk')==apk
               assert json.loads(z.read('version.json'))==meta
-          print(f'Verified release 2.91.70 (29172): {len(apk)} bytes, sha256={meta["sha256"]}')
+          print(f'Verified release 2.91.71 (29173): {len(apk)} bytes, sha256={meta["sha256"]}')
           PY
       - name: Remove restored private key
         if: always()
         run: rm -f "$RUNNER_TEMP/halaqati-release.jks" source/app/google-services.json
       - uses: actions/upload-artifact@v6
         with:
-          name: halaqati-v29170-signed-release
+          name: halaqati-v29171-signed-release
           path: source/verified/
           if-no-files-found: error
           retention-days: 14
