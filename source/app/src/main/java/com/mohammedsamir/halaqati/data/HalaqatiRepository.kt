@@ -473,8 +473,9 @@ class HalaqatiRepository(
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+            ConnectivitySyncCoordinator.isServerRecentlyReachable()
     }
 
     fun login(email: String, password: String) = api.signIn(email, password).also {

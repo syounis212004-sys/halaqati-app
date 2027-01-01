@@ -1,11 +1,16 @@
 package com.mohammedsamir.halaqati.ui.onboarding
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,13 +18,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -27,6 +35,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.ui.screens.AuthScreen
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -113,7 +122,7 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
             Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 960.dp).fillMaxSize().padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    TourHeader(pager.currentPage, pages, role, onJump = ::go, onSkip = onLogin)
+                    TourHeader(pager.currentPage, pages, role, reduced = reduced, onJump = ::go, onSkip = onLogin)
                     HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), key = { pages[it].title }) { index ->
                         val page = pages[index]
                         val active = foreground && pager.currentPage == index
@@ -161,34 +170,54 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
+                    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                    val subtleLinkColor = if (isDark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold
+                    val goldColors = ButtonDefaults.buttonColors(
+                        containerColor = HalaqatiDesignColors.GoldCtaBg,
+                        contentColor = HalaqatiDesignColors.GoldCtaInk,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (role >= 0 && pager.currentPage == pages.lastIndex) {
                         Button(
                             onClick = onRegister,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = goldColors,
                         ) {
-                            Text("إنشاء حساب", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("إنشاء حساب", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
+                        Spacer(Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = onLogin,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Text("تسجيل الدخول", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("تسجيل الدخول", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TextButton(
                                 onClick = { returnTo(ROLE_PICKER_PAGE) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = subtleLinkColor),
                             ) {
-                                Text("استكشاف دور آخر", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("استكشاف دور آخر", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
+                            Text("•", color = MaterialTheme.colorScheme.outlineVariant)
                             TextButton(
                                 onClick = { returnTo(0) },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             ) {
-                                Text("إعادة الجولة", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("إعادة الجولة", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     } else {
@@ -196,42 +225,55 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
                             OutlinedButton(
                                 onClick = { go(pager.currentPage - 1) },
                                 enabled = pager.currentPage > 0,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                modifier = Modifier.weight(0.38f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             ) {
-                                Text("السابق", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("السابق", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             Button(
                                 onClick = { go(pager.currentPage + 1) },
                                 enabled = pager.currentPage < pages.lastIndex,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                modifier = Modifier.weight(0.62f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = goldColors,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             ) {
                                 Text(
                                     if (pager.currentPage == 0) "ابدأ الآن" else "التالي",
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TextButton(
                                 onClick = onLogin,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = subtleLinkColor),
                             ) {
-                                Text("تسجيل الدخول", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("لديك حساب؟ تسجيل الدخول", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
+                            Text("•", color = MaterialTheme.colorScheme.outlineVariant)
                             TextButton(
                                 onClick = onRegister,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             ) {
-                                Text("إنشاء حساب", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("إنشاء حساب", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
                 }
             }
         }
@@ -239,37 +281,62 @@ internal fun OnboardingScreen(onLogin: () -> Unit, onRegister: () -> Unit, initi
 }
 
 @Composable
-private fun TourHeader(index: Int, pages: List<StoryboardPage>, role: Int, onJump: (Int) -> Unit, onSkip: () -> Unit) {
+private fun TourHeader(
+    index: Int,
+    pages: List<StoryboardPage>,
+    role: Int,
+    reduced: Boolean,
+    onJump: (Int) -> Unit,
+    onSkip: () -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     val counterLabel = "${index + 1} من ${pages.size}"
+    val targetProgress = (index + 1f) / pages.size
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = if (reduced) snap() else tween(280),
+        label = "tour-progress",
+    )
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val skipColor = if (isDark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Image(painterResource(R.drawable.launcher_legacy), "شعار حلقاتي", Modifier.size(36.dp))
+            Image(painterResource(R.drawable.launcher_legacy), "شعار حلقاتي", Modifier.size(34.dp))
             Text(
                 "حلقاتي",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         TextButton(
             onClick = onSkip,
             modifier = Modifier.heightIn(min = 48.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = skipColor),
         ) {
-            Text("تخطي", maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text("تخطي", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        LinearProgressIndicator(progress = { (index + 1f) / pages.size }, modifier = Modifier.weight(1f).height(6.dp)
-            .semantics { stateDescription = "الصفحة $counterLabel" })
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .semantics { stateDescription = "الصفحة ${counterLabel}" },
+            color = HalaqatiDesignColors.GoldCtaBg,
+            trackColor = HalaqatiDesignColors.Hero.copy(alpha = 0.25f),
+        )
         Box {
             TextButton(
                 onClick = { expanded = true },
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
             ) {
                 Text(
                     text = counterLabel,
@@ -277,7 +344,7 @@ private fun TourHeader(index: Int, pages: List<StoryboardPage>, role: Int, onJum
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -295,6 +362,8 @@ private fun TourHeader(index: Int, pages: List<StoryboardPage>, role: Int, onJum
 
 @Composable
 private fun TourTitle(page: StoryboardPage, index: Int, role: Int) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val kickerColor = if (isDark) HalaqatiDesignColors.AntiqueGold else HalaqatiDesignColors.Gold
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             when {
@@ -303,13 +372,24 @@ private fun TourTitle(page: StoryboardPage, index: Int, role: Int) {
                 else -> roles[role.coerceIn(0, roles.lastIndex)]
             },
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            color = kickerColor,
             maxLines = 1,
             softWrap = false,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
-        Text(page.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
-        Text(page.subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            page.title,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Start,
+        )
+        Text(
+            page.subtitle,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
+

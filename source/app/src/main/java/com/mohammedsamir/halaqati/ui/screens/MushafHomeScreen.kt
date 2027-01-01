@@ -68,6 +68,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.quran.MushafEngine
@@ -204,6 +206,34 @@ private fun parseStudentErrorIndex(rows: JSONArray): StudentErrorIndexState {
     )
 }
 
+/** Reusable full-screen read-only dialog presenting the exact separated student ErrorIndex | Mushaf UI. */
+@Composable
+fun StudentMushafErrorsDialog(
+    studentId: String,
+    halaqaId: String,
+    studentName: String? = null,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            MushafHomeScreen(
+                initialTab = 0,
+                studentMode = true,
+                studentId = studentId,
+                halaqaId = halaqaId,
+                headerSubtitle = studentName?.trim()?.takeIf { it.isNotBlank() },
+                onClose = onDismiss,
+            )
+        }
+    }
+}
+
 /** The unified mushaf + Quran calculator screen (and student error index when [studentMode] is true). */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -211,6 +241,9 @@ fun MushafHomeScreen(
     initialTab: Int = 0,
     studentMode: Boolean = false,
     studentId: String? = null,
+    halaqaId: String? = null,
+    headerSubtitle: String? = null,
+    onClose: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -222,11 +255,11 @@ fun MushafHomeScreen(
     var activeTab by rememberSaveable(initialTab, studentMode) {
         mutableIntStateOf(if (studentMode) 0 else initialTab.coerceIn(0, 1))
     }
-    var errorIndex by remember(studentMode, studentId) {
+    var errorIndex by remember(studentMode, studentId, halaqaId) {
         mutableStateOf(StudentErrorIndexState(loading = studentMode))
     }
 
-    LaunchedEffect(studentMode, studentId) {
+    LaunchedEffect(studentMode, studentId, halaqaId) {
         if (!studentMode) return@LaunchedEffect
         errorIndex = StudentErrorIndexState(loading = true)
         try {
@@ -234,21 +267,32 @@ fun MushafHomeScreen(
                 val repo = AppGraph.repo
                 val owner = repo.currentUserId()
                 val online = repo.online()
-                val children = runCatching {
-                    repo.guardianChildren(forceRefresh = online, requireFresh = false)
-                }.getOrDefault(emptyList())
-                val resolvedId = studentId?.takeIf { it.isNotBlank() }
-                    ?.takeIf { id -> children.any { it.id == id } }
-                    ?: children.firstOrNull()?.id
+                val validHalaqaUuid = halaqaId?.takeIf { it.isNotBlank() }
+                    ?.let { raw -> runCatching { UUID.fromString(raw).toString() }.getOrNull() }
+                val resolvedId = if (validHalaqaUuid != null && !studentId.isNullOrBlank()) {
+                    studentId
+                } else {
+                    val children = runCatching {
+                        repo.guardianChildren(forceRefresh = online, requireFresh = false)
+                    }.getOrDefault(emptyList())
+                    studentId?.takeIf { it.isNotBlank() }
+                        ?.takeIf { id -> children.any { it.id == id } }
+                        ?: children.firstOrNull()?.id
+                }
                 if (resolvedId.isNullOrBlank()) {
                     return@withContext StudentErrorIndexState(loading = false)
                 }
                 val validUuid = runCatching { UUID.fromString(resolvedId).toString() }.getOrNull()
                     ?: return@withContext StudentErrorIndexState(loading = false)
-                val cacheKey = "mushaf:student_errors:$validUuid"
+                val cacheKey = if (validHalaqaUuid != null) {
+                    "mushaf:student_errors:$validUuid:$validHalaqaUuid"
+                } else {
+                    "mushaf:student_errors:$validUuid"
+                }
                 val rows = if (online) {
+                    val halaqaFilter = if (validHalaqaUuid != null) "&sessions.halaqa_id=eq.$validHalaqaUuid" else ""
                     val query = "select=id,student_id,activity_type,start_page,end_page,mistakes,prompts,created_at,selection_data,sessions!inner(session_date,halaqa_id,status)" +
-                        "&student_id=eq.$validUuid&sessions.status=in.(open,closed)&pages_count=gt.0" +
+                        "&student_id=eq.$validUuid$halaqaFilter&sessions.status=in.(open,closed)&pages_count=gt.0" +
                         "&order=sessions(session_date).desc,created_at.desc,id.desc&limit=100"
                     runCatching {
                         repo.api.select("recitation_entries", query).also { fetched ->
@@ -348,6 +392,17 @@ fun MushafHomeScreen(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!headerSubtitle.isNullOrBlank()) {
+                        Text(
+                            text = headerSubtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HalaqatiDesignColors.GoldSoft,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = cs.tertiaryContainer,
@@ -375,6 +430,18 @@ fun MushafHomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                }
+                if (onClose != null) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "إغلاق",
+                            tint = Color.White,
+                        )
                     }
                 }
             }
@@ -437,6 +504,7 @@ fun MushafHomeScreen(
             }
         }
 
+        val scrollBottomPadding = if (onClose != null) 24.dp else 104.dp
         if (!studentMode && activeTab == 1) {
             Column(
                 modifier = Modifier
@@ -444,7 +512,7 @@ fun MushafHomeScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(bottom = 104.dp),
+                    .padding(bottom = scrollBottomPadding),
             ) {
                 QuranCalculatorScreen(showTopBar = false)
             }
@@ -455,7 +523,7 @@ fun MushafHomeScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = scrollBottomPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 StudentErrorIndexCard(
@@ -470,7 +538,7 @@ fun MushafHomeScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = scrollBottomPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
             // Emerald-crowned Hero card matching the approved "جلسة الطالب" identity.

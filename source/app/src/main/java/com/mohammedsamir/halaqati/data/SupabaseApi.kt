@@ -126,6 +126,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             code = connection.responseCode
+            if (code in 200..499) ConnectivitySyncCoordinator.markServerReachable()
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         } finally {
@@ -541,6 +542,7 @@ class SupabaseApi(private val sessionStore: SecureSessionStore) {
             conn.doOutput = true
             conn.outputStream.use { it.write(JSONObject().put("artifactId",artifactId).toString().toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
+            if (status in 200..499) ConnectivitySyncCoordinator.markServerReachable()
             if (status != 200) throw SupabaseException("Report unavailable",status)
             check(conn.contentType?.substringBefore(';')?.trim() == expectedMime)
             val bytes = ByteArray(expectedSize)

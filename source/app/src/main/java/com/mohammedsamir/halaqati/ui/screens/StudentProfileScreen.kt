@@ -778,7 +778,12 @@ private fun ScopedStudentProfile(
         }
     }
 
-    if (showStudentMushaf) StudentMushafFollowup(studentId, activity.id) { showStudentMushaf = false }
+    if (showStudentMushaf) StudentMushafErrorsDialog(
+        studentId = studentId,
+        halaqaId = activity.id,
+        studentName = st.fullName,
+        onDismiss = { showStudentMushaf = false },
+    )
 
     if (editFollowUpNote && activity.primary) {
         FollowUpNoteDialog(

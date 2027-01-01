@@ -222,7 +222,49 @@ data class SubscriptionRequest(
     val receiptDuplicateCount: Int = 0,
     val receiptSizeBytes: Int? = null,
     val receiptPurgedAtIso: String? = null,
+    val paymentMethodId: String? = null,
+    val paymentMethodTitle: String? = null,
+    val senderInfo: String? = null,
 )
+
+/**
+ * Owner-managed payment destination (wallet or bank account) displayed in the transfer step.
+ */
+data class PaymentMethod(
+    val id: String,
+    val code: String,
+    val kind: String, // "wallet" | "bank"
+    val titleAr: String,
+    val accountName: String = "",
+    val accountValue: String = "",
+    val branchOrNote: String = "",
+    val sortOrder: Int = 0,
+    val enabled: Boolean = true,
+) {
+    val isBank: Boolean get() = kind.equals("bank", ignoreCase = true)
+    val isConfigured: Boolean get() = accountValue.isNotBlank()
+}
+
+/**
+ * Public payer-facing payment configuration fetched from server.
+ */
+data class PaymentConfig(
+    val methods: List<PaymentMethod> = emptyList(),
+    val supportWhatsapp: String? = null,
+)
+
+/**
+ * Quick preset exemption reasons shown to platform owner in GrantExemptionDialog.
+ */
+object ExemptionReasonPresets {
+    const val DEFAULT_OWNER_ORDER = "معفى من الرسوم بأمر من مسؤول النظام"
+    val ALL: List<String> = listOf(
+        DEFAULT_OWNER_ORDER,
+        "معفى بسبب تبرع كريم",
+        "كفالة طالب / حالة خاصة",
+        "كادر متطوع في الحلقات",
+    )
+}
 
 /**
  * Storage utilization summary for subscription receipt images (owner-only).

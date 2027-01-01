@@ -64,14 +64,28 @@ object RolePhrases {
         RolePhrase("المراجعة اليومية القصيرة أثبتُ من الحفظ الطويل المتقطع.", "كلمة طيبة"),
     )
 
+    private val student = listOf(
+        RolePhrase("﴿وَقُل رَّبِّ زِدْنِي عِلْمًا﴾", "سورة طه ١١٤"),
+        RolePhrase("﴿وَلَقَدْ يَسَّرْنَا الْقُرْآنَ لِلذِّكْرِ فَهَلْ مِن مُّدَّكِرٍ﴾", "سورة القمر ١٧"),
+        RolePhrase("«اقْرَؤُوا الْقُرْآنَ فَإِنَّهُ يَأْتِي يَوْمَ الْقِيَامَةِ شَفِيعًا لِأَصْحَابِهِ»", "رواه مسلم"),
+        RolePhrase("«مَنْ قَرَأَ حَرْفًا مِنْ كِتَابِ اللَّهِ فَلَهُ بِهِ حَسَنَةٌ، وَالْحَسَنَةُ بِعَشْرِ أَمْثَالِهَا»", "رواه الترمذي"),
+        RolePhrase("«الْمَاهِرُ بِالْقُرْآنِ مَعَ السَّفَرَةِ الْكِرَامِ الْبَرَرَةِ»", "متفق عليه"),
+        RolePhrase("«يُقَالُ لِصَاحِبِ الْقُرْآنِ: اقْرَأْ وَارْتَقِ وَرَتِّلْ كَمَا كُنْتَ تُرَتِّلُ فِي الدُّنْيَا»", "رواه أبو داود والترمذي"),
+        RolePhrase("كل آية تحفظها اليوم نورٌ يرافقك في رحلتك مع القرآن.", "كلمة طيبة"),
+        RolePhrase("خطوة صغيرة ثابتة كل يوم تصنع حفظًا راسخًا.", "كلمة طيبة"),
+        RolePhrase("المراجعة الهادئة تمنحك ثقةً وإتقانًا عند التسميع.", "كلمة طيبة"),
+        RolePhrase("بارك الله في همّتك؛ ثباتك اليوم يقرّبك من الختمة بإذن الله.", "كلمة طيبة"),
+    )
+
     val guardianVerse get() = guardian[2]
 
-    /** role is the lower-case role name: admin, supervisor, teacher, guardian, observer. */
+    /** role is the lower-case role name: admin, supervisor, teacher, guardian, student, observer. */
     fun forRole(role: String, daySeed: Long): RolePhrase {
         val list = when (role.lowercase()) {
             "admin" -> admin
             "supervisor" -> supervisor
             "guardian" -> guardian
+            "student" -> student
             "observer" -> donor
             else -> teacher
         }

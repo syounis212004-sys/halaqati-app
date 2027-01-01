@@ -5895,6 +5895,7 @@ fun PlansScreen(
     var confirmRollMonth by remember { mutableStateOf(false) }
     var rollNext by remember { mutableStateOf(false) }
     var rollError by remember { mutableStateOf<String?>(null) }
+    var autoRebaseAfterRoll by remember { mutableStateOf(true) }
     var showRangeRebase by remember { mutableStateOf(false) }
     var showPlanActions by remember { mutableStateOf(false) }
     var expandedPlanKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -5946,6 +5947,16 @@ fun PlansScreen(
                 SessionWorkflowRules.matchesSearch(snapshot.plan.title, query))
     }
     val healthCounts = rows.groupingBy { it.progress.health }.eachCount()
+    val currentMonthKey = "%04d-%02d".format(java.util.Locale.US, todayPlanMonth.year, todayPlanMonth.month)
+    val scopedActivePlans = rows.filter { planScope.selectedId == null || (it.student.halaqaId ?: it.plan.halaqaId) == planScope.selectedId }
+    val hasStalePlans = scopedActivePlans.any { snap ->
+        val startKey = snap.plan.startDate.take(7)
+        startKey.length == 7 && startKey < currentMonthKey
+    }
+    val showRolloverBanner = canManage && (
+        LocalDate.now().dayOfMonth <= 10 ||
+            (!loading && (scopedActivePlans.isEmpty() || hasStalePlans))
+    )
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -6063,6 +6074,69 @@ fun PlansScreen(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (showRolloverBanner) {
+                item(key = "rollover-banner", contentType = "rollover-banner") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .nourHeroFill(primary = MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Autorenew,
+                                contentDescription = null,
+                                tint = HalaqatiDesignColors.AntiqueGold,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "تجديد خطط ${todayPlanMonth.label()}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "اعتماد الشهر الجديد بنفس أهداف الطلاب ومواصلة من آخر نقطة.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    rollNext = false
+                                    rollError = null
+                                    confirmRollMonth = true
+                                },
+                                enabled = !rollingMonth,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HalaqatiDesignColors.GoldCtaBg,
+                                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("تجديد الشهر", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
             items(lastGood.filter { p -> (planScope.selectedId == null || p.halaqaId == planScope.selectedId) &&
                 (query.isBlank() || SessionWorkflowRules.matchesSearch(p.studentName, query) || SessionWorkflowRules.matchesSearch(p.planTitle, query)) },
                 key = { "last-good:${it.studentId}:${it.planId}" }) { p ->
@@ -6234,6 +6308,34 @@ fun PlansScreen(
                     Text("الشهر المحدد: ${rollMonth.year}-${rollMonth.monthValue.toString().padStart(2, '0')}", fontWeight = FontWeight.Bold, color = com.mohammedsamir.halaqati.ui.theme.textAccent("primary"))
                     rollError?.let { StateNotice("تعذر التنفيذ: $it", kind = "error") }
                     StateNotice("الحفظ: 1–22 · هدف كل طالب = هدفه الشخصي السابق. السرد: 23–نهاية الشهر · 25 صفحة للجميع.", kind = "info")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = !rollingMonth) { autoRebaseAfterRoll = !autoRebaseAfterRoll },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = autoRebaseAfterRoll,
+                                onCheckedChange = { autoRebaseAfterRoll = it },
+                                enabled = !rollingMonth,
+                            )
+                            Text(
+                                text = "مواصلة النطاق تلقائياً من آخر نقطة وصلها كل طالب",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                     val preview = rows.filter { it.student.track != "tathbit" }.distinctBy { it.student.id }.take(8)
                     if (preview.isNotEmpty()) {
                         Text("معاينة الأهداف", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -6255,10 +6357,28 @@ fun PlansScreen(
                             rollingMonth = true
                             try {
                                 rollError = null
-                                val result = withContext(Dispatchers.IO) { AppGraph.repo.rollMonthlySmartPlans(LocalDate.now().withDayOfMonth(1).plusMonths(if (rollNext) 1 else 0)) }
+                                val targetMonth = LocalDate.now().withDayOfMonth(1).plusMonths(if (rollNext) 1 else 0)
+                                val result = withContext(Dispatchers.IO) { AppGraph.repo.rollMonthlySmartPlans(targetMonth) }
+                                var rebaseNote = ""
+                                if (autoRebaseAfterRoll) {
+                                    try {
+                                        val previews = withContext(Dispatchers.IO) { AppGraph.repo.planRangeRebasePreviews(planScope.selectedId) }
+                                        val eligible = previews.filter { it.canApply }
+                                        rebaseNote = if (eligible.isNotEmpty()) {
+                                            val rebasedCount = withContext(Dispatchers.IO) { AppGraph.repo.applyPlanRangeRebase(eligible) }
+                                            " · تم تحديث نطاق ${rebasedCount} خطة"
+                                        } else {
+                                            " · لا توجد نطاقات بحاجة لتعديل"
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        rebaseNote = " · تعذر مواصلة النطاق تلقائياً (${e.message ?: "يمكنك ضبطه يدوياً"})"
+                                    }
+                                }
                                 reload(force = true)
                                 messageKind = "success"
-                                message = "تم فحص ${result.optInt("students_checked",0)} طالب · ${result.optInt("verified_students",0)} خطة سليمة · ${result.optInt("repaired_phases",0)} مرحلة تم إصلاحها · ${result.optInt("archived_duplicate_plans",0)} تعارض مؤرشف"
+                                message = "تم فحص ${result.optInt("students_checked", 0)} طالب · ${result.optInt("verified_students", 0)} خطة سليمة · ${result.optInt("repaired_phases", 0)} مرحلة تم إصلاحها · ${result.optInt("archived_duplicate_plans", 0)} تعارض مؤرشف$rebaseNote"
                                 confirmRollMonth = false
                                 onRefresh()
                             } catch (e: CancellationException) {

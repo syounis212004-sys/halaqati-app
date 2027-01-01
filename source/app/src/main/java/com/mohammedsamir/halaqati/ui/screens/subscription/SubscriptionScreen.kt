@@ -104,8 +104,10 @@ fun SubscriptionScreen(
     onRefresh: () -> Unit,
     onPickReceipt: () -> Unit,
     selectedReceiptLabel: String?,
-    onSubmitTransfer: (months: Int, referenceCode: String, note: String) -> Unit,
+    onSubmitTransfer: (months: Int, referenceCode: String, note: String, paymentMethodId: String?, senderInfo: String?) -> Unit,
     onLoadMoreHistory: () -> Unit,
+    paymentMethods: List<PaymentMethod> = emptyList(),
+    supportWhatsapp: String? = null,
     onOpenAdmin: (() -> Unit)? = null,
     initialMonths: Int? = null,
     initialReferenceCode: String = "",
@@ -124,6 +126,10 @@ fun SubscriptionScreen(
             ?: SubscriptionDurations.SUPPORTED_MONTHS.first()
         mutableIntStateOf(defaultMonths)
     }
+    var selectedMethodId by remember(paymentMethods) {
+        mutableStateOf(paymentMethods.firstOrNull()?.id)
+    }
+    var senderInfo by remember { mutableStateOf("") }
     var referenceCode by remember(initialReferenceCode) { mutableStateOf(initialReferenceCode) }
     var transferNote by remember(initialNote) { mutableStateOf(initialNote) }
 
@@ -239,6 +245,22 @@ fun SubscriptionScreen(
                                 onIntentFieldsChanged?.invoke()
                             }
                         },
+                        paymentMethods = paymentMethods,
+                        selectedMethodId = selectedMethodId,
+                        onSelectMethodId = { newId ->
+                            if (newId != selectedMethodId) {
+                                selectedMethodId = newId
+                                onIntentFieldsChanged?.invoke()
+                            }
+                        },
+                        senderInfo = senderInfo,
+                        onSenderInfoChange = { newSender ->
+                            if (newSender != senderInfo) {
+                                senderInfo = newSender
+                                onIntentFieldsChanged?.invoke()
+                            }
+                        },
+                        supportWhatsapp = supportWhatsapp,
                         referenceCode = referenceCode,
                         onReferenceCodeChange = { newRef ->
                             if (newRef != referenceCode) {
@@ -260,7 +282,13 @@ fun SubscriptionScreen(
                         isOnline = isOnline,
                         isSubmitting = isSubmitting,
                         onSubmit = {
-                            onSubmitTransfer(selectedMonths, referenceCode.trim(), transferNote.trim())
+                            onSubmitTransfer(
+                                selectedMonths,
+                                referenceCode.trim(),
+                                transferNote.trim(),
+                                selectedMethodId,
+                                senderInfo.trim().takeIf { it.isNotEmpty() },
+                            )
                         },
                     )
                 }
@@ -548,19 +576,20 @@ private fun CalmSubscriptionStatusCard(
                     }
                 } else if (status.isExempt) {
                     val scopeLabel = status.exemptionScope?.arabicLabel ?: "الحساب"
+                    val displayReason = status.exemptionReason
+                        ?.takeIf { it.isNotBlank() && !it.contains("V2", ignoreCase = true) }
+                        ?: ExemptionReasonPresets.DEFAULT_OWNER_ORDER
                     Text(
-                        text = "معفى من الرسوم ضمن نطاق: $scopeLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        text = displayReason,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    status.exemptionReason?.let { reason ->
-                        Text(
-                            text = "السبب: $reason",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "نطاق الإعفاء: $scopeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     status.exemptionExpiresAtIso?.let { expiry ->
                         Text(
                             text = "صالح حتى: ${formatShortIsoDate(expiry)}",
@@ -570,11 +599,6 @@ private fun CalmSubscriptionStatusCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = ExemptionPrecedence.SUMMARY_AR,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -694,6 +718,12 @@ private fun GuidedPaymentFlowCard(
     quotes: List<SubscriptionPlanQuote>,
     selectedMonths: Int,
     onSelectMonths: (Int) -> Unit,
+    paymentMethods: List<PaymentMethod>,
+    selectedMethodId: String?,
+    onSelectMethodId: (String) -> Unit,
+    senderInfo: String,
+    onSenderInfoChange: (String) -> Unit,
+    supportWhatsapp: String?,
     referenceCode: String,
     onReferenceCodeChange: (String) -> Unit,
     transferNote: String,
@@ -707,10 +737,23 @@ private fun GuidedPaymentFlowCard(
     onSubmit: () -> Unit,
 ) {
     val reducedMotion = LocalReducedMotion.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var copiedLabel by remember { mutableStateOf<String?>(null) }
     val steps = listOf("اختر المدة", "التحويل والإيصال", "تتبع الحالة")
     val selectedQuote = quotes.firstOrNull { it.months == selectedMonths }
+    val selectedMethod = paymentMethods.firstOrNull { it.id == selectedMethodId } ?: paymentMethods.firstOrNull()
     val hasProof = referenceCode.isNotBlank() || !selectedReceiptLabel.isNullOrBlank()
     val hasPending = pendingRequest != null || hasServerPending
+
+    fun openWhatsApp(message: String) {
+        val raw = supportWhatsapp?.replace(Regex("[^0-9]"), "").orEmpty()
+        if (raw.isEmpty()) return
+        val uri = Uri.parse("https://wa.me/$raw?text=${Uri.encode(message)}")
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -820,7 +863,7 @@ private fun GuidedPaymentFlowCard(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(HalaqatiUiTokens.SpaceMd),
+                                            .padding(horizontal = HalaqatiUiTokens.SpaceMd, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -831,16 +874,173 @@ private fun GuidedPaymentFlowCard(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        Text(
-                                            text = selectedQuote.formattedAmount(),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = selectedQuote.formattedAmount(),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    val plainAmt = (selectedQuote.amountMinor / 100).toString()
+                                                    clipboard.setText(AnnotatedString(plainAmt))
+                                                    copiedLabel = "تم نسخ المبلغ"
+                                                },
+                                                modifier = Modifier.sizeIn(minWidth = HalaqatiUiTokens.TouchTarget, minHeight = HalaqatiUiTokens.TouchTarget),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ContentCopy,
+                                                    contentDescription = "نسخ المبلغ",
+                                                    tint = HalaqatiDesignColors.AntiqueGold,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
+
+                            if (paymentMethods.isNotEmpty()) {
+                                Text(
+                                    text = "اختر طريقة التحويل الرسمية:",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceXs),
+                                ) {
+                                    items(items = paymentMethods, key = { it.id }) { method ->
+                                        val isSelected = method.id == selectedMethod?.id
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isSelected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                                .clickable(role = Role.RadioButton) { onSelectMethodId(method.id) },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (method.isBank) Icons.Outlined.AccountBalance else Icons.Outlined.AccountBalanceWallet,
+                                                    contentDescription = null,
+                                                    tint = if (isSelected) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = method.titleAr,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                selectedMethod?.let { method ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(HalaqatiUiTokens.SpaceMd),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = method.titleAr,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            if (method.isConfigured) {
+                                                if (method.accountName.isNotBlank()) {
+                                                    Text(
+                                                        text = "اسم المستلم: ${method.accountName}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(
+                                                        text = method.accountValue,
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            clipboard.setText(AnnotatedString(method.accountValue))
+                                                            copiedLabel = "تم نسخ بيانات التحويل"
+                                                        },
+                                                        modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                                        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                                                    ) {
+                                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.size(4.dp))
+                                                        Text("نسخ", maxLines = 1, softWrap = false)
+                                                    }
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = "بيانات هذه الوسيلة قيد الإعداد من مسؤول النظام. يمكنك التواصل عبر واتساب إذا توفّر.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (method.branchOrNote.isNotBlank()) {
+                                                Text(
+                                                    text = method.branchOrNote,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            copiedLabel?.let { lbl ->
+                                                val (okBg, okFg) = statusColors("success")
+                                                Surface(shape = RoundedCornerShape(999.dp), color = okBg) {
+                                                    Text(
+                                                        text = lbl,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = okFg,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = senderInfo,
+                                onValueChange = onSenderInfoChange,
+                                label = { Text("رقم الجوال أو اسم المحوِّل (لتأكيد الإشعار)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
 
                             OutlinedTextField(
                                 value = referenceCode,
@@ -910,6 +1110,24 @@ private fun GuidedPaymentFlowCard(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                            }
+
+                            if (!supportWhatsapp.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val amountText = selectedQuote?.formattedAmount().orEmpty()
+                                        val methodText = selectedMethod?.titleAr.orEmpty()
+                                        openWhatsApp("مرحباً، أستفسر عن تحويل اشتراك حلقاتي بمبلغ $amountText عبر $methodText.")
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = HalaqatiUiTokens.TouchTarget),
+                                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusMedium),
+                                ) {
+                                    Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(HalaqatiUiTokens.SpaceSm))
+                                    Text("مراسلة الدعم عبر واتساب", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

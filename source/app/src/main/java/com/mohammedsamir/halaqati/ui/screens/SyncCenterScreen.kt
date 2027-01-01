@@ -131,7 +131,7 @@ fun SyncCenterScreen(sync: SyncState, onSync: () -> Unit, onOpenSessions: (() ->
                     }
                     Button(
                         onClick = onSync,
-                        enabled = sync.online && !sync.syncing,
+                        enabled = !sync.syncing,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         if (sync.syncing) {

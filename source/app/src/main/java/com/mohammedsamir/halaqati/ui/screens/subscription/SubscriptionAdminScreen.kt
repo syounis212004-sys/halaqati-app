@@ -140,6 +140,10 @@ fun SubscriptionAdminScreen(
     onVerifyReceipt: ((requestId: String) -> Unit)? = null,
     onPurgeReceipt: ((requestId: String) -> Unit)? = null,
     onPurgeExpiredReceipts: ((olderThanDays: Int) -> Unit)? = null,
+    paymentMethods: List<com.mohammedsamir.halaqati.subscription.PaymentMethod> = emptyList(),
+    supportWhatsapp: String? = null,
+    onSavePaymentMethod: ((com.mohammedsamir.halaqati.subscription.PaymentMethod) -> Unit)? = null,
+    onSaveSupportWhatsapp: ((String?) -> Unit)? = null,
     accountKey: String = "",
     modifier: Modifier = Modifier,
 ) {
@@ -154,6 +158,7 @@ fun SubscriptionAdminScreen(
     var previewRequestId by remember(accountKey) { mutableStateOf<String?>(null) }
     var purgingRequest by remember(accountKey) { mutableStateOf<SubscriptionRequest?>(null) }
     var showPurgeExpiredDialog by remember(accountKey) { mutableStateOf(false) }
+    var editingMethod by remember(accountKey) { mutableStateOf<com.mohammedsamir.halaqati.subscription.PaymentMethod?>(null) }
 
     Column(
         modifier = modifier
@@ -401,6 +406,18 @@ fun SubscriptionAdminScreen(
                     }
 
                     else -> {
+                        if (onSavePaymentMethod != null || onSaveSupportWhatsapp != null) {
+                            item(key = "payment-methods-settings") {
+                                PaymentMethodsSettingsCard(
+                                    methods = paymentMethods,
+                                    supportWhatsapp = supportWhatsapp,
+                                    enabled = isOnline && !isBusy,
+                                    onEditMethod = { editingMethod = it },
+                                    onSaveWhatsapp = { wa -> onSaveSupportWhatsapp?.invoke(wa) },
+                                )
+                            }
+                        }
+
                         item(key = "receipt-storage-summary") {
                             ReceiptStorageSummaryCard(
                                 stats = storageStats,
@@ -883,6 +900,27 @@ private fun PendingReviewCard(
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                )
+            }
+
+            if (!request.paymentMethodTitle.isNullOrBlank()) {
+                Text(
+                    text = "الوسيلة: ${request.paymentMethodTitle}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!request.senderInfo.isNullOrBlank()) {
+                Text(
+                    text = "المحوِّل: ${request.senderInfo}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -1836,6 +1874,36 @@ private fun GrantExemptionDialog(
                     )
                 }
 
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceXs),
+                ) {
+                    items(items = com.mohammedsamir.halaqati.subscription.ExemptionReasonPresets.ALL, key = { it }) { preset ->
+                        val selected = reason.trim() == preset
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clickable(role = Role.Button) { reason = preset },
+                        ) {
+                            Text(
+                                text = preset,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
@@ -1946,4 +2014,175 @@ internal fun parseAmountToMinor(raw: String): Int? {
     } catch (_: ArithmeticException) {
         null
     }
+}
+
+@Composable
+private fun PaymentMethodsSettingsCard(
+    methods: List<com.mohammedsamir.halaqati.subscription.PaymentMethod>,
+    supportWhatsapp: String?,
+    enabled: Boolean,
+    onEditMethod: (com.mohammedsamir.halaqati.subscription.PaymentMethod) -> Unit,
+    onSaveWhatsapp: (String?) -> Unit,
+) {
+    var whatsappText by remember(supportWhatsapp) { mutableStateOf(supportWhatsapp.orEmpty()) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = cardHairline() ?: BorderStroke(1.dp, HalaqatiDesignColors.Border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(HalaqatiUiTokens.SpaceMd),
+            verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+        ) {
+            Text(
+                text = "وسائل الدفع وواتساب الدعم",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            methods.forEach { method ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = method.titleAr,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (method.isConfigured) method.accountValue else "غير مُعدّ بعد — اضغط تعديل لإضافة الرقم",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onEditMethod(method) },
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                        ) {
+                            Text("تعديل", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = whatsappText,
+                    onValueChange = { whatsappText = it },
+                    label = { Text("واتساب الدعم", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = { onSaveWhatsapp(whatsappText.trim().takeIf { it.isNotEmpty() }) },
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HalaqatiDesignColors.Hero,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("حفظ", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditPaymentMethodDialog(
+    method: com.mohammedsamir.halaqati.subscription.PaymentMethod,
+    onDismiss: () -> Unit,
+    onSave: (com.mohammedsamir.halaqati.subscription.PaymentMethod) -> Unit,
+) {
+    var titleAr by remember(method.id) { mutableStateOf(method.titleAr) }
+    var accountName by remember(method.id) { mutableStateOf(method.accountName) }
+    var accountValue by remember(method.id) { mutableStateOf(method.accountValue) }
+    var branchOrNote by remember(method.id) { mutableStateOf(method.branchOrNote) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل وسيلة الدفع", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
+                OutlinedTextField(
+                    value = titleAr,
+                    onValueChange = { titleAr = it },
+                    label = { Text("اسم الوسيلة", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = accountName,
+                    onValueChange = { accountName = it },
+                    label = { Text("اسم المستلم / صاحب الحساب", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = accountValue,
+                    onValueChange = { accountValue = it },
+                    label = { Text(if (method.isBank) "رقم الحساب / IBAN" else "رقم الجوال / المحفظة", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = branchOrNote,
+                    onValueChange = { branchOrNote = it },
+                    label = { Text("ملاحظة للمشترك", maxLines = 1) },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (titleAr.trim().length >= 2) {
+                        onSave(
+                            method.copy(
+                                titleAr = titleAr.trim(),
+                                accountName = accountName.trim(),
+                                accountValue = accountValue.trim(),
+                                branchOrNote = branchOrNote.trim(),
+                            ),
+                        )
+                    }
+                },
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) {
+                Text("حفظ التغييرات", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+            ) {
+                Text("إلغاء")
+            }
+        },
+    )
 }

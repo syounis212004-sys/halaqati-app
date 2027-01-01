@@ -133,6 +133,8 @@ fun SubscriptionRoute(
     var status by remember(expectedOwner) { mutableStateOf(SubscriptionStore.getStatus(expectedOwner)) }
     var history by remember(expectedOwner) { mutableStateOf(SubscriptionStore.getHistory(expectedOwner)?.items.orEmpty()) }
     var nextCursor by remember(expectedOwner) { mutableStateOf<Cursor?>(SubscriptionStore.getHistory(expectedOwner)?.nextCursor) }
+    var paymentMethods by remember(expectedOwner) { mutableStateOf<List<com.mohammedsamir.halaqati.subscription.PaymentMethod>>(emptyList()) }
+    var supportWhatsapp by remember(expectedOwner) { mutableStateOf<String?>(null) }
     var isOwner by remember(expectedOwner) { mutableStateOf(false) }
     var isLoading by remember(expectedOwner) { mutableStateOf(false) }
     var isSubmitting by remember(expectedOwner) { mutableStateOf(false) }
@@ -193,6 +195,11 @@ fun SubscriptionRoute(
                     val historyDeferred = async {
                         AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.history(cursor = null) }
                     }
+                    val configDeferred = async {
+                        runCatching {
+                            AppGraph.repo.api.withExpectedAccount(expectedOwner) { SubscriptionApi.paymentConfig() }
+                        }.getOrNull()
+                    }
                     val ownerDeferred = if (onOpenAdmin != null) {
                         async {
                             runCatching {
@@ -202,21 +209,25 @@ fun SubscriptionRoute(
                     } else {
                         null
                     }
-                    Triple(
-                        statusDeferred.await(),
-                        historyDeferred.await(),
-                        ownerDeferred?.await() ?: false,
+                    UserLoadResult(
+                        status = statusDeferred.await(),
+                        history = historyDeferred.await(),
+                        isOwner = ownerDeferred?.await() ?: false,
+                        paymentConfig = configDeferred.await(),
                     )
                 }
             }
             if (!isStillOwner()) return
-            val (freshStatus, freshHistory, freshIsOwner) = loaded
-            SubscriptionStore.putStatus(expectedOwner, freshStatus)
-            SubscriptionStore.putHistory(expectedOwner, freshHistory)
-            status = freshStatus
-            history = freshHistory.items
-            nextCursor = freshHistory.nextCursor
-            isOwner = freshIsOwner
+            SubscriptionStore.putStatus(expectedOwner, loaded.status)
+            SubscriptionStore.putHistory(expectedOwner, loaded.history)
+            status = loaded.status
+            history = loaded.history.items
+            nextCursor = loaded.history.nextCursor
+            isOwner = loaded.isOwner
+            loaded.paymentConfig?.let { cfg ->
+                paymentMethods = cfg.methods
+                supportWhatsapp = cfg.supportWhatsapp
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -245,6 +256,8 @@ fun SubscriptionRoute(
         isLoading = isLoading,
         isSubmitting = isSubmitting,
         errorMessage = errorMessage,
+        paymentMethods = paymentMethods,
+        supportWhatsapp = supportWhatsapp,
         onBack = onBack,
         onRefresh = { scope.launch { refreshAll() } },
         onPickReceipt = {
@@ -262,7 +275,7 @@ fun SubscriptionRoute(
                 }
             }
         },
-        onSubmitTransfer = { months, referenceCode, note ->
+        onSubmitTransfer = { months, referenceCode, note, paymentMethodId, senderInfo ->
             if (!online || !AppGraph.repo.online()) {
                 errorMessage = OFFLINE_ERROR_AR
                 return@SubscriptionScreen
@@ -863,15 +876,96 @@ fun SubscriptionAdminRoute(
                 }
             }
         },
+        onSavePaymentMethod = { method ->
+            if (!online || !AppGraph.repo.online()) {
+                errorMessage = OFFLINE_ERROR_AR
+                return@SubscriptionAdminScreen
+            }
+            if (isBusy || !isStillOwner()) return@SubscriptionAdminScreen
+            scope.launch {
+                isBusy = true
+                errorMessage = null
+                infoMessage = null
+                try {
+                    withContext(Dispatchers.IO) {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                            SubscriptionApi.upsertPaymentMethod(
+                                code = method.code,
+                                kind = method.kind,
+                                titleAr = method.titleAr,
+                                accountName = method.accountName,
+                                accountValue = method.accountValue,
+                                branchOrNote = method.branchOrNote,
+                                sortOrder = method.sortOrder,
+                                enabled = method.enabled,
+                            )
+                        }
+                    }
+                    if (!isStillOwner()) return@launch
+                    infoMessage = "تم حفظ بيانات ${method.titleAr}."
+                    refreshAdmin(selectedScopeFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (isStillOwner()) {
+                        errorMessage = translateSubscriptionError(t)
+                    }
+                } finally {
+                    if (isStillOwner()) {
+                        isBusy = false
+                    }
+                }
+            }
+        },
+        onSaveSupportWhatsapp = { whatsapp ->
+            if (!online || !AppGraph.repo.online()) {
+                errorMessage = OFFLINE_ERROR_AR
+                return@SubscriptionAdminScreen
+            }
+            if (isBusy || !isStillOwner()) return@SubscriptionAdminScreen
+            scope.launch {
+                isBusy = true
+                errorMessage = null
+                infoMessage = null
+                try {
+                    withContext(Dispatchers.IO) {
+                        AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                            SubscriptionApi.setSupportWhatsapp(whatsapp)
+                        }
+                    }
+                    if (!isStillOwner()) return@launch
+                    infoMessage = "تم تحديث رقم واتساب الدعم."
+                    refreshAdmin(selectedScopeFilter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (isStillOwner()) {
+                        errorMessage = translateSubscriptionError(t)
+                    }
+                } finally {
+                    if (isStillOwner()) {
+                        isBusy = false
+                    }
+                }
+            }
+        },
         accountKey = expectedOwner,
     )
 }
+
+private data class UserLoadResult(
+    val status: com.mohammedsamir.halaqati.subscription.SubscriptionStatus,
+    val history: CursorPage<SubscriptionRequest>,
+    val isOwner: Boolean,
+    val paymentConfig: com.mohammedsamir.halaqati.subscription.PaymentConfig?,
+)
 
 private data class AdminLoadResult(
     val pending: CursorPage<SubscriptionRequest>,
     val exemptions: CursorPage<FeeExemption>,
     val decidedReceipts: List<SubscriptionRequest>,
     val storageStats: ReceiptStorageStats?,
+    val paymentConfig: com.mohammedsamir.halaqati.subscription.PaymentConfig?,
 )
 
 private fun queryDisplayName(context: Context, uri: Uri): String = try {

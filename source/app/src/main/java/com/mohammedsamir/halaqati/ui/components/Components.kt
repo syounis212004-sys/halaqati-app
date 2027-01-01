@@ -99,6 +99,13 @@ fun HalaqatiEmeraldHeaderSurface(
  * Shared chrome for all Halaqati screens, unified with the themed header identity.
  * Existing screen contracts remain unchanged; optional headerStyle and avatar support Home customization.
  */
+private val HOME_SUBSCRIPTION_TITLES = setOf(
+    "الرئيسية",
+    "غرفة العمليات",
+    "لوحة اليوم",
+    "اطمئن على رحلته",
+)
+
 @Composable
 fun AppTopBar(
     title: String,
@@ -114,11 +121,37 @@ fun AppTopBar(
     var utilitiesOpen by remember { mutableStateOf(false) }
     HalaqatiEmeraldHeaderSurface(style = headerStyle) {
         val isHome = headerStyle == HalaqatiHeaderStyle.Home
+        val subState = shell?.subscriptionState
+        val onOpenSub = shell?.onOpenSubscription
+        val showSubscriptionBadge = onBack == null &&
+            subState != null &&
+            onOpenSub != null &&
+            (isHome || title in HOME_SUBSCRIPTION_TITLES)
+        if (showSubscriptionBadge && subState != null && onOpenSub != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isHome) 8.dp else 10.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SubscriptionHeaderBadge(
+                    state = subState,
+                    daysRemaining = shell.subscriptionDaysRemaining,
+                    onClick = onOpenSub,
+                )
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (isHome) 64.dp else 56.dp)
-                .padding(horizontal = if (isHome) 8.dp else 10.dp, vertical = 6.dp),
+                .heightIn(min = if (isHome) (if (showSubscriptionBadge) 56.dp else 64.dp) else (if (showSubscriptionBadge) 52.dp else 56.dp))
+                .padding(
+                    start = if (isHome) 8.dp else 10.dp,
+                    end = if (isHome) 8.dp else 10.dp,
+                    top = if (showSubscriptionBadge) 0.dp else 6.dp,
+                    bottom = 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isHome) 0.dp else 2.dp),
         ) {
@@ -169,17 +202,6 @@ fun AppTopBar(
                 .size(ringSize)
                 .border(1.dp, HalaqatiDesignColors.AntiqueGold.copy(alpha = 0.70f), CircleShape)
                 .background(Color.White.copy(alpha = 0.08f), CircleShape)
-            if (isHome) {
-                val subState = shell?.subscriptionState
-                val onOpenSub = shell?.onOpenSubscription
-                if (subState != null && onOpenSub != null) {
-                    SubscriptionHeaderBadge(
-                        state = subState,
-                        daysRemaining = shell.subscriptionDaysRemaining,
-                        onClick = onOpenSub,
-                    )
-                }
-            }
             if (showSyncStatus) {
                 val statusDescription = when {
                     !online && pendingCount > 0 -> "دون اتصال، $pendingCount عمليات معلّقة. فتح مركز المزامنة"

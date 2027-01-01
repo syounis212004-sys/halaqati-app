@@ -65,16 +65,17 @@ fun SubscriptionHeaderBadge(
         -> Icons.Outlined.WarningAmber
     }
 
-    val compactLabel = when {
-        resolvedState == SubscriptionState.EXEMPT -> "معفى"
-        resolvedState == SubscriptionState.ACTIVE && daysRemaining != null && daysRemaining in 0..7 ->
-            "${daysRemaining}ي"
-        resolvedState == SubscriptionState.GRACE && daysRemaining != null && daysRemaining >= 0 ->
-            "${daysRemaining}ي"
-        resolvedState == SubscriptionState.PENDING -> "مراجعة"
-        resolvedState == SubscriptionState.EXPIRED -> "منتهٍ"
-        resolvedState == SubscriptionState.ACCOUNT_RESTRICTED -> "مقيّد"
-        else -> null
+    val compactLabel = when (resolvedState) {
+        SubscriptionState.EXEMPT -> "معفى"
+        SubscriptionState.TRIAL -> "تجريبي"
+        SubscriptionState.ACTIVE ->
+            if (daysRemaining != null && daysRemaining in 0..7) "${daysRemaining}ي" else "نشط"
+        SubscriptionState.TRANSITION -> "انتقالي"
+        SubscriptionState.PENDING -> "مراجعة"
+        SubscriptionState.GRACE ->
+            if (daysRemaining != null && daysRemaining in 0..7) "${daysRemaining}ي" else "سماح"
+        SubscriptionState.EXPIRED -> "منتهٍ"
+        SubscriptionState.ACCOUNT_RESTRICTED -> "مقيّد"
     }
 
     val borderTint = when (resolvedState) {

@@ -330,7 +330,9 @@ class AppViewModel : ViewModel() {
     }
 
     fun sync() {
-        if (_auth.value is AuthState.Ready) AppGraph.connectivity.requestImmediateSync()
+        if (_auth.value is AuthState.Ready) {
+            AppGraph.connectivity.requestImmediateSync(immediate = true, forceProbe = true)
+        }
         refreshSync()
     }
 

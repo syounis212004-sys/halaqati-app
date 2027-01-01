@@ -31,6 +31,10 @@ object SubscriptionApi {
     private const val RPC_REVOKE_EXEMPTION = "revoke_exemption"
     private const val RPC_RECEIPT_STATS = "sub_v2_receipt_storage_stats"
     private const val RPC_DECIDED_RECEIPTS = "sub_v2_decided_requests_with_receipts"
+    private const val RPC_PAYMENT_CONFIG = "sub_v2_payment_config"
+    private const val RPC_PAYMENT_METHODS_ADMIN = "sub_v2_list_payment_methods_admin"
+    private const val RPC_UPSERT_PAYMENT_METHOD = "sub_v2_upsert_payment_method"
+    private const val RPC_SET_SUPPORT_WHATSAPP = "sub_v2_set_support_whatsapp"
     private const val FN_RECEIPT_VERIFY = "halaqati-receipt-verify"
 
     /** Generates a fresh UUID idempotency key to be retained by the caller across retries of the same intent. */
@@ -83,6 +87,8 @@ object SubscriptionApi {
         receiptObjectPath: String?,
         note: String?,
         idempotencyKey: String,
+        paymentMethodId: String? = null,
+        senderInfo: String? = null,
     ): SubscriptionRequest {
         require(months in SubscriptionDurations.SUPPORTED_MONTHS) { "مدة الاشتراك غير مدعومة" }
         require(isValidUuid(idempotencyKey)) { "مفتاح عدم التكرار غير صالح" }
@@ -92,6 +98,8 @@ object SubscriptionApi {
             .put("p_receipt_object_path", receiptObjectPath?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
             .put("p_note", note?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
             .put("p_idempotency_key", idempotencyKey.trim())
+            .put("p_payment_method_id", paymentMethodId?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
+            .put("p_sender_info", senderInfo?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
         val raw = invokeRpc(RPC_SUBMIT, args)
         return parseRequest(JSONObject(raw))
     }
@@ -263,6 +271,70 @@ object SubscriptionApi {
         return JSONObject(AppGraph.repo.api.function(FN_RECEIPT_VERIFY, args))
     }
 
+    fun paymentConfig(): PaymentConfig {
+        val obj = JSONObject(invokeRpc(RPC_PAYMENT_CONFIG))
+        return parsePaymentConfig(obj)
+    }
+
+    fun listPaymentMethodsAdmin(): PaymentConfig {
+        val obj = JSONObject(invokeRpc(RPC_PAYMENT_METHODS_ADMIN))
+        return parsePaymentConfig(obj)
+    }
+
+    fun upsertPaymentMethod(
+        code: String,
+        kind: String,
+        titleAr: String,
+        accountName: String,
+        accountValue: String,
+        branchOrNote: String,
+        sortOrder: Int = 0,
+        enabled: Boolean = true,
+    ): PaymentMethod {
+        val args = JSONObject()
+            .put("p_code", code.trim().lowercase())
+            .put("p_kind", kind.trim().lowercase())
+            .put("p_title_ar", titleAr.trim())
+            .put("p_account_name", accountName.trim())
+            .put("p_account_value", accountValue.trim())
+            .put("p_branch_or_note", branchOrNote.trim())
+            .put("p_sort_order", sortOrder)
+            .put("p_enabled", enabled)
+        return parsePaymentMethod(JSONObject(invokeRpc(RPC_UPSERT_PAYMENT_METHOD, args)))
+    }
+
+    fun setSupportWhatsapp(whatsapp: String?): String? {
+        val args = JSONObject()
+            .put("p_whatsapp", whatsapp?.trim().takeUnless { it.isNullOrEmpty() } ?: JSONObject.NULL)
+        return JSONObject(invokeRpc(RPC_SET_SUPPORT_WHATSAPP, args)).optStringOrNull("support_whatsapp")
+    }
+
+    private fun parsePaymentConfig(obj: JSONObject): PaymentConfig {
+        val arr = obj.optJSONArray("payment_methods") ?: JSONArray()
+        val methods = buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                add(parsePaymentMethod(item))
+            }
+        }
+        return PaymentConfig(
+            methods = methods,
+            supportWhatsapp = obj.optStringOrNull("support_whatsapp"),
+        )
+    }
+
+    private fun parsePaymentMethod(obj: JSONObject): PaymentMethod = PaymentMethod(
+        id = obj.optString("id"),
+        code = obj.optString("code"),
+        kind = obj.optStringOrNull("kind") ?: "wallet",
+        titleAr = obj.optString("title_ar"),
+        accountName = obj.optString("account_name"),
+        accountValue = obj.optString("account_value"),
+        branchOrNote = obj.optString("branch_or_note"),
+        sortOrder = obj.optInt("sort_order", 0),
+        enabled = obj.optBoolean("enabled", true),
+    )
+
     private fun isValidUuid(value: String): Boolean = try {
         UUID.fromString(value.trim())
         true
@@ -355,6 +427,9 @@ object SubscriptionApi {
         receiptDuplicateCount = obj.optInt("receipt_duplicate_count", 0),
         receiptSizeBytes = obj.optIntOrNull("receipt_size_bytes"),
         receiptPurgedAtIso = obj.optStringOrNull("receipt_purged_at"),
+        paymentMethodId = obj.optStringOrNull("payment_method_id"),
+        paymentMethodTitle = obj.optStringOrNull("payment_method_title"),
+        senderInfo = obj.optStringOrNull("sender_info"),
     )
 
     private fun parseRequestPage(obj: JSONObject): CursorPage<SubscriptionRequest> {

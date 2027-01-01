@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -30,7 +33,9 @@ import com.mohammedsamir.halaqati.ui.components.HalaqaCardData
 import com.mohammedsamir.halaqati.ui.components.HalaqaManagementCard
 import com.mohammedsamir.halaqati.ui.components.HalaqatiGradients
 import com.mohammedsamir.halaqati.ui.components.HomeShortcuts
+import com.mohammedsamir.halaqati.ui.components.PatternLevel
 import com.mohammedsamir.halaqati.ui.components.TodayHeroCard
+import com.mohammedsamir.halaqati.ui.components.nourPattern
 import com.mohammedsamir.halaqati.ui.screens.DonorImpactContent
 import com.mohammedsamir.halaqati.ui.screens.DonorImpactData
 import com.mohammedsamir.halaqati.ui.screens.GoldenSessionCard
@@ -43,6 +48,7 @@ import com.mohammedsamir.halaqati.ui.screens.OrgHalaqa
 import com.mohammedsamir.halaqati.ui.screens.OrgPerson
 import com.mohammedsamir.halaqati.ui.screens.ProgramDailyContent
 import com.mohammedsamir.halaqati.ui.screens.ProgramDay
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
 import com.mohammedsamir.halaqati.ui.theme.LocalReducedMotion
 import java.time.LocalDate
 import org.json.JSONArray
@@ -52,10 +58,9 @@ internal enum class GuideRoute { TEACHER, SUPERVISOR, ADMIN, GUARDIAN, DONOR, PR
 
 /** General pages are public explanations; role pages only launch a guide for the selected role. */
 internal fun guideForPage(page: StoryboardPage, role: Int): GuideRoute? {
-    if (page.scene == 0 || page.scene == 6 || page.scene == 10 || (page.scene == 5 && page.destinations.isEmpty())) return null
+    if (page.scene == 0 || page.scene == 6 || page.scene == 10) return null
     if (page.title == "التسميع والتلاوة والتجويد") return null
-    if (page.scene == 7) return GuideRoute.PROGRAM
-    if (page.destinations.isEmpty()) return if (page.scene == 1 || page.scene == 9) GuideRoute.TEACHER else null
+    if (page.destinations.isEmpty()) return null
     return when (roleTypes.getOrNull(role)) {
         UserRole.TEACHER -> GuideRoute.TEACHER
         UserRole.SUPERVISOR -> GuideRoute.SUPERVISOR
@@ -74,20 +79,98 @@ private val sampleStudents = listOf(
 @Composable
 internal fun GuidedEntry(page: StoryboardPage, route: GuideRoute, onOpen: () -> Unit) {
     // Do not draw a replica of an authenticated page; open the shared production view.
-    PhoneFrame("جولة تفاعلية") {
-        GoldenFeatureHero(title = page.title.substringAfter("• "), subtitle = "واجهة من حلقاتي ببيانات تدريبية محلية.", badge = "دون حساب")
-        Text(when (route) {
-            GuideRoute.TEACHER -> "ابدأ من لوحة اليوم، ثم افتح الجلسة واختر الطالب وجرّب المصحف."
-            GuideRoute.SUPERVISOR -> "افتح تفاصيل الحلقة وراجع بيانات الطلاب دون تعديلها."
-            GuideRoute.ADMIN -> "افتح المركز والحلقات واطلع على تفاصيل الكادر."
-            GuideRoute.GUARDIAN -> "غيّر الطالب والفترة في شاشة الإنجازات والمنافسة الأصلية."
-            GuideRoute.DONOR -> "تصفّح صفحة الأثر والتقرير وسجل الدعم، وجرّب الاقتراح المحلي."
-            GuideRoute.PROGRAM -> "افتح لوحة البرنامج الأصلية ثم جرّب التقييم التربوي."
-        }, style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("افتح الجولة التفاعلية")
+    val c = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = c.surfaceContainerLow,
+        border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+        shadowElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(HalaqatiDesignColors.Hero)
+                    .nourPattern(PatternLevel.Card, Color.White)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = HalaqatiDesignColors.GoldCtaBg,
+                    contentColor = HalaqatiDesignColors.GoldCtaInk,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = page.title.substringAfter("• "),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "واجهة من حلقاتي ببيانات تدريبية محلية",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFE3ECE7),
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = HalaqatiDesignColors.Hero,
+                    border = BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold),
+                ) {
+                    Text(
+                        text = "دون حساب",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = when (route) {
+                        GuideRoute.TEACHER -> "ابدأ من لوحة اليوم، ثم افتح الجلسة واختر الطالب وجرّب المصحف."
+                        GuideRoute.SUPERVISOR -> "افتح تفاصيل الحلقة وراجع بيانات الطلاب دون تعديلها."
+                        GuideRoute.ADMIN -> "افتح المركز والحلقات واطلع على تفاصيل الكادر."
+                        GuideRoute.GUARDIAN -> "غيّر الطالب والفترة في شاشة الإنجازات والمنافسة الأصلية."
+                        GuideRoute.DONOR -> "تصفّح صفحة الأثر والتقرير وسجل الدعم، وجرّب الاقتراح المحلي."
+                        GuideRoute.PROGRAM -> "افتح لوحة البرنامج الأصلية ثم جرّب التقييم التربوي."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.onSurface,
+                )
+                Button(
+                    onClick = onOpen,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HalaqatiDesignColors.GoldCtaBg,
+                        contentColor = HalaqatiDesignColors.GoldCtaInk,
+                    ),
+                ) {
+                    Text("افتح الجولة التفاعلية", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "عرض تدريبي فقط • دون اتصال أو حفظ بيانات حقيقية",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.onSurfaceVariant,
+                )
+            }
         }
-        Text("عرض تدريبي فقط • دون اتصال أو حفظ بيانات حقيقية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

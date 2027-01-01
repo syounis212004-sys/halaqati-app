@@ -66,18 +66,25 @@ internal fun GuardianCompetitionContent(
     var track by remember { mutableStateOf("hifz") }
     var boardScope by remember { mutableStateOf("halaqa") }
     var period by remember { mutableStateOf("month") }
+    var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
     var board by remember { mutableStateOf(JSONArray()) }
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf<String?>(null) }
     var filtersExpanded by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
+    val currentMonth = YearMonth.now()
+    val canAdvanceMonth = selectedMonth.isBefore(currentMonth)
 
     fun range(): Pair<String,String> {
         val now = LocalDate.now()
         return when (period) {
             "week" -> now.minusDays(6).toString() to now.toString()
             "year" -> now.withDayOfYear(1).toString() to now.toString()
-            else -> YearMonth.now().atDay(1).toString() to now.toString()
+            else -> {
+                val start = selectedMonth.atDay(1)
+                val end = minOf(selectedMonth.atEndOfMonth(), now)
+                start.toString() to end.toString()
+            }
         }
     }
 
@@ -93,7 +100,7 @@ internal fun GuardianCompetitionContent(
     val periodLabel = when (period) {
         "week" -> "7 أيام"
         "year" -> "السنة"
-        else -> "الشهر"
+        else -> "${guardianMonthName(selectedMonth.monthValue)} ${selectedMonth.year}"
     }
     val trackLabel = when (effectiveTrack) {
         "review" -> "المراجعة"
@@ -112,7 +119,15 @@ internal fun GuardianCompetitionContent(
     val myTotal = myRow?.optInt("total_students", 0) ?: 0
     val myPages = myRow?.let { row -> row.optDouble("pages", row.optDouble("total_pages", 0.0)).takeIf { !it.isNaN() } ?: 0.0 } ?: 0.0
     val myPoints = myRow?.let { row -> row.optDouble("points", 0.0).takeIf { !it.isNaN() } ?: 0.0 } ?: 0.0
-    val showEmptyTrackHint = !loading && !tathbitChild && myRow != null && myPages <= 0.0 && myPoints <= 0.0
+    val boardHasActivity = remember(boardRows) {
+        boardRows.any { row ->
+            val p = row.optDouble("pages", row.optDouble("total_pages", 0.0)).takeIf { !it.isNaN() } ?: 0.0
+            val pts = row.optDouble("points", 0.0).takeIf { !it.isNaN() } ?: 0.0
+            p > 0.0 || pts > 0.0
+        }
+    }
+    val myNoActivity = myPages <= 0.0 && myPoints <= 0.0
+    val showEmptyTrackHint = !loading && !tathbitChild && myRow != null && myNoActivity
 
     suspend fun loadChildren(force: Boolean = false) {
         val loaded = withContext(Dispatchers.IO) { fetchChildren(force) }
@@ -144,7 +159,7 @@ internal fun GuardianCompetitionContent(
     }
 
     LaunchedEffect(initialStudentId) { try { loadChildren() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { board = JSONArray(); students = emptyList(); selectedId = ""; message = e.message; loading = false } }
-    LaunchedEffect(selectedId, effectiveTrack, boardScope, period) { if (selectedId.isNotBlank()) reload() }
+    LaunchedEffect(selectedId, effectiveTrack, boardScope, period, selectedMonth) { if (selectedId.isNotBlank()) reload() }
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("إحصائيات ومنافسة", onBack = onBack, onRefresh = { scope.launch { reload(true) }; onRefresh() }, pending = pending)
@@ -182,6 +197,8 @@ internal fun GuardianCompetitionContent(
                             )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val rankHeadline = when {
+                                    loading -> "جارٍ تحميل الترتيب…"
+                                    !boardHasActivity || myNoActivity -> "لا يوجد نشاط مسجّل في هذه الفترة"
                                     myRank != null && myTotal > 0 -> "الترتيب $myRank من $myTotal"
                                     myRank != null -> "الترتيب #$myRank"
                                     else -> if (isStudent) "ترتيبي ومنافستي" else "منافسة أبنائي"
@@ -254,6 +271,53 @@ internal fun GuardianCompetitionContent(
                                     modifier = Modifier.weight(1f),
                                     showCheckIcon = false,
                                 )
+                            }
+                        }
+                    }
+
+                    if (period == "month") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { selectedMonth = selectedMonth.minusMonths(1) },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "الشهر السابق",
+                                        tint = HalaqatiDesignColors.Hero,
+                                    )
+                                }
+                                Text(
+                                    text = "${guardianMonthName(selectedMonth.monthValue)} ${selectedMonth.year}",
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                IconButton(
+                                    onClick = { if (canAdvanceMonth) selectedMonth = selectedMonth.plusMonths(1) },
+                                    enabled = canAdvanceMonth,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronLeft,
+                                        contentDescription = "الشهر التالي",
+                                        tint = if (canAdvanceMonth) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                }
                             }
                         }
                     }
@@ -346,16 +410,35 @@ internal fun GuardianCompetitionContent(
                     if (points >= 0.0) append(" · ${plainGuardianNumber(points)} نقطة")
                     if (safety >= 0.0) append(" · جودة ${plainGuardianNumber(safety)}%")
                 }
-                ElevatedCard(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.elevatedCardColors(containerColor = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = if (mine) {
+                        BorderStroke(1.5.dp, HalaqatiDesignColors.AntiqueGold)
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    },
+                    tonalElevation = if (mine) 2.dp else 0.dp,
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(shape = MaterialTheme.shapes.extraLarge, color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant) {
+                        Surface(
+                            shape = MaterialTheme.shapes.extraLarge,
+                            color = when {
+                                mine -> HalaqatiDesignColors.Hero
+                                rank in 1..3 -> HalaqatiDesignColors.GoldCtaBg
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = if (mine || rank in 1..3) BorderStroke(1.dp, HalaqatiDesignColors.AntiqueGold) else null,
+                        ) {
                             Text(
                                 text = rank.toString(),
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                color = if (mine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                color = when {
+                                    mine -> Color.White
+                                    rank in 1..3 -> HalaqatiDesignColors.GoldCtaInk
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = com.mohammedsamir.halaqati.ui.theme.CairoFamily,
@@ -375,7 +458,7 @@ internal fun GuardianCompetitionContent(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (totalStudents > 0) {
+                            if (totalStudents > 0 && (pages > 0.0 || points > 0.0)) {
                                 Text(
                                     text = "الترتيب $rank من $totalStudents",
                                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -395,7 +478,7 @@ internal fun GuardianCompetitionContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (mine) StatusPill("ابني", "success")
+                        if (mine) StatusPill(if (isStudent) "أنا" else "ابني", "success")
                     }
                 }
             }

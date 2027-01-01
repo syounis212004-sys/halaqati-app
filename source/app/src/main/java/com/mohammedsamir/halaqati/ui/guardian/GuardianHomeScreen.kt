@@ -219,7 +219,12 @@ fun GuardianHomeScreen(
         val child = state.selectedId
         val activity = state.selectedActivity
         if (child != null && activity != null)
-            com.mohammedsamir.halaqati.ui.screens.StudentMushafFollowup(child, activity, overview.lastActual?.entryId?.takeUnless { overview.program }) { showStudentMushaf = false }
+            com.mohammedsamir.halaqati.ui.screens.StudentMushafErrorsDialog(
+                studentId = child,
+                halaqaId = activity,
+                studentName = overview.childName,
+                onDismiss = { showStudentMushaf = false },
+            )
     }
 }
 

@@ -17,13 +17,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -125,10 +129,17 @@ private fun studentTrackLabel(
     }
 }
 
-private fun formatPages(value: Double?): String {
-    if (value == null || value.isNaN()) return "—"
-    return if (value % 1.0 == 0.0) String.format(Locale.US, "%.0f", value)
+private fun formatPages(value: Double?, isLoaded: Boolean, isLoading: Boolean): String {
+    if (value == null || value.isNaN()) {
+        return when {
+            isLoading -> "…"
+            isLoaded -> "0 ص"
+            else -> "—"
+        }
+    }
+    val numText = if (value % 1.0 == 0.0) String.format(Locale.US, "%.0f", value)
     else String.format(Locale.US, "%.1f", value)
+    return "$numText ص"
 }
 
 private fun JSONObject.nonBlankString(key: String): String? =
@@ -347,12 +358,12 @@ fun StudentHomeScreen(
                 trackCode = resolvedTrack,
                 rankNo = rankNo ?: summary.rankNo,
                 totalStudents = totalStudents ?: summary.totalStudents,
-                hifzPages = monthJson?.optNonNegativeDouble("hifz"),
-                reviewPages = monthJson?.optNonNegativeDouble("review"),
-                sardPages = monthJson?.optNonNegativeDouble("sard"),
-                tathbitPages = monthJson?.optNonNegativeDouble("tathbit"),
-                presentSessions = monthJson?.optNonNegativeInt("present"),
-                totalSessions = monthJson?.optNonNegativeInt("sessions"),
+                hifzPages = monthJson?.optNonNegativeDouble("hifz") ?: 0.0,
+                reviewPages = monthJson?.optNonNegativeDouble("review") ?: 0.0,
+                sardPages = monthJson?.optNonNegativeDouble("sard") ?: 0.0,
+                tathbitPages = monthJson?.optNonNegativeDouble("tathbit") ?: 0.0,
+                presentSessions = monthJson?.optNonNegativeInt("present") ?: 0,
+                totalSessions = monthJson?.optNonNegativeInt("sessions") ?: 0,
             )
             summary = freshSummary
             AccountSnapshotStore.put(expectedOwner, STUDENT_HOME_SNAPSHOT_KEY, freshSummary)
@@ -406,9 +417,13 @@ fun StudentHomeScreen(
         programName = summary.programName,
     )
     val isTathbit = summary.trackCode == "tathbit"
+    val isLoaded = loadState is StudentHomeLoadState.Loaded
+    val isLoading = loadState is StudentHomeLoadState.Loading
     val rankValue = when {
         summary.rankNo != null && summary.totalStudents != null -> "#${summary.rankNo}/${summary.totalStudents}"
         summary.rankNo != null -> "#${summary.rankNo}"
+        isLoading -> "…"
+        isLoaded -> "لا يوجد"
         else -> "—"
     }
     val totalSess = summary.totalSessions
@@ -416,6 +431,9 @@ fun StudentHomeScreen(
     val attendanceValue = when {
         presentSess != null && totalSess != null && totalSess > 0 -> "$presentSess/$totalSess"
         presentSess != null && presentSess > 0 -> "$presentSess"
+        presentSess != null && totalSess != null -> "0/$totalSess"
+        isLoading -> "…"
+        isLoaded -> "0/0"
         else -> "—"
     }
 
@@ -579,7 +597,7 @@ fun StudentHomeScreen(
                 }
             }
 
-            // Live stats tiles (tabular numerals, single-line labels).
+            // Live stats tiles (tabular numerals, single-line labels, emerald+gold medallions).
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -589,12 +607,16 @@ fun StudentHomeScreen(
                         label = "الترتيب",
                         value = rankValue,
                         accent = HalaqatiDesignColors.AntiqueGold,
+                        icon = Icons.Default.EmojiEvents,
+                        iconGradient = listOf(Color(0xFF86621F), Color(0xFFB58934)),
                         modifier = Modifier.weight(1f),
                     )
                     StudentStatTile(
                         label = "الحضور",
                         value = attendanceValue,
                         accent = MaterialTheme.colorScheme.primary,
+                        icon = Icons.Default.EventAvailable,
+                        iconGradient = listOf(Color(0xFF0F4C3A), Color(0xFF1A6B52)),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -602,8 +624,10 @@ fun StudentHomeScreen(
                 if (isTathbit) {
                     StudentStatTile(
                         label = "التثبيت",
-                        value = formatPages(summary.tathbitPages),
+                        value = formatPages(summary.tathbitPages, isLoaded = isLoaded, isLoading = isLoading),
                         accent = MaterialTheme.colorScheme.primary,
+                        icon = Icons.Default.Verified,
+                        iconGradient = listOf(Color(0xFF0F4C3A), Color(0xFF1A6B52)),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -613,20 +637,26 @@ fun StudentHomeScreen(
                     ) {
                         StudentStatTile(
                             label = "الحفظ",
-                            value = formatPages(summary.hifzPages),
+                            value = formatPages(summary.hifzPages, isLoaded = isLoaded, isLoading = isLoading),
                             accent = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Default.MenuBook,
+                            iconGradient = listOf(Color(0xFF0F4C3A), Color(0xFF1A6B52)),
                             modifier = Modifier.weight(1f),
                         )
                         StudentStatTile(
                             label = "المراجعة",
-                            value = formatPages(summary.reviewPages),
+                            value = formatPages(summary.reviewPages, isLoaded = isLoaded, isLoading = isLoading),
                             accent = MaterialTheme.colorScheme.secondary,
+                            icon = Icons.Default.Replay,
+                            iconGradient = listOf(Color(0xFF134E4A), Color(0xFF0F766E)),
                             modifier = Modifier.weight(1f),
                         )
                         StudentStatTile(
                             label = "السرد",
-                            value = formatPages(summary.sardPages),
+                            value = formatPages(summary.sardPages, isLoaded = isLoaded, isLoading = isLoading),
                             accent = HalaqatiDesignColors.AntiqueGold,
+                            icon = Icons.Default.AutoStories,
+                            iconGradient = listOf(Color(0xFF86621F), Color(0xFFB58934)),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -801,10 +831,12 @@ private fun StudentStatTile(
     label: String,
     value: String,
     accent: Color,
+    icon: ImageVector,
+    iconGradient: List<Color>,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.heightIn(min = 68.dp),
+        modifier = modifier.heightIn(min = 76.dp),
         shape = RoundedCornerShape(HalaqatiUiTokens.RadiusCard),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -814,17 +846,30 @@ private fun StudentStatTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.Start,
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HalaqatiGradientIconMedallion(
+                    gradientColors = iconGradient,
+                    ringColor = HalaqatiDesignColors.AntiqueGold,
+                    iconVector = icon,
+                    sizeDp = 24.dp,
+                    iconSizeDp = 13.dp,
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),

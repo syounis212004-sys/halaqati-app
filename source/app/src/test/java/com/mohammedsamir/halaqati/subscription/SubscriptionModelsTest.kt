@@ -292,4 +292,31 @@ class SubscriptionModelsTest {
         assertEquals("15 ك.ب", ReceiptImageLimits.formatKbAr(15_360L))
         assertEquals("16 ك.ب", ReceiptImageLimits.formatKbAr(15_361L))
     }
+
+    @Test
+    fun paymentMethodsAndExemptionPresets() {
+        val wallet = PaymentMethod(
+            id = "pm-1",
+            code = "jawwal_pay",
+            kind = "wallet",
+            titleAr = "محفظة جوال باي",
+            accountName = "حلقاتي",
+            accountValue = "0599000000",
+        )
+        assertFalse(wallet.isBank)
+        assertTrue(wallet.isConfigured)
+
+        val bank = PaymentMethod(
+            id = "pm-2",
+            code = "bank_of_palestine",
+            kind = "bank",
+            titleAr = "بنك فلسطين",
+            accountValue = "",
+        )
+        assertTrue(bank.isBank)
+        assertFalse(bank.isConfigured)
+
+        assertTrue(ExemptionReasonPresets.ALL.contains(ExemptionReasonPresets.DEFAULT_OWNER_ORDER))
+        assertTrue(ExemptionReasonPresets.ALL.any { it.contains("تبرع كريم") })
+    }
 }
