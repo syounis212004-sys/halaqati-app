@@ -466,6 +466,8 @@ fun SubscriptionAdminRoute(
     }
     var decidedReceipts by remember(expectedOwner) { mutableStateOf<List<SubscriptionRequest>>(emptyList()) }
     var storageStats by remember(expectedOwner) { mutableStateOf<ReceiptStorageStats?>(null) }
+    var adminPaymentMethods by remember(expectedOwner) { mutableStateOf<List<com.mohammedsamir.halaqati.subscription.PaymentMethod>>(emptyList()) }
+    var adminSupportWhatsapp by remember(expectedOwner) { mutableStateOf<String?>(null) }
     var isBusy by remember(expectedOwner) { mutableStateOf(false) }
     var errorMessage by remember(expectedOwner) { mutableStateOf<String?>(null) }
     var infoMessage by remember(expectedOwner) { mutableStateOf<String?>(null) }
@@ -493,6 +495,8 @@ fun SubscriptionAdminRoute(
                 exemptions = emptyList()
                 decidedReceipts = emptyList()
                 storageStats = null
+                adminPaymentMethods = emptyList()
+                adminSupportWhatsapp = null
                 errorMessage = translateSubscriptionErrorCode("OWNER_REQUIRED")
                 return
             }
@@ -525,11 +529,19 @@ fun SubscriptionAdminRoute(
                             }
                         }.getOrNull()
                     }
+                    val configDeferred = async {
+                        runCatching {
+                            AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                                SubscriptionApi.listPaymentMethodsAdmin()
+                            }
+                        }.getOrNull()
+                    }
                     AdminLoadResult(
                         pending = pendingDeferred.await(),
                         exemptions = exemptionsDeferred.await(),
                         decidedReceipts = decidedDeferred.await(),
                         storageStats = statsDeferred.await(),
+                        paymentConfig = configDeferred.await(),
                     )
                 }
             }
@@ -540,6 +552,10 @@ fun SubscriptionAdminRoute(
             exemptions = loaded.exemptions.items
             decidedReceipts = loaded.decidedReceipts
             storageStats = loaded.storageStats
+            loaded.paymentConfig?.let { cfg ->
+                adminPaymentMethods = cfg.methods
+                adminSupportWhatsapp = cfg.supportWhatsapp
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -564,6 +580,8 @@ fun SubscriptionAdminRoute(
         exemptions = exemptions,
         decidedReceipts = decidedReceipts,
         storageStats = storageStats,
+        paymentMethods = adminPaymentMethods,
+        supportWhatsapp = adminSupportWhatsapp,
         selectedScopeFilter = selectedScopeFilter,
         isOnline = online,
         isBusy = isBusy,

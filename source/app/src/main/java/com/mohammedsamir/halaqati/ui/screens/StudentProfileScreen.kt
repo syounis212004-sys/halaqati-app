@@ -781,7 +781,7 @@ private fun ScopedStudentProfile(
     if (showStudentMushaf) StudentMushafErrorsDialog(
         studentId = studentId,
         halaqaId = activity.id,
-        studentName = st.fullName,
+        studentName = student?.fullName ?: earlyStudent?.fullName ?: "الطالب",
         onDismiss = { showStudentMushaf = false },
     )
 
