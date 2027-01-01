@@ -201,12 +201,22 @@ private fun PrayerCompetitionsForAccount(role: UserRole, onLegacy: () -> Unit, i
         }, copying = copying) }
         return
     }
-    val activeCount = contests.count { it.optString("run_status") in setOf("active", "paused", "in_review") }
-    val upcomingCount = contests.count { it.optString("run_status") == "upcoming" }
+    fun effectiveRunStatus(c: JSONObject): String {
+        val raw = c.optString("run_status")
+        if (raw != "upcoming" || c.optString("approval_status") != "approved") return raw
+        val start = runCatching { LocalDate.parse(c.optString("starts_on")) }.getOrNull() ?: return raw
+        val end = runCatching { LocalDate.parse(c.optString("ends_on")) }.getOrNull()
+        val zone = runCatching { java.time.ZoneId.of(c.optString("timezone").ifBlank { "Asia/Gaza" }) }
+            .getOrElse { java.time.ZoneId.of("Asia/Gaza") }
+        val today = LocalDate.now(zone)
+        return if (!today.isBefore(start) && (end == null || !today.isAfter(end))) "active" else raw
+    }
+    val activeCount = contests.count { effectiveRunStatus(it) in setOf("active", "paused", "in_review") }
+    val upcomingCount = contests.count { effectiveRunStatus(it) == "upcoming" }
     val requestCount = contests.count { it.optString("approval_status") == "pending" || it.optString("approval_status") == "rejected" }
-    val archiveCount = contests.count { it.optString("run_status") in setOf("finalized", "archived", "cancelled") }
+    val archiveCount = contests.count { effectiveRunStatus(it) in setOf("finalized", "archived", "cancelled") }
     val shown = contests.filter { c ->
-        val status = c.optString("run_status")
+        val status = effectiveRunStatus(c)
         when (filter) {
             0 -> status in setOf("active", "paused", "in_review")
             1 -> status == "upcoming"

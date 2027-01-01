@@ -1,17 +1,29 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mohammedsamir.halaqati.R
 import com.mohammedsamir.halaqati.data.AppGraph
 import com.mohammedsamir.halaqati.data.WorkModeHolder
 import com.mohammedsamir.halaqati.model.Profile
 import com.mohammedsamir.halaqati.model.SyncState
 import com.mohammedsamir.halaqati.ui.components.*
+import com.mohammedsamir.halaqati.ui.theme.HalaqatiDesignColors
+import com.mohammedsamir.halaqati.ui.theme.nourHeroFill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -88,29 +100,94 @@ internal fun ProgramDailyContent(
     followUpOnly: Boolean = false,
     scopeBar: @Composable () -> Unit = {},
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
         AppTopBar(if (followUpOnly) "متابعة البرامج" else "لوحة البرامج", onBack = onBack, onRefresh = onRefresh)
         scopeBar()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text(scopeName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .nourHeroFill(cs.primary)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = scopeName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (followUpOnly) "متابعة غياب اليوم المسجّل" else "ملخص اليوم لبرامج التلاوة والأنشطة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HalaqatiDesignColors.GoldSoft,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (data != null && !followUpOnly) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = HalaqatiDesignColors.GoldCtaBg,
+                                contentColor = HalaqatiDesignColors.GoldCtaInk,
+                            ) {
+                                Text(
+                                    text = "${data.students} مشارك",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                    Image(
+                        painter = painterResource(id = R.drawable.hq_divider_gold),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth(0.55f).height(8.dp).align(Alignment.CenterHorizontally),
+                    )
+                    if (data != null && !followUpOnly) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                "جلسات" to data.sessions.toString(),
+                                "حضور" to data.present.toString(),
+                                "غياب" to data.absent.toString(),
+                            ).forEach { (label, value) ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .padding(vertical = 8.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = HalaqatiDesignColors.GoldSoft, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             val day = data
             if (!hasScope) item { EmptyState("لا يوجد برنامج محدد") }
             else if (day == null && !error) item { LoadingSkeleton(rows = 3) }
             if (error) item { StateNotice("تعذر تحديث بيانات البرامج", kind = "warning") }
             if (day != null) {
                 if (!followUpOnly) {
-                    item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MetricCard("المشاركون", day.students.toString()) }
-                            Box(Modifier.weight(1f)) { MetricCard("جلسات اليوم", day.sessions.toString()) }
-                        }
-                    }
-                    item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MetricCard("حضور مسجّل", day.present.toString()) }
-                            Box(Modifier.weight(1f)) { MetricCard("غياب مسجّل", day.absent.toString()) }
-                        }
-                    }
                     item { MetricCard("مقيّمون تربويًا اليوم", day.assessed?.toString() ?: "—") }
                     item { Button(onClick = { navigate("session_today") }, modifier = Modifier.fillMaxWidth()) { Text("جلسات اليوم") } }
                     item { HomeShortcuts(showPlans = false, navigate = navigate, showAwards = role == com.mohammedsamir.halaqati.model.UserRole.ADMIN, role = role) }

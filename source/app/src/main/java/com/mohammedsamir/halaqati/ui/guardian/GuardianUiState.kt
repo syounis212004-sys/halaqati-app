@@ -47,7 +47,7 @@ import org.json.JSONObject
     val scores: Map<String, Int>,
 )
 
-@Immutable data class GuardianTilawahSummary(val date: String, val quality: Double?, val major: Int, val minor: Int?, val corrected: Int, val followed: Int, val wardReviewed: Boolean?)
+@Immutable data class GuardianTilawahSummary(val date: String, val quality: Double?, val major: Int, val minor: Int?, val corrected: Int, val followed: Int, val wardReviewed: Boolean?, val homeworkDone: Boolean? = null)
 
 @Immutable data class GuardianOverview(
     val childName: String,
@@ -185,7 +185,8 @@ import org.json.JSONObject
                 GuardianTilawahSummary(row.optString("date"),row.doubleOrNull("quality"),row.optInt("major").coerceAtLeast(0),
                     row.optInt("minor").coerceAtLeast(0).takeIf { row.has("minor") && !row.isNull("minor") },
                     row.optInt("corrected").coerceAtLeast(0),row.optInt("followed").coerceAtLeast(0),
-                    row.optBoolean("ward_reviewed").takeIf { row.has("ward_reviewed") && !row.isNull("ward_reviewed") })
+                    row.optBoolean("ward_reviewed").takeIf { row.has("ward_reviewed") && !row.isNull("ward_reviewed") },
+                    row.optBoolean("homework_done").takeIf { row.has("homework_done") && !row.isNull("homework_done") })
             }
             return GuardianOverview(
                 childName = student.text("full_name") ?: "طالب",

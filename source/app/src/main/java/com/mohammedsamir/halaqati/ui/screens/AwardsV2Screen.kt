@@ -143,18 +143,12 @@ private fun awardErrorText(err: Throwable, fallback: String): String {
 }
 
 @Composable
-fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable () -> Unit) {
+fun AwardPortal(profile: Profile, pending: Int, onRefresh: () -> Unit, legacy: @Composable (onBack: () -> Unit) -> Unit) {
     var archive by rememberSaveable(profile.id) { mutableStateOf(false) }
     if (!archive) {
         AwardsV2Screen(profile, pending, onRefresh, onOpenArchive = { archive = true })
     } else {
-        Column(Modifier.fillMaxSize()) {
-            TextButton(
-                onClick = { archive = false },
-                modifier = Modifier.align(Alignment.End).heightIn(min = HalaqatiUiTokens.TouchTarget),
-            ) { Text("العودة إلى التكريم الشهري") }
-            Box(Modifier.weight(1f)) { legacy() }
-        }
+        legacy { archive = false }
     }
 }
 
@@ -435,7 +429,7 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
             month = latest
         }
     }
-    val approvalReady = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now() && rows.isNotEmpty() && incompleteCount == 0 && !staleDraft
+    val approvalReady = writable && status == "draft" && currentRun != null && YearMonth.parse(month) < YearMonth.now() && rows.isNotEmpty() && !staleDraft
     com.mohammedsamir.halaqati.ui.navigation.RegisterDraftExit(dirty = false, saving = busy)
     val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
         val data = exportData
@@ -746,10 +740,28 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
                     AwardOperationsPanel(month, halaqa, track, admin, online, busy, onChanged = { revision++ })
                 }
                 if (tab == 4 && onOpenArchive != null) item {
-                    TextButton(
+                    Surface(
                         onClick = { changeSelection { onOpenArchive() } },
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surface,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
                         modifier = Modifier.fillMaxWidth().heightIn(min = HalaqatiUiTokens.TouchTarget),
-                    ) { Text("التكريم المعتمد سابقًا") }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "التكريم المعتمد سابقًا",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("‹", style = MaterialTheme.typography.titleMedium, color = cs.primary)
+                        }
+                    }
                 }
                 if (loading && tab in 0..2) item { LoadingSkeleton(rows = 3) }
                 if (!loading && status == "unavailable" && tab in 0..2) item {
@@ -1192,13 +1204,23 @@ fun AwardsV2Screen(profile: Profile, pending: Int, onRefresh: () -> Unit, onOpen
         })
     }
     review?.let { req ->
-        HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text(if (req.action == "approve") "اعتماد نتائج الشهر" else "تأكيد العملية") }, text = {
+        val isExceptionalApprove = req.action == "approve" && incompleteCount > 0
+        HalaqatiAlertDialog(onDismissRequest = { review = null }, title = { Text(if (req.action == "approve") (if (isExceptionalApprove) "اعتماد استثنائي للنتائج" else "اعتماد نتائج الشهر") else "تأكيد العملية") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (req.action == "approve") Text(
                     text = "${awardMonthLabel(month)} · ${rows.size} طالبًا · ${rows.count { it.optBoolean("winner") }} مكرّمًا",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
-                OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("السبب") }, modifier = Modifier.fillMaxWidth())
+                if (isExceptionalApprove) StateNotice(
+                    "يوجد ${incompleteCount} طالبًا لديهم بيانات ناقصة غير مستبعدين. اكتب سبب الاعتماد الاستثنائي للمتابعة.",
+                    "warning",
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text(if (isExceptionalApprove) "سبب الاعتماد الاستثنائي" else "السبب") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }, confirmButton = {
             TextButton(

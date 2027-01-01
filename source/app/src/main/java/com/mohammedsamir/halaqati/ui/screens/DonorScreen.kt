@@ -536,16 +536,16 @@ private fun HowAwardsWork() {
 }
 
 @Composable
-private fun DonorPage(title: String, profile: Profile, pending: Int, onRefresh: () -> Unit, content: @Composable (Int) -> Unit) {
+private fun DonorPage(title: String, profile: Profile, pending: Int, onRefresh: () -> Unit, onBack: (() -> Unit)? = null, content: @Composable (Int) -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = title, kicker = "أهلًا بك، " + profile.fullName.trim().substringBefore(' '), onRefresh = { tick++; onRefresh() }, pending = pending)
+        AppTopBar(title = title, kicker = "أهلًا بك، " + profile.fullName.trim().substringBefore(' '), onBack = onBack, onRefresh = { tick++; onRefresh() }, pending = pending)
         Box(Modifier.weight(1f)) { content(tick) }
     }
 }
 
 @Composable
-fun DonorAwardsPage(profile: Profile, pending: Int, onRefresh: () -> Unit) = DonorPage("المكرَّمون", profile, pending, onRefresh) { DonorAwardsTab(it) }
+fun DonorAwardsPage(profile: Profile, pending: Int, onRefresh: () -> Unit, onBack: (() -> Unit)? = null) = DonorPage("المكرَّمون", profile, pending, onRefresh, onBack = onBack) { DonorAwardsTab(it) }
 
 @Composable
 fun DonorSupportPage(profile: Profile, pending: Int, onRefresh: () -> Unit) = DonorPage("الدعم", profile, pending, onRefresh) { tick -> SponsorSupport(profile, tick, showRewards = true) }

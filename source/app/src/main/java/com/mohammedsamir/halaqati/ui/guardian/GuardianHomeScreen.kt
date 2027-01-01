@@ -281,6 +281,7 @@ fun GuardianHomeScreen(
                                         Text("${line.date} · ${line.quality?.let { num(it) + "٪" } ?: "غير مقيّم"}", fontWeight = FontWeight.SemiBold)
                                         Text("جلي: ${line.major}" + (line.minor?.let { " · خفي: $it" } ?: "") + " · صُحح: ${line.corrected} · متابعة: ${line.followed}", style = MaterialTheme.typography.bodySmall)
                                         line.wardReviewed?.let { Text(if (it) "راجع الورد" else "لم يراجع الورد", style = MaterialTheme.typography.bodySmall) }
+                                        line.homeworkDone?.let { Text(if (it) "الواجب النظري: تم الحل" else "الواجب النظري: لم يُحل", style = MaterialTheme.typography.bodySmall) }
                                     }
                                 }
                             }

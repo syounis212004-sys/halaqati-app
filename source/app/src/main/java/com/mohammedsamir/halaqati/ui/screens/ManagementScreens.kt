@@ -730,7 +730,8 @@ private fun HalaqaMembersDialog(
                                 }
                                 if (primaryHere) {
                                     StatusPill("أساسي", "success")
-                                } else if (canEdit) {
+                                }
+                                if (canEdit) {
                                     Switch(
                                         checked = student.id in activeIds,
                                         enabled = savingId == null,
@@ -752,7 +753,7 @@ private fun HalaqaMembersDialog(
                                             }
                                         },
                                     )
-                                } else {
+                                } else if (!primaryHere) {
                                     StatusPill(if (selected) "مشارك" else "—", "info")
                                 }
                             }

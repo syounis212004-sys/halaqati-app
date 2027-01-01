@@ -679,9 +679,9 @@ private fun FeatureRouter(destination:AppDestination,profile:Profile,sync:SyncSt
             studentId = deepLinkedStudentId,
         )
         "awards"->if (profile.role == com.mohammedsamir.halaqati.model.UserRole.ADMIN) {
-            AwardPortal(profile,sync.pending,onSync) { AwardsScreen(profile,sync.pending,onSync,navigate) }
+            AwardPortal(profile,sync.pending,onSync) { back -> AwardsScreen(profile,sync.pending,onSync,navigate,onBack = back) }
         } else AwardsV2Screen(profile,sync.pending,onSync)
-        "donor_awards"->AwardPortal(profile,sync.pending,onSync) { DonorAwardsPage(profile,sync.pending,onSync) }
+        "donor_awards"->AwardPortal(profile,sync.pending,onSync) { back -> DonorAwardsPage(profile,sync.pending,onSync,onBack = back) }
         "donor_support"->com.mohammedsamir.halaqati.ui.screens.DonorSupportPage(profile,sync.pending,onSync)
         "donor_impact"->com.mohammedsamir.halaqati.ui.screens.DonorImpactPage(profile,sync.pending,onSync)
         "donor_stats"->com.mohammedsamir.halaqati.ui.screens.ObserverScreen(profile,sync.pending,onSync)

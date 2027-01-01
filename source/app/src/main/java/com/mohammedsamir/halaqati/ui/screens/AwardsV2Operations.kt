@@ -1,7 +1,9 @@
 package com.mohammedsamir.halaqati.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -65,15 +67,46 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
             busy = false
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton(enabled = online && !parentBusy, onClick = { panel = "global" }) { Text("المنافسة عبر الحلقات") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        @Composable
+        fun opRow(title: String, enabled: Boolean, onClick: () -> Unit) {
+            val cs = MaterialTheme.colorScheme
+            Surface(
+                onClick = onClick,
+                enabled = enabled,
+                shape = RoundedCornerShape(14.dp),
+                color = if (enabled) cs.surface else cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+                modifier = Modifier.fillMaxWidth().heightIn(min = com.mohammedsamir.halaqati.ui.theme.HalaqatiUiTokens.TouchTarget),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "‹",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (enabled) cs.primary else cs.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        opRow("المنافسة عبر الحلقات", enabled = online && !parentBusy) { panel = "global" }
         if (admin) {
-            TextButton(enabled = online && !parentBusy && YearMonth.parse(month) < YearMonth.now(), onClick = { panel = "month" }) { Text("اعتماد جميع النطاقات المحسوبة للشهر") }
-            TextButton(enabled = online && !parentBusy, onClick = { panel = "inbox" }) { Text("اقتراحات المحفظين والمشرفين") }
-            TextButton(enabled = online && !parentBusy, onClick = { panel = "notifications" }) { Text("إعدادات إشعارات التكريم") }
+            opRow("اعتماد جميع النطاقات المحسوبة للشهر", enabled = online && !parentBusy && YearMonth.parse(month) < YearMonth.now()) { panel = "month" }
+            opRow("اقتراحات المحفظين والمشرفين", enabled = online && !parentBusy) { panel = "inbox" }
+            opRow("إعدادات إشعارات التكريم", enabled = online && !parentBusy) { panel = "notifications" }
             if (PlatformOwnerState.isOwner) {
-                TextButton(enabled = online && !parentBusy, onClick = { panel = "mapping" }) { Text("ربط الفئات المشتركة") }
-                TextButton(enabled = online && !parentBusy, onClick = { panel = "scheduler" }) { Text("الحساب الشهري التلقائي") }
+                opRow("ربط الفئات المشتركة", enabled = online && !parentBusy) { panel = "mapping" }
+                opRow("الحساب الشهري التلقائي", enabled = online && !parentBusy) { panel = "scheduler" }
             }
         }
     }
@@ -88,11 +121,13 @@ internal fun AwardOperationsPanel(month: String, halaqa: String, track: String, 
                 when (panel) {
                     "month" -> data?.let { value ->
                         val scopes = value.optJSONArray("scopes")?.awardObjects().orEmpty()
+                        val hasMissing = scopes.any { it.optInt("missing") > 0 }
                         Text("يشمل الاعتماد كل النطاقات المحسوبة غير المعتمدة ضمن صلاحياتك، وليس الحلقات التي لم تُحسب نتائجها بعد.")
+                        if (hasMissing) StateNotice("اعتماد استثنائي: بعض النطاقات تحتوي بيانات ناقصة غير مستبعدة. يلزم كتابة سبب الاعتماد للمتابعة.", "warning")
                         if (scopes.isEmpty()) Text("لا توجد مسودات للاعتماد.")
                         scopes.forEach { row -> Text("${row.optString("halaqa_name")} · ${row.optString("track")} · بيانات ناقصة: ${row.optInt("missing")}") }
-                        OutlinedTextField(reason,{ reason=it.take(1000) },label={Text("سبب الاعتماد")})
-                        Button(enabled = online && !busy && scopes.isNotEmpty() && scopes.none { it.optInt("missing")>0 } && reason.trim().length>=3, onClick = {
+                        OutlinedTextField(reason,{ reason=it.take(1000) },label={Text(if (hasMissing) "سبب الاعتماد الاستثنائي" else "سبب الاعتماد")})
+                        Button(enabled = online && !busy && scopes.isNotEmpty() && reason.trim().length>=3, onClick = {
                             val ids = scopes.map { it.getLong("id") }
                             val why = reason.trim()
                             action({ repo.awardV2MonthReview("$month-01",ids,why) },true)

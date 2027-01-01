@@ -49,6 +49,9 @@ fun HomeShortcuts(showPlans: Boolean, navigate: (String) -> Unit, showAwards: Bo
         if (allowed(AppDestination.Reports)) add(Shortcut("reports", "التقارير", R.drawable.hq_tile_reports))
         if (allowed(AppDestination.Insights)) add(Shortcut("insights", "المتابعة", R.drawable.hq_tile_analytics))
         if (allowed(AppDestination.Rankings)) add(Shortcut("rankings", "الترتيب", R.drawable.hq_tile_trophy))
+        if (com.mohammedsamir.halaqati.data.ContestsFeature.enabled && allowed(AppDestination.Contests)) {
+            add(Shortcut(AppDestination.Contests.route, "المسابقات", R.drawable.hq_tile_trophy))
+        }
         if (allowed(AppDestination.Mushaf)) add(Shortcut(AppDestination.Mushaf.route, "المصحف", R.drawable.hq_tile_book))
         if (allowed(AppDestination.Org)) add(Shortcut("org", "الهيكل", R.drawable.hq_tile_structure))
         if (allowed(AppDestination.Team)) add(Shortcut("team", "الكادر", R.drawable.hq_tile_staff))

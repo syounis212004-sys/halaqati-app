@@ -200,6 +200,8 @@ internal fun RecitationDialog(
     val markedMinorCount = tilawahMarks.filterNot { it.category.major }.sumOf { it.occurrences }
     val wardReviewedState = remember(recordKey) { mutableStateOf(existingTilawah?.takeIf { it.has("ward_reviewed") && !it.isNull("ward_reviewed") }?.optBoolean("ward_reviewed")) }
     var wardReviewed by wardReviewedState
+    val homeworkDoneState = remember(recordKey) { mutableStateOf(existingTilawah?.takeIf { it.has("homework_done") && !it.isNull("homework_done") }?.optBoolean("homework_done")) }
+    var homeworkDone by homeworkDoneState
     val correctionAdherenceState = remember(recordKey) { mutableStateOf(existingTilawah?.takeIf { it.has("correction_adherence") && !it.isNull("correction_adherence") }?.optInt("correction_adherence")?.coerceIn(0, 5)) }
     var correctionAdherence by correctionAdherenceState
     val issueOptions = TilawahCategory.entries.map { it.key to it.label }
@@ -359,7 +361,7 @@ internal fun RecitationDialog(
         .put("marks", TilawahMarkJson.encode(marks, tilawahMarkOriginal))
         .put("words", jaliWords).put("letters", jaliLetters).put("harakat", jaliHarakat)
         .put("makharij", makharijRating).put("tajweed", tajweedRating).put("waqf", waqfRating)
-        .put("ward", wardReviewed ?: JSONObject.NULL).put("adherence", correctionAdherence ?: JSONObject.NULL)
+        .put("ward", wardReviewed ?: JSONObject.NULL).put("homework_done", homeworkDone ?: JSONObject.NULL).put("adherence", correctionAdherence ?: JSONObject.NULL)
         .put("note", note).put("issues", org.json.JSONArray(tilawahIssues.sorted()))
         .put("history_ready", !previousLoading && (restoredHistory || previousAcknowledged || existing != null))
         .put("history_unavailable", previousUnavailable).put("history_ack", previousAcknowledged)
@@ -412,6 +414,7 @@ internal fun RecitationDialog(
                 tajweedRating = cached.optInt("tajweed", 5).coerceIn(1,5)
                 waqfRating = cached.optInt("waqf", 5).coerceIn(1,5)
                 wardReviewed = cached.takeUnless { it.isNull("ward") }?.optBoolean("ward")
+                homeworkDone = cached.takeUnless { !it.has("homework_done") || it.isNull("homework_done") }?.optBoolean("homework_done")
                 correctionAdherence = cached.takeUnless { it.isNull("adherence") }?.optInt("adherence")?.coerceIn(0,5)
                 note = cached.optString("note")
                 tilawahIssues = TilawahDraftJson.strings(cached.optJSONArray("issues")).toSet()
@@ -1067,6 +1070,7 @@ internal fun RecitationDialog(
                             followedRefsState = followedRefsState,
                             correctionAdherenceState = correctionAdherenceState,
                             wardReviewedState = wardReviewedState,
+                            homeworkDoneState = homeworkDoneState,
                             tilawahIssuesState = tilawahIssuesState,
                         )
                     } else {
@@ -1324,6 +1328,7 @@ internal fun RecitationDialog(
                                                 .put("tajweed", tajweedRating)
                                                 .put("waqf_ibtida", waqfRating)
                                                 .put("ward_reviewed", wardReviewed == true)
+                                                .put("homework_done", homeworkDone ?: JSONObject.NULL)
                                                 .put("correction_adherence", correctionAdherence.takeIf { previousIssues.isNotEmpty() } ?: JSONObject.NULL)
                                                 .put("previous_lookup_status", if (previousUnavailable) "unavailable" else "available")
                                                 .put("previous_issue_keys", org.json.JSONArray(previousIssues.sorted()))
@@ -1498,6 +1503,7 @@ private fun TilawahAssessmentCard(
     followedRefsState: MutableState<Set<String>>,
     correctionAdherenceState: MutableState<Int?>,
     wardReviewedState: MutableState<Boolean?>,
+    homeworkDoneState: MutableState<Boolean?>,
     tilawahIssuesState: MutableState<Set<String>>,
 ) {
     var tilawahRiwayah by tilawahRiwayahState
@@ -1515,6 +1521,7 @@ private fun TilawahAssessmentCard(
     var followedRefs by followedRefsState
     var correctionAdherence by correctionAdherenceState
     var wardReviewed by wardReviewedState
+    var homeworkDone by homeworkDoneState
     var tilawahIssues by tilawahIssuesState
     val cs = MaterialTheme.colorScheme
     val dark = cs.background.red * 0.299f + cs.background.green * 0.587f + cs.background.blue * 0.114f < 0.5f
@@ -1746,6 +1753,11 @@ private fun TilawahAssessmentCard(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProFilterChip(wardReviewed == true, { wardReviewed = true }, "نعم", Modifier.weight(1f), showCheckIcon = true)
                     ProFilterChip(wardReviewed == false, { wardReviewed = false }, "لا", Modifier.weight(1f), showCheckIcon = true)
+                }
+                Text("هل حل الطالب الواجب المنوط به؟ (توثيق فقط)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProFilterChip(homeworkDone == true, { homeworkDone = true }, "نعم", Modifier.weight(1f), showCheckIcon = true)
+                    ProFilterChip(homeworkDone == false, { homeworkDone = false }, "لا", Modifier.weight(1f), showCheckIcon = true)
                 }
             }
             Text("مواضع تحتاج متابعة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)

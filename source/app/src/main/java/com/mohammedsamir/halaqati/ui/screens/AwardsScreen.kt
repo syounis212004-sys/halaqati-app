@@ -102,7 +102,7 @@ internal fun awardPayloadMatches(payload: JSONObject, month: String, scope: Stri
     payload.optString("month").take(7) == month && payload.optString("scope") == scope
 
 @Composable
-fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit = {}) {
+fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate: (String) -> Unit = {}, onBack: (() -> Unit)? = null) {
     var months by remember(profile.id) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var month by rememberSaveable(profile.id) { mutableStateOf<String?>(null) }
     var scopeKind by rememberSaveable(profile.id) { mutableStateOf("halaqa") }
@@ -169,7 +169,7 @@ fun AwardsScreen(profile: Profile, pending: Int, onRefresh: () -> Unit, navigate
     val isDark = MaterialTheme.colorScheme.background.luminance() < .5f
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(title = "أرشيف التكريم", onRefresh = { loadMonths(); onRefresh() }, pending = pending)
+        AppTopBar(title = "أرشيف التكريم", onBack = onBack, onRefresh = { loadMonths(); onRefresh() }, pending = pending)
         LazyColumn(
             state = androidx.compose.foundation.lazy.rememberLazyListState(),
             modifier = Modifier.weight(1f),
