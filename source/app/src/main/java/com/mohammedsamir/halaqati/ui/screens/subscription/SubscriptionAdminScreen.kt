@@ -2037,12 +2037,57 @@ private fun PaymentMethodsSettingsCard(
                 .padding(HalaqatiUiTokens.SpaceMd),
             verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm),
         ) {
-            Text(
-                text = "وسائل الدفع وواتساب الدعم",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "وسائل الدفع وواتساب الدعم",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(
+                    onClick = {
+                        onEditMethod(
+                            com.mohammedsamir.halaqati.subscription.PaymentMethod(
+                                id = "",
+                                code = "",
+                                kind = "wallet",
+                                titleAr = "",
+                                accountName = "",
+                                accountValue = "",
+                                branchOrNote = "",
+                                sortOrder = methods.size + 1,
+                                enabled = true,
+                            ),
+                        )
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(" إضافة وسيلة", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+            if (methods.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(HalaqatiUiTokens.RadiusSmall),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        text = "لم تُحمَّل وسائل الدفع بعد. اضغط زر التحديث أعلى الشاشة أو «إضافة وسيلة» لإضافة جوال باي أو بال باي أو بنك فلسطين.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
             methods.forEach { method ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -2118,15 +2163,49 @@ private fun EditPaymentMethodDialog(
     onDismiss: () -> Unit,
     onSave: (com.mohammedsamir.halaqati.subscription.PaymentMethod) -> Unit,
 ) {
-    var titleAr by remember(method.id) { mutableStateOf(method.titleAr) }
-    var accountName by remember(method.id) { mutableStateOf(method.accountName) }
-    var accountValue by remember(method.id) { mutableStateOf(method.accountValue) }
-    var branchOrNote by remember(method.id) { mutableStateOf(method.branchOrNote) }
+    val isNew = method.id.isBlank() && method.code.isBlank()
+    var kind by remember(method.id, method.code) { mutableStateOf(if (method.isBank) "bank" else "wallet") }
+    var titleAr by remember(method.id, method.code) { mutableStateOf(method.titleAr) }
+    var accountName by remember(method.id, method.code) { mutableStateOf(method.accountName) }
+    var accountValue by remember(method.id, method.code) { mutableStateOf(method.accountValue) }
+    var branchOrNote by remember(method.id, method.code) { mutableStateOf(method.branchOrNote) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تعديل وسيلة الدفع", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = { Text(if (isNew) "إضافة وسيلة دفع" else "تعديل وسيلة الدفع", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceSm)) {
+                if (isNew) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(HalaqatiUiTokens.SpaceXs),
+                    ) {
+                        listOf("wallet" to "محفظة إلكترونية", "bank" to "حساب بنكي").forEach { (k, label) ->
+                            val selected = kind == k
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) HalaqatiDesignColors.Hero else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) HalaqatiDesignColors.AntiqueGold else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = HalaqatiUiTokens.TouchTarget)
+                                    .clickable(role = Role.RadioButton) { kind = k },
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = titleAr,
                     onValueChange = { titleAr = it },
@@ -2144,7 +2223,7 @@ private fun EditPaymentMethodDialog(
                 OutlinedTextField(
                     value = accountValue,
                     onValueChange = { accountValue = it },
-                    label = { Text(if (method.isBank) "رقم الحساب / IBAN" else "رقم الجوال / المحفظة", maxLines = 1) },
+                    label = { Text(if (kind == "bank") "رقم الحساب / IBAN" else "رقم الجوال / المحفظة", maxLines = 1) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -2160,10 +2239,16 @@ private fun EditPaymentMethodDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (titleAr.trim().length >= 2) {
+                    val trimmedTitle = titleAr.trim()
+                    if (trimmedTitle.length >= 2) {
+                        val generatedCode = method.code.ifBlank {
+                            "custom_${System.currentTimeMillis() % 100_000_000}"
+                        }
                         onSave(
                             method.copy(
-                                titleAr = titleAr.trim(),
+                                code = generatedCode,
+                                kind = kind,
+                                titleAr = trimmedTitle,
                                 accountName = accountName.trim(),
                                 accountValue = accountValue.trim(),
                                 branchOrNote = branchOrNote.trim(),
@@ -2173,7 +2258,7 @@ private fun EditPaymentMethodDialog(
                 },
                 modifier = Modifier.heightIn(min = HalaqatiUiTokens.TouchTarget),
             ) {
-                Text("حفظ التغييرات", fontWeight = FontWeight.Bold)
+                Text(if (isNew) "إضافة الوسيلة" else "حفظ التغييرات", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

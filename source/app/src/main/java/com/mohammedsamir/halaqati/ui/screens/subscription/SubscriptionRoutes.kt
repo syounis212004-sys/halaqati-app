@@ -530,11 +530,19 @@ fun SubscriptionAdminRoute(
                         }.getOrNull()
                     }
                     val configDeferred = async {
-                        runCatching {
+                        try {
                             AppGraph.repo.api.withExpectedAccount(expectedOwner) {
                                 SubscriptionApi.listPaymentMethodsAdmin()
                             }
-                        }.getOrNull()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            runCatching {
+                                AppGraph.repo.api.withExpectedAccount(expectedOwner) {
+                                    SubscriptionApi.paymentConfig()
+                                }
+                            }.getOrNull()
+                        }
                     }
                     AdminLoadResult(
                         pending = pendingDeferred.await(),
@@ -905,7 +913,7 @@ fun SubscriptionAdminRoute(
                 errorMessage = null
                 infoMessage = null
                 try {
-                    withContext(Dispatchers.IO) {
+                    val saved = withContext(Dispatchers.IO) {
                         AppGraph.repo.api.withExpectedAccount(expectedOwner) {
                             SubscriptionApi.upsertPaymentMethod(
                                 code = method.code,
@@ -920,7 +928,9 @@ fun SubscriptionAdminRoute(
                         }
                     }
                     if (!isStillOwner()) return@launch
-                    infoMessage = "تم حفظ بيانات ${method.titleAr}."
+                    adminPaymentMethods = (adminPaymentMethods.filterNot { it.code == saved.code || it.id == saved.id } + saved)
+                        .sortedWith(compareBy({ it.sortOrder }, { it.titleAr }))
+                    infoMessage = "تم حفظ بيانات ${saved.titleAr}."
                     refreshAdmin(selectedScopeFilter)
                 } catch (e: CancellationException) {
                     throw e
@@ -946,12 +956,13 @@ fun SubscriptionAdminRoute(
                 errorMessage = null
                 infoMessage = null
                 try {
-                    withContext(Dispatchers.IO) {
+                    val savedWa = withContext(Dispatchers.IO) {
                         AppGraph.repo.api.withExpectedAccount(expectedOwner) {
                             SubscriptionApi.setSupportWhatsapp(whatsapp)
                         }
                     }
                     if (!isStillOwner()) return@launch
+                    adminSupportWhatsapp = savedWa
                     infoMessage = "تم تحديث رقم واتساب الدعم."
                     refreshAdmin(selectedScopeFilter)
                 } catch (e: CancellationException) {
